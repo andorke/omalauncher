@@ -85,6 +85,7 @@ import dev.omalauncher.ui.home.actionWords
 import dev.omalauncher.ui.home.kind
 import dev.omalauncher.ui.home.profileKind
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.applyDotIconLook
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.home.allApps
 import dev.omalauncher.ui.home.appIconOf
@@ -299,13 +300,17 @@ class WidgetServices(
                 else -> null
             } ?: return null
         val key = androidAppKey(app.component, app.profile)
-        return if (LauncherStyle.monochromeIcons) apps.masks[key] else apps.icons[key]
+        val mono = LauncherStyle.monochromeIcons
+        return applyDotIconLook(if (mono) apps.masks[key] else apps.icons[key], mono)
     }
 
-    override fun launcherIcon(key: String) =
-        offered[key]?.let { (_, s) -> if (LauncherStyle.monochromeIcons) s.mask else s.icon } ?: appIconOf(runtime, key, LauncherStyle.monochromeIcons)
+    override fun launcherIcon(key: String): ImageBitmap? {
+        val mono = LauncherStyle.monochromeIcons
+        val raw = offered[key]?.let { (_, s) -> if (mono) s.mask else s.icon } ?: appIconOf(runtime, key, mono)
+        return applyDotIconLook(raw, mono)
+    }
 
-    override fun launcherMask(key: String) = offered[key]?.let { (_, s) -> s.mask } ?: appIconOf(runtime, key, mono = true)
+    override fun launcherMask(key: String) = applyDotIconLook(offered[key]?.let { (_, s) -> s.mask } ?: appIconOf(runtime, key, mono = true), mono = true)
 
     private val offered = ConcurrentHashMap<String, Pair<ShortcutMenu, OfferedShortcut>>()
     private var offeredCount = 0

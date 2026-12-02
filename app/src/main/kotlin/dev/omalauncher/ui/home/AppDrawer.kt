@@ -66,6 +66,7 @@ import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.Icons
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.applyDotIconLook
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
@@ -213,12 +214,14 @@ internal fun appIconOf(
     mono: Boolean,
 ): ImageBitmap? {
     val id = key.substringAfter(':')
-    return when (key.substringBefore(':')) {
-        "a", "s" -> (if (mono) runtime.androidApps.masks else runtime.androidApps.icons)[id]
-        "l" -> (if (mono) runtime.linuxApps.masks else runtime.linuxApps.icons)[id]
-        "o" -> runtime.widgets.apps().firstOrNull { it.file.name == id }?.let { runtime.owlIcon(it, mono) }
-        else -> null
-    }
+    val raw =
+        when (key.substringBefore(':')) {
+            "a", "s" -> (if (mono) runtime.androidApps.masks else runtime.androidApps.icons)[id]
+            "l" -> (if (mono) runtime.linuxApps.masks else runtime.linuxApps.icons)[id]
+            "o" -> runtime.widgets.apps().firstOrNull { it.file.name == id }?.let { runtime.owlIcon(it, mono) }
+            else -> null
+        }
+    return applyDotIconLook(raw, mono)
 }
 
 val RecentStripHeight = 56.dp

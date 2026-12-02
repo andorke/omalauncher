@@ -97,6 +97,7 @@ import dev.omalauncher.apps.androidShortcutKey
 import dev.omalauncher.linux.LinuxAppCatalog
 import dev.omalauncher.storage.LauncherData
 import dev.omalauncher.storage.PhoneFolders
+import dev.omalauncher.ui.applyDotIconLook
 
 class Runtime(
     private val context: Context,
@@ -525,10 +526,10 @@ class Runtime(
         shortcut: Shortcut,
         mono: Boolean,
     ): ImageBitmap? {
-        androidKeyOf(shortcut)?.let { return if (mono) androidApps.masks[it] else androidApps.icons[it] }
-        shortcut.owl?.let { file -> return widgets.specs.app(file)?.let { owlIcon(it, mono) } }
+        androidKeyOf(shortcut)?.let { return applyDotIconLook(if (mono) androidApps.masks[it] else androidApps.icons[it], mono) }
+        shortcut.owl?.let { file -> return applyDotIconLook(widgets.specs.app(file)?.let { owlIcon(it, mono) }, mono) }
         val id = shortcut.linux?.id ?: return null
-        return if (mono) linuxApps.masks[id] else linuxApps.icons[id]
+        return applyDotIconLook(if (mono) linuxApps.masks[id] else linuxApps.icons[id], mono)
     }
 
     private val owlIcons = mutableStateMapOf<Pair<String, Int>, Pair<ImageBitmap, ImageBitmap>>()

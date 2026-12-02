@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -73,21 +74,23 @@ fun ShortcutTile(
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
             val bmp = icon
+            val tint = LauncherStyle.iconTint
+            val initialsFont = if (LauncherStyle.isNothing) LauncherStyle.displayFont else LauncherStyle.bodyFont
             Box(Modifier.notificationDot(dot)) {
                 when {
                     bare && (mono || bmp == null) ->
                         IconBadge(iconSize) {
                             if (bmp != null) {
-                                Image(bmp, spoken, Modifier.size(iconSize * 0.75f), colorFilter = ColorFilter.tint(Palette.accent))
+                                Image(bmp, spoken, Modifier.size(iconSize * 0.72f), colorFilter = ColorFilter.tint(tint))
                             } else {
-                                BasicText(initials(label), style = Mono.copy(color = Palette.accent, fontSize = (iconSize.value * 0.35f).sp))
+                                BasicText(initials(label), style = Mono.copy(fontFamily = initialsFont, color = tint, fontSize = (iconSize.value * 0.35f).sp))
                             }
                         }
                     bmp != null ->
-                        Image(bmp, spoken, Modifier.size(iconSize), colorFilter = if (mono) ColorFilter.tint(Palette.accent) else null)
+                        Image(bmp, spoken, Modifier.size(iconSize), colorFilter = if (mono) ColorFilter.tint(tint) else null)
                     else ->
                         Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
-                            BasicText(initials(label), style = Mono.copy(color = Palette.accent, fontSize = (iconSize.value * 0.45f).sp))
+                            BasicText(initials(label), style = Mono.copy(fontFamily = initialsFont, color = tint, fontSize = (iconSize.value * 0.45f).sp))
                         }
                 }
             }
@@ -99,7 +102,7 @@ fun ShortcutTile(
 @Composable
 internal fun Modifier.notificationDot(show: Boolean): Modifier {
     if (!show) return this
-    val fill = Palette.accent
+    val fill = LauncherStyle.signalColor
     val ring = Palette.background
     return drawWithContent {
         drawContent()
@@ -129,13 +132,15 @@ internal fun Modifier.tileFrame(focused: Boolean) =
 
 @Composable
 internal fun TileLabel(text: String) {
+    val lightPlain = LauncherStyle.bareAppIcons && Palette.isLight && LauncherStyle.dotFieldActive
     BasicText(
         text,
         style =
-            if (LauncherStyle.bareAppIcons) {
-                Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center, color = Color.White, shadow = Shadow(Color.Black.copy(alpha = 0.7f), blurRadius = 6f))
-            } else {
-                Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center)
+            when {
+                lightPlain -> Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center, color = Palette.foreground)
+                LauncherStyle.bareAppIcons ->
+                    Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center, color = Color.White, shadow = Shadow(Color.Black.copy(alpha = 0.7f), blurRadius = 6f))
+                else -> Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center)
             },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -147,7 +152,11 @@ internal fun IconBadge(
     size: Dp,
     fill: Color = Palette.surface,
     content: @Composable BoxScope.() -> Unit,
-) = Box(Modifier.size(size).clip(LauncherStyle.shape(size / 2)).background(fill), contentAlignment = Alignment.Center, content = content)
+) {
+    val shape = LauncherStyle.shape(size / 2)
+    val rim = if (LauncherStyle.isNothing) Modifier.border(1.dp, Palette.border, shape) else Modifier
+    Box(Modifier.size(size).clip(shape).background(fill).then(rim), contentAlignment = Alignment.Center, content = content)
+}
 
 private val NON_ALNUM = Regex("[^A-Za-z0-9]+")
 

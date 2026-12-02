@@ -94,18 +94,25 @@ fun FolderTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
-            val mini = badge * 0.47f
-            Column(Modifier.notificationDot(dot), verticalArrangement = Arrangement.spacedBy(badge * 0.06f)) {
-                for (row in 0 until 2) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(badge * 0.06f)) {
-                        for (col in 0 until 2) {
-                            val i = row * 2 + col
-                            Box(Modifier.size(mini), contentAlignment = Alignment.Center) {
-                                labels.getOrNull(i)?.let { AppGlyph(it, icons.getOrNull(i), mini) }
+            val medallion = LauncherStyle.isNothing && LauncherStyle.bareAppIcons
+            val inner = if (medallion) badge * 0.62f else badge
+            val mini = inner * 0.47f
+            val grid = @Composable {
+                Column(verticalArrangement = Arrangement.spacedBy(inner * 0.06f)) {
+                    for (row in 0 until 2) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(inner * 0.06f)) {
+                            for (col in 0 until 2) {
+                                val i = row * 2 + col
+                                Box(Modifier.size(mini), contentAlignment = Alignment.Center) {
+                                    labels.getOrNull(i)?.let { AppGlyph(it, icons.getOrNull(i), mini) }
+                                }
                             }
                         }
                     }
                 }
+            }
+            Box(Modifier.notificationDot(dot)) {
+                if (medallion) IconBadge(badge) { grid() } else grid()
             }
             if (showLabel) TileLabel(folder.name.orEmpty())
         }
@@ -118,10 +125,12 @@ private fun AppGlyph(
     icon: ImageBitmap?,
     size: Dp,
 ) {
+    val tint = LauncherStyle.iconTint
     if (icon != null) {
-        Image(icon, label, Modifier.size(size), colorFilter = if (LauncherStyle.monochromeIcons) ColorFilter.tint(Palette.accent) else null)
+        Image(icon, label, Modifier.size(size), colorFilter = if (LauncherStyle.monochromeIcons) ColorFilter.tint(tint) else null)
     } else {
-        BasicText(initials(label), style = Mono.copy(color = Palette.accent, fontSize = (size.value * 0.45f).sp))
+        val initialsFont = if (LauncherStyle.isNothing) LauncherStyle.displayFont else LauncherStyle.bodyFont
+        BasicText(initials(label), style = Mono.copy(fontFamily = initialsFont, color = tint, fontSize = (size.value * 0.45f).sp))
     }
 }
 
