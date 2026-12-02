@@ -156,7 +156,7 @@ class Runtime(
 
     private val dns = LinuxDns(context, proot.rootfs)
 
-    private val launcherFiles = Provisioner(proot.filesDir, LauncherData.LAUNCHER_MANIFEST, listOf(widgets::managed, style::managed))
+    private val launcherFiles = Provisioner(proot.filesDir, LauncherData.LAUNCHER_MANIFEST, listOf(themes::launcherManaged, widgets::managed, style::managed))
 
     private val provisioner: Provisioner =
         Provisioner(

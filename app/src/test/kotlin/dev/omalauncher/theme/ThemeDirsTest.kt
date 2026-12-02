@@ -142,4 +142,21 @@ class ThemeDirsTest {
         assertEquals(colors("#000000"), File(tmp.root, "user/osaka-jade/colors.toml").readText())
         assertFalse(File(tmp.root, "user/nord").exists())
     }
+
+    @Test fun launcherBuiltInThemesSurviveOmarchySwapAndAllowUserOverride() {
+        val withLauncher =
+            ThemeDirs(
+                builtIn = File(tmp.root, "builtin"),
+                user = File(tmp.root, "user"),
+                backgrounds = File(tmp.root, "backgrounds"),
+                launcherBuiltIn = File(tmp.root, "launcher-themes"),
+            )
+        write("launcher-themes/nothing-dark/colors.toml", colors("#000000"))
+        assertTrue(withLauncher.hasColors("nothing-dark"))
+        assertEquals(listOf("nothing-dark"), withLauncher.scan().map { it.name })
+        assertEquals("#000000", withLauncher.load("nothing-dark")!!.colors["background"])
+
+        write("user/nothing-dark/colors.toml", colors("#111111"))
+        assertEquals("#111111", withLauncher.load("nothing-dark")!!.colors["background"])
+    }
 }

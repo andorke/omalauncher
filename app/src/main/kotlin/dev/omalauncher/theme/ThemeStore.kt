@@ -21,6 +21,8 @@ import dev.omalauncher.linux.Proot
 import dev.omalauncher.system.assetText
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.decodeForScreen
+import dev.omalauncher.upgrade.Managed
+import dev.omalauncher.upgrade.Policy
 import dev.omalauncher.upgrade.appStamp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -104,10 +106,19 @@ class ThemeStore(
 
     /** Written by scripts/fetch-theme-colors.sh. */
     val bundled: List<BundledTheme> by lazy {
-        context.assets.list("themes").orEmpty().sorted().map { file ->
-            val text = context.assetText("themes/$file")
-            BundledTheme(file.removeSuffix(".toml"), ThemeColors.resolve(ThemeColors.parse(text)))
-        }
+        val launcher =
+            context.assets.list(LAUNCHER_THEMES_ASSET).orEmpty().sorted().mapNotNull { name ->
+                runCatching {
+                    val text = context.assetText("$LAUNCHER_THEMES_ASSET/$name/colors.toml")
+                    BundledTheme(name, ThemeColors.resolve(ThemeColors.parse(text)))
+                }.getOrNull()
+            }
+        val omarchy =
+            context.assets.list("themes").orEmpty().sorted().map { file ->
+                val text = context.assetText("themes/$file")
+                BundledTheme(file.removeSuffix(".toml"), ThemeColors.resolve(ThemeColors.parse(text)))
+            }
+        (launcher + omarchy).distinctBy { it.name }.sortedBy { it.name }
     }
 
     val choices: List<BundledTheme> by derivedStateOf {
@@ -145,7 +156,8 @@ class ThemeStore(
     }
 
     fun loadPalette() {
-        runCatching { ThemeColors.resolve(ThemeColors.parse(context.assetText("themes/$picked.toml"))) }
+        runCatching { ThemeColors.resolve(ThemeColors.parse(context.assetText("$LAUNCHER_THEMES_ASSET/$picked/colors.toml"))) }
+            .recoverCatching { ThemeColors.resolve(ThemeColors.parse(context.assetText("themes/$picked.toml"))) }
             .recoverCatching { checkNotNull(dirs.load(picked)).colors }
             .onSuccess { Palette.apply(it) }
     }
@@ -155,6 +167,7 @@ class ThemeStore(
 
     suspend fun refreshLiveWallpaper() {
         liveWallpaperActive = WallpaperManager.getInstance(context).wallpaperInfo?.packageName == context.packageName
+        Palette.liveWallpaperActive = liveWallpaperActive
         if (!liveWallpaperActive && wallpaper == null) wallpaper = decodeWallpaper(background)
     }
 
@@ -451,6 +464,15 @@ class ThemeStore(
         showBackground(theme.backgrounds().firstOrNull())
     }
 
+    fun launcherManaged(): List<Managed> {
+        val root = LauncherData.launcherThemesDir(context)
+        return context.assets.list(LAUNCHER_THEMES_ASSET).orEmpty().sorted().map { name ->
+            Managed.text(File(root, "$name/colors.toml"), Policy.Owned) {
+                context.assetText("$LAUNCHER_THEMES_ASSET/$name/colors.toml")
+            }
+        }
+    }
+
     /**
      * Guest configs for Omarchy's apps, in the current theme's colors. Before
      * [load] ran, the saved theme's: leaving them out would count as removing them.
@@ -476,11 +498,14 @@ class ThemeStore(
 
         fun prefs(context: Context) = context.getSharedPreferences("themes", Context.MODE_PRIVATE)
 
+        const val LAUNCHER_THEMES_ASSET = "launcher-themes"
+
         private fun themeDirs(context: Context) =
             ThemeDirs(
-                File(LauncherData.omarchyDir(context), "themes"),
-                LauncherData.userThemesDir(context),
-                LauncherData.userBackgroundsDir(context),
+                builtIn = File(LauncherData.omarchyDir(context), "themes"),
+                user = LauncherData.userThemesDir(context),
+                backgrounds = LauncherData.userBackgroundsDir(context),
+                launcherBuiltIn = LauncherData.launcherThemesDir(context),
             )
 
         /** Android can run the wallpaper service without the launcher (e.g. after a reboot). */

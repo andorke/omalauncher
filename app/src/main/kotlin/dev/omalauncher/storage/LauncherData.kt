@@ -17,6 +17,8 @@ import java.nio.file.attribute.BasicFileAttributes
 object LauncherData {
     fun omarchyDir(context: Context) = File(context.filesDir, "omarchy")
 
+    fun launcherThemesDir(context: Context) = File(context.filesDir, "launcher-themes")
+
     /** omarchy-theme-install puts themes in ~/.config/omarchy/themes. */
     fun userThemesDir(context: Context) = File(context.filesDir, "themes")
 

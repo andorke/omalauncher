@@ -90,16 +90,20 @@ class ThemeDirs(
     val builtIn: File,
     val user: File,
     val backgrounds: File,
+    val launcherBuiltIn: File? = null,
 ) {
+    private val layers get() = listOfNotNull(launcherBuiltIn, builtIn, user)
+
     fun scan(onError: (String, Throwable) -> Unit = { _, _ -> }): List<OmarchyTheme> =
-        (names(builtIn) + names(user))
+        layers
+            .flatMap(::names)
             .distinct()
             .mapNotNull { name -> runCatching { load(name) }.onFailure { onError(name, it) }.getOrNull() }
             .sortedBy { it.name }
 
     fun load(name: String): OmarchyTheme? {
         if (!isValidName(name)) return null
-        val dirs = listOf(File(builtIn, name), File(user, name)).filter { it.isDirectory && !it.isLink() }
+        val dirs = layers.map { File(it, name) }.filter { it.isDirectory && !it.isLink() }
         val colors = colors(dirs) ?: return null
         val own = File(user, name).takeIf { it in dirs }
         return OmarchyTheme(
@@ -115,7 +119,7 @@ class ThemeDirs(
     /** A theme older than colors.toml has its palette in alacritty.toml, as omarchy-theme-set reads it. */
     private fun colors(dirs: List<File>): Map<String, String>? = dirs.asReversed().firstNotNullOfOrNull { colorsOf(it) }
 
-    fun hasColors(name: String) = listOf(builtIn, user).any { File(it, "$name/colors.toml").isFile || File(it, "$name/alacritty.toml").isFile }
+    fun hasColors(name: String) = layers.any { File(it, "$name/colors.toml").isFile || File(it, "$name/alacritty.toml").isFile }
 
     private fun names(dir: File) = dir.listFiles { f -> f.isDirectory && !f.isLink() }.orEmpty().map { it.name }
 
