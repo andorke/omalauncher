@@ -124,4 +124,28 @@ class ProxyBridgeTest {
             home.deleteRecursively()
         }
     }
+
+    @Test
+    fun reconcileKillsStaleHandleWhenUpstreamProbeFailsDespiteLocalPortOpen() {
+        var killed = false
+        val handle = FakeHandle { killed = true }
+        val spec =
+            ProxyTunnelSpec(
+                name = "claude",
+                localPorts = listOf(8888),
+                remoteHost = "127.0.0.1",
+                remotePort = 8888,
+                probeUrl = "https://example.com/",
+                routes = listOf(ProxyRoute("nl-jump", "/cfg", "claude-via-nl")),
+            )
+        val ok =
+            ProxyTunnelRunner.reconcileHandle(
+                spec = spec,
+                handle = handle,
+                tcpCheck = { true },
+                httpCheck = { _, _ -> false },
+            )
+        assertEquals(false, ok)
+        assertTrue(killed)
+    }
 }

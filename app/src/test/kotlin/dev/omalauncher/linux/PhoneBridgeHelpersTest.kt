@@ -42,4 +42,13 @@ class PhoneBridgeHelpersTest {
         assertEquals(null, PhoneBridge.parseVolumeArgs(listOf("music", "-1")))
         assertEquals(null, PhoneBridge.parseVolumeArgs(listOf("unknown", "10")))
     }
+
+    @Test
+    fun limitParserAcceptsRangeAndRejectsGarbage() {
+        assertEquals(20, PhoneBridge.parseOptionalLimit("20"))
+        assertEquals(null, PhoneBridge.parseOptionalLimit(null))
+        assertEquals(-1, PhoneBridge.parseOptionalLimit("abc"))
+        assertEquals(-1, PhoneBridge.parseOptionalLimit("0"))
+        assertEquals(-1, PhoneBridge.parseOptionalLimit("201"))
+    }
 }

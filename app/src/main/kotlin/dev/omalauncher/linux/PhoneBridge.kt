@@ -296,9 +296,11 @@ class PhoneBridge(
             null, "read" -> {
                 if (!context.declares(Manifest.permission.READ_SMS)) return Answer.Denied("sms read is only in the foss build")
                 if (!context.hasPermission(Manifest.permission.READ_SMS)) return Answer.Denied(NOT_ALLOWED.format("SMS"))
-                val limit = args.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..200 }
+                val limitArg = if (args.firstOrNull() == "read") args.getOrNull(1) else null
+                val limit = parseOptionalLimit(limitArg)
+                if (limit == -1) return Answer.Usage("sms [read [1-200]|send <to> <text>]")
                 sms.recheck()
-                val snapshot = sms.updates().settle(BRIDGE_MS) { it.flag("available") } as? Obj ?: return Answer.Error("sms: unavailable")
+                val snapshot = sms.updates().settle(BRIDGE_MS) { it.flag("granted") } as? Obj ?: return Answer.Error("sms: unavailable")
                 val messages = (snapshot.fields["messages"] as? Lst)?.items.orEmpty()
                 val trimmed = if (limit != null) messages.take(limit) else messages
                 Answer.Ok(Obj(snapshot.fields + ("messages" to Lst(trimmed))))
@@ -706,6 +708,11 @@ class PhoneBridge(
             if (stream !in VOLUME_STREAMS) return null
             val level = args[1].toIntOrNull()?.takeIf { it in 0..100 } ?: return null
             return stream to level
+        }
+
+        fun parseOptionalLimit(raw: String?): Int? {
+            if (raw == null) return null
+            return raw.toIntOrNull()?.takeIf { it in 1..200 } ?: -1
         }
 
         fun argument(text: String): Value =

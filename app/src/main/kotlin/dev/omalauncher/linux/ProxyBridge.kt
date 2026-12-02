@@ -55,6 +55,19 @@ data class TunnelStatus(
 }
 
 object ProxyTunnelRunner {
+    fun reconcileHandle(
+        spec: ProxyTunnelSpec,
+        handle: TunnelProcessHandle,
+        tcpCheck: (Int) -> Boolean,
+        httpCheck: (Int, String) -> Boolean,
+    ): Boolean {
+        val portsOk = handle.isAlive && spec.localPorts.all(tcpCheck)
+        val probeUrl = spec.probeUrl
+        val upstreamOk = portsOk && (probeUrl == null || httpCheck(spec.localPorts.first(), probeUrl))
+        if (!upstreamOk) runCatching { handle.kill() }
+        return upstreamOk
+    }
+
     suspend fun selectRoute(
         spec: ProxyTunnelSpec,
         startRoute: suspend (ProxyRoute) -> TunnelProcessHandle?,
@@ -118,6 +131,7 @@ class ProxyBridge(
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val lock = Any()
     private val statuses = ConcurrentHashMap<String, TunnelStatus>()
+    private val specs = ConcurrentHashMap<String, ProxyTunnelSpec>()
     private val handles = ConcurrentHashMap<String, TunnelProcessHandle>()
     private val jobs = ArrayList<Job>()
     private var networkRegistered = false
@@ -163,6 +177,7 @@ class ProxyBridge(
             running = true
             registerNetworkLocked()
             for (tunnel in cfg.tunnels) {
+                specs[tunnel.name] = tunnel
                 statuses[tunnel.name] = TunnelStatus(tunnel.name, "starting", null, tunnel.localPorts)
                 jobs += scope.launch(Dispatchers.IO) { supervise(tunnel) }
             }
@@ -202,6 +217,7 @@ class ProxyBridge(
         jobs.clear()
         for (handle in handles.values) runCatching { handle.kill() }
         handles.clear()
+        specs.clear()
         statuses.clear()
     }
 
@@ -222,9 +238,8 @@ class ProxyBridge(
                     delay(NETWORK_DEBOUNCE_MS)
                     if (!running) return@launch
                     for ((name, handle) in handles.entries.toList()) {
-                        val st = statuses[name] ?: continue
-                        val healthy = handle.isAlive && st.ports.all(::tcpListening)
-                        if (!healthy) runCatching { handle.kill() }
+                        val spec = specs[name] ?: continue
+                        ProxyTunnelRunner.reconcileHandle(spec, handle, ::tcpListening, ::httpConnectReady)
                     }
                 }
         }
