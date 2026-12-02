@@ -76,6 +76,8 @@
     <string name="permissions_notifications_uses">linux khi đang chạy, tiện ích gửi thông báo cho bạn</string>
     <string name="permissions_all_files">quyền truy cập mọi tệp</string>
     <string name="permissions_all_files_uses">đọc và ghi trực tiếp vào /sdcard cho Linux và các tác nhân</string>
+    <string name="permissions_accessibility">điều khiển giao diện (trợ năng)</string>
+    <string name="permissions_accessibility_uses">cho phép tác nhân đọc màn hình, chạm và nhập văn bản thay bạn</string>
     <string name="permissions_notification_access">quyền truy cập thông báo</string>
     <string name="permissions_notification_access_uses">dấu chấm thông báo, nội dung đang phát và không làm phiền cho tiện ích</string>
 

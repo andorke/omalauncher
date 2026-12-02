@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.omalauncher.net.LocalNetwork
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
+import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.declares
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.ui.ActionsRow
@@ -73,6 +74,7 @@ fun PermissionsScreen(
     }
     val answered = { _: Boolean -> changed() }
     val appDetails: () -> Unit = { runCatching { context.startActivity(appDetails(context)) } }
+    val phoneControl = remember(context) { PhoneControlHost(context) }
     val allFilesSettings: () -> Unit = {
         val intent =
             Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
@@ -225,6 +227,17 @@ fun PermissionsScreen(
                         Environment.isExternalStorageManager(),
                         allFilesSettings,
                         allFilesSettings,
+                    )
+                } else {
+                    null
+                },
+                if (phoneControl.available) {
+                    Permission(
+                        R.string.permissions_accessibility,
+                        stringResource(R.string.permissions_accessibility_uses),
+                        phoneControl.enabled(),
+                        phoneControl::openSettings,
+                        phoneControl::openSettings,
                     )
                 } else {
                     null

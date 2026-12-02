@@ -81,6 +81,8 @@
     <string name="permissions_notifications_uses">نظام linux أثناء عمله، والأدوات التي ترسل إليك إشعارات</string>
     <string name="permissions_all_files">الوصول إلى جميع الملفات</string>
     <string name="permissions_all_files_uses">قراءة وكتابة مباشرة في /sdcard لنظام Linux والوكلاء</string>
+    <string name="permissions_accessibility">التحكم بالواجهة (إمكانية الوصول)</string>
+    <string name="permissions_accessibility_uses">يسمح للوكلاء بقراءة الشاشة والنقر والكتابة نيابةً عنك</string>
     <string name="permissions_notification_access">الوصول إلى الإشعارات</string>
     <string name="permissions_notification_access_uses">نقاط الإشعارات، ما يتم تشغيله الآن، ووضع عدم الإزعاج للأدوات</string>
 

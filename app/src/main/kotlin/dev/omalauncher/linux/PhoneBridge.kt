@@ -27,6 +27,7 @@ import dev.omalauncher.PickActivity
 import dev.omalauncher.R
 import dev.omalauncher.apps.AndroidAppCatalog
 import dev.omalauncher.storage.PhoneFolders
+import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.declares
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.system.postLinuxNotification
@@ -83,6 +84,7 @@ class PhoneBridge(
     private val scope: CoroutineScope,
 ) {
     private val inbox = File(proot.runtimeDir, "phone")
+    private val phoneControl = PhoneControlHost(context)
     private var observer: FileObserver? = null
 
     fun managed(): List<Managed> {
@@ -137,6 +139,7 @@ class PhoneBridge(
                     "modes" -> modes(args.drop(1))
                     "alarm" -> alarm()
                     "system" -> systemInfo()
+                    "ui" -> phoneControl.handle(args.drop(1))
                     "share" -> share(args.drop(1).filter { it.isNotEmpty() })
                     "version" -> Answer.Ok(Obj(mapOf("version" to Str(BuildConfig.VERSION_NAME), "versionCode" to Num(BuildConfig.VERSION_CODE.toDouble()), "commands" to Lst(COMMANDS.map(::Str)))))
                     "notify" -> notify(args.getOrNull(1).orEmpty(), args.getOrNull(2)?.takeIf { it.isNotEmpty() })
@@ -439,6 +442,7 @@ class PhoneBridge(
                     "network" to Str(network),
                     "screenOn" to bool(pm?.isInteractive == true),
                     "allFiles" to bool(allFiles),
+                    "accessibility" to bool(phoneControl.enabled()),
                 ),
             ),
         )
@@ -634,6 +638,7 @@ class PhoneBridge(
                 "modes",
                 "alarm",
                 "system",
+                "ui",
                 "notify",
                 "share",
                 "folders",

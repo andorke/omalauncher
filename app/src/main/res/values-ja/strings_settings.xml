@@ -67,6 +67,8 @@
     <string name="permissions_notifications_uses">実行中の linux、通知を送るウィジェット</string>
     <string name="permissions_all_files">すべてのファイルへのアクセス</string>
     <string name="permissions_all_files_uses">Linux とエージェントによる /sdcard への直接読み書き</string>
+    <string name="permissions_accessibility">画面操作（ユーザー補助）</string>
+    <string name="permissions_accessibility_uses">エージェントが画面を読み取り、タップや入力を行えるようにします</string>
     <string name="permissions_notification_access">通知へのアクセス</string>
     <string name="permissions_notification_access_uses">ウィジェット用の通知ドット、再生中の曲、サイレントモード</string>
 

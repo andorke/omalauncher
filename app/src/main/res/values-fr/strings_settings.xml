@@ -69,6 +69,8 @@
     <string name="permissions_notifications_uses">linux quand il tourne, les widgets qui t’envoient des notifications</string>
     <string name="permissions_all_files">accès à tous les fichiers</string>
     <string name="permissions_all_files_uses">lecture et écriture directes dans /sdcard pour Linux et les agents</string>
+    <string name="permissions_accessibility">contrôle de l’interface (accessibilité)</string>
+    <string name="permissions_accessibility_uses">permet aux agents de lire l’écran, d’appuyer et de saisir du texte pour toi</string>
     <string name="permissions_notification_access">accès aux notifications</string>
     <string name="permissions_notification_access_uses">pastilles de notification, lecture en cours et ne pas déranger pour les widgets</string>
 

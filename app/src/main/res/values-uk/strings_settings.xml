@@ -70,6 +70,8 @@
     <string name="permissions_notifications_uses">linux, поки він працює, віджети, що надсилають сповіщення</string>
     <string name="permissions_all_files">доступ до всіх файлів</string>
     <string name="permissions_all_files_uses">прямий доступ на читання й запис у /sdcard для Linux та агентів</string>
+    <string name="permissions_accessibility">керування екраном (спецможливості)</string>
+    <string name="permissions_accessibility_uses">дозволяє агентам читати екран, натискати й вводити текст через omalauncher ui</string>
     <string name="permissions_notification_access">доступ до сповіщень</string>
     <string name="permissions_notification_access_uses">значки сповіщень, що грає, і режим «не турбувати» для віджетів</string>
 

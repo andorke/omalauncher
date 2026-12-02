@@ -43,6 +43,11 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
                                   read or toggle DND and flashlight
        omalauncher alarm          next scheduled alarm
        omalauncher system         device model, Android SDK, RAM, storage, network, flags
+       omalauncher ui <cmd>       UI automation via AccessibilityService (foss build):
+                                  tree, tap <x> <y>, click <text>, text <val>,
+                                  swipe <x1> <y1> <x2> <y2> [ms],
+                                  key <back|home|recents|notifications|quick_settings>,
+                                  wait <text> [ms]
        omalauncher notify <title> [text]
                                   a notification on the phone (tapped, it opens
                                   the home screen); prints nothing
@@ -139,7 +144,7 @@ case $1 in
   calendar) [ $# -ge 1 ] || usage ;;
   launch | url) [ $# -eq 2 ] && [ -n "$2" ] || usage ;;
   notifications) [ $# -le 3 ] || usage ;;
-  sms | calls | contacts | clipboard) [ $# -ge 1 ] || usage ;;
+  sms | calls | contacts | clipboard | ui) [ $# -ge 1 ] || usage ;;
   media) [ $# -le 2 ] || usage ;;
   volume | modes) [ $# -le 3 ] || usage ;;
   airpods) [ $# -le 3 ] || usage ;;
