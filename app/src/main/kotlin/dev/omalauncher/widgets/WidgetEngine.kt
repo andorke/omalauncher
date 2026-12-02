@@ -113,7 +113,7 @@ class WidgetEngine(
         }
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, e -> Log.e("widgets", "a widget's job failed", e) })
-    private val services = WidgetServices(context, proot, runtime, scope)
+    val services = WidgetServices(context, proot, runtime, scope)
 
     var launcherAction by services::launcherAction
 

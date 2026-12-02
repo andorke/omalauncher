@@ -46,6 +46,8 @@ class PhoneCalendar(
 
     private var granted by mutableStateOf(check())
 
+    val isGranted: Boolean get() = granted
+
     private fun check() = context.hasPermission(Manifest.permission.READ_CALENDAR)
 
     fun recheck() {

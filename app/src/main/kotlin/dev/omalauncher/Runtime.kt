@@ -50,6 +50,7 @@ import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.theme.ThemeStore
 import dev.omalauncher.ui.home.Gestures
+import dev.omalauncher.ui.home.GlanceStore
 import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.voice.Speaker
@@ -144,6 +145,8 @@ class Runtime(
 
     private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker) }
     val voice by voiceSession
+
+    val glance by lazy { GlanceStore(context, calendar, location, widgets.services, scope) }
 
     init {
         agents.release = { agent -> voiceSession.isInitialized() && voice.release(agent.bin) }

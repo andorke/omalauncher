@@ -26,6 +26,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import dev.omalauncher.widgets.lang.textOrNull
 
+data class OngoingItem(
+    val key: String,
+    val app: String,
+    val title: String,
+    val text: String,
+)
+
 class Notifications(
     private val context: Context,
     private val media: Media,
@@ -83,6 +90,30 @@ class Notifications(
     private fun action(a: Notification.Action) = Obj(mapOf("title" to Str(a.title?.toString().orEmpty()), "reply" to bool(replies(a))))
 
     fun updates(): Flow<Value> = MediaListener.changes.map { withContext(worker) { value() } }.distinctUntilChanged()
+
+    private fun ongoing(): List<OngoingItem> {
+        if (!media.granted) return emptyList()
+        val listener = MediaListener.connected ?: return emptyList()
+        val all = runCatching { listener.activeNotifications }.getOrNull().orEmpty()
+        return all
+            .filter {
+                val f = it.notification.flags
+                (f and Notification.FLAG_ONGOING_EVENT != 0) &&
+                    (f and Notification.FLAG_GROUP_SUMMARY == 0) &&
+                    (title(it) != null || text(it) != null)
+            }.sortedByDescending { it.postTime }
+            .take(12)
+            .map { sbn ->
+                OngoingItem(
+                    key = sbn.key,
+                    app = labels[sbn.packageName],
+                    title = title(sbn).orEmpty(),
+                    text = text(sbn).orEmpty(),
+                )
+            }
+    }
+
+    fun ongoingUpdates(): Flow<List<OngoingItem>> = MediaListener.changes.map { withContext(worker) { ongoing() } }.distinctUntilChanged()
 
     fun control(
         command: String,
