@@ -159,4 +159,21 @@
     <string name="agents_remove">remover</string>
     <string name="agents_still_running">%1$s ainda está aberto: feche e remova de novo</string>
     <string name="agents_install">instalar</string>
+
+    <string name="style_appearance">aparência</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">destaque</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">tema</string>
+    <string name="style_icon_look">estilo dos ícones</string>
+    <string name="style_icon_auto">auto</string>
+    <string name="style_icon_accent">destaque</string>
+    <string name="style_icon_neutral">neutro</string>
+    <string name="style_icon_dots">matriz de pontos</string>
+    <string name="style_wallpaper_pattern">grade de pontos</string>
+    <string name="style_wallpaper_auto">auto</string>
+    <string name="style_wallpaper_dots">pontos</string>
+    <string name="style_wallpaper_off">desligado</string>
 </resources>

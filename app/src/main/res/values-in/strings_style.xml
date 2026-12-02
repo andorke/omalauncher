@@ -155,4 +155,21 @@
     <string name="agents_remove">hapus</string>
     <string name="agents_still_running">%1$s masih berjalan: tutup dulu, lalu hapus lagi</string>
     <string name="agents_install">instal</string>
+
+    <string name="style_appearance">tampilan</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">aksen</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">tema</string>
+    <string name="style_icon_look">gaya ikon</string>
+    <string name="style_icon_auto">otomatis</string>
+    <string name="style_icon_accent">aksen</string>
+    <string name="style_icon_neutral">netral</string>
+    <string name="style_icon_dots">matriks titik</string>
+    <string name="style_wallpaper_pattern">pola titik</string>
+    <string name="style_wallpaper_auto">otomatis</string>
+    <string name="style_wallpaper_dots">titik</string>
+    <string name="style_wallpaper_off">mati</string>
 </resources>

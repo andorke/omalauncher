@@ -161,4 +161,21 @@
     <string name="agents_remove">удалить</string>
     <string name="agents_still_running">%1$s ещё работает: закройте его и попробуйте удалить снова</string>
     <string name="agents_install">установить</string>
+
+    <string name="style_appearance">внешний вид</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">акцент</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">тема</string>
+    <string name="style_icon_look">стиль значков</string>
+    <string name="style_icon_auto">авто</string>
+    <string name="style_icon_accent">акцент</string>
+    <string name="style_icon_neutral">нейтральный</string>
+    <string name="style_icon_dots">точки</string>
+    <string name="style_wallpaper_pattern">точечный фон</string>
+    <string name="style_wallpaper_auto">авто</string>
+    <string name="style_wallpaper_dots">точки</string>
+    <string name="style_wallpaper_off">выкл</string>
 </resources>

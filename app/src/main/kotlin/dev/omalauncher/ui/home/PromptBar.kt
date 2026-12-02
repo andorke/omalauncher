@@ -9,9 +9,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -253,13 +257,28 @@ internal fun PromptBar(
                 style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
             )
         }
-        Box(Modifier.onSizeChanged { frame = it.height }) {
-            Row(
+        val nothing = LauncherStyle.isNothing
+        val capsuleShape = RoundedCornerShape(24.dp)
+        val capsuleModifier =
+            if (nothing) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = PromptBarHeight)
+                    .clip(capsuleShape)
+                    .background(Palette.surface.copy(alpha = 0.96f))
+                    .border(1.dp, if (listening || focused) LauncherStyle.signalColor else Palette.border, capsuleShape)
+                    .padding(start = 6.dp, end = 4.dp)
+            } else {
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = PromptBarHeight)
                     .tile(listening || focused)
-                    .padding(start = 2.dp),
+                    .padding(start = 2.dp)
+            }
+        val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
+        Box(Modifier.onSizeChanged { frame = it.height }) {
+            Row(
+                capsuleModifier,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AgentName(runtime, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
@@ -272,8 +291,8 @@ internal fun PromptBar(
                     },
                     readOnly = listening,
                     maxLines = 5,
-                    textStyle = Mono.copy(fontSize = TextSize.Item, color = if (listening) Palette.accent else Palette.foreground),
-                    cursorBrush = SolidColor(Palette.accent),
+                    textStyle = Mono.copy(fontSize = TextSize.Item, color = if (listening) activeAccent else Palette.foreground),
+                    cursorBrush = SolidColor(activeAccent),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { submit() }),
                     modifier =
@@ -325,9 +344,21 @@ internal fun PromptBar(
                 )
                 val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
                 if (text.isNotBlank() && !listening && enter.isNotEmpty()) {
-                    Box(
-                        Modifier.clickable(onClick = ::submit).padding(horizontal = 10.dp, vertical = 12.dp),
-                    ) { BasicText(enter, style = Mono.copy(color = Palette.accent)) }
+                    if (nothing) {
+                        Box(
+                            Modifier
+                                .padding(horizontal = 4.dp)
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Palette.foreground)
+                                .clickable(onClick = ::submit),
+                            contentAlignment = Alignment.Center,
+                        ) { SendArrowIcon(Palette.background) }
+                    } else {
+                        Box(
+                            Modifier.clickable(onClick = ::submit).padding(horizontal = 10.dp, vertical = 12.dp),
+                        ) { BasicText(enter, style = Mono.copy(color = Palette.accent)) }
+                    }
                 }
                 MicButton(
                     listening = listening,
@@ -343,11 +374,10 @@ internal fun PromptBar(
             }
             if (agentsOpen) AgentsMenu(runtime, onDismiss = { agentsOpen = false }, onManage = ::manageAgents)
             if (listening) {
-                val accent = Palette.accent
                 Box(
-                    Modifier.matchParentSize().drawBehind {
+                    Modifier.matchParentSize().then(if (nothing) Modifier.clip(capsuleShape) else Modifier).drawBehind {
                         val h = 3.dp.toPx()
-                        drawRect(accent, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
+                        drawRect(activeAccent, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
                     },
                 )
             }
@@ -370,9 +400,11 @@ private fun MicButton(
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
     val cancel by rememberUpdatedState(onCancel)
+    val nothing = LauncherStyle.isNothing
     Box(
         Modifier
-            .size(PromptBarHeight)
+            .size(if (nothing) 40.dp else PromptBarHeight)
+            .then(if (nothing) Modifier.clip(CircleShape) else Modifier)
             .background(if (listening) Palette.red else Color.Transparent)
             .keyActivated({ tap() }, null, ring = true)
             .pointerInput(Unit) {
@@ -416,6 +448,17 @@ private fun MicButton(
             },
         contentAlignment = Alignment.Center,
     ) { if (voice && !listening) VoiceIcon(Palette.foreground) else MicIcon(if (listening) Palette.background else Palette.foreground) }
+}
+
+@Composable
+private fun SendArrowIcon(color: Color) {
+    Canvas(Modifier.size(16.dp)) {
+        val u = size.width / 16f
+        val stroke = 1.9f * u
+        drawLine(color, Offset(8f * u, 13f * u), Offset(8f * u, 3.5f * u), stroke, StrokeCap.Round)
+        drawLine(color, Offset(4f * u, 7.5f * u), Offset(8f * u, 3.5f * u), stroke, StrokeCap.Round)
+        drawLine(color, Offset(12f * u, 7.5f * u), Offset(8f * u, 3.5f * u), stroke, StrokeCap.Round)
+    }
 }
 
 @Composable
@@ -471,13 +514,14 @@ private fun AgentName(
     onManage: () -> Unit,
 ) {
     val agent = runtime.agents.default
+    val agentColor = if (LauncherStyle.isNothing) LauncherStyle.signalColor else Palette.accent
     Row(
         Modifier
             .clickable { if (agent == null) onManage() else onToggle() }
             .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(agent?.bin ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = if (agent == null) Palette.muted else Palette.accent))
+        BasicText(agent?.bin ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = if (agent == null) Palette.muted else agentColor))
         Symbol(if (open) Glyph.ChevronUp else Glyph.ChevronDown, Palette.muted, Modifier.padding(start = 4.dp))
     }
 }

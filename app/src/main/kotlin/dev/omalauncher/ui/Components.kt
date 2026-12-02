@@ -5,12 +5,16 @@ import android.content.ClipboardManager
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -129,18 +133,23 @@ fun PanelFrame(
     contentWidth: Dp = Dp.Unspecified,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val nothing = LauncherStyle.isNothing
     Column(
         modifier
             .fillMaxSize()
-            .frame(LauncherStyle.panelBorderWidth, Palette.accent, Palette.background, radius = 20.dp)
-            .padding(PanelPadding),
+            .frame(
+                if (nothing) 1.dp else LauncherStyle.panelBorderWidth,
+                if (nothing) Palette.border else Palette.accent,
+                Palette.background,
+                radius = if (nothing) 24.dp else 20.dp,
+            ).padding(PanelPadding),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { title() }
             actions()
             if (onClose != null) {
                 val focus = closeFocus?.let { Modifier.focusRequester(it) } ?: Modifier
-                Symbol(Glyph.Close, Palette.red, focus.clickable(onClick = onClose).padding(8.dp), TextSize.Title)
+                Symbol(Glyph.Close, if (nothing) Palette.muted else Palette.red, focus.clickable(onClick = onClose).padding(8.dp), TextSize.Title)
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -153,7 +162,17 @@ fun PanelFrame(
 }
 
 @Composable
-fun PanelTitle(text: String) = BasicText(text, style = Mono.copy(color = Palette.accent, fontSize = TextSize.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+fun PanelTitle(text: String) {
+    if (LauncherStyle.isNothing) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(LauncherStyle.signalColor))
+            Spacer(Modifier.width(8.dp))
+            BasicText(text, style = Display.copy(color = Palette.foreground, fontSize = TextSize.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    } else {
+        BasicText(text, style = Mono.copy(color = Palette.accent, fontSize = TextSize.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
 
 @Composable
 fun PanelSearchField(
@@ -297,17 +316,23 @@ fun <T> ChoicePopup(
         // A popup or dialog is a window of its own, and without supportsRtl Android lays every window out left to right.
         LauncherDirection {
             val selectedFocus = remember { FocusRequester() }
+            val nothing = LauncherStyle.isNothing
             Column(
                 Modifier
                     .width(IntrinsicSize.Max)
                     .widthIn(min = minWidth)
-                    .frame(2.dp, Palette.accent, Palette.background)
-                    .holdsKeys(start = selectedFocus.takeIf { selected in options })
+                    .frame(
+                        if (nothing) 1.dp else 2.dp,
+                        if (nothing) Palette.border else Palette.accent,
+                        if (nothing) Palette.surface else Palette.background,
+                        radius = 16.dp,
+                    ).holdsKeys(start = selectedFocus.takeIf { selected in options })
                     .verticalScroll(rememberScrollState())
                     .padding(4.dp),
             ) {
                 for (option in options) {
                     val current = option == selected
+                    val activeColor = if (nothing) LauncherStyle.signalColor else Palette.accent
                     Row(
                         Modifier
                             .fillMaxWidth()
@@ -318,9 +343,9 @@ fun <T> ChoicePopup(
                             }.padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BasicText(if (current) "● " else "  ", style = Mono.copy(color = Palette.accent))
+                        BasicText(if (current) "● " else "  ", style = Mono.copy(color = activeColor))
                         Column(Modifier.weight(1f)) {
-                            BasicText(label(option), style = Mono.copy(color = if (current) Palette.accent else Palette.foreground))
+                            BasicText(label(option), style = Mono.copy(color = if (current) (if (nothing) Palette.foreground else Palette.accent) else Palette.foreground))
                             sublabel?.invoke(option)?.let { BasicText(it, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
                         }
                     }
@@ -335,7 +360,11 @@ fun <T> ChoicePopup(
 fun SectionLabel(
     text: String,
     modifier: Modifier = Modifier,
-) = BasicText(text, modifier.padding(top = 12.dp, bottom = 4.dp), style = Mono.copy(color = Palette.muted))
+) = BasicText(
+    text,
+    modifier.padding(top = 12.dp, bottom = 4.dp),
+    style = if (LauncherStyle.isNothing) Display.copy(color = Palette.muted, fontSize = TextSize.Small) else Mono.copy(color = Palette.muted),
+)
 
 @Composable
 fun Symbol(
@@ -355,6 +384,27 @@ fun BracketAction(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
+    if (LauncherStyle.isNothing) {
+        val interaction = remember { MutableInteractionSource() }
+        val pressed by interaction.collectIsPressedAsState()
+        val scale by animateFloatAsState(if (pressed) 0.92f else 1f, MotionSpecs.PressReboundSpring, label = "chip")
+        val chipColor = if (color == Palette.accent) LauncherStyle.signalColor else color
+        Box(
+            modifier
+                .padding(horizontal = 2.dp, vertical = 2.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }.clip(CircleShape)
+                .background(Palette.surface)
+                .border(1.dp, Palette.border, CircleShape)
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            BasicText(label, style = Mono.copy(color = chipColor, fontSize = TextSize.Small))
+        }
+        return
+    }
     Box(modifier.clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp)) {
         BasicText("[ $label ]", style = Mono.copy(color = color))
     }
@@ -439,12 +489,17 @@ fun MenuItems(
     itemPadding: Dp,
     top: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val nothing = LauncherStyle.isNothing
     Column(
         Modifier
             .width(IntrinsicSize.Max)
             .widthIn(min = minWidth)
-            .frame(2.dp, Palette.accent, Palette.background)
-            .padding(vertical = 6.dp),
+            .frame(
+                if (nothing) 1.dp else 2.dp,
+                if (nothing) Palette.border else Palette.accent,
+                if (nothing) Palette.surface else Palette.background,
+                radius = 16.dp,
+            ).padding(vertical = 6.dp),
     ) {
         top()
         for ((label, action) in items) {

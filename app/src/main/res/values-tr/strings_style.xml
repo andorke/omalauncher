@@ -157,4 +157,21 @@
     <string name="agents_remove">kaldır</string>
     <string name="agents_still_running">%1$s hâlâ çalışıyor: kapat, sonra tekrar kaldır</string>
     <string name="agents_install">yükle</string>
+
+    <string name="style_appearance">görünüm</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">vurgu</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">tema</string>
+    <string name="style_icon_look">simge stili</string>
+    <string name="style_icon_auto">otomatik</string>
+    <string name="style_icon_accent">vurgu</string>
+    <string name="style_icon_neutral">nötr</string>
+    <string name="style_icon_dots">nokta matrisi</string>
+    <string name="style_wallpaper_pattern">nokta deseni</string>
+    <string name="style_wallpaper_auto">otomatik</string>
+    <string name="style_wallpaper_dots">noktalar</string>
+    <string name="style_wallpaper_off">kapalı</string>
 </resources>

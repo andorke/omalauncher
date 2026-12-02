@@ -157,4 +157,21 @@
     <string name="agents_remove">deinstallieren</string>
     <string name="agents_still_running">%1$s läuft noch: schließ es und deinstalliere es dann noch mal</string>
     <string name="agents_install">installieren</string>
+
+    <string name="style_appearance">darstellung</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">akzent</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">theme</string>
+    <string name="style_icon_look">symbolstil</string>
+    <string name="style_icon_auto">auto</string>
+    <string name="style_icon_accent">akzent</string>
+    <string name="style_icon_neutral">neutral</string>
+    <string name="style_icon_dots">punktmatrix</string>
+    <string name="style_wallpaper_pattern">punktfeld</string>
+    <string name="style_wallpaper_auto">auto</string>
+    <string name="style_wallpaper_dots">punkte</string>
+    <string name="style_wallpaper_off">aus</string>
 </resources>

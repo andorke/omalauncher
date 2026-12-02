@@ -4,11 +4,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.StringRes
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -85,6 +87,7 @@ import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.TerminalFont
 import dev.omalauncher.linux.TerminalText
 import dev.omalauncher.terminal.TerminalLibrary
+import dev.omalauncher.theme.AppearancePreset
 import dev.omalauncher.theme.OmarchyTheme
 import dev.omalauncher.theme.Setting
 import dev.omalauncher.theme.Style
@@ -102,11 +105,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.omalauncher.ui.ActionsRow
+import dev.omalauncher.ui.Appearance
 import dev.omalauncher.ui.BelowAnchorStart
 import dev.omalauncher.ui.BracketAction
 import dev.omalauncher.ui.ChoicePopup
 import dev.omalauncher.ui.ConfirmDialog
 import dev.omalauncher.ui.Corners
+import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.Glyph
 import dev.omalauncher.ui.HomeGap
@@ -146,12 +151,32 @@ fun StyleScreen(
 ) {
     val store = runtime.themes
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     RescanThemes(store)
     var installOpen by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<OmarchyTheme?>(null) }
     val linux by runtime.bootstrap.state.collectAsState()
     OverlayPanel(stringResource(R.string.style_title), onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            val style = runtime.style
+            StyleOption(
+                R.string.style_appearance,
+                listOf(stringResource(R.string.style_appearance_omarchy), stringResource(R.string.style_appearance_nothing)),
+                if (LauncherStyle.isNothing) 1 else 0,
+            ) { i ->
+                val target = if (i == 1) Appearance.Nothing else Appearance.Omarchy
+                scope.launch { AppearancePreset.switch(context, style, store, target) }
+            }
+            ChoiceOption(
+                R.string.style_accent_source,
+                listOf(
+                    "system" to R.string.style_accent_system,
+                    "aqua" to R.string.style_accent_aqua,
+                    "theme" to R.string.style_accent_theme,
+                ),
+                Style.ACCENT_SOURCE,
+                style,
+            )
             ThemeSection(
                 store,
                 onBrowse = onBrowse,
@@ -162,9 +187,29 @@ fun StyleScreen(
                 onRemove = { removing = it },
             )
             store.current?.let { BackgroundSection(store, it) }
+            ChoiceOption(
+                R.string.style_wallpaper_pattern,
+                listOf(
+                    "auto" to R.string.style_wallpaper_auto,
+                    "dots" to R.string.style_wallpaper_dots,
+                    "none" to R.string.style_wallpaper_off,
+                ),
+                Style.WALLPAPER_PATTERN,
+                style,
+            )
             Heading(R.string.style_home_screen)
-            val style = runtime.style
             Flag(R.string.style_icons, R.string.style_monochrome, R.string.style_colored, style, Style.MONOCHROME_ICONS)
+            ChoiceOption(
+                R.string.style_icon_look,
+                listOf(
+                    "auto" to R.string.style_icon_auto,
+                    "accent" to R.string.style_icon_accent,
+                    "neutral" to R.string.style_icon_neutral,
+                    "dots" to R.string.style_icon_dots,
+                ),
+                Style.ICON_LOOK,
+                style,
+            )
             IconPackOption(style)
             Flag(R.string.style_home_apps, R.string.style_boxed, R.string.style_icon_only, style, Style.APP_TILES)
             Flag(R.string.style_recent_apps, R.string.style_shown, R.string.style_hidden, style, Style.RECENT_APPS)
@@ -585,17 +630,18 @@ private fun PreviewIcon(
     strip: Boolean = false,
 ) {
     val mono = LauncherStyle.monochromeIcons
+    val tint = LauncherStyle.iconTint
     when {
         LauncherStyle.bareAppIcons && (mono || icon == null) ->
             IconBadge(size) {
                 if (icon != null) {
-                    Image(icon, null, Modifier.size(size * 0.75f), colorFilter = ColorFilter.tint(Palette.accent))
+                    Image(icon, null, Modifier.size(size * 0.75f), colorFilter = ColorFilter.tint(tint))
                 } else {
-                    BasicText(initials(label), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Body))
+                    BasicText(initials(label), style = Mono.copy(color = tint, fontSize = TextSize.Body))
                 }
             }
-        icon != null -> Image(icon, null, Modifier.size(size * if (mono && strip) 0.85f else 1f), colorFilter = if (mono) ColorFilter.tint(Palette.accent) else null)
-        else -> BasicText(initials(label), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Large))
+        icon != null -> Image(icon, null, Modifier.size(size * if (mono && strip) 0.85f else 1f), colorFilter = if (mono) ColorFilter.tint(tint) else null)
+        else -> BasicText(initials(label), style = Mono.copy(color = tint, fontSize = TextSize.Large))
     }
 }
 
@@ -684,8 +730,17 @@ private fun Heading(
     @StringRes text: Int,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
+    val nothing = LauncherStyle.isNothing
     ActionsRow(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 6.dp), actions) {
-        BasicText(stringResource(text), style = Mono.copy(color = Palette.accent), softWrap = false)
+        if (nothing) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(LauncherStyle.signalColor))
+                Spacer(Modifier.width(7.dp))
+                BasicText(stringResource(text), style = Display.copy(color = Palette.foreground, fontSize = TextSize.Body), softWrap = false)
+            }
+        } else {
+            BasicText(stringResource(text), style = Mono.copy(color = Palette.accent), softWrap = false)
+        }
     }
 }
 
@@ -822,8 +877,10 @@ private fun NumberSlider(
         val v = Math.round((range.start + f * (range.endInclusive - range.start)) * 100) / 100.0
         style.update { it.with(setting, v) }
     }
-    val accent = Palette.accent
-    val track = Palette.surface
+    val nothing = LauncherStyle.isNothing
+    val accent = if (nothing) LauncherStyle.signalColor else Palette.accent
+    val track = if (nothing) Palette.border else Palette.surface
+    val bg = Palette.background
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         OptionLabel(stringResource(label))
         Spacer(
@@ -844,13 +901,31 @@ private fun NumberSlider(
                     }
                 }.drawBehind {
                     val f = ((value - range.start) / (range.endInclusive - range.start)).toFloat().coerceIn(0f, 1f)
-                    val line = 4.dp.toPx()
-                    val thumbW = 10.dp.toPx()
-                    val thumbH = 20.dp.toPx()
                     val cy = size.height / 2
-                    drawRect(track, Offset(0f, cy - line / 2), Size(size.width, line))
-                    drawRect(accent, Offset(0f, cy - line / 2), Size(size.width * f, line))
-                    drawRoundRect(accent, Offset((size.width - thumbW) * f, cy - thumbH / 2), Size(thumbW, thumbH), CornerRadius(3.dp.toPx() * LauncherStyle.cornerScale))
+                    if (nothing) {
+                        val line = 2.dp.toPx()
+                        val tickH = 7.dp.toPx()
+                        val tickW = 1.dp.toPx()
+                        val thumbR = 7.dp.toPx()
+                        val pad = thumbR
+                        val span = (size.width - pad * 2f).coerceAtLeast(1f)
+                        drawRect(track, Offset(pad, cy - line / 2), Size(span, line))
+                        for (i in 0..10) {
+                            val tx = pad + span * (i / 10f)
+                            drawRect(track, Offset(tx - tickW / 2, cy - tickH / 2), Size(tickW, tickH))
+                        }
+                        drawRect(accent, Offset(pad, cy - line / 2), Size(span * f, line))
+                        val cx = pad + span * f
+                        drawCircle(bg, thumbR + 1.5.dp.toPx(), Offset(cx, cy))
+                        drawCircle(accent, thumbR, Offset(cx, cy))
+                    } else {
+                        val line = 4.dp.toPx()
+                        val thumbW = 10.dp.toPx()
+                        val thumbH = 20.dp.toPx()
+                        drawRect(track, Offset(0f, cy - line / 2), Size(size.width, line))
+                        drawRect(accent, Offset(0f, cy - line / 2), Size(size.width * f, line))
+                        drawRoundRect(accent, Offset((size.width - thumbW) * f, cy - thumbH / 2), Size(thumbW, thumbH), CornerRadius(3.dp.toPx() * LauncherStyle.cornerScale))
+                    }
                 },
         )
         BasicText(Toml.format(value), Modifier.widthIn(min = 56.dp).padding(start = 12.dp), style = Mono.copy(textAlign = TextAlignEnd), softWrap = false)
@@ -901,6 +976,24 @@ private fun CountOption(
 }
 
 @Composable
+private fun ChoiceOption(
+    @StringRes label: Int,
+    choices: List<Pair<String, Int>>,
+    setting: Setting.Choice,
+    style: StyleStore,
+) {
+    val current = style.style[setting]
+    StyleOption(
+        label,
+        choices.map { stringResource(it.second) },
+        choices.indexOfFirst { it.first == current },
+        current,
+    ) { i ->
+        style.update { it.with(setting, choices[i].first) }
+    }
+}
+
+@Composable
 private fun StyleOption(
     @StringRes label: Int,
     options: List<String>,
@@ -908,21 +1001,35 @@ private fun StyleOption(
     custom: String? = null,
     onSelect: (Int) -> Unit,
 ) {
+    val nothing = LauncherStyle.isNothing
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         OptionLabel(stringResource(label))
         Box(Modifier.horizontalScroll(rememberScrollState())) {
-            Row(Modifier.frame(1.dp, Palette.border, radius = 12.dp)) {
+            Row(Modifier.frame(1.dp, Palette.border, radius = if (nothing) 16.dp else 12.dp)) {
                 options.forEachIndexed { i, option ->
                     val active = i == selected
-                    BasicText(
-                        option,
+                    val bg =
+                        when {
+                            !active -> Color.Transparent
+                            nothing -> Palette.foreground
+                            else -> Palette.accent
+                        }
+                    Row(
                         Modifier
-                            .background(if (active) Palette.accent else Color.Transparent)
+                            .background(bg)
                             .clickable { onSelect(i) }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
-                        style = Mono.copy(color = if (active) Palette.background else Palette.foreground),
-                        softWrap = false,
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (nothing && active) {
+                            Box(Modifier.padding(end = 6.dp).size(4.dp).clip(CircleShape).background(LauncherStyle.signalColor))
+                        }
+                        BasicText(
+                            option,
+                            style = Mono.copy(color = if (active) Palette.background else Palette.foreground),
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -960,18 +1067,66 @@ private fun ThemeCard(
     onClick: () -> Unit,
 ) {
     val bg = theme.colors["background"].toColor()
+    val fg = theme.colors["foreground"].toColor()
+    val sig = (theme.colors["signal"] ?: theme.colors["accent"]).toColor()
+    val nothing = LauncherStyle.isNothing
+    val border =
+        when {
+            selected && nothing -> LauncherStyle.signalColor
+            selected -> Palette.accent
+            else -> Palette.border
+        }
     Column(
         modifier
-            .frame(2.dp, if (selected) Palette.accent else Palette.border, bg, radius = 12.dp)
+            .frame(if (nothing && !selected) 1.dp else 2.dp, border, bg, radius = if (nothing) 16.dp else 12.dp)
             .clickable(onClick = onClick),
     ) {
-        Thumbnail(theme.preview, selected = false, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f), onClick = null)
+        if (theme.preview.isFile) {
+            Thumbnail(theme.preview, selected = false, modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f), onClick = null)
+        } else {
+            ProceduralThemePreview(bg, fg, sig, theme.colors["lighter_background"].toColor(), Modifier.fillMaxWidth().aspectRatio(16f / 10f))
+        }
         Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            BasicText(theme.title, Modifier.weight(1f), style = Mono.copy(color = theme.colors["foreground"].toColor(), fontSize = TextSize.Small), maxLines = 1)
-            for (key in listOf("accent", "red", "green", "yellow")) {
-                Box(Modifier.padding(start = 2.dp).size(8.dp).background(theme.colors[key].toColor()))
+            BasicText(theme.title, Modifier.weight(1f), style = Mono.copy(color = fg, fontSize = TextSize.Small), maxLines = 1)
+            for (key in listOf("signal", "accent", "red", "green")) {
+                val swatch = theme.colors[key] ?: continue
+                Box(Modifier.padding(start = 3.dp).size(7.dp).clip(CircleShape).background(swatch.toColor()))
             }
         }
+    }
+}
+
+@Composable
+private fun ProceduralThemePreview(
+    bg: Color,
+    fg: Color,
+    sig: Color,
+    surface: Color,
+    modifier: Modifier,
+) {
+    Canvas(modifier.background(bg)) {
+        val step = size.width / 16f
+        val dotR = step * 0.11f
+        var y = step * 0.7f
+        while (y < size.height) {
+            var x = step * 0.7f
+            while (x < size.width) {
+                drawCircle(fg.copy(alpha = 0.16f), dotR, Offset(x, y))
+                x += step
+            }
+            y += step
+        }
+        val pad = size.width * 0.10f
+        val cardW = size.width - pad * 2f
+        val cardH = size.height * 0.42f
+        drawRoundRect(surface, Offset(pad, pad), Size(cardW, cardH), CornerRadius(10.dp.toPx()))
+        drawCircle(sig, size.height * 0.055f, Offset(pad + size.width * 0.09f, pad + cardH * 0.5f))
+        drawRoundRect(fg.copy(alpha = 0.85f), Offset(pad + size.width * 0.18f, pad + cardH * 0.34f), Size(cardW * 0.46f, size.height * 0.08f), CornerRadius(4f))
+        drawRoundRect(fg.copy(alpha = 0.32f), Offset(pad + size.width * 0.18f, pad + cardH * 0.58f), Size(cardW * 0.30f, size.height * 0.06f), CornerRadius(4f))
+        val pillY = size.height * 0.68f
+        val pillH = size.height * 0.18f
+        drawRoundRect(surface, Offset(pad, pillY), Size(cardW, pillH), CornerRadius(pillH / 2f))
+        drawCircle(fg, pillH * 0.34f, Offset(pad + cardW - pillH * 0.55f, pillY + pillH * 0.5f))
     }
 }
 

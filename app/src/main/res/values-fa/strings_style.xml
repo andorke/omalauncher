@@ -194,4 +194,21 @@
     <string name="agents_remove">حذف</string>
     <string name="agents_still_running">⁨%1$s⁩ هنوز در حال اجراست: آن را ببندید و دوباره حذفش کنید</string>
     <string name="agents_install">نصب</string>
+
+    <string name="style_appearance">ظاهر</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">رنگ تاکیدی</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">پوسته</string>
+    <string name="style_icon_look">سبک آیکون</string>
+    <string name="style_icon_auto">خودکار</string>
+    <string name="style_icon_accent">تاکیدی</string>
+    <string name="style_icon_neutral">خنثی</string>
+    <string name="style_icon_dots">نقطه‌ای</string>
+    <string name="style_wallpaper_pattern">زمینه نقطه‌ای</string>
+    <string name="style_wallpaper_auto">خودکار</string>
+    <string name="style_wallpaper_dots">نقطه‌ها</string>
+    <string name="style_wallpaper_off">خاموش</string>
 </resources>

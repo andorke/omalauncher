@@ -155,4 +155,21 @@
     <string name="agents_remove">削除</string>
     <string name="agents_still_running">%1$s はまだ実行中です。閉じてから、もう一度削除してください</string>
     <string name="agents_install">インストール</string>
+
+    <string name="style_appearance">外観</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">アクセント</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">テーマ</string>
+    <string name="style_icon_look">アイコンスタイル</string>
+    <string name="style_icon_auto">自動</string>
+    <string name="style_icon_accent">アクセント</string>
+    <string name="style_icon_neutral">ニュートラル</string>
+    <string name="style_icon_dots">ドットマトリクス</string>
+    <string name="style_wallpaper_pattern">ドット背景</string>
+    <string name="style_wallpaper_auto">自動</string>
+    <string name="style_wallpaper_dots">ドット</string>
+    <string name="style_wallpaper_off">オフ</string>
 </resources>

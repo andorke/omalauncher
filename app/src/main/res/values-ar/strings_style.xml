@@ -202,4 +202,21 @@
     <string name="agents_remove">حذف</string>
     <string name="agents_still_running">ما زال ⁨%1$s⁩ يعمل: أغلقه ثم أعد الحذف</string>
     <string name="agents_install">تثبيت</string>
+
+    <string name="style_appearance">المظهر</string>
+    <string name="style_appearance_omarchy">omarchy</string>
+    <string name="style_appearance_nothing">nothing</string>
+    <string name="style_accent_source">اللون المميز</string>
+    <string name="style_accent_system">material you</string>
+    <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_theme">السمة</string>
+    <string name="style_icon_look">نمط الأيقونات</string>
+    <string name="style_icon_auto">تلقائي</string>
+    <string name="style_icon_accent">مميز</string>
+    <string name="style_icon_neutral">محايد</string>
+    <string name="style_icon_dots">مصفوفة نقاط</string>
+    <string name="style_wallpaper_pattern">خلفية نقطية</string>
+    <string name="style_wallpaper_auto">تلقائي</string>
+    <string name="style_wallpaper_dots">نقاط</string>
+    <string name="style_wallpaper_off">إيقاف</string>
 </resources>
