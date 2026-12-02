@@ -75,7 +75,7 @@ object Builtins {
 
     val theme =
         setOf(
-            "accent", "background", "foreground", "muted", "surface", "border",
+            "accent", "signal", "background", "foreground", "muted", "surface", "border",
             "red", "green", "yellow", "blue", "magenta", "cyan", "orange", "purple", "brown", "white", "black",
             "bright_red", "bright_green", "bright_yellow", "bright_blue", "bright_magenta", "bright_cyan",
             "bright_foreground", "dark_foreground", "lighter_background", "dark_background", "selection", "cursor",

@@ -1,0 +1,40 @@
+widget "nothing-clock" {
+  page: 2
+  order: 3
+  size: 4x2
+  minSize: 3x2
+
+  meta {
+    owl: 30
+    description: "Minimal dot-matrix clock with dynamic Material You signal accent."
+    version: "1.0"
+    license: "MIT"
+    category: "time"
+  }
+
+  source now = clock every 1s
+
+  onTap: launcher("themes")
+
+  Column {
+    justify: spaceBetween
+    fill: true
+    padding: 4
+    Row {
+      align: center
+      justify: spaceBetween
+      fill: width
+      Text { text: upper(fmtTime(now, "EEE d MMM")); font: dot; fontSize: 12; color: muted; letterSpacing: 1 }
+      Text { text: "●"; color: signal; fontSize: 9 }
+    }
+    Text {
+      spans: [
+        {text: fmtTime(now, "HH"), font: "dot"},
+        {text: ":", font: "dot", color: signal},
+        {text: fmtTime(now, "mm"), font: "dot"}
+      ]
+      fontSize: 46
+      letterSpacing: 1
+    }
+  }
+}

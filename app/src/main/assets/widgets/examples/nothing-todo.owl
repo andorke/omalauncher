@@ -1,0 +1,172 @@
+widget "nothing-todo" {
+  page: 2
+  order: 1
+  size: 5x3
+  minSize: 3x2
+
+  meta {
+    owl: 30
+    description: "Nothing-styled multi-list tasks widget with five tabbed lists, offline persistence, and optional JSON file sync."
+    version: "1.0"
+    license: "MIT"
+    category: "productivity"
+  }
+
+  strings {
+    en {
+      title: "TO DO"
+      tab0: "My Day"
+      tab1: "Work"
+      tab2: "Infra"
+      tab3: "Home"
+      tab4: "Personal"
+      add: "add task…"
+      empty: "all clear"
+    }
+    ru {
+      title: "ЗАДАЧИ"
+      tab0: "Мой день"
+      tab1: "Работа"
+      tab2: "Инфра"
+      tab3: "Дом"
+      tab4: "Личное"
+      add: "добавить задачу…"
+      empty: "пока пусто"
+    }
+  }
+
+  state tab = 0 persist
+  state nextId = 100 persist
+  state lists = [[], [], [], [], []] persist
+
+  source sync = file("~/.config/omalauncher/todo.json") json optional
+
+  on sync {
+    if sync != null && len(sync) == 5 {
+      lists = sync
+    }
+  }
+
+  let tabNames = [str.tab0, str.tab1, str.tab2, str.tab3, str.tab4]
+  let current = lists[tab] ?? []
+  let openCount = count(current, t => !t.done)
+
+  Column {
+    gap: 6
+    fill: true
+
+    Row {
+      align: center
+      justify: spaceBetween
+      fill: width
+      Row {
+        gap: 6
+        align: center
+        Text { text: "●"; color: signal; fontSize: 8 }
+        Text { text: str.title; font: dot; fontSize: 13; letterSpacing: 1 }
+      }
+      Text { text: "${openCount}/${len(current)}"; font: mono; style: small; color: muted }
+    }
+
+    Row {
+      gap: 4
+      scroll: true
+      fill: width
+      for name, i in tabNames {
+        let active = i == tab
+        Box {
+          padding: [8, 3]
+          radius: 12 * corners
+          background: active ? foreground : alpha(surface, 0.7)
+          border: active ? 0 : 1
+          borderColor: border
+          onTap: {
+            tab = i
+            haptic("light")
+          }
+          Text {
+            text: name
+            fontSize: 11
+            color: active ? background : muted
+            bold: active
+            maxLines: 1
+          }
+        }
+      }
+    }
+
+    Input {
+      placeholder: str.add
+      clear: true
+      fontSize: 13
+      underline: false
+      padding: [8, 5]
+      radius: 10 * corners
+      background: alpha(background, 0.55)
+      border: 1
+      borderColor: border
+      onSubmit: {
+        let txt = trim(value)
+        if txt != "" {
+          let item = {id: nextId, text: txt, done: false}
+          let updated = ([item] + current).take(60)
+          lists = set(lists, tab, updated)
+          nextId = nextId + 1
+          haptic("light")
+        }
+      }
+    }
+
+    if len(current) == 0 {
+      Box {
+        weight: 1
+        fill: true
+        align: center
+        Text { text: str.empty; style: small; color: muted }
+      }
+    } else {
+      Column {
+        gap: 4
+        weight: 1
+        scroll: true
+        for item, idx in current key item.id {
+          Row {
+            gap: 8
+            align: center
+            fill: width
+            padding: [6, 5]
+            radius: 10 * corners
+            background: item.done ? transparent : alpha(background, 0.35)
+            onTap: {
+              let toggled = merge(item, {done: !item.done})
+              lists = set(lists, tab, set(current, idx, toggled))
+              haptic("light")
+            }
+            Text {
+              text: item.done ? "●" : "○"
+              color: item.done ? signal : muted
+              fontSize: 12
+            }
+            Text {
+              text: item.text
+              weight: 1
+              fontSize: 13
+              color: item.done ? muted : foreground
+              maxLines: 1
+            }
+            Text {
+              text: "×"
+              color: muted
+              fontSize: 13
+              padding: [6, 2]
+              onTap: {
+                lists = set(lists, tab, current.take(idx) + current.drop(idx + 1))
+                haptic("light")
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

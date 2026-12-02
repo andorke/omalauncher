@@ -13,7 +13,7 @@ class Compiler private constructor(
 
         const val MAX_SCREEN_NODES = 1000
 
-        const val LEVEL = 29
+        const val LEVEL = 30
         private const val MAX_ASSET_BYTES = 2 shl 20
 
         private const val MAX_PAGE = 1000
@@ -680,9 +680,15 @@ class Compiler private constructor(
     ) {
         if (e is Expr.Cond) return listOf(e.a, e.b).forEach { font(it, s) }
         val words = ENUMS.getValue("font")
-        if (e is Expr.Name && e.name in words) return
+        if (e is Expr.Name && e.name in words) {
+            if (e.name == "dot") since(FONT_DOT, e.pos)
+            return
+        }
         val text = constText(e, s)
-        if (text in words) return
+        if (text in words) {
+            if (text == "dot") since(FONT_DOT, e.pos)
+            return
+        }
         val asset = e is Expr.Name && globals.any { it is Global.Asset && it.name == e.name }
         if (text != null || asset || e is Expr.Interp) since(FONT_FILE, e.pos)
         webFile(e, s, "font")
@@ -1742,7 +1748,10 @@ class Compiler private constructor(
             null -> {}
         }
         Builtins.constants[e.name]?.let { return Ev.of(it) }
-        if (e.name in Builtins.theme) return Ev.of(Col(e.name, 0xff888888.toInt()))
+        if (e.name in Builtins.theme) {
+            if (e.name == "signal") since(COLOR_SIGNAL, e.pos)
+            return Ev.of(Col(e.name, 0xff888888.toInt()))
+        }
         if (e.name == "time") {
             animated = true
             return Ev(null, { env -> Num(env.host.time()) }, Fast { env -> env.host.time() })

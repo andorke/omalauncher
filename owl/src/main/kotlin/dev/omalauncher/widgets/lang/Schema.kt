@@ -50,7 +50,7 @@ internal val ENUMS =
         "align" to ALIGN,
         "justify" to setOf("start", "center", "end", "spaceBetween", "spaceAround", "spaceEvenly"),
         "fit" to setOf("contain", "cover", "fill"),
-        "font" to setOf("mono", "sans", "serif", "icon"),
+        "font" to setOf("mono", "sans", "serif", "icon", "dot"),
         "fill" to setOf("width", "height"),
         "cap" to setOf("round", "butt", "square"),
         "position" to setOf("above", "below"),
@@ -139,7 +139,8 @@ internal val SINCE =
         mapOf("Input.font" to 29) +
         listOf("android.calls", "calls").associateWith { 29 } +
         mapOf("paste" to 29) +
-        listOf("android.sms", "sms").associateWith { 29 }
+        listOf("android.sms", "sms").associateWith { 29 } +
+        mapOf(FONT_DOT to 30, COLOR_SIGNAL to 30)
 
 internal const val RTL_LEVEL = 27
 
@@ -198,6 +199,10 @@ internal const val HOME_LOCK = "lock"
 internal const val FACE_EDGE = "a face's edge"
 
 internal const val FONT_FILE = "a font of its own"
+
+internal const val FONT_DOT = "font: dot"
+
+internal const val COLOR_SIGNAL = "signal"
 
 internal const val CANVAS_TEXT_STYLE = "text(...) with font, fontWeight, italic or letterSpacing"
 

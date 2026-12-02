@@ -1154,6 +1154,7 @@ internal fun fontFamily(
         "sans" -> FontFamily.SansSerif
         "serif" -> FontFamily.Serif
         "icon" -> NerdSymbols
+        "dot" -> LauncherStyle.dotFont
         else -> if (inst.program.level >= 10) inst.font(name) ?: LauncherStyle.font else LauncherStyle.font
     }
 
@@ -1179,9 +1180,17 @@ private fun TextNode(
     val defaultColor: () -> Color = if (style == "muted" || style == "label") ({ Palette.muted }) else ({ Palette.foreground })
     val color = p.color("color", defaultColor)
     val rtl = p.inst.program.rtl
+    val font =
+        if (p.has("font")) {
+            fontFamily(p.observe("font"), p.inst)
+        } else if (LauncherStyle.isNothing) {
+            if (style == "huge" || style == "title") LauncherStyle.displayFont else LauncherStyle.bodyFont
+        } else {
+            LauncherStyle.font
+        }
     val textStyle =
         TextStyle(
-            fontFamily = fontFamily(p.observe("font"), p.inst),
+            fontFamily = font,
             fontSize = textUnit(p.observe("fontSize")) ?: size,
             fontWeight = weight(p.observe("fontWeight")) ?: if (p.observe("bold")?.truthy == true) FontWeight.Bold else null,
             letterSpacing = textUnit(p.observe("letterSpacing")) ?: androidx.compose.ui.unit.TextUnit.Unspecified,

@@ -2457,4 +2457,11 @@ class LangTest {
         assertTrue(browserError("Browser { url: \"https://a.test/\"; onTap: web(\"sideways\") }").contains("web takes back, forward, reload, stop"))
         assertTrue(browserError("Browser { url: \"https://a.test/\"; onTap: web(\"back\", 2) }").contains("web takes 1-1 values"))
     }
+
+    @Test fun fontDotAndSignalColorRequireOwl30WithoutBreaking3dDot() {
+        Compiler.compile("widget {\n meta { owl: 30 }\n Text { text: \"hi\"; font: dot; color: signal }\n}")
+        assertTrue(compileError("widget {\n meta { owl: 29 }\n Text { text: \"hi\"; font: dot }\n}").contains("30"))
+        assertTrue(compileError("widget {\n meta { owl: 29 }\n Text { text: \"hi\"; color: signal }\n}").contains("30"))
+        Compiler.compile("widget {\n meta { owl: 22 }\n let d = dot([1, 0, 0], [0, 1, 0])\n Text { text: str(d) }\n}")
+    }
 }

@@ -1,0 +1,51 @@
+widget "nothing-weather" {
+  page: 2
+  order: 4
+  size: 4x2
+  minSize: 3x2
+
+  meta {
+    owl: 30
+    description: "Dot-matrix weather readout using wttr.in without Linux."
+    version: "1.0"
+    license: "MIT"
+    category: "weather"
+  }
+
+  source w = http("https://wttr.in/?format=j1") every 30m timeout 8s json status
+
+  onTap: url("https://wttr.in")
+
+  let cur = w.ok ? w.out.current_condition[0] : null
+  let area = w.ok ? w.out.nearest_area[0].areaName[0].value : null
+  let desc = cur != null ? cur.weatherDesc[0].value : null
+
+  Column {
+    justify: spaceBetween
+    fill: true
+    padding: 4
+    Row {
+      align: center
+      justify: spaceBetween
+      fill: width
+      Text { text: upper(area ?? "WEATHER"); font: dot; fontSize: 11; color: muted; maxLines: 1; weight: 1 }
+      Text {
+        text: cur != null ? weatherIcon(cur.weatherCode, false) : "●"
+        font: cur != null ? "icon" : "mono"
+        color: signal
+        fontSize: 18
+      }
+    }
+    Text {
+      text: w == null ? "…" : cur != null ? "${cur.temp_C}°" : "OFFLINE"
+      font: dot
+      fontSize: 38
+    }
+    Text {
+      text: desc ?? (w != null && !w.ok ? "offline" : "…")
+      style: small
+      color: muted
+      maxLines: 1
+    }
+  }
+}

@@ -1,0 +1,135 @@
+widget "nothing-calendar" {
+  page: 2
+  order: 2
+  size: 5x3
+  minSize: 3x2
+
+  meta {
+    owl: 30
+    description: "Nothing-styled agenda widget with All / Google / Sber calendar source tabs."
+    version: "1.0"
+    license: "MIT"
+    category: "productivity"
+  }
+
+  strings {
+    en {
+      title: "CALENDAR"
+      all: "All"
+      google: "Google"
+      sber: "Sber"
+      empty: "no upcoming events"
+      allow: "allow calendar"
+      prompt: "read upcoming Google and work events"
+    }
+    ru {
+      title: "КАЛЕНДАРЬ"
+      all: "Все"
+      google: "Google"
+      sber: "Сбер"
+      empty: "событий пока нет"
+      allow: "открыть доступ"
+      prompt: "показать события из Google и СберПочты"
+    }
+  }
+
+  source c = android.calendar
+  state scope = "all" persist
+
+  let allEvents = c.events ?? []
+  let shown = allEvents.filter(e =>
+    scope == "all" ? true :
+    scope == "sber" ? (contains(lower(e.calendar ?? ""), "sber") || contains(lower(e.calendar ?? ""), "сбер") || contains(lower(e.calendar ?? ""), "exchange") || contains(lower(e.calendar ?? ""), "corp")) :
+    !(contains(lower(e.calendar ?? ""), "sber") || contains(lower(e.calendar ?? ""), "сбер") || contains(lower(e.calendar ?? ""), "exchange") || contains(lower(e.calendar ?? ""), "corp"))
+  ).take(14)
+
+  if !c.granted {
+    Column {
+      justify: center
+      align: center
+      gap: 6
+      fill: true
+      Text { text: str.title; font: dot; fontSize: 14; color: signal }
+      Text { text: str.prompt; style: small; color: muted; align: center }
+      Button { text: str.allow; color: signal; onTap: calendar("request") }
+    }
+  } else {
+    Column {
+      gap: 6
+      fill: true
+
+      Row {
+        align: center
+        justify: spaceBetween
+        fill: width
+        Row {
+          gap: 6
+          align: center
+          onTap: calendar("open")
+          Text { text: "●"; color: signal; fontSize: 8 }
+          Text { text: str.title; font: dot; fontSize: 13; letterSpacing: 1 }
+        }
+        Row {
+          gap: 4
+          for t in [{id: "all", label: str.all}, {id: "google", label: str.google}, {id: "sber", label: str.sber}] {
+            let active = scope == t.id
+            Box {
+              padding: [7, 2]
+              radius: 10 * corners
+              background: active ? foreground : alpha(surface, 0.7)
+              border: active ? 0 : 1
+              borderColor: border
+              onTap: {
+                scope = t.id
+                haptic("light")
+              }
+              Text { text: t.label; fontSize: 10; color: active ? background : muted; bold: active }
+            }
+          }
+        }
+      }
+
+      if len(shown) == 0 {
+        Box {
+          weight: 1
+          fill: true
+          align: center
+          Text { text: str.empty; style: small; color: muted }
+        }
+      } else {
+        Column {
+          gap: 5
+          weight: 1
+          scroll: true
+          for e, i in shown key e.id {
+            let next = i == 0
+            let when = e.allDay ? fmtTime(e.start, "EEE d MMM") : fmtTime(e.start, "EEE HH:mm")
+            Row {
+              gap: 8
+              align: center
+              fill: width
+              padding: [8, 6]
+              radius: 10 * corners
+              background: next ? alpha(signal, 0.14) : alpha(background, 0.35)
+              border: next ? 1 : 0
+              borderColor: alpha(signal, 0.45)
+              onTap: calendar("open", e)
+              Text { text: "●"; color: next ? signal : e.color; fontSize: 9 }
+              Column {
+                gap: 1
+                weight: 1
+                Text { text: e.title; fontSize: 13; bold: next; maxLines: 1 }
+                Text {
+                  text: when + (e.calendar != "" ? " · " + e.calendar : "")
+                  style: label
+                  color: next ? signal : muted
+                  maxLines: 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
