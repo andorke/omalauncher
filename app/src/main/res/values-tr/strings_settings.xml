@@ -66,6 +66,8 @@
     <string name="permissions_bluetooth_uses">AirPods pil durumu ve ayarları · AirPods widget’ları · omalauncher airpods ile ajanlar</string>
     <string name="permissions_notifications">bildirimler</string>
     <string name="permissions_notifications_uses">çalışırken linux, sana bildirim gönderen widget’lar</string>
+    <string name="permissions_all_files">tüm dosyalara erişim</string>
+    <string name="permissions_all_files_uses">Linux ve ajanlar için /sdcard üzerinde doğrudan okuma ve yazma</string>
     <string name="permissions_notification_access">bildirim erişimi</string>
     <string name="permissions_notification_access_uses">widget’lar için bildirim noktaları, çalan içerik ve rahatsız etmeyin</string>
 

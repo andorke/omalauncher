@@ -65,8 +65,9 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
 
 Words that start with - are kept for options; put -- before one meant as
 a title, text or file (omalauncher notify -- "-5 degrees out").
-/sdcard holds only files Linux put there itself (any in Download and
-Documents); the rest of the phone's files are reached through the folders.
+/sdcard holds only files Linux put there itself unless All files access is
+granted (foss build, Settings > Permissions), in which case /sdcard is direct
+read/write; the rest of the phone's files are reached through the folders.
 Times are Unix seconds. Prints JSON and exits 0, or says why not on stderr:
   1  nothing to say (no fix yet, no AirPods connected, no such file...)
   2  wrong arguments

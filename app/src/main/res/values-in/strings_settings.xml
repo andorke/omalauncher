@@ -65,6 +65,8 @@
     <string name="permissions_bluetooth_uses">baterai dan setelan AirPods-mu · widget AirPods · agen dengan omalauncher airpods</string>
     <string name="permissions_notifications">notifikasi</string>
     <string name="permissions_notifications_uses">linux selama berjalan, widget yang memberi notifikasi</string>
+    <string name="permissions_all_files">akses semua file</string>
+    <string name="permissions_all_files_uses">baca dan tulis langsung ke /sdcard untuk Linux dan agen</string>
     <string name="permissions_notification_access">akses notifikasi</string>
     <string name="permissions_notification_access_uses">titik notifikasi, yang sedang diputar dan jangan ganggu untuk widget</string>
 

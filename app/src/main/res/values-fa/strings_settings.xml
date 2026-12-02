@@ -75,6 +75,8 @@
     <string name="permissions_bluetooth_uses">باتری و تنظیمات AirPods شما · ابزارک‌های AirPods · عامل‌ها با ⁨omalauncher airpods⁩</string>
     <string name="permissions_notifications">اعلان‌ها</string>
     <string name="permissions_notifications_uses">هنگام اجرای linux، و ابزارک‌هایی که به شما اعلان می‌دهند</string>
+    <string name="permissions_all_files">دسترسی به همه فایل‌ها</string>
+    <string name="permissions_all_files_uses">خواندن و نوشتن مستقیم در /sdcard برای Linux و عامل‌ها</string>
     <string name="permissions_notification_access">دسترسی به اعلان‌ها</string>
     <string name="permissions_notification_access_uses">نقطه‌های اعلان، آنچه پخش می‌شود و «مزاحم نشوید» برای ابزارک‌ها</string>
 

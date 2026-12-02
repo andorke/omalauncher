@@ -65,6 +65,8 @@
     <string name="permissions_bluetooth_uses">AirPods のバッテリー残量と設定 · AirPods ウィジェット · omalauncher airpods を使うエージェント</string>
     <string name="permissions_notifications">通知</string>
     <string name="permissions_notifications_uses">実行中の linux、通知を送るウィジェット</string>
+    <string name="permissions_all_files">すべてのファイルへのアクセス</string>
+    <string name="permissions_all_files_uses">Linux とエージェントによる /sdcard への直接読み書き</string>
     <string name="permissions_notification_access">通知へのアクセス</string>
     <string name="permissions_notification_access_uses">ウィジェット用の通知ドット、再生中の曲、サイレントモード</string>
 
