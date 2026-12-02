@@ -1,0 +1,161 @@
+strip "pixel-dock" {
+  meta {
+    owl: 30
+    description: "Nothing 5-folder Pixel Dock strip backed by ~/.config/omalauncher/home/dock.json with fallback to recent apps."
+    version: "1.0"
+    license: "MIT"
+    category: "system"
+  }
+
+  source dock = file("~/.config/omalauncher/home/dock.json") json optional
+  source s = android.strip
+
+  state openIndex = -1
+
+  let folders = dock != null && dock.folders != null ? dock.folders : []
+
+  component AppGlyph(appKey, label, glyphSize) {
+    Image {
+      src: (s.monochrome ? "mask:a:" : "icon:a:") + appKey
+      size: glyphSize
+      tint: s.monochrome ? foreground : null
+      label: label
+    }
+  }
+
+  if len(folders) == 0 {
+    if len(s.apps) == 0 {
+      Spacer { size: 58 }
+    } else {
+      Row {
+        fill: width
+        height: 58
+        scroll: true
+        gap: 6
+        padding: [8, 4]
+        align: center
+        for a in s.apps key a.key {
+          Box {
+            size: 46
+            align: center
+            radius: 23 * corners
+            background: alpha(surface, 0.94)
+            border: 1
+            borderColor: border
+            onTap: open(a.key)
+            if a.hasIcon {
+              Image { src: s.monochrome ? a.mask : a.icon; size: 28; tint: s.monochrome ? foreground : null; label: a.label }
+            } else {
+              Text { text: a.initials; fontSize: 13; color: foreground }
+            }
+          }
+        }
+      }
+    }
+  } else {
+    Row {
+      fill: width
+      height: 62
+      justify: spaceEvenly
+      align: center
+      padding: [6, 2]
+      for folder, i in folders.take(5) {
+        let preview = (folder.apps ?? []).take(4)
+        let isOpen = openIndex == i
+        Box {
+          weight: 1
+          align: center
+          Column {
+            gap: 2
+            align: center
+            onTap: {
+              openIndex = isOpen ? -1 : i
+              haptic("light")
+            }
+            Box {
+              size: 46
+              align: center
+              padding: 7
+              radius: 23 * corners
+              background: alpha(surface, 0.94)
+              border: 1
+              borderColor: isOpen ? signal : border
+              if len(preview) == 1 {
+                AppGlyph { appKey: preview[0].key; label: preview[0].label; glyphSize: 26 }
+              } else {
+                Grid {
+                  columns: 2
+                  gap: 3
+                  for item in preview {
+                    AppGlyph { appKey: item.key; label: item.label; glyphSize: 14 }
+                  }
+                }
+              }
+            }
+            Text {
+              text: folder.name ?? ""
+              fontSize: 9
+              color: isOpen ? signal : muted
+              maxLines: 1
+            }
+          }
+          Popup {
+            visible: isOpen
+            position: above
+            gap: 8
+            onDismiss: openIndex = -1
+            width: 264
+            padding: 12
+            radius: 22 * corners
+            background: surface
+            border: 1
+            borderColor: border
+            Column {
+              gap: 10
+              fill: width
+              Row {
+                gap: 6
+                align: center
+                Text { text: "●"; color: signal; fontSize: 8 }
+                Text { text: upper(folder.name ?? ""); font: dot; fontSize: 13; letterSpacing: 1; maxLines: 1 }
+              }
+              Grid {
+                columns: 3
+                gap: 10
+                for item in (folder.apps ?? []) {
+                  Column {
+                    gap: 4
+                    align: center
+                    padding: [4, 6]
+                    radius: 14 * corners
+                    onTap: {
+                      openIndex = -1
+                      haptic("light")
+                      open("a:" + item.key)
+                    }
+                    Box {
+                      size: 44
+                      align: center
+                      radius: 22 * corners
+                      background: background
+                      border: 1
+                      borderColor: border
+                      AppGlyph { appKey: item.key; label: item.label; glyphSize: 24 }
+                    }
+                    Text {
+                      text: item.label ?? ""
+                      fontSize: 10
+                      color: foreground
+                      align: center
+                      maxLines: 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
