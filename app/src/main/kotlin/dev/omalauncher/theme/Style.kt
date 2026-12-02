@@ -63,6 +63,21 @@ sealed class Setting<T>(
         override fun decode(value: Any): String = nonBlank(value, "takes text in quotes")
     }
 
+    class Choice(
+        key: String,
+        default: String,
+        val choices: List<String>,
+        doc: String,
+    ) : Setting<String>(key, default, doc) {
+        override fun decode(value: Any): String {
+            val v = (value as? String)?.trim()?.lowercase()
+            require(v != null && v in choices) {
+                "takes one of ${choices.joinToString(", ") { "\"$it\"" }}"
+            }
+            return v
+        }
+    }
+
     protected fun nonBlank(
         value: Any,
         takes: String,
@@ -91,7 +106,7 @@ object ColorSpec {
 
     val NAMES: Set<String> =
         buildSet {
-            addAll(listOf("background", "foreground", "accent", "cursor", "muted", "selection", "selection_background", "selection_foreground"))
+            addAll(listOf("background", "foreground", "accent", "signal", "cursor", "muted", "selection", "selection_background", "selection_foreground"))
             addAll(listOf("light_foreground", "bright_foreground", "dark_foreground", "lighter_background", "dark_background", "darker_background"))
             for (c in listOf("red", "green", "yellow", "blue", "magenta", "purple", "cyan")) {
                 add(c)
@@ -137,6 +152,9 @@ class Style(
 
         val THEME = Setting.Name("theme", "The Omarchy theme, by its directory name in ~/.local/share/omarchy/themes or ~/.config/omarchy/themes (yours win).")
         val BACKGROUND = Setting.Name("background", "A file name from the theme's backgrounds/ or ~/.config/omarchy/backgrounds/<theme>/. Unset: the theme's first.")
+        val APPEARANCE = Setting.Choice("appearance", "omarchy", listOf("omarchy", "nothing"), "Visual skin of the launcher: \"omarchy\" or \"nothing\".")
+        val ACCENT_SOURCE = Setting.Choice("accent.source", "system", listOf("system", "aqua", "theme"), "Signal accent source in Nothing mode: \"system\" (Material You), \"aqua\" (Pantone 2027 Aqua Splash), or \"theme\".")
+        val WALLPAPER_PATTERN = Setting.Choice("wallpaper.pattern", "auto", listOf("auto", "none", "dots"), "Procedural dot-field wallpaper pattern: \"auto\" (on in Nothing mode), \"dots\", or \"none\".")
 
         val APP_TILES = Setting.Flag("home.app-tiles", true, "Apps on home in a tile like a widget; false draws bare icons on the wallpaper.")
         val RECENT_APPS = Setting.Flag("home.recent-apps", true, "The strip of recently used apps above the prompt bar; what it shows is strip.owl in the widgets folder.")
@@ -193,6 +211,7 @@ class Style(
         val KEYBAR_BORDER_WIDTH = Setting.Number("keybar.border-width", 2.0, 0.0..8.0, "How thick the terminal key bar's frame is, in dp. 0 draws none.")
 
         val MONOCHROME_ICONS = Setting.Flag("icons.monochrome", false, "App icons as silhouettes in the accent color, as on Omarchy, rather than in their own colors.")
+        val ICON_LOOK = Setting.Choice("icons.look", "auto", listOf("auto", "accent", "neutral", "dots"), "Monochrome icon style: \"auto\" (neutral in Nothing mode, accent in Omarchy), \"accent\", \"neutral\", or \"dots\" (11x11 dot matrix).")
         val ICON_PACK = Setting.Name("icons.pack", "An installed icon pack's package name (Arcticons: \"com.donnnno.arcticons\") whose icons Android apps take; apps it doesn't cover keep their own. Unset: apps' own icons. Works with icons.monochrome.")
 
         val CORNER_SCALE = Setting.Number("corners.scale", 0.0, 0.0..2.0, "Multiplies every frame's corner radius: 0 square (Omarchy), 0.5 soft, 1 round like stock Android.")
@@ -267,8 +286,8 @@ object StyleFile {
 
     val ALL: List<Setting<*>> =
         with(Style) {
-            listOf(THEME, BACKGROUND, FONT, APP_TILES, RECENT_APPS, EMPTY_PAGE_LEFT, EMPTY_PAGE_RIGHT, HOME_PAGE, COLUMNS, FORCE_SINGLE_PAGE, COVER_SCREEN, UNFOLDED_LAYOUT, UNFOLDED_COLUMNS, GAPS_IN, GAPS_OUT, TILE_OPACITY, TILE_FROST, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
-                listOf(SCREEN_GAPS_OUT, SCREEN_BORDER_WIDTH, KEYBAR_GAPS_OUT, KEYBAR_BORDER_WIDTH, MONOCHROME_ICONS, ICON_PACK, CORNER_SCALE) +
+            listOf(THEME, BACKGROUND, FONT, APPEARANCE, ACCENT_SOURCE, WALLPAPER_PATTERN, APP_TILES, RECENT_APPS, EMPTY_PAGE_LEFT, EMPTY_PAGE_RIGHT, HOME_PAGE, COLUMNS, FORCE_SINGLE_PAGE, COVER_SCREEN, UNFOLDED_LAYOUT, UNFOLDED_COLUMNS, GAPS_IN, GAPS_OUT, TILE_OPACITY, TILE_FROST, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
+                listOf(SCREEN_GAPS_OUT, SCREEN_BORDER_WIDTH, KEYBAR_GAPS_OUT, KEYBAR_BORDER_WIDTH, MONOCHROME_ICONS, ICON_LOOK, ICON_PACK, CORNER_SCALE) +
                 listOf(STATUS_BAR_SHOWN) + STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_BUILT_IN, TERMINAL_FONT, TERMINAL_TEXT, TERMINAL_SUGGESTIONS, KEYBOARD_BUTTON, SWIPE_UP, SWIPE_DOWN)
         }
 

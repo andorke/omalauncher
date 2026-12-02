@@ -56,6 +56,10 @@ object AppLanguage {
 
     private var localized: Pair<String, Resources>? = null
 
+    fun clearCache() {
+        localized = null
+    }
+
     private val activities = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
 
     fun load(

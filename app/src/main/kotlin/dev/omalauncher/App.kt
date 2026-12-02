@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
 import dev.omalauncher.system.AppLanguage
+import dev.omalauncher.ui.Palette
 import dev.omalauncher.widgets.lang.MeshKernels
 import dev.omalauncher.widgets.render.NativeMeshKernel
 
@@ -14,6 +15,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         MeshKernels.kernel = NativeMeshKernel
+        Palette.refreshSystemAccent(baseContext)
     }
 
     override fun attachBaseContext(base: Context) {
@@ -25,7 +27,9 @@ class App : Application() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         // Android has set the default Locale back to the phone's.
+        AppLanguage.clearCache()
         AppLanguage.applyDefault()
+        Palette.refreshSystemAccent(baseContext)
         super.onConfigurationChanged(newConfig)
     }
 }

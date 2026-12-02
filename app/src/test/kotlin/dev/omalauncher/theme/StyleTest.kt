@@ -193,4 +193,39 @@ class StyleTest {
     @Test fun aMigrationPerVersion() {
         assertEquals(StyleFile.VERSION - 1, StyleFile.MIGRATIONS.size)
     }
+
+    @Test fun nothingStyleKeysRoundTripAndDefaultsHaveUniqueSections() {
+        val parsed =
+            StyleFile.decode(
+                Toml.parse(
+                    """
+                    appearance = "nothing"
+                    [accent]
+                    source = "aqua"
+                    [icons]
+                    look = "dots"
+                    [wallpaper]
+                    pattern = "dots"
+                    [widgets]
+                    border-focused = "signal"
+                    """.trimIndent(),
+                ),
+            )
+        assertEquals(emptyList<String>(), parsed.problems)
+        assertEquals("nothing", parsed.style[Style.APPEARANCE])
+        assertEquals("aqua", parsed.style[Style.ACCENT_SOURCE])
+        assertEquals("dots", parsed.style[Style.ICON_LOOK])
+        assertEquals("dots", parsed.style[Style.WALLPAPER_PATTERN])
+        assertEquals("signal", parsed.style[Style.TILE_BORDER_FOCUSED])
+
+        val headers = StyleFile.defaultsText().lines().filter { it.startsWith("[") && it.endsWith("]") }
+        assertEquals(headers.distinct(), headers)
+    }
+
+    @Test fun invalidChoiceReportsAllowedValues() {
+        val parsed = StyleFile.decode(mapOf("appearance" to "glass"))
+        assertEquals("omarchy", parsed.style[Style.APPEARANCE])
+        assertEquals(1, parsed.problems.size)
+        assertTrue(parsed.problems.single().contains("\"nothing\""))
+    }
 }

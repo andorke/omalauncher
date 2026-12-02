@@ -1,5 +1,6 @@
 package dev.omalauncher.ui
 
+import android.content.Context
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -31,7 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.R
 import dev.omalauncher.theme.ColorSpec
+import dev.omalauncher.theme.SignalColors
 import dev.omalauncher.theme.Style
+import dev.omalauncher.theme.SystemAccent
 
 fun hexColor(hex: String?): Color? {
     val h = hex?.trim()?.removePrefix("#") ?: return null
@@ -105,13 +108,114 @@ object Palette {
     val red get() = current.red
     val green get() = current.green
 
-    val glass get() = background.copy(alpha = LauncherStyle.style[Style.TILE_OPACITY].toFloat())
+    var systemAccentDark by mutableStateOf<SignalColors?>(null)
+        private set
+
+    var systemAccentLight by mutableStateOf<SignalColors?>(null)
+        private set
+
+    var liveWallpaperActive by mutableStateOf(false)
+
+    fun refreshSystemAccent(baseContext: Context) {
+        val pair = SystemAccent.read(baseContext)
+        systemAccentDark = pair?.first
+        systemAccentLight = pair?.second
+    }
+
+    val glass get() = (if (LauncherStyle.isNothing) surface else background).copy(alpha = LauncherStyle.style[Style.TILE_OPACITY].toFloat())
+}
+
+enum class Appearance(val id: String) {
+    Omarchy("omarchy"),
+    Nothing("nothing"),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Omarchy
+    }
+}
+
+enum class IconLook(val id: String) {
+    Auto("auto"),
+    Accent("accent"),
+    Neutral("neutral"),
+    Dots("dots"),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Auto
+    }
+}
+
+enum class WallpaperPattern(val id: String) {
+    Auto("auto"),
+    None("none"),
+    Dots("dots"),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Auto
+    }
 }
 
 object LauncherStyle {
     var style by mutableStateOf(Style())
 
     var font by mutableStateOf<FontFamily>(FontFamily.Monospace)
+
+    var dotFont by mutableStateOf<FontFamily>(FontFamily.Monospace)
+
+    var nothingBodyFont by mutableStateOf<FontFamily>(FontFamily.SansSerif)
+
+    val appearance get() = Appearance.of(style[Style.APPEARANCE])
+
+    val isNothing get() = appearance == Appearance.Nothing
+
+    val iconLook get() = IconLook.of(style[Style.ICON_LOOK])
+
+    val resolvedIconLook
+        get() =
+            when (val l = iconLook) {
+                IconLook.Auto -> if (isNothing) IconLook.Neutral else IconLook.Accent
+                else -> l
+            }
+
+    val wallpaperPattern get() = WallpaperPattern.of(style[Style.WALLPAPER_PATTERN])
+
+    val dotFieldActive
+        get() =
+            when (wallpaperPattern) {
+                WallpaperPattern.Dots -> true
+                WallpaperPattern.None -> false
+                WallpaperPattern.Auto -> isNothing
+            }
+
+    val signalColors: SignalColors
+        get() =
+            SystemAccent.resolve(
+                isNothing = isNothing,
+                isLight = Palette.isLight,
+                source = style[Style.ACCENT_SOURCE],
+                liveWallpaperActive = Palette.liveWallpaperActive,
+                systemDark = Palette.systemAccentDark,
+                systemLight = Palette.systemAccentLight,
+                themeSignal = Palette.named("signal"),
+                themeAccent = Palette.accent,
+            )
+
+    val signalColor get() = signalColors.signal
+
+    val signalHiColor get() = signalColors.signalHi
+
+    val signalSoftColor get() = signalColors.signalSoft
+
+    val iconTint get() = if (resolvedIconLook == IconLook.Accent) Palette.accent else Palette.foreground
+
+    val displayFont get() = if (isNothing) dotFont else font
+
+    val bodyFont get() = if (isNothing && style[Style.FONT] == Style.SYSTEM_FONT) nothingBodyFont else font
+
+    val monoFont get() = font
 
     val monochromeIcons get() = style[Style.MONOCHROME_ICONS]
 
@@ -134,7 +238,7 @@ object LauncherStyle {
 
     val tileBorder: Color get() = color(style[Style.TILE_BORDER], Palette.border)
 
-    val focusBorder: Color get() = color(style[Style.TILE_BORDER_FOCUSED], Palette.accent)
+    val focusBorder: Color get() = color(style[Style.TILE_BORDER_FOCUSED], LauncherStyle.signalColor)
 
     val borderWidth: Dp get() = style[Style.TILE_BORDER_WIDTH].toFloat().dp
 
@@ -166,6 +270,7 @@ object LauncherStyle {
     ): Color =
         when {
             spec == ColorSpec.THEME -> theme
+            spec == "signal" -> signalColor
             spec.startsWith("#") -> hexColor(spec) ?: theme
             else -> Palette.named(spec) ?: theme
         }
@@ -223,14 +328,25 @@ fun Modifier.tile(focused: Boolean = false): Modifier =
 val Mono: TextStyle
     get() {
         val palette = Palette.current
-        val font = LauncherStyle.font
+        val font = LauncherStyle.bodyFont
         val rtl = AppLanguage.rightToLeft
         monoCache?.let { if (it.palette === palette && it.font === font && it.rtl == rtl) return it.style }
         val style = if (rtl) palette.mono.copy(fontFamily = font, textDirection = TextDirection.Content, textAlign = TextAlign.Right) else palette.mono.copy(fontFamily = font)
         return style.also { monoCache = MonoCache(palette, font, rtl, it) }
     }
 
-val MonoLtr: TextStyle get() = if (AppLanguage.rightToLeft) Mono.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left) else Mono
+val MonoCode: TextStyle
+    get() = Mono.copy(fontFamily = LauncherStyle.monoFont)
+
+val MonoLtr: TextStyle get() = if (AppLanguage.rightToLeft) MonoCode.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left) else MonoCode
+
+val Display: TextStyle
+    get() =
+        Mono.copy(
+            fontFamily = LauncherStyle.displayFont,
+            fontSize = TextSize.Title,
+            letterSpacing = if (LauncherStyle.isNothing) 0.6.sp else 0.sp,
+        )
 
 val TextAlignEnd: TextAlign get() = if (AppLanguage.rightToLeft) TextAlign.Left else TextAlign.End
 
