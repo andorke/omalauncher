@@ -53,6 +53,7 @@ import dev.omalauncher.ui.home.Gestures
 import dev.omalauncher.ui.home.GlanceStore
 import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.settings.SettingsPage
+import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.Speaker
 import dev.omalauncher.voice.VoiceSession
 import dev.omalauncher.ui.home.TerminalTiles
@@ -143,13 +144,20 @@ class Runtime(
 
     val speaker = Speaker(context)
 
-    private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker) }
+    private val agentHubLazy = lazy { AgentHub.create(context, proot, agents) }
+    val agentHub by agentHubLazy
+
+    private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker, agentHub) }
     val voice by voiceSession
 
     val glance by lazy { GlanceStore(context, calendar, location, widgets.services, scope) }
 
     init {
-        agents.release = { agent -> voiceSession.isInitialized() && voice.release(agent.bin) }
+        agents.release = { agent ->
+            val releasedHub = agentHubLazy.isInitialized() && agentHub.release(agent.bin)
+            val releasedVoice = voiceSession.isInitialized() && voice.release(agent.bin)
+            releasedHub || releasedVoice
+        }
     }
     val updates = SystemUpdates(proot, pacman, agents)
 
@@ -364,6 +372,7 @@ class Runtime(
             scope.launch {
                 before?.join()
                 linux = false
+                if (agentHubLazy.isInitialized()) agentHub.closeAll()
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
@@ -392,6 +401,7 @@ class Runtime(
         linuxJob =
             scope.launch {
                 linux = false
+                if (agentHubLazy.isInitialized()) agentHub.closeAll()
                 launcherFont.forget()
                 widgets.linuxChanged(false)
                 audio.stop()

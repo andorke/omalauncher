@@ -24,6 +24,7 @@ import dev.omalauncher.linux.AgentStore
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.killTree
+import dev.omalauncher.ui.home.GooseState
 import dev.omalauncher.wayland.GuestImages
 import dev.omalauncher.widgets.WidgetEngine
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +43,7 @@ class VoiceSession(
     private val proot: Proot,
     private val agents: AgentStore,
     private val speaker: Speaker,
+    private val hub: AgentHub? = null,
 ) {
     enum class Phase { Off, Starting, Idle, Thinking, Working, Approval }
 
@@ -118,6 +120,14 @@ class VoiceSession(
 
     fun prefer(to: Agent) {
         if (!talksTo(to) || busy) return
+        if (hub != null) {
+            hub.syncInstalled(voiceAgents)
+            agent = to
+            hub.selectTab(to.bin)
+            saveSettings()
+            if (screens > 0) hub.ensureStarted(to.bin)
+            return
+        }
         if (agent == null) {
             wanted = to
         } else if (to.bin != agent?.bin) {
@@ -130,9 +140,17 @@ class VoiceSession(
 
     var agent by mutableStateOf<Agent?>(null)
         private set
-    var phase by mutableStateOf(Phase.Off)
-        private set
-    val transcript = mutableStateListOf<Entry>()
+
+    val activeTab: AgentTab?
+        get() = hub?.tab(agent?.bin)
+
+    private var localPhase by mutableStateOf(Phase.Off)
+    val phase: Phase
+        get() = activeTab?.phase ?: localPhase
+
+    private val localTranscript = mutableStateListOf<Entry>()
+    val transcript
+        get() = activeTab?.transcript ?: localTranscript
 
     val attached = mutableStateListOf<Attachment>()
 
@@ -175,19 +193,51 @@ class VoiceSession(
         if (a is Attachment.Picture) files.execute { a.file.delete() }
     }
 
-    var reply by mutableStateOf("")
-        private set
+    private var localReply by mutableStateOf("")
+    val reply: String
+        get() = activeTab?.reply ?: localReply
 
-    val steps = mutableStateListOf<String>()
+    private val localSteps = mutableStateListOf<String>()
+    val steps
+        get() = activeTab?.steps ?: localSteps
 
-    val approvals = mutableStateListOf<Approval>()
+    private val localApprovals = mutableStateListOf<Approval>()
+    val approvals
+        get() = activeTab?.approvals ?: localApprovals
 
-    var notice by mutableStateOf<String?>(null)
+    private var localNotice by mutableStateOf<String?>(null)
+    var notice: String?
+        get() = localNotice ?: activeTab?.notice
+        set(value) {
+            localNotice = value
+            if (value == null) activeTab?.notice = null
+        }
+
+    val gooseState: GooseState
+        get() =
+            activeTab?.gooseState ?: when (phase) {
+                Phase.Off -> GooseState.Off
+                Phase.Starting -> GooseState.Starting
+                Phase.Idle -> GooseState.Ready
+                Phase.Thinking -> GooseState.Thinking
+                Phase.Working -> GooseState.Working
+                Phase.Approval -> GooseState.Ask
+            }
+
+    val model: String? get() = activeTab?.model
+
+    val contextPercent: Int? get() = activeTab?.contextPercent
+
+    val gitBranch: String? get() = activeTab?.gitBranch
 
     val needsLogin get() = notice?.let(::needsLogin) == true
 
     fun loggingIn() {
-        stopAgent()
+        if (hub != null) {
+            agent?.let { hub.release(it.bin) }
+        } else {
+            stopAgent()
+        }
         notice = null
         aboutSent?.let { about = it }
     }
@@ -195,8 +245,9 @@ class VoiceSession(
     var since by mutableLongStateOf(0L)
         private set
 
-    var turns by mutableIntStateOf(0)
-        private set
+    private var localTurns by mutableIntStateOf(0)
+    val turns: Int
+        get() = activeTab?.turns ?: localTurns
     val busy get() = turns > 0
 
     var approveAll by mutableStateOf(false)
@@ -284,6 +335,59 @@ class VoiceSession(
 
     init {
         speaker.use(language, voice, rate)
+        hub?.listener =
+            object : AgentHubListener {
+                override fun onHubText(
+                    bin: String,
+                    chunk: String,
+                    speak: Boolean,
+                ) {
+                    if (bin != agent?.bin || !speak || screens == 0) return
+                    buffer += chunk
+                    handOver(final = false)
+                }
+
+                override fun onHubWorking(
+                    bin: String,
+                    speak: Boolean,
+                ) {
+                    if (bin != agent?.bin || !speak || screens == 0) return
+                    handOver(final = true)
+                }
+
+                override fun onHubApproval(
+                    bin: String,
+                    approval: Approval,
+                    speak: Boolean,
+                ) {
+                    if (bin != agent?.bin || !speak || screens == 0) return
+                    announce(approval)
+                }
+
+                override fun onHubDone(
+                    bin: String,
+                    error: String?,
+                    cancelled: Boolean,
+                    hadReply: Boolean,
+                    replySnapshot: String,
+                    speak: Boolean,
+                ) {
+                    if (bin != agent?.bin) return
+                    if (speak && screens > 0) {
+                        handOver(final = true)
+                        if (error != null) say(spoken(R.string.voice_say_failed))
+                    } else {
+                        buffer = ""
+                    }
+                }
+
+                override fun onHubImage(
+                    bin: String,
+                    guestPath: String,
+                ) {
+                    if (bin == agent?.bin) keepImage(guestPath)
+                }
+            }
     }
 
     fun useVoice(
@@ -318,6 +422,34 @@ class VoiceSession(
     }
 
     fun wake() {
+        if (hub != null) {
+            hub.syncInstalled(voiceAgents)
+            val current = agent?.takeIf { a -> voiceAgents.any { it.bin == a.bin } }
+            val pick =
+                wanted?.takeIf { it in voiceAgents }
+                    ?: current
+                    ?: voiceAgents.firstOrNull { it.bin == hub.activeBin }
+                    ?: voiceAgents.firstOrNull { it.bin == readJson(settingsFile)?.optString("agent") }
+                    ?: voiceAgents.firstOrNull { it.bin == agents.default?.bin }
+                    ?: voiceAgents.firstOrNull()
+            wanted = null
+            if (pick != null) {
+                agent = pick
+                hub.selectTab(pick.bin)
+                val settings = readJson(settingsFile)
+                approveAll = settings?.optBoolean("approveAll") == true
+                hub.approveAll = approveAll
+                typing = settings?.optBoolean("typing") == true
+                canResume = previousSessionFile(pick.bin).isFile
+                if (anew) {
+                    anew = false
+                    if (!busy && approvals.isEmpty()) putAside()
+                }
+                noteAbout()
+                hub.ensureStarted(pick.bin)
+            }
+            return
+        }
         agent?.let { a ->
             if (voiceAgents.none { it.bin == a.bin }) {
                 stopAgent()
@@ -350,10 +482,45 @@ class VoiceSession(
     fun ask(text: String) {
         val said = text.trim()
         if (said.isEmpty() && (attached.isEmpty() || approvals.isNotEmpty())) return
-        if (agent == null) return
+        val currentAgent = agent ?: return
         notice = null
         hushed = false
-        val kept = reply.isNotBlank()
+        if (hub != null) {
+            approvals.firstOrNull()?.let { a ->
+                hub.appendNote(currentAgent.bin, said)
+                when {
+                    a.choices != null -> hub.answerQuestion(a.id, said, currentAgent.bin)
+                    ALWAYS.containsMatchIn(said) -> hub.approve(a.id, allow = true, always = true, bin = currentAgent.bin)
+                    YES.containsMatchIn(said) -> hub.approve(a.id, allow = true, bin = currentAgent.bin)
+                    NO.matches(said) -> hub.approve(a.id, allow = false, bin = currentAgent.bin)
+                    else -> hub.approve(a.id, allow = false, instead = said, bin = currentAgent.bin)
+                }
+                return
+            }
+            if (turns == 0) since = System.currentTimeMillis()
+            val parts = attached.toList()
+            attached.clear()
+            val extra =
+                parts.map { a ->
+                    when (a) {
+                        is Attachment.Picture -> Entry("you-image", a.file.path + "|" + a.guestPath)
+                        is Attachment.Pasted -> Entry("you", a.text)
+                    }
+                }
+            val message = withAttachments(said, parts)
+            val payload = about?.let { "${it.prompt}\n\n$message" } ?: message
+            about?.let { aboutSent = it }
+            about = null
+            hub.sendPrompt(
+                text = withNote(payload),
+                speakReplies = !typing && !hushed,
+                bin = currentAgent.bin,
+                displayText = said,
+                extraEntries = extra,
+            )
+            return
+        }
+        val kept = localReply.isNotBlank()
         keepReply()
         approvals.firstOrNull()?.let { a ->
             if (kept) keptEarly = true
@@ -370,26 +537,26 @@ class VoiceSession(
         }
         if (process?.isAlive != true) start()
         if (process == null) return
-        val fresh = turns == 0
+        val fresh = localTurns == 0
         keptEarly = !fresh && (keptEarly || kept)
         if (fresh) {
-            steps.clear()
+            localSteps.clear()
             since = System.currentTimeMillis()
         }
-        turns++
+        localTurns++
         val parts = attached.toList()
         attached.clear()
         for (a in parts) {
-            transcript +=
+            localTranscript +=
                 when (a) {
                     is Attachment.Picture -> Entry("you-image", a.file.path + "|" + a.guestPath)
                     is Attachment.Pasted -> Entry("you", a.text)
                 }
         }
-        if (said.isNotEmpty()) transcript += Entry("you", said)
+        if (said.isNotEmpty()) localTranscript += Entry("you", said)
         saveTranscript()
         saveSession()
-        phase = Phase.Thinking
+        localPhase = Phase.Thinking
         lastEvent = System.currentTimeMillis()
         if (fresh) {
             asked = lastEvent
@@ -436,11 +603,16 @@ class VoiceSession(
 
     fun stop() {
         speaker.stop()
-        for (a in approvals.toList()) if (a.choices != null) reply(a.id, null) else answer(a.id, false)
-        if (turns > 0) link?.cancel()
-        turns = 0
+        if (hub != null) {
+            agent?.let { hub.cancel(it.bin) }
+            buffer = ""
+            return
+        }
+        for (a in localApprovals.toList()) if (a.choices != null) reply(a.id, null) else answer(a.id, false)
+        if (localTurns > 0) link?.cancel()
+        localTurns = 0
         endReply()
-        phase = if (process?.isAlive == true) Phase.Idle else Phase.Off
+        localPhase = if (process?.isAlive == true) Phase.Idle else Phase.Off
         scheduleIdleStop()
     }
 
@@ -450,49 +622,66 @@ class VoiceSession(
         always: Boolean = false,
         instead: String? = null,
     ) {
-        val a = approvals.firstOrNull { it.id == id } ?: return
-        approvals.remove(a)
+        if (hub != null) {
+            agent?.let { hub.approve(id, allow, always, instead, it.bin) }
+            return
+        }
+        val a = localApprovals.firstOrNull { it.id == id } ?: return
+        localApprovals.remove(a)
         if (always) this.always += a.key
         val what = if (a.act.verb == Act.Verb.Run) a.act.what else a.label
-        transcript += Entry("note", (if (allow) "✓ " else "✗ ") + what + if (always) " · " + str(R.string.voice_always) else "")
+        localTranscript += Entry("note", (if (allow) "✓ " else "✗ ") + what + if (always) " · " + str(R.string.voice_always) else "")
         saveTranscript()
         val took = link?.answer(id, allow, always, instead) ?: true
         // ACP can't take what to do instead with the refusal.
         if (!took && instead != null) {
-            turns++
+            localTurns++
             lastEvent = System.currentTimeMillis()
             link?.prompt(withNote(instead))
         }
-        for (other in approvals.toList()) if (other.choices == null && (approveAll || Steps.covered(other.key, this.always))) answer(other.id, true)
+        for (other in localApprovals.toList()) if (other.choices == null && (approveAll || Steps.covered(other.key, this.always))) answer(other.id, true)
         settle()
-        approvals.firstOrNull()?.let(::announce)
+        localApprovals.firstOrNull()?.let(::announce)
     }
 
     fun reply(
         id: String,
         answer: String?,
     ) {
-        val a = approvals.firstOrNull { it.id == id } ?: return
-        approvals.remove(a)
+        if (hub != null) {
+            agent?.let { hub.answerQuestion(id, answer, it.bin) }
+            return
+        }
+        val a = localApprovals.firstOrNull { it.id == id } ?: return
+        localApprovals.remove(a)
         if (answer == null) {
-            transcript += Entry("note", "✗ " + str(R.string.voice_skipped))
+            localTranscript += Entry("note", "✗ " + str(R.string.voice_skipped))
             saveTranscript()
         }
         link?.answerQuestion(id, answer)
         settle()
-        approvals.firstOrNull()?.let(::announce)
+        localApprovals.firstOrNull()?.let(::announce)
     }
 
     fun approveEverything(on: Boolean) {
         approveAll = on
+        hub?.approveAll = on
         saveSettings()
-        transcript += Entry("note", if (on) str(R.string.voice_note_allow_all, name) else str(R.string.voice_note_ask_again))
+        val msg = if (on) str(R.string.voice_note_allow_all, name) else str(R.string.voice_note_ask_again)
+        if (hub != null) {
+            val bin = agent?.bin ?: return
+            hub.appendNote(bin, msg)
+            if (on) for (a in approvals.toList()) if (a.choices == null) hub.approve(a.id, allow = true, bin = bin)
+            return
+        }
+        localTranscript += Entry("note", msg)
         saveTranscript()
-        if (on) for (a in approvals.toList()) if (a.choices == null) answer(a.id, true)
+        if (on) for (a in localApprovals.toList()) if (a.choices == null) answer(a.id, true)
     }
 
     /** mise won't delete a running agent. */
     fun release(bin: String): Boolean {
+        if (hub != null) return hub.release(bin)
         if (agent?.bin != bin || process == null) return false
         stopAgent()
         return true
@@ -501,6 +690,16 @@ class VoiceSession(
     fun switchTo(to: Agent) {
         installing = null
         if (to.bin == agent?.bin || busy) return
+        if (hub != null) {
+            hub.syncInstalled(voiceAgents)
+            agent = to
+            hub.selectTab(to.bin)
+            canResume = previousSessionFile(to.bin).isFile
+            saveSettings()
+            noteAbout()
+            hub.ensureStarted(to.bin)
+            return
+        }
         stopAgent()
         load(to)
         saveSettings()
@@ -522,7 +721,19 @@ class VoiceSession(
     }
 
     fun startOver() {
-        if (agent == null || busy) return
+        val a = agent ?: return
+        if (busy) return
+        if (hub != null) {
+            if (said()) {
+                val id = activeTab?.sessionId
+                if (id != null) keepPrevious(a, id, transcript.toList())
+            }
+            hub.newSession(a.bin)
+            aboutNoted = false
+            noteAbout()
+            hub.ensureStarted(a.bin)
+            return
+        }
         putAside()
         noteAbout()
         if (process?.isAlive != true) start()
@@ -538,12 +749,27 @@ class VoiceSession(
             canResume = false
             return
         }
-        val keep = session?.takeIf { said() }
+        val keep = (activeTab?.sessionId ?: session)?.takeIf { said() }
         about = null
         aboutSent = null
+        if (hub != null) {
+            if (keep != null) {
+                keepPrevious(a, keep, transcript.toList())
+            } else {
+                files.execute {
+                    previousSessionFile(a.bin).delete()
+                    previousTranscriptFile(a.bin).delete()
+                }
+                canResume = false
+            }
+            hub.setSessionId(a.bin, last, lines)
+            notice = null
+            hub.ensureStarted(a.bin)
+            return
+        }
         stopAgent()
         if (keep != null) {
-            keepPrevious(a, keep, transcript.toList())
+            keepPrevious(a, keep, localTranscript.toList())
         } else {
             files.execute {
                 previousSessionFile(a.bin).delete()
@@ -551,8 +777,8 @@ class VoiceSession(
             }
             canResume = false
         }
-        transcript.clear()
-        transcript += lines
+        localTranscript.clear()
+        localTranscript += lines
         session = last
         notice = null
         saveTranscript()
@@ -614,10 +840,10 @@ class VoiceSession(
         toldTyping = false
         sent = 0
         complaints.clear()
-        phase = Phase.Starting
+        localPhase = Phase.Starting
         val p =
             runCatching { proot.process(l.command(session)).redirectErrorStream(false).start() }.getOrElse {
-                phase = Phase.Off
+                localPhase = Phase.Off
                 notice = str(R.string.voice_cant_start, a.name, it.message.orEmpty())
                 return
             }
@@ -675,12 +901,12 @@ class VoiceSession(
     private fun stopAgent() {
         val p = process ?: return
         process = null
-        if (turns > 0) saveSession(busy = true)
+        if (localTurns > 0) saveSession(busy = true)
         speaker.stop()
-        approvals.clear()
-        turns = 0
+        localApprovals.clear()
+        localTurns = 0
         endReply()
-        phase = Phase.Off
+        localPhase = Phase.Off
         files.execute { killTree(p) }
     }
 
@@ -699,13 +925,13 @@ class VoiceSession(
         // The agent's output can quote the conversation: release logs get only its length.
         Log.i(TAG, "${agent?.bin} exited $code" + if (BuildConfig.DEBUG) ": ${said.takeLast(300)}" else ", ${said.length} chars of output")
         val wasBusy = busy
-        turns = 0
-        approvals.clear()
+        localTurns = 0
+        localApprovals.clear()
         endReply()
         if (session != null && Regex("no conversation|not found|invalid session").containsMatchIn(said)) {
             agent?.let { sessionFile(it.bin).delete() }
             session = null
-            transcript += Entry("note", str(R.string.voice_note_cant_continue))
+            localTranscript += Entry("note", str(R.string.voice_note_cant_continue))
             saveTranscript()
             return start()
         }
@@ -714,7 +940,7 @@ class VoiceSession(
             start()
             if (wasBusy) notice = str(R.string.voice_restarted, name)
         } else {
-            phase = Phase.Off
+            localPhase = Phase.Off
             if (wasBusy || screens > 0) notice = str(R.string.voice_stopped, name, complaints.lastOrNull().orEmpty().take(200))
         }
     }
@@ -735,31 +961,31 @@ class VoiceSession(
                     session = e.id
                     saveSession()
                 }
-                LinkEvent.Ready -> if (phase == Phase.Starting) phase = Phase.Idle
+                LinkEvent.Ready -> if (localPhase == Phase.Starting) localPhase = Phase.Idle
                 LinkEvent.ResumeFailed -> {
-                    transcript += Entry("note", str(R.string.voice_note_cant_continue))
+                    localTranscript += Entry("note", str(R.string.voice_note_cant_continue))
                     saveTranscript()
                 }
                 is LinkEvent.Text -> {
                     heardBack = true
                     var d = e.text
-                    if (afterTool && reply.isNotEmpty() && !reply.last().isWhitespace()) d = " " + d.trimStart()
+                    if (afterTool && localReply.isNotEmpty() && !localReply.last().isWhitespace()) d = " " + d.trimStart()
                     afterTool = false
                     buffer += d
-                    reply += d
+                    localReply += d
                     handOver(final = false)
-                    if (phase != Phase.Approval) phase = Phase.Working
+                    if (localPhase != Phase.Approval) localPhase = Phase.Working
                 }
                 LinkEvent.Thinking -> heardBack = true
                 LinkEvent.Working -> {
                     heardBack = true
                     handOver(final = true)
                     afterTool = true
-                    if (phase != Phase.Approval) phase = Phase.Working
+                    if (localPhase != Phase.Approval) localPhase = Phase.Working
                 }
                 is LinkEvent.Step -> {
-                    steps += (if (e.sub) "  " else "") + shown(e.act)
-                    while (steps.size > 50) steps.removeAt(0)
+                    localSteps += (if (e.sub) "  " else "") + shown(e.act)
+                    while (localSteps.size > 50) localSteps.removeAt(0)
                     for (path in e.images) keepImage(path)
                 }
                 is LinkEvent.Ask -> {
@@ -768,9 +994,9 @@ class VoiceSession(
                     if (approveAll || Steps.covered(e.key, always)) {
                         link?.answer(e.id, true, false, null)
                     } else {
-                        approvals += a
-                        if (approvals.size == 1) {
-                            phase = Phase.Approval
+                        localApprovals += a
+                        if (localApprovals.size == 1) {
+                            localPhase = Phase.Approval
                             announce(a)
                         }
                     }
@@ -779,22 +1005,22 @@ class VoiceSession(
                     heardBack = true
                     endReply()
                     keptEarly = true
-                    transcript += Entry("agent", e.question)
+                    localTranscript += Entry("agent", e.question)
                     saveTranscript()
-                    approvals += Approval(e.id, Act(Act.Verb.Tool), e.question, e.question, "", "", e.choices)
-                    if (approvals.size == 1) {
-                        phase = Phase.Approval
-                        announce(approvals.first())
+                    localApprovals += Approval(e.id, Act(Act.Verb.Tool), e.question, e.question, "", "", e.choices)
+                    if (localApprovals.size == 1) {
+                        localPhase = Phase.Approval
+                        announce(localApprovals.first())
                     }
                 }
                 is LinkEvent.Done -> {
                     // Claude ends a failed --resume with an error result.
-                    val prompted = turns > 0
-                    turns = (turns - 1).coerceAtLeast(0)
+                    val prompted = localTurns > 0
+                    localTurns = (localTurns - 1).coerceAtLeast(0)
                     doneAt = System.currentTimeMillis()
                     restarts = 0
-                    val had = reply.isNotBlank() || keptEarly || transcript.lastOrNull()?.who == "image"
-                    val said = reply
+                    val had = localReply.isNotBlank() || keptEarly || localTranscript.lastOrNull()?.who == "image"
+                    val said = localReply
                     keptEarly = false
                     endReply()
                     saveSession()
@@ -804,7 +1030,7 @@ class VoiceSession(
                     } else if (prompted && !had && !e.cancelled) {
                         notice = str(R.string.voice_nothing_to_say, name)
                     }
-                    if (turns == 0) {
+                    if (localTurns == 0) {
                         settle()
                         scheduleIdleStop()
                     }
@@ -821,7 +1047,7 @@ class VoiceSession(
     }
 
     private fun settle() {
-        phase = if (approvals.isNotEmpty()) Phase.Approval else if (busy) Phase.Working else Phase.Idle
+        localPhase = if (localApprovals.isNotEmpty()) Phase.Approval else if (localTurns > 0) Phase.Working else Phase.Idle
     }
 
     private fun announce(a: Approval) {
@@ -877,11 +1103,11 @@ class VoiceSession(
     }
 
     private fun keepReply() {
-        if (reply.isNotBlank()) {
-            transcript += Entry("agent", reply.trim())
+        if (localReply.isNotBlank()) {
+            localTranscript += Entry("agent", localReply.trim())
             saveTranscript()
         }
-        reply = ""
+        localReply = ""
     }
 
     /** The next owl-check overwrites it. */
@@ -905,14 +1131,14 @@ class VoiceSession(
             override fun run() {
                 val now = System.currentTimeMillis()
                 // Claude can fold a prompt sent mid-task into that task, with no answer of its own.
-                if (link?.foldsPrompts == true && turns > 0 && doneAt > 0 && lastEvent <= doneAt && now - doneAt > 4000) {
-                    turns = 0
+                if (link?.foldsPrompts == true && localTurns > 0 && doneAt > 0 && lastEvent <= doneAt && now - doneAt > 4000) {
+                    localTurns = 0
                     doneAt = 0
                     settle()
                 }
                 // Nothing at all since the prompt: OpenCode out of its free quota leaves a prompt hanging without a word.
-                if (turns > 0 && !heardBack && now - asked > SILENT_MS && notice == null) silent(R.string.voice_no_answer)
-                if (turns > 0 && now - lastEvent > QUIET_MS && notice == null) silent(R.string.voice_quiet)
+                if (localTurns > 0 && !heardBack && now - asked > SILENT_MS && notice == null) silent(R.string.voice_no_answer)
+                if (localTurns > 0 && now - lastEvent > QUIET_MS && notice == null) silent(R.string.voice_quiet)
                 if (process != null) main.postDelayed(this, 1000)
             }
 
