@@ -1,41 +1,56 @@
 package dev.omalauncher.linux
 
-import android.content.Context
-import android.os.FileObserver
-import android.util.Log
-import androidx.annotation.AnyThread
-import dev.omalauncher.BuildConfig
-import dev.omalauncher.storage.PhoneFolders
-import dev.omalauncher.PickActivity
-import dev.omalauncher.R
-import dev.omalauncher.ui.files.mimeOf
-import dev.omalauncher.widgets.lang.Str
-import dev.omalauncher.widgets.runtime.battery
+import android.Manifest
+import android.app.ActivityManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.FileObserver
 import android.os.PowerManager
+import android.os.StatFs
+import android.provider.CalendarContract
+import android.provider.ContactsContract
+import android.util.Log
+import androidx.annotation.AnyThread
 import androidx.core.content.FileProvider
+import dev.omalauncher.BuildConfig
+import dev.omalauncher.PickActivity
+import dev.omalauncher.R
+import dev.omalauncher.apps.AndroidAppCatalog
+import dev.omalauncher.storage.PhoneFolders
+import dev.omalauncher.system.declares
+import dev.omalauncher.system.hasPermission
 import dev.omalauncher.system.postLinuxNotification
+import dev.omalauncher.ui.files.mimeOf
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
 import dev.omalauncher.upgrade.writeAtomically
+import dev.omalauncher.widgets.WidgetEngine
 import dev.omalauncher.widgets.lang.Bool
 import dev.omalauncher.widgets.lang.Json
 import dev.omalauncher.widgets.lang.Lst
 import dev.omalauncher.widgets.lang.Null
 import dev.omalauncher.widgets.lang.Num
 import dev.omalauncher.widgets.lang.Obj
+import dev.omalauncher.widgets.lang.Str
 import dev.omalauncher.widgets.lang.Value
 import dev.omalauncher.widgets.lang.bool
 import dev.omalauncher.widgets.runtime.Aap
-import dev.omalauncher.widgets.runtime.AirPods
+import dev.omalauncher.widgets.runtime.MediaListener
 import dev.omalauncher.widgets.runtime.PhoneCalendar
 import dev.omalauncher.widgets.runtime.PhoneLocation
+import dev.omalauncher.widgets.runtime.battery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
@@ -43,6 +58,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.util.TimeZone
+import kotlin.math.roundToInt
 
 private const val TAG = "phone"
 
@@ -58,7 +75,8 @@ class PhoneBridge(
     private val proot: Proot,
     private val location: PhoneLocation,
     private val calendar: PhoneCalendar,
-    private val airpods: () -> AirPods,
+    private val widgets: () -> WidgetEngine,
+    private val androidApps: AndroidAppCatalog,
     private val folders: PhoneFolders,
     private val link: () -> ComputerLink,
     private val deviceSync: () -> DeviceSync,
@@ -104,8 +122,21 @@ class PhoneBridge(
             try {
                 when (args[0]) {
                     "location" -> location()
-                    "calendar" -> calendar(args.getOrNull(1))
+                    "calendar" -> calendar(args.drop(1))
                     "battery" -> battery()
+                    "apps" -> apps()
+                    "launch" -> launchApp(args.getOrNull(1).orEmpty())
+                    "url" -> openUrl(args.getOrNull(1).orEmpty())
+                    "notifications" -> notifications(args.drop(1))
+                    "sms" -> sms(args.drop(1))
+                    "calls" -> calls(args.drop(1))
+                    "contacts" -> withContext(Dispatchers.IO) { contacts(args.drop(1).joinToString(" ").trim()) }
+                    "clipboard" -> clipboard(args.drop(1))
+                    "media" -> media(args.getOrNull(1))
+                    "volume" -> volume(args.drop(1))
+                    "modes" -> modes(args.drop(1))
+                    "alarm" -> alarm()
+                    "system" -> systemInfo()
                     "share" -> share(args.drop(1).filter { it.isNotEmpty() })
                     "version" -> Answer.Ok(Obj(mapOf("version" to Str(BuildConfig.VERSION_NAME), "versionCode" to Num(BuildConfig.VERSION_CODE.toDouble()), "commands" to Lst(COMMANDS.map(::Str)))))
                     "notify" -> notify(args.getOrNull(1).orEmpty(), args.getOrNull(2)?.takeIf { it.isNotEmpty() })
@@ -139,10 +170,278 @@ class PhoneBridge(
         }
     }
 
-    private suspend fun calendar(days: String?): Answer {
+    private suspend fun calendar(args: List<String>): Answer {
+        if (args.firstOrNull() == "add") return calendarAdd(args)
+        val days = args.firstOrNull()
         val n = if (days.isNullOrEmpty()) DAYS else days.toIntOrNull()?.takeIf { it in 1..MAX_DAYS } ?: return Answer.Usage("days: 1 to $MAX_DAYS")
         val events = calendar.read(n, MAX_EVENTS) ?: return Answer.Denied(NOT_ALLOWED.format("calendar"))
         return Answer.Ok(Lst(events))
+    }
+
+    private suspend fun calendarAdd(args: List<String>): Answer {
+        val req = parseCalendarAdd(args) ?: return Answer.Usage("calendar add <title> <start_sec> <end_sec> [location]")
+        if (!context.declares(Manifest.permission.WRITE_CALENDAR)) return Answer.Denied("calendar write is only in the foss build")
+        if (!context.hasPermission(Manifest.permission.WRITE_CALENDAR)) return Answer.Denied(NOT_ALLOWED.format("calendar write"))
+        val eventId =
+            withContext(Dispatchers.IO) {
+                val calId = primaryCalendarId() ?: return@withContext null
+                val values =
+                    ContentValues().apply {
+                        put(CalendarContract.Events.CALENDAR_ID, calId)
+                        put(CalendarContract.Events.TITLE, req.title)
+                        put(CalendarContract.Events.DTSTART, req.startSec * 1000L)
+                        put(CalendarContract.Events.DTEND, req.endSec * 1000L)
+                        put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+                        if (!req.location.isNullOrBlank()) put(CalendarContract.Events.EVENT_LOCATION, req.location)
+                    }
+                context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)?.lastPathSegment?.toLongOrNull()
+            } ?: return Answer.Error("calendar add: no writable calendar")
+        return Answer.Ok(Obj(mapOf("id" to Num(eventId.toDouble()), "title" to Str(req.title))))
+    }
+
+    private fun primaryCalendarId(): Long? {
+        val projection = arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.IS_PRIMARY)
+        val selection = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ?"
+        val selectionArgs = arrayOf(CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString())
+        return context.contentResolver.query(CalendarContract.Calendars.CONTENT_URI, projection, selection, selectionArgs, null)?.use { c ->
+            var fallback: Long? = null
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                if (c.getInt(1) == 1) return@use id
+                if (fallback == null) fallback = id
+            }
+            fallback
+        }
+    }
+
+    private suspend fun apps(): Answer {
+        val list =
+            withContext(Dispatchers.Main) {
+                androidApps.apps.map { app ->
+                    Obj(
+                        mapOf(
+                            "package" to Str(app.component.packageName),
+                            "activity" to Str(app.component.className),
+                            "label" to Str(app.label),
+                            "system" to bool(app.system),
+                        ),
+                    )
+                }
+            }
+        return Answer.Ok(Lst(list))
+    }
+
+    private suspend fun launchApp(pkg: String): Answer {
+        if (pkg.isBlank()) return Answer.Usage("launch: <package>")
+        val match = withContext(Dispatchers.Main) { androidApps.apps.firstOrNull { it.component.packageName == pkg } }
+        if (match != null) {
+            withContext(Dispatchers.Main) { androidApps.open(match) }
+            return Answer.Ok(Obj(mapOf("package" to Str(pkg), "launched" to bool(true))))
+        }
+        val intent = context.packageManager.getLaunchIntentForPackage(pkg) ?: return Answer.Error("launch: no launchable app '$pkg'")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            Answer.Ok(Obj(mapOf("package" to Str(pkg), "launched" to bool(true))))
+        } catch (e: ActivityNotFoundException) {
+            Answer.Error("launch: cannot open '$pkg'")
+        }
+    }
+
+    private fun openUrl(uriText: String): Answer {
+        if (uriText.isBlank() || !isAllowedUrlScheme(uriText)) return Answer.Usage("url: allowed schemes http, https, tel, mailto, geo, tg, sms")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriText)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            context.startActivity(intent)
+            Answer.Ok(Obj(mapOf("url" to Str(uriText), "opened" to bool(true))))
+        } catch (e: ActivityNotFoundException) {
+            Answer.Error("url: no app for '$uriText'")
+        }
+    }
+
+    private suspend fun notifications(args: List<String>): Answer {
+        val w = widgets()
+        if (!w.media.granted || MediaListener.connected == null) return Answer.Denied(NOT_ALLOWED.format("notification access"))
+        return when (args.firstOrNull()) {
+            null -> Answer.Ok(withContext(Dispatchers.IO) { w.notifications.value() })
+            "clear" -> {
+                w.notifications.control("clear", null, null)
+                Answer.Ok(Obj(mapOf("cleared" to bool(true))))
+            }
+            "dismiss" -> {
+                val key = args.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return Answer.Usage("notifications dismiss <key>")
+                w.notifications.control("dismiss", key, null)
+                Answer.Ok(Obj(mapOf("dismissed" to Str(key))))
+            }
+            else -> {
+                val limit = args[0].toIntOrNull()?.takeIf { it in 1..200 } ?: return Answer.Usage("notifications [limit|dismiss <key>|clear]")
+                val raw = withContext(Dispatchers.IO) { w.notifications.value() } as? Obj ?: return Answer.Ok(Null)
+                val items = (raw.fields["items"] as? Lst)?.items?.take(limit).orEmpty()
+                Answer.Ok(Obj(raw.fields + ("items" to Lst(items))))
+            }
+        }
+    }
+
+    private suspend fun sms(args: List<String>): Answer {
+        val sms = widgets().sms
+        return when (args.firstOrNull()) {
+            null, "read" -> {
+                if (!context.declares(Manifest.permission.READ_SMS)) return Answer.Denied("sms read is only in the foss build")
+                if (!context.hasPermission(Manifest.permission.READ_SMS)) return Answer.Denied(NOT_ALLOWED.format("SMS"))
+                val limit = args.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..200 }
+                sms.recheck()
+                val snapshot = sms.updates().settle(BRIDGE_MS) { it.flag("available") } as? Obj ?: return Answer.Error("sms: unavailable")
+                val messages = (snapshot.fields["messages"] as? Lst)?.items.orEmpty()
+                val trimmed = if (limit != null) messages.take(limit) else messages
+                Answer.Ok(Obj(snapshot.fields + ("messages" to Lst(trimmed))))
+            }
+            "send" -> {
+                val to = args.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return Answer.Usage("sms send <to> <text>")
+                val text = args.drop(2).joinToString(" ").trim()
+                if (text.isEmpty()) return Answer.Usage("sms send <to> <text>")
+                sms.send(Str(to), Str(text))
+                Answer.Ok(Obj(mapOf("to" to Str(to), "sent" to bool(true))))
+            }
+            else -> Answer.Usage("sms [read [limit]|send <to> <text>]")
+        }
+    }
+
+    private suspend fun calls(args: List<String>): Answer {
+        val calls = widgets().calls
+        if (args.firstOrNull() == "dial") {
+            val number = args.getOrNull(1)?.takeIf { it.isNotBlank() } ?: return Answer.Usage("calls dial <number>")
+            calls.call(Str(number))
+            return Answer.Ok(Obj(mapOf("number" to Str(number), "dialed" to bool(true))))
+        }
+        val limit = args.firstOrNull()?.let { it.toIntOrNull()?.takeIf { n -> n in 1..200 } ?: return Answer.Usage("calls [limit|dial <number>]") }
+        calls.recheck()
+        val snapshot = calls.updates().settle(BRIDGE_MS) { it.flag("granted") } as? Obj ?: return Answer.Error("calls: unavailable")
+        if (!snapshot.flag("granted")) return Answer.Denied(NOT_ALLOWED.format("calls"))
+        val items = (snapshot.fields["calls"] as? Lst)?.items.orEmpty()
+        val trimmed = if (limit != null) items.take(limit) else items
+        return Answer.Ok(Obj(snapshot.fields + ("calls" to Lst(trimmed))))
+    }
+
+    private fun contacts(query: String): Answer {
+        if (!context.hasPermission(Manifest.permission.READ_CONTACTS)) return Answer.Denied(NOT_ALLOWED.format("contacts"))
+        val needle = query.lowercase()
+        val byId = LinkedHashMap<String, Pair<String, MutableList<String>>>()
+        val phoneProjection = arrayOf(ContactsContract.CommonDataKinds.Phone.CONTACT_ID, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER)
+        context.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, phoneProjection, null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)?.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0) ?: continue
+                val name = c.getString(1).orEmpty()
+                val number = c.getString(2).orEmpty()
+                if (needle.isNotEmpty() && !name.lowercase().contains(needle) && !number.lowercase().contains(needle)) continue
+                val entry = byId.getOrPut(id) { name to ArrayList() }
+                if (number.isNotBlank() && number !in entry.second) entry.second += number
+                if (byId.size >= MAX_CONTACTS) break
+            }
+        }
+        val list = byId.values.map { (name, phones) -> Obj(mapOf("name" to Str(name), "phones" to Lst(phones.map(::Str)))) }
+        return Answer.Ok(Lst(list))
+    }
+
+    private suspend fun clipboard(args: List<String>): Answer =
+        withContext(Dispatchers.Main) {
+            val manager = context.getSystemService(ClipboardManager::class.java) ?: return@withContext Answer.Error("clipboard: unavailable")
+            when (args.firstOrNull()) {
+                null, "get" -> {
+                    val clip = runCatching { manager.primaryClip }.getOrNull()
+                    val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
+                    if (text == null) Answer.Error("clipboard empty or unavailable in background")
+                    else Answer.Ok(Obj(mapOf("text" to Str(text))))
+                }
+                "set" -> {
+                    val text = args.drop(1).joinToString(" ")
+                    if (text.isEmpty()) return@withContext Answer.Usage("clipboard set <text>")
+                    manager.setPrimaryClip(ClipData.newPlainText("omalauncher", text))
+                    Answer.Ok(Obj(mapOf("length" to Num(text.length.toDouble()))))
+                }
+                else -> Answer.Usage("clipboard [get|set <text>]")
+            }
+        }
+
+    private fun media(command: String?): Answer {
+        val m = widgets().media
+        if (!m.granted) return Answer.Denied(NOT_ALLOWED.format("notification access"))
+        if (command == null) return Answer.Ok(m.value())
+        val mapped =
+            when (command) {
+                "play", "pause", "toggle", "next" -> command
+                "prev", "previous" -> "previous"
+                else -> return Answer.Usage("media [play|pause|toggle|next|prev]")
+            }
+        m.control(mapped)
+        return Answer.Ok(m.value())
+    }
+
+    private fun volume(args: List<String>): Answer {
+        val v = widgets().volume
+        if (args.isEmpty()) return Answer.Ok(v.value())
+        val (stream, level) = parseVolumeArgs(args) ?: return Answer.Usage("volume [music|media|ring|alarm|notification|call <0-100>]")
+        if (stream == "call") {
+            val audio = context.getSystemService(AudioManager::class.java) ?: return Answer.Error("volume: audio unavailable")
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL).coerceAtLeast(1)
+            audio.setStreamVolume(AudioManager.STREAM_VOICE_CALL, (level / 100.0 * max).roundToInt().coerceIn(0, max), 0)
+        } else {
+            v.control(Num(level.toDouble()), stream)
+        }
+        return Answer.Ok(v.value())
+    }
+
+    private fun modes(args: List<String>): Answer {
+        val m = widgets().modes
+        if (args.isEmpty()) return Answer.Ok(m.value())
+        return when (args[0]) {
+            "dnd" -> {
+                val toggle = args.getOrNull(1) ?: return Answer.Usage("modes dnd <on|off|priority|alarms|none>")
+                if (MediaListener.connected == null) return Answer.Denied(NOT_ALLOWED.format("notification access"))
+                m.dnd(argument(toggle)) {}
+                Answer.Ok(m.value())
+            }
+            "torch" -> {
+                val toggle = args.getOrNull(1) ?: return Answer.Usage("modes torch <on|off|1-100>")
+                m.torch(argument(toggle))
+                Answer.Ok(m.value())
+            }
+            else -> Answer.Usage("modes [dnd on|off|torch on|off]")
+        }
+    }
+
+    private fun alarm(): Answer = Answer.Ok(widgets().alarm.value())
+
+    private fun systemInfo(): Answer {
+        val am = context.getSystemService(ActivityManager::class.java)
+        val mem = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val network =
+            when {
+                caps == null -> "none"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                else -> "other"
+            }
+        val pm = context.getSystemService(PowerManager::class.java)
+        val allFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+        return Answer.Ok(
+            Obj(
+                mapOf(
+                    "model" to Str("${Build.MANUFACTURER} ${Build.MODEL}".trim()),
+                    "android" to Str(Build.VERSION.RELEASE.orEmpty()),
+                    "sdk" to Num(Build.VERSION.SDK_INT.toDouble()),
+                    "memTotalMb" to Num((mem.totalMem / (1024L * 1024L)).toDouble()),
+                    "memAvailMb" to Num((mem.availMem / (1024L * 1024L)).toDouble()),
+                    "storageFreeMb" to Num((stat.availableBytes / (1024L * 1024L)).toDouble()),
+                    "network" to Str(network),
+                    "screenOn" to bool(pm?.isInteractive == true),
+                    "allFiles" to bool(allFiles),
+                ),
+            ),
+        )
     }
 
     private fun notify(
@@ -267,7 +566,7 @@ class PhoneBridge(
         arg: String?,
     ): Answer {
         if (word != null && word !in CONTROLS) return Answer.Usage("airpods: one of ${CONTROLS.joinToString(", ")}")
-        val pods = airpods()
+        val pods = widgets().airpods
         pods.recheck()
         if (!pods.supported) return Answer.Error("this phone can't link to AirPods (Android 16 QPR3 or later)")
         if (!pods.granted) return Answer.Denied(NOT_ALLOWED.format("Bluetooth"))
@@ -305,22 +604,86 @@ class PhoneBridge(
         ) : Answer("denied: $message")
     }
 
-    private companion object {
+    internal data class CalendarAddRequest(
+        val title: String,
+        val startSec: Long,
+        val endSec: Long,
+        val location: String?,
+    )
+
+    internal companion object {
         const val COMMAND = "omalauncher"
         const val OLD_COMMAND = "phone"
         const val SCRIPT = "$COMMAND.sh"
-        val COMMANDS = listOf("location", "calendar", "airpods", "battery", "notify", "share", "folders", "ls", "get", "put", "pick", "devices", "version")
+        val COMMANDS =
+            listOf(
+                "location",
+                "calendar",
+                "airpods",
+                "battery",
+                "apps",
+                "launch",
+                "url",
+                "notifications",
+                "sms",
+                "calls",
+                "contacts",
+                "clipboard",
+                "media",
+                "volume",
+                "modes",
+                "alarm",
+                "system",
+                "notify",
+                "share",
+                "folders",
+                "ls",
+                "get",
+                "put",
+                "pick",
+                "devices",
+                "version",
+            )
         const val NO_NOTIFICATIONS = "the launcher may not post notifications; turn them on in its settings (permissions), or the \"agents and scripts\" ones in Android's"
         const val NOT_ALLOWED = "the launcher isn't allowed the %s; a widget that shows it asks, or Android's settings for the app"
         const val LOCATION_MS = 10_000L
         const val AIRPODS_MS = 12_000L
+        const val BRIDGE_MS = 4_000L
         const val CONTROL_MS = 2_000L
         /** Under the script's 2 minutes, so a picker left open says nothing was picked. */
         const val PICK_MS = 110_000L
         const val DAYS = 14
         const val MAX_DAYS = 366
         const val MAX_EVENTS = 1000
+        const val MAX_CONTACTS = 100
         val CONTROLS = Aap.MODES + listOf("next", "conversation", "oneBud", "earDetection", "adaptiveLevel")
+        private val ALLOWED_URL_SCHEMES = setOf("http", "https", "tel", "mailto", "geo", "tg", "sms")
+        private val VOLUME_STREAMS = setOf("media", "ring", "alarm", "notification", "call")
+
+        fun isAllowedUrlScheme(uri: String): Boolean {
+            val idx = uri.indexOf(':')
+            if (idx <= 0) return false
+            val scheme = uri.substring(0, idx).lowercase()
+            return scheme in ALLOWED_URL_SCHEMES
+        }
+
+        fun parseCalendarAdd(args: List<String>): CalendarAddRequest? {
+            if (args.size < 4 || args[0] != "add") return null
+            val title = args[1].trim().takeIf { it.isNotEmpty() } ?: return null
+            val startSec = args[2].toLongOrNull()?.takeIf { it > 0L } ?: return null
+            val endSec = args[3].toLongOrNull()?.takeIf { it >= startSec } ?: return null
+            val location = args.drop(4).joinToString(" ").trim().takeIf { it.isNotEmpty() }
+            return CalendarAddRequest(title, startSec, endSec, location)
+        }
+
+        fun parseVolumeArgs(args: List<String>): Pair<String, Int>? {
+            if (args.size != 2) return null
+            val rawStream = args[0].lowercase()
+            val stream = if (rawStream == "music") "media" else rawStream
+            if (stream !in VOLUME_STREAMS) return null
+            val level = args[1].toIntOrNull()?.takeIf { it in 0..100 } ?: return null
+            return stream to level
+        }
 
         fun argument(text: String): Value =
             when (text) {

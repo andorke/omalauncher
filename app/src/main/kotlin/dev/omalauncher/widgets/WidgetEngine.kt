@@ -123,7 +123,13 @@ class WidgetEngine(
 
     val airpods get() = services.airpods
 
+    val notifications get() = services.notifications
+
     val volume get() = services.volume
+
+    val alarm get() = services.alarm
+
+    val modes get() = services.modes
 
     val calls get() = services.calls
 
@@ -1173,7 +1179,13 @@ class WidgetEngine(
             ## Телефон
 
             Команды доступа к телефону (выводят JSON; подробнее `omalauncher --help`): `omalauncher location`,
-            `omalauncher calendar [days]`, `omalauncher airpods`, `omalauncher battery` (если разрешения выданы).
+            `omalauncher calendar [days | add <title> <start> <end> [location]]`, `omalauncher airpods`, `omalauncher battery`,
+            `omalauncher apps`, `omalauncher launch <package>`, `omalauncher url <uri>`,
+            `omalauncher notifications [limit|dismiss <key>|clear]`, `omalauncher sms [read [limit]|send <to> <text>]`,
+            `omalauncher calls [limit|dial <number>]`, `omalauncher contacts [query]`,
+            `omalauncher clipboard [get|set <text>]`, `omalauncher media [play|pause|toggle|next|prev]`,
+            `omalauncher volume [stream level]`, `omalauncher modes [dnd on|off|torch on|off]`,
+            `omalauncher alarm`, `omalauncher system` (при наличии разрешений).
             `omalauncher notify <title> [text]` показывает уведомление на телефоне; `omalauncher share <file>...` открывает
             системное меню «Поделиться»; `omalauncher version` печатает версию лаунчера и список доступных команд.
 

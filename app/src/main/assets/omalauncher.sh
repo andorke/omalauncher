@@ -12,10 +12,9 @@ usage() {
   [ "${1-}" = help ] && out=1 code=0
   cat >&$out <<USAGE
 usage: omalauncher location       {lat, lon, accuracy (metres), time}, approximate
-       omalauncher calendar [days]
+       omalauncher calendar [days | add <title> <start> <end> [location]]
                                   the events still to come from today on, 14 days
-                                  unless given: [{id, eventId, title, start, end,
-                                  allDay, calendar, color, location}]
+                                  unless given; add creates an event (foss build)
        omalauncher airpods        the connected AirPods: batteries, mode, settings
        omalauncher airpods <control> [value]
                                   off, anc, transparency, adaptive, next;
@@ -23,6 +22,27 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
                                   adaptiveLevel <0-100>
        omalauncher battery        {level, charging, status, plugged, saver,
                                   temp, voltage, health, technology, cycles}
+       omalauncher apps           installed apps: [{package, activity, label, system}]
+       omalauncher launch <pkg>   opens an Android app by package name
+       omalauncher url <uri>      opens an http/https/tel/mailto/geo/tg/sms URI
+       omalauncher notifications [limit|dismiss <key>|clear]
+                                  active notifications and actions
+       omalauncher sms [read [limit]|send <to> <text>]
+                                  SMS inbox (foss) or send/compose SMS
+       omalauncher calls [limit|dial <number>]
+                                  call log or start a call
+       omalauncher contacts [query]
+                                  search contacts by name or number
+       omalauncher clipboard [get|set <text>]
+                                  read or write Android clipboard
+       omalauncher media [play|pause|toggle|next|prev]
+                                  current playback state or media transport control
+       omalauncher volume [stream level]
+                                  get/set volume (music|media|ring|alarm|notification|call 0-100)
+       omalauncher modes [dnd on|off|torch on|off]
+                                  read or toggle DND and flashlight
+       omalauncher alarm          next scheduled alarm
+       omalauncher system         device model, Android SDK, RAM, storage, network, flags
        omalauncher notify <title> [text]
                                   a notification on the phone (tapped, it opens
                                   the home screen); prints nothing
@@ -114,9 +134,14 @@ while [ $# -gt 0 ]; do
 done
 set -- "$cmd" ${words[@]+"${words[@]}"}
 case $1 in
-  location | battery | version | folders) [ $# -eq 1 ] || usage ;;
+  location | battery | version | folders | apps | alarm | system) [ $# -eq 1 ] || usage ;;
   ls) [ $# -le 2 ] || usage ;;
-  calendar) [ $# -le 2 ] || usage ;;
+  calendar) [ $# -ge 1 ] || usage ;;
+  launch | url) [ $# -eq 2 ] && [ -n "$2" ] || usage ;;
+  notifications) [ $# -le 3 ] || usage ;;
+  sms | calls | contacts | clipboard) [ $# -ge 1 ] || usage ;;
+  media) [ $# -le 2 ] || usage ;;
+  volume | modes) [ $# -le 3 ] || usage ;;
   airpods) [ $# -le 3 ] || usage ;;
   notify) [ $# -ge 2 ] && [ $# -le 3 ] && [ -n "$2" ] || usage ;;
   share)

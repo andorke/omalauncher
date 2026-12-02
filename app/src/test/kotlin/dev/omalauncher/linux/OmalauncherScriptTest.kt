@@ -188,7 +188,7 @@ class OmalauncherScriptTest {
 
     @Test fun commandsAgree() {
         val bridge = File("src/main/kotlin/dev/omalauncher/linux/PhoneBridge.kt").readText()
-        val listed = Regex("""val COMMANDS = listOf\((.*?)\)""").find(bridge)!!.groupValues[1].let { l -> Regex("\"(\\w+)\"").findAll(l).map { it.groupValues[1] }.toSet() }
+        val listed = Regex("""val COMMANDS = listOf\((.*?)\)""", RegexOption.DOT_MATCHES_ALL).find(bridge)!!.groupValues[1].let { l -> Regex("\"(\\w+)\"").findAll(l).map { it.groupValues[1] }.toSet() }
         val answered = Regex("""^\s+"(\w+)" -> """, RegexOption.MULTILINE).findAll(bridge.substringAfter("when (args[0])").substringBefore("else ->")).map { it.groupValues[1] }.toSet()
         val text = script.readText()
         val cases = text.substring(text.lastIndexOf("\ncase \$1 in\n")).substringBefore("\nesac")
@@ -201,7 +201,7 @@ class OmalauncherScriptTest {
 
     @Test fun guideNamesEveryCommand() {
         val bridge = File("src/main/kotlin/dev/omalauncher/linux/PhoneBridge.kt").readText()
-        val listed = Regex("""val COMMANDS = listOf\((.*?)\)""").find(bridge)!!.groupValues[1].let { l -> Regex("\"(\\w+)\"").findAll(l).map { it.groupValues[1] }.toList() }
+        val listed = Regex("""val COMMANDS = listOf\((.*?)\)""", RegexOption.DOT_MATCHES_ALL).find(bridge)!!.groupValues[1].let { l -> Regex("\"(\\w+)\"").findAll(l).map { it.groupValues[1] }.toList() }
         val guide = File("src/main/kotlin/dev/omalauncher/widgets/WidgetEngine.kt").readText().substringAfter("val AGENT_GUIDE =").substringBefore("\"\"\".trimIndent()")
         val missing = listed.filter { cmd -> !Regex("""(omalauncher |`)$cmd\b""").containsMatchIn(guide) }
         assertTrue("not in the guide: $missing", missing.isEmpty())

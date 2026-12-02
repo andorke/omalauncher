@@ -168,10 +168,10 @@ class WidgetServices(
     private val streams = Streams(proot, scope)
 
     val media = Media(context)
-    private val notifications = Notifications(context, media, ::profileKind)
+    val notifications = Notifications(context, media, ::profileKind)
     val volume = Volume(context)
-    private val alarm = Alarm(context)
-    private val modes = Modes(context)
+    val alarm = Alarm(context)
+    val modes = Modes(context)
     private val sim = Sim(context)
     private val motion = Motion(context)
     val airpods = AirPods(context, scope)
