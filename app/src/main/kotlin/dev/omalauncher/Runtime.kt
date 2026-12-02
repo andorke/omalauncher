@@ -232,6 +232,15 @@ class Runtime(
         scope.launch {
             snapshotFlow { style.style[Style.FONT] }.drop(1).collect { launcherFont.apply() }
         }
+        scope.launch {
+            snapshotFlow {
+                Triple(
+                    style.style[Style.APPEARANCE],
+                    style.style[Style.WALLPAPER_PATTERN],
+                    style.style[Style.ACCENT_SOURCE],
+                )
+            }.drop(1).collect { ThemeStore.changeListeners.forEach { it() } }
+        }
         androidApps.iconsFirst = {
             usage.recent.take(20).filter { it.startsWith("a:") }.mapTo(HashSet()) { it.substringAfter(':') } + widgets.shortcuts.items.mapNotNull(::androidKeyOf)
         }

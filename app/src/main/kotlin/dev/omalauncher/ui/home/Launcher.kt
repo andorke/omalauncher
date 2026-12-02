@@ -59,6 +59,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import dev.omalauncher.linux.ComputerLink
 import dev.omalauncher.ui.settings.LinkComputerScreen
 import dev.omalauncher.Runtime
+import dev.omalauncher.theme.DotFieldCanvas
+import dev.omalauncher.theme.DotFieldController
+import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.widgets.HomeStore
@@ -125,7 +128,12 @@ private fun DesktopScreen(
         }
     }
 
-    if (!runtime.themes.liveWallpaperActive) {
+    val dotController = remember { DotFieldController() }
+    val forceDotField = LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots"
+    val showDotField = !runtime.themes.liveWallpaperActive && (forceDotField || (LauncherStyle.dotFieldActive && runtime.themes.wallpaper == null))
+    if (showDotField) {
+        DotFieldCanvas(state.wallpaperOffset, dotController, Modifier.fillMaxSize())
+    } else if (!runtime.themes.liveWallpaperActive) {
         runtime.themes.wallpaper?.let { bmp ->
             Canvas(Modifier.fillMaxSize().graphicsLayer()) {
                 val src = wallpaperCrop(bmp.width, bmp.height, size.width.toInt(), size.height.toInt(), state.wallpaperOffset)
@@ -141,8 +149,8 @@ private fun DesktopScreen(
     }
     if (!state.faceShowing) SystemBarFrames()
     val covered = remember(state) { { state.homeCovered || runtime.widgets.openScreen != null } }
-    val backdrop = remember(runtime, state) { Backdrop({ runtime.themes.background }, { state.wallpaperOffset }) }
-    CompositionLocalProvider(LocalHomeCovered provides covered, LocalBackdrop provides backdrop) {
+    val backdrop = remember(runtime, state) { Backdrop({ if (LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots") null else runtime.themes.background }, { state.wallpaperOffset }) }
+    CompositionLocalProvider(LocalHomeCovered provides covered, LocalBackdrop provides backdrop, LocalDotField provides dotController) {
         HomeScreen(runtime, state, Modifier.fillMaxSize())
     }
 

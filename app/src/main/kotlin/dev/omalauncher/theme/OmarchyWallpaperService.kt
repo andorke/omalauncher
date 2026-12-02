@@ -29,6 +29,9 @@ class OmarchyWallpaperService : WallpaperService() {
         private var colors: Map<String, String> = emptyMap()
         private var bitmap: Bitmap? = null
         private var loadedPath: String? = null
+        private var isNothing = false
+        private var dotField = false
+        private var forceDotField = false
 
         private var xOffset = 0.5f
 
@@ -77,11 +80,19 @@ class OmarchyWallpaperService : WallpaperService() {
         private fun reload() {
             if (decoder.isShutdown) return
             decoder.execute {
+                val savedStyle = StyleStore.read(this@OmarchyWallpaperService)
+                val nothing = savedStyle[Style.APPEARANCE] == "nothing"
+                val pattern = savedStyle[Style.WALLPAPER_PATTERN]
+                val nextForceDot = pattern == "dots"
+                val nextDot = nextForceDot || (pattern == "auto" && nothing)
                 val (themeColors, file) = ThemeStore.savedSelection(this@OmarchyWallpaperService) ?: (emptyMap<String, String>() to null)
                 val decoded = if (file?.path != loadedPath) file?.let { decodeForScreen(it, this@OmarchyWallpaperService) } else null
                 main.post {
-                    val colorsChanged = themeColors != colors
+                    val colorsChanged = themeColors != colors || nothing != isNothing
                     colors = themeColors
+                    isNothing = nothing
+                    dotField = nextDot
+                    forceDotField = nextForceDot
                     if (file?.path != loadedPath) {
                         loadedPath = file?.path
                         bitmap?.recycle()
@@ -97,10 +108,20 @@ class OmarchyWallpaperService : WallpaperService() {
             val holder = surfaceHolder
             val canvas = runCatching { holder.lockHardwareCanvas() }.getOrNull() ?: return
             try {
-                canvas.drawColor(color("background", Color.BLACK))
-                bitmap?.let { bmp ->
-                    val src = wallpaperCrop(bmp.width, bmp.height, canvas.width, canvas.height, xOffset)
-                    canvas.drawBitmap(bmp, src, Rect(0, 0, canvas.width, canvas.height), paint)
+                if (forceDotField || (dotField && bitmap == null)) {
+                    DotFieldGeometry.drawOnAndroidCanvas(
+                        canvas = canvas,
+                        bgArgb = color("background", Color.BLACK),
+                        fgArgb = color("foreground", Color.WHITE),
+                        density = resources.displayMetrics.density,
+                        xOffset = xOffset,
+                    )
+                } else {
+                    canvas.drawColor(color("background", Color.BLACK))
+                    bitmap?.let { bmp ->
+                        val src = wallpaperCrop(bmp.width, bmp.height, canvas.width, canvas.height, xOffset)
+                        canvas.drawBitmap(bmp, src, Rect(0, 0, canvas.width, canvas.height), paint)
+                    }
                 }
             } finally {
                 holder.unlockCanvasAndPost(canvas)
@@ -115,8 +136,9 @@ class OmarchyWallpaperService : WallpaperService() {
         /** The theme palette, accent first: Android seeds its system colors from the most prominent one. */
         override fun onComputeColors(): WallpaperColors? {
             if (colors.isEmpty()) return null
-            val primary = Color.valueOf(color("accent", Color.BLUE))
-            val secondary = Color.valueOf(color("magenta", color("accent", Color.BLUE)))
+            val primaryKey = if (isNothing) "signal" else "accent"
+            val primary = Color.valueOf(color(primaryKey, color("accent", Color.BLUE)))
+            val secondary = Color.valueOf(color("magenta", color(primaryKey, Color.BLUE)))
             val tertiary = Color.valueOf(color("background", Color.BLACK))
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return WallpaperColors(primary, secondary, tertiary)
             val hints =

@@ -659,6 +659,11 @@ internal fun HomeGrid(
             val openFolder = arrange.folder?.let { key -> pagesAt(pager.currentPage, slots).firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
             if (openFolder != null) {
                 val fg = FolderGeometry(width * per, grid.height, grid.cellW, grid.cellH, gap, openFolder.apps.size, density)
+                val folderOrigin =
+                    layout.cell(openFolder.key)?.let { cell ->
+                        val r = grid.rect(openFolder, grid.fit(cell, openFolder))
+                        Offset((r.left + r.right) / 2f, (r.top + r.bottom) / 2f)
+                    }
                 FolderPanel(
                     openFolder,
                     fg,
@@ -670,6 +675,7 @@ internal fun HomeGrid(
                     naming = arrange.naming,
                     onName = { onRenameFolder(openFolder, it) },
                     onNamed = { arrange.naming = false },
+                    origin = folderOrigin,
                 )
             }
 
