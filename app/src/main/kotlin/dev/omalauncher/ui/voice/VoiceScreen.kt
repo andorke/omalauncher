@@ -165,11 +165,13 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.min
 import dev.omalauncher.system.hasPermission
+import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.ui.BelowAnchorStart
 import dev.omalauncher.ui.BracketAction
 import dev.omalauncher.ui.ChoicePopup
 import dev.omalauncher.ui.CodeBlock
 import dev.omalauncher.ui.DialogFrame
+import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.Icons
 import dev.omalauncher.ui.JobLog
 import dev.omalauncher.ui.LauncherStyle
@@ -177,8 +179,14 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.card
+import dev.omalauncher.ui.home.AgentDeckStatusBar
+import dev.omalauncher.ui.home.GooseKingFrames
+import dev.omalauncher.ui.home.GooseKingMatrix
+import dev.omalauncher.ui.home.GooseState
 import dev.omalauncher.ui.home.MicIcon
 import dev.omalauncher.ui.home.VoiceIcon
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.sp
 import dev.omalauncher.ui.settings.SettingsPage
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -381,6 +389,20 @@ fun VoiceScreen(
                 }
             }
 
+            if (LauncherStyle.isNothing && ready) {
+                session.activeTab?.let { activeTab ->
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+                        AgentDeckStatusBar(
+                            tab = activeTab,
+                            onOpenTerminal = {
+                                val cmd = "cd ${shellQuote(activeTab.cwd)} && ${activeTab.bin}; exec bash"
+                                runtime.terminal(cmd, session.agent?.name ?: activeTab.label, session.agent)
+                            },
+                        )
+                    }
+                }
+            }
+
             if (installing != null) {
                 val state = session.installState
                 Column(
@@ -435,7 +457,18 @@ fun VoiceScreen(
                             .clickable(interactionSource = touch, indication = null, enabled = !typing) { talk() },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Orb(session = session, speech = speech, speaker = speaker, pressed = pressed, modifier = Modifier.size(orb))
+                        if (LauncherStyle.isNothing) {
+                            NothingVoiceHero(
+                                session = session,
+                                speech = speech,
+                                speaker = speaker,
+                                pressed = pressed,
+                                compact = typing || talking,
+                                modifier = Modifier.size(orb),
+                            )
+                        } else {
+                            Orb(session = session, speech = speech, speaker = speaker, pressed = pressed, modifier = Modifier.size(orb))
+                        }
                         Box(Modifier.height(CAPTION).offset(y = -orb * 0.1f), contentAlignment = Alignment.TopCenter) {
                             BasicText(status, Modifier.wrapContentWidth(unbounded = true), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small, textAlign = TextAlign.Center), maxLines = 1, softWrap = false)
                         }
@@ -1317,5 +1350,120 @@ private fun Missing(
     Row {
         BracketAction(action, Palette.accent, onClick = onAction)
         instead?.let { (label, go) -> BracketAction(label, Palette.muted, onClick = go) }
+    }
+}
+
+@Composable
+private fun NothingVoiceHero(
+    session: VoiceSession,
+    speech: Speech,
+    speaker: Speaker,
+    pressed: Boolean,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val activeAudio = speech.listening || speaker.speaking
+    val gooseState =
+        when {
+            speech.listening -> GooseState.Listening
+            speaker.speaking -> GooseState.Speaking
+            else -> session.gooseState
+        }
+    val level by animateFloatAsState(
+        targetValue = if (speech.listening) speech.level.coerceIn(0f, 1f) else if (speaker.speaking) 0.55f else 0f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 420f),
+        label = "voiceLevel",
+    )
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
+        label = "voicePress",
+    )
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(activeAudio, session.busy) {
+        if (!activeAudio && !session.busy) return@LaunchedEffect
+        var last = 0L
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                if (last != 0L) phase += (now - last) / 1_000_000_000f
+                last = now
+            }
+        }
+    }
+
+    val sig = LauncherStyle.signalColor
+    val dim = Palette.border
+    val gooseSize = if (compact) 74.dp else 146.dp
+
+    Column(
+        modifier.graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.size(if (compact) 96.dp else 196.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val innerR = size.minDimension * 0.41f
+                val outerR = size.minDimension * (0.47f + level * 0.03f)
+                val dotR = (if (compact) 1.6.dp else 2.2.dp).toPx()
+                val ringCount = if (compact) 20 else 28
+                for (i in 0 until ringCount) {
+                    val a = (i.toFloat() / ringCount) * (2f * PI.toFloat()) + if (activeAudio) phase * 0.45f else 0f
+                    val wave = if (activeAudio) (0.5f + 0.5f * sin(a * 4f + phase * 6f)) * level else 0f
+                    val col = lerp(dim, sig, (if (activeAudio) 0.35f + wave * 0.65f else 0.18f).coerceIn(0f, 1f))
+                    drawCircle(col, dotR * (0.85f + wave * 0.55f), Offset(cx + cos(a) * innerR, cy + sin(a) * innerR))
+                    if (!compact) {
+                        val a2 = -a + 0.12f
+                        val col2 = lerp(dim, sig, (if (activeAudio) 0.22f + wave * 0.55f else 0.10f).coerceIn(0f, 1f))
+                        drawCircle(col2, dotR * (0.7f + wave * 0.4f), Offset(cx + cos(a2) * outerR, cy + sin(a2) * outerR))
+                    }
+                }
+            }
+            GooseKingMatrix(
+                state = gooseState,
+                size = gooseSize,
+                audioLevel = level,
+            )
+        }
+        if (!compact) {
+            Spacer(Modifier.height(6.dp))
+            Canvas(Modifier.width(96.dp).height(18.dp)) {
+                val cols = 11
+                val step = size.width / cols
+                val dot = 1.9.dp.toPx()
+                val cy = size.height / 2f
+                for (c in 0 until cols) {
+                    val dist = kotlin.math.abs(c - 5) / 5f
+                    val env = (1f - dist * 0.65f)
+                    val amp =
+                        when {
+                            activeAudio -> (0.25f + level * 0.75f) * (0.4f + 0.6f * kotlin.math.abs(sin(phase * 7.5f + c * 0.7f))) * env
+                            session.busy -> 0.35f * (0.5f + 0.5f * kotlin.math.abs(sin(phase * 4.5f + c * 0.5f))) * env
+                            else -> 0.12f * env
+                        }
+                    val rows = (1 + (amp * 3f).toInt()).coerceIn(1, 3)
+                    val x = (c + 0.5f) * step
+                    for (r in -rows + 1 until rows) {
+                        val col = if (activeAudio || session.busy) sig.copy(alpha = (0.45f + amp * 0.55f).coerceIn(0f, 1f)) else dim
+                        drawCircle(col, dot, Offset(x, cy + r * dot * 2.2f))
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            BasicText(
+                stringResource(GooseKingFrames.quoteRes(gooseState)),
+                Modifier.padding(horizontal = 12.dp),
+                style = Display.copy(color = Palette.foreground, fontSize = 11.5.sp, textAlign = TextAlign.Center),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

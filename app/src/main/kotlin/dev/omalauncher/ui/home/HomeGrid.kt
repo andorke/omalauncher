@@ -1,6 +1,8 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.widgets.render.LocalHomeCovered
 import dev.omalauncher.widgets.render.LocalLongPressClaim
 import dev.omalauncher.widgets.render.LongPressClaim
@@ -276,6 +278,10 @@ internal fun HomeGrid(
     turned: Boolean = false,
     side: HomeSide? = null,
     per: Int = 1,
+    deckPage: Int? = null,
+    deckMode: AgentDeckMode = AgentDeckMode.Split,
+    imeBottomPx: Int = 0,
+    deckSlot: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -326,6 +332,38 @@ internal fun HomeGrid(
             remember(grid, constraints.maxWidth) {
                 if (per == 1) grid else Grid(constraints.maxWidth, height, gap, pad, cols, turned, if (turned) layout.portraitRows(windowSize) else null, grid.rows)
             }
+        val collapsedDeckPx = with(density) { 94.dp.roundToPx() }
+        val splitFolderRows = 2
+        val splitFolderH = (splitFolderRows * grid.cellW.roundToInt() + gap).coerceIn(1, ((height - pad.top - pad.bottom) / 2).coerceAtLeast(1))
+        val splitGridTop = (height - pad.bottom - splitFolderH).coerceAtLeast(pad.top + collapsedDeckPx + gap)
+        val deckGridPad =
+            when (deckMode) {
+                AgentDeckMode.Split -> pad.copy(top = splitGridTop)
+                AgentDeckMode.Collapsed -> pad.copy(top = pad.top + collapsedDeckPx + gap)
+                AgentDeckMode.Full -> pad
+            }
+        val deckGrid =
+            remember(width, height, gap, deckGridPad, cols, turned, windowSize, deckMode, per, deckPage) {
+                if (deckPage == null || per != 1 || turned) {
+                    null
+                } else {
+                    Grid(width, height, gap, deckGridPad, cols, false, null, if (deckMode == AgentDeckMode.Split) splitFolderRows else 0, per)
+                }
+            }
+        val targetDeckHeight =
+            when (deckMode) {
+                AgentDeckMode.Split -> (splitGridTop - gap - pad.top - imeBottomPx).coerceAtLeast(with(density) { 180.dp.roundToPx() })
+                AgentDeckMode.Full -> (height - pad.bottom - pad.top - imeBottomPx).coerceAtLeast(with(density) { 200.dp.roundToPx() })
+                AgentDeckMode.Collapsed -> collapsedDeckPx
+            }
+        val animatedDeckHeight by animateFloatAsState(targetDeckHeight.toFloat(), MotionSpecs.DeckSheetSpring, label = "deckHeight")
+        val deckRect =
+            if (deckPage != null && deckSlot != null && deckGrid != null) {
+                IntRect(pad.left, pad.top, (width - pad.right).coerceAtLeast(pad.left + 1), pad.top + animatedDeckHeight.roundToInt())
+            } else {
+                null
+            }
+        val latestDeck by rememberUpdatedState(Triple(deckPage, deckGrid, deckRect))
         if (!turned) SideEffect { layout.setPortraitRows(windowSize, grid.rows) }
         SideEffect {
             layout.geometry = Triple(grid.cellW, grid.cellH, gap)
@@ -352,7 +390,13 @@ internal fun HomeGrid(
         fun gridFor(
             shown: List<Int>,
             grids: Pair<Grid, Grid>,
-        ) = if (shown.size == 1 && full(shown[0])) grids.second else grids.first
+            dPage: Int? = deckPage,
+            dGrid: Grid? = deckGrid,
+        ) = when {
+            shown.size == 1 && full(shown[0]) -> grids.second
+            shown.size == 1 && dPage != null && dGrid != null && shown[0] == dPage -> dGrid
+            else -> grids.first
+        }
 
         fun sideOf(
             key: String?,
@@ -518,8 +562,9 @@ internal fun HomeGrid(
                         val start = down.position
                         if (lockedNow) return@awaitEachGesture
                         val (slots, grids, sel) = current
+                        val (dPage, dGrid, dRect) = latestDeck
                         val shown = pagesAt(pager.currentPage, slots)
-                        val g = gridFor(shown, grids)
+                        val g = gridFor(shown, grids, dPage, dGrid)
                         val side = g.side(start)
                         val page = shown.getOrElse(side) { shown[0] }
                         val at = g.local(start, side)
@@ -528,6 +573,7 @@ internal fun HomeGrid(
                         val folderPage = shown.getOrNull(sideOf(arrange.folder, shown))
                         val open = folderPage?.let { p -> itemsOn(p).firstOrNull { it.key == arrange.folder } as? Folder }
                         if (open == null) arrange.folder = null
+                        if (open == null && sel == null && page == dPage && dRect != null && dRect.has(start)) return@awaitEachGesture
                         if (open != null && folderPage != null) {
                             val fg = FolderGeometry(size.width, g.height, g.cellW, g.cellH, g.gap, open.apps.size, this)
                             val hit = open.apps.indices.firstOrNull { fg.app(it).has(start) }
@@ -647,8 +693,21 @@ internal fun HomeGrid(
                         // Compose sent the first arrow on home to the first page made, which needn't be the one showing.
                         Row(Modifier.fillMaxSize().focusProperties { onEnter = { if (slot != pager.currentPage) cancelFocusChange() } }.focusGroup()) {
                             for (page in shown) {
+                                val isDeckHere = deckPage != null && deckSlot != null && deckGrid != null && page == deckPage && !full(page)
                                 Box(Modifier.width(with(density) { g.width.toDp() }).fillMaxHeight()) {
-                                    TiledPage(page, itemsOn(page), layout, g, arrange, selected, tile, actions, onNoRoom, feed, invite)
+                                    if (!isDeckHere || deckMode != AgentDeckMode.Full) {
+                                        TiledPage(page, itemsOn(page), layout, g, arrange, selected, tile, actions, onNoRoom, feed, invite)
+                                    }
+                                    if (isDeckHere) {
+                                        Box(
+                                            Modifier
+                                                .offset { IntOffset(pad.left, pad.top) }
+                                                .width(with(density) { (width - pad.left - pad.right).coerceAtLeast(1).toDp() })
+                                                .height(with(density) { animatedDeckHeight.roundToInt().coerceAtLeast(1).toDp() }),
+                                        ) {
+                                            deckSlot(Modifier.fillMaxSize())
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -658,10 +717,12 @@ internal fun HomeGrid(
 
             val openFolder = arrange.folder?.let { key -> pagesAt(pager.currentPage, slots).firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
             if (openFolder != null) {
+                val openPage = pagesAt(pager.currentPage, slots).firstOrNull { p -> itemsOn(p).any { it.key == openFolder.key } }
+                val sourceGrid = if (openPage != null && openPage == deckPage && deckGrid != null) deckGrid else grid
                 val fg = FolderGeometry(width * per, grid.height, grid.cellW, grid.cellH, gap, openFolder.apps.size, density)
                 val folderOrigin =
                     layout.cell(openFolder.key)?.let { cell ->
-                        val r = grid.rect(openFolder, grid.fit(cell, openFolder))
+                        val r = sourceGrid.rect(openFolder, sourceGrid.fit(cell, openFolder))
                         Offset((r.left + r.right) / 2f, (r.top + r.bottom) / 2f)
                     }
                 FolderPanel(

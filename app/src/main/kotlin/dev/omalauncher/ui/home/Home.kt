@@ -234,8 +234,23 @@ fun HomeScreen(
         }.collect { (showing, holding) -> terminals.holdWidgets(showing, holding) }
     }
     val fullSlots = slots.map { it.all(::full) }
+    val homePageNum = homePage()
+    val deckActive =
+        isAgentDeckActive(
+            deckEnabled = LauncherStyle.agentDeck,
+            faceShowing = faceShowing,
+            activePage = engine.activePage,
+            homePage = homePageNum,
+            panelShown = state.drawer.value > 0.01f,
+        )
+    var deckMode by remember { mutableStateOf(AgentDeckMode.fromId(LauncherStyle.agentDeckMode)) }
+    LaunchedEffect(LauncherStyle.agentDeckMode) { deckMode = AgentDeckMode.fromId(LauncherStyle.agentDeckMode) }
+    LaunchedEffect(runtime.agents.installed) { runtime.agentHub.syncInstalled(runtime.agents.installed) }
+    LaunchedEffect(deckActive, state.homeCovered) { runtime.glance.setVisible(deckActive && !state.homeCovered) }
+    BackHandler(enabled = deckActive && deckMode == AgentDeckMode.Full) { deckMode = AgentDeckMode.Split }
     SideEffect {
         state.faceShowing = faceShowing
+        state.agentDeckActive = deckActive
         state.statusBarAway = statusBarAway
         state.barShift = { barShift(fullSlots, pager.currentPage + pager.currentPageOffsetFraction) }
     }
@@ -442,6 +457,22 @@ fun HomeScreen(
             turned = turned,
             side = side,
             per = per,
+            deckPage = homePageNum.takeIf { LauncherStyle.agentDeck && !turned && per == 1 },
+            deckMode = deckMode,
+            imeBottomPx = if (deckActive && state.promptFocused) ime.getBottom(density) else 0,
+            deckSlot = { deckMod ->
+                LauncherDirection {
+                    AgentDeckView(
+                        runtime = runtime,
+                        hub = runtime.agentHub,
+                        glance = runtime.glance,
+                        mode = deckMode,
+                        onModeChange = { deckMode = it },
+                        onOpenAgents = { state.show(SettingsPage.Agents) },
+                        modifier = deckMod,
+                    )
+                }
+            },
             onLongPressEmpty = { state.homeMenuOpen = true },
             feed = { page ->
                 val agent = runtime.agents.default?.name

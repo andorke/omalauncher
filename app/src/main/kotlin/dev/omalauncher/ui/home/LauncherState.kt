@@ -66,6 +66,10 @@ class LauncherState {
 
     var query by mutableStateOf("")
 
+    var promptFocused by mutableStateOf(false)
+
+    var agentDeckActive by mutableStateOf(false)
+
     var promptRequest by mutableStateOf<PromptRequest?>(null)
 
     var requestedPage by mutableStateOf<Int?>(null)

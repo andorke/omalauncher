@@ -275,7 +275,7 @@ private fun DesktopScreen(
                 Column(Modifier.graphicsLayer { if (!panelShown) translationX = state.barShift() * size.width }) {
                     CompositionLocalProvider(LocalBackdrop provides backdrop) {
                         // Compose's focus search doesn't go between the strip and home's tiles.
-                        if (LauncherStyle.recentApps && !drawerOpen) {
+                        if (LauncherStyle.recentApps && !drawerOpen && !(state.agentDeckActive && state.promptFocused)) {
                             RecentStrip(
                                 runtime,
                                 Modifier

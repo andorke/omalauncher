@@ -86,6 +86,7 @@ import dev.omalauncher.linux.agentInvocation
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.gestures.detectTapGestures
 import dev.omalauncher.system.hasPermission
+import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.ui.ChoicePopup
 import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.Glyph
@@ -117,9 +118,11 @@ internal fun PromptBar(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val haptics = LocalHapticFeedback.current
+    val dotField = LocalDotField.current
     val text = state.query
     var focused by remember { mutableStateOf(false) }
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
+    val deckDirect = state.agentDeckActive && !panelShown
     val agent = runtime.agents.default
     val linux = linuxPhase(runtime) == LinuxPhase.Installed
     val opensVoice = rememberOpensVoice(runtime, agent, linux)
@@ -135,12 +138,27 @@ internal fun PromptBar(
         val p = prompt.trim()
         if (p.isEmpty()) return
         if (!linux) return offerLinux()
+        if (deckDirect) {
+            val activeTab = runtime.agentHub.activeTab
+            if (activeTab == null || runtime.agents.installed.none { it.bin == activeTab.bin }) {
+                state.query = p
+                state.show(SettingsPage.Agents)
+                return
+            }
+            dotField?.trigger(0.85f, 0.94f)
+            runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin)
+            state.query = ""
+            focusManager.clearFocus()
+            keyboard?.hide()
+            return
+        }
         val target = runtime.agents.default
         if (target == null) {
             state.query = p
             state.show(SettingsPage.Agents)
             return
         }
+        dotField?.trigger(0.85f, 0.94f)
         runtime.terminal("${agentInvocation(target.bin, p)}; exec bash", target.name, target)
         state.query = ""
         focusManager.clearFocus()
@@ -216,7 +234,7 @@ internal fun PromptBar(
         if (panelShown && !speech.listening) {
             focus.requestFocus()
             if (runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it) }?.second?.program?.keyboard != false) keyboard?.show() else keyboard?.hide()
-        } else if (!panelShown && focused) {
+        } else if (!panelShown && focused && !state.agentDeckActive) {
             focusManager.clearFocus()
             keyboard?.hide()
         }
@@ -281,7 +299,7 @@ internal fun PromptBar(
                 capsuleModifier,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AgentName(runtime, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
                 val shown = if (listening) speech.text else text
                 BasicTextField(
                     value = shown,
@@ -301,7 +319,8 @@ internal fun PromptBar(
                             .focusRequester(focus)
                             .onFocusChanged {
                                 focused = it.isFocused
-                                if (it.isFocused && !panelShown) state.open()
+                                state.promptFocused = it.isFocused
+                                if (it.isFocused && !panelShown && !state.agentDeckActive) state.open()
                             }
                             // The soft keyboard would otherwise keep Esc to itself.
                             .onInterceptKeyBeforeSoftKeyboard { e ->
@@ -333,6 +352,9 @@ internal fun PromptBar(
                             val hint =
                                 when {
                                     listening -> stringResource(R.string.prompt_listening)
+                                    deckDirect ->
+                                        runtime.agentHub.activeTab?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
+                                            ?: stringResource(R.string.prompt_hint_apps)
                                     !linux || agent == null -> stringResource(R.string.prompt_hint_apps)
                                     else -> stringResource(R.string.prompt_hint_ask, agent.bin)
                                 }
@@ -509,19 +531,21 @@ internal fun MicIcon(color: Color) {
 @Composable
 private fun AgentName(
     runtime: Runtime,
+    deckActive: Boolean,
     open: Boolean,
     onToggle: () -> Unit,
     onManage: () -> Unit,
 ) {
     val agent = runtime.agents.default
+    val label = if (deckActive) runtime.agentHub.activeTab?.bin ?: agent?.bin else agent?.bin
     val agentColor = if (LauncherStyle.isNothing) LauncherStyle.signalColor else Palette.accent
     Row(
         Modifier
-            .clickable { if (agent == null) onManage() else onToggle() }
+            .clickable { if (agent == null && label == null) onManage() else onToggle() }
             .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(agent?.bin ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = if (agent == null) Palette.muted else agentColor))
+        BasicText(label ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = if (label == null) Palette.muted else agentColor))
         Symbol(if (open) Glyph.ChevronUp else Glyph.ChevronDown, Palette.muted, Modifier.padding(start = 4.dp))
     }
 }
@@ -539,7 +563,10 @@ private fun AgentsMenu(
         store.installed.firstOrNull { it.bin == store.default?.bin },
         remember(gap) { AboveAnchor(gap) },
         onDismiss = onDismiss,
-        onPick = store::choose,
+        onPick = { picked ->
+            store.choose(picked)
+            runtime.agentHub.selectTab(picked.bin)
+        },
         label = { it.name },
         minWidth = 200.dp,
         sublabel = { it.bin },
