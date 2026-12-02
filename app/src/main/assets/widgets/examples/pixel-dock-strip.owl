@@ -82,6 +82,14 @@ strip "pixel-dock" {
               borderColor: isOpen ? signal : border
               if len(preview) == 1 {
                 AppGlyph { appKey: preview[0].key; label: preview[0].label; glyphSize: 26 }
+              } else if len(preview) == 2 {
+                Row {
+                  gap: 3
+                  align: center
+                  for item in preview {
+                    AppGlyph { appKey: item.key; label: item.label; glyphSize: 15 }
+                  }
+                }
               } else {
                 Grid {
                   columns: 2
@@ -96,6 +104,7 @@ strip "pixel-dock" {
               text: folder.name ?? ""
               fontSize: 9
               color: isOpen ? signal : muted
+              align: center
               maxLines: 1
             }
           }

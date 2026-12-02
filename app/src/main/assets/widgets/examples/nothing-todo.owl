@@ -74,7 +74,8 @@ widget "nothing-todo" {
       fill: width
       for name, i in tabNames {
         let active = i == tab
-        Box {
+        Row {
+          align: center
           padding: [8, 3]
           radius: 12 * corners
           background: active ? foreground : alpha(surface, 0.7)

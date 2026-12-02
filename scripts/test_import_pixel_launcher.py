@@ -123,7 +123,7 @@ class ImportPixelLauncherTest(unittest.TestCase):
         mod = load_module()
         screen0 = [
             {"title": name, "apps": [{"key": f"p{i}.a/.M", "label": f"A{i}"}, {"key": f"p{i}.b/.M", "label": f"B{i}"}]}
-            for i, name in enumerate(["Путешествия", "Fit", "Покупки", "Finances", "Быт", "AI", "Избранное", "Работа", "Сбер"])
+            for i, name in enumerate(["Путешествия", "Fit", "Крипта", "Finances", "AI", "Часто", "Избранное", "Работа", "Сбер"])
         ]
         toml = mod.build_layout_toml(screen0)
         self.assertIn("version = 1", toml)
@@ -195,7 +195,9 @@ class ImportPixelLauncherTest(unittest.TestCase):
 
         def fake_adb(serial, *args, input_bytes=None):
             calls.append(args)
-            if len(args) >= 6 and "ls -1 files/widgets" in args[5]:
+            if any("query-activities" in a for a in args):
+                return "2 activities found:\n  a/.A\n  b/.B\n"
+            if any("ls -1 files/widgets" in a for a in args):
                 return "10-today.owl\nmy'odd.owl\n"
             return ""
 
@@ -203,20 +205,28 @@ class ImportPixelLauncherTest(unittest.TestCase):
         mod.time.sleep = lambda _: None
         parsed = {
             "screen0_folders": [
-                {"title": "Сбер", "apps": [{"key": "a/.A", "label": "A"}, {"key": "b/.B", "label": "B"}]}
+                {
+                    "title": "Сбер",
+                    "apps": [
+                        {"key": "a/.A", "label": "A"},
+                        {"key": "b/.B", "label": "B"},
+                        {"key": "gone.pkg/.Main", "label": "Gone"},
+                    ],
+                }
             ],
             "hotseat_folders": [
                 {"title": "Chat", "apps": [{"key": "a/.A", "label": "A"}]}
             ],
         }
         repo_root = Path(__file__).resolve().parent.parent
-        mod.apply_deployment("SER", parsed, repo_root)
+        result = mod.apply_deployment("SER", parsed, repo_root)
+        self.assertEqual(["gone.pkg/.Main"], result["dropped_uninstalled"])
         stop_idx = next(i for i, c in enumerate(calls) if c == ("shell", "am", "force-stop", "dev.omalauncher"))
         style_idx = next(i for i, c in enumerate(calls) if "style.toml" in " ".join(c) and "cat >" in " ".join(c))
         start_idx = next(i for i, c in enumerate(calls) if c == ("shell", "am", "start", "-n", "dev.omalauncher/.MainActivity"))
         self.assertLess(stop_idx, style_idx)
         self.assertLess(style_idx, start_idx)
-        self.assertTrue(any("my'\"'\"'odd.owl" in " ".join(c) for c in calls))
+        self.assertTrue(any("odd.owl" in " ".join(c) and "run-as dev.omalauncher sh -c " in " ".join(c) for c in calls))
 
 
 if __name__ == "__main__":

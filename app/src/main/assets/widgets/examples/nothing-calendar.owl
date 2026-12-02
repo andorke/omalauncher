@@ -73,8 +73,9 @@ widget "nothing-calendar" {
           gap: 4
           for t in [{id: "all", label: str.all}, {id: "google", label: str.google}, {id: "sber", label: str.sber}] {
             let active = scope == t.id
-            Box {
-              padding: [7, 2]
+            Row {
+              align: center
+              padding: [8, 3]
               radius: 10 * corners
               background: active ? foreground : alpha(surface, 0.7)
               border: active ? 0 : 1
@@ -83,7 +84,7 @@ widget "nothing-calendar" {
                 scope = t.id
                 haptic("light")
               }
-              Text { text: t.label; fontSize: 10; color: active ? background : muted; bold: active }
+              Text { text: t.label; fontSize: 10; color: active ? background : muted; bold: active; maxLines: 1 }
             }
           }
         }

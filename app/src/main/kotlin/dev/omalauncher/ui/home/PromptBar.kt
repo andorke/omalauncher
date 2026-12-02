@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -245,6 +247,16 @@ internal fun PromptBar(
         } else if (!panelShown && focused && !state.agentDeckActive) {
             focusManager.clearFocus()
             keyboard?.hide()
+        }
+    }
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    LaunchedEffect(deckDirect) {
+        if (!deckDirect) return@LaunchedEffect
+        var wasOpen = false
+        snapshotFlow { ime.getBottom(density) > 0 }.collect { open ->
+            if (wasOpen && !open && focused) focusManager.clearFocus()
+            wasOpen = open
         }
     }
     BackHandler(enabled = speech.listening) { speech.cancel() }

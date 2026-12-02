@@ -27,10 +27,10 @@ TARGET_WIDGETS = {
 ROW_ORDER_PREFERENCE = [
     "Путешествия",
     "Fit",
-    "Покупки",
+    "Крипта",
     "Finances",
-    "Быт",
     "AI",
+    "Часто",
     "Избранное",
     "Работа",
     "Сбер",
@@ -108,20 +108,18 @@ def parse_nexus_dumpsys(text):
                         "apps": [],
                     }
                 )
-        elif item_type == "APP":
-            comp_m = re.search(r"targetComponent=ComponentInfo\{([^}]+)\}", line)
-            title_m = re.search(r"title=(.+?)\s+supportsMultiInstance=", line)
-            if not title_m:
-                title_m = re.search(r"title=([^;)]+)", line)
-            if not comp_m or not title_m:
-                continue
-            comp = comp_m.group(1).strip()
-            title = title_m.group(1).strip()
-            if not title or title == "null" or is_excluded(title, comp):
-                continue
-            short = shorten_component(comp)
-            catalog.setdefault(title, short)
-            catalog.setdefault(title.lower(), short)
+        elif item_type in ("APP", "DEEPSHORTCUT", "SHORTCUT"):
+            for m in re.finditer(
+                r"targetComponent=ComponentInfo\{([^}]+)\}.*?title=(.+?)(?:\s+supportsMultiInstance=|;\s*labelState=|\))",
+                line,
+            ):
+                comp = m.group(1).strip()
+                title = m.group(2).strip()
+                if not title or title == "null" or is_excluded(title, comp):
+                    continue
+                short = shorten_component(comp)
+                catalog.setdefault(title, short)
+                catalog.setdefault(title.lower(), short)
 
     screen0_folders.sort(key=lambda f: (f["y"], f["x"]))
     hotseat_folders.sort(key=lambda f: f["slot"])
@@ -450,18 +448,35 @@ def scan_folders_via_uiautomator(serial, parsed):
         "shell",
         "am",
         "start",
+        "-W",
         "-n",
         "com.google.android.apps.nexuslauncher/.NexusLauncherActivity",
     )
     time.sleep(1.0)
-    adb_output(serial, "shell", "input", "keyevent", "KEYCODE_HOME")
-    time.sleep(0.8)
     home_xml = dump_ui_xml(serial)
     ws_nodes, hs_nodes = collect_folder_nodes_on_home(home_xml)
 
+    def read_open_folder_labels():
+        all_labels = []
+        seen = set()
+        for _ in range(4):
+            folder_xml = dump_ui_xml(serial)
+            page_labels = parse_uiautomator_folder(folder_xml)
+            added = 0
+            for lbl in page_labels:
+                if lbl not in seen:
+                    seen.add(lbl)
+                    all_labels.append(lbl)
+                    added += 1
+            if added == 0 or "folder_page_indicator" not in folder_xml:
+                break
+            adb_output(serial, "shell", "input", "swipe", "820", "1200", "220", "1200", "220")
+            time.sleep(0.4)
+        return all_labels
+
     def scan_group(targets, nodes):
         used = set()
-        for idx, folder in enumerate(targets):
+        for folder in targets:
             match = None
             raw = folder.get("raw_title") or ""
             if raw:
@@ -480,8 +495,7 @@ def scan_folders_via_uiautomator(serial, parsed):
             used.add(ni)
             adb_output(serial, "shell", "input", "tap", str(node["cx"]), str(node["cy"]))
             time.sleep(0.65)
-            folder_xml = dump_ui_xml(serial)
-            labels = parse_uiautomator_folder(folder_xml)
+            labels = read_open_folder_labels()
             resolved, missing = resolve_folder_apps(labels, parsed["catalog"])
             folder["apps"] = resolved
             folder["scanned_labels"] = labels
@@ -494,52 +508,89 @@ def scan_folders_via_uiautomator(serial, parsed):
     return parsed
 
 
+def run_as_sh(serial, script, input_bytes=None):
+    return adb_output(
+        serial,
+        "shell",
+        f"run-as dev.omalauncher sh -c {shlex.quote(script)}",
+        input_bytes=input_bytes,
+    )
+
+
 def write_app_file_atomic(serial, rel_path, content_bytes):
     parent = str(Path(rel_path).parent)
     tmp_path = f"{rel_path}.tmp"
-    adb_output(serial, "shell", "run-as", "dev.omalauncher", "mkdir", "-p", parent)
-    adb_output(
+    run_as_sh(
         serial,
-        "shell",
-        "run-as",
-        "dev.omalauncher",
-        "sh",
-        "-c",
-        f"cat > {shlex.quote(tmp_path)} && mv {shlex.quote(tmp_path)} {shlex.quote(rel_path)}",
+        f"mkdir -p {shlex.quote(parent)} && cat > {shlex.quote(tmp_path)} && mv {shlex.quote(tmp_path)} {shlex.quote(rel_path)}",
         input_bytes=content_bytes,
     )
 
 
+def parse_query_activities(text):
+    installed = set()
+    for line in text.splitlines():
+        s = line.strip()
+        if "/" in s and " " not in s and not s.startswith("#"):
+            installed.add(shorten_component(s))
+    return installed
+
+
+def filter_installed_apps(folders, installed_keys):
+    if not installed_keys:
+        return folders, []
+    filtered = []
+    dropped = []
+    for folder in folders:
+        kept = []
+        for app in folder.get("apps", []):
+            key = app["key"]
+            if key in installed_keys:
+                kept.append(app)
+            else:
+                dropped.append(key)
+        entry = dict(folder)
+        entry["apps"] = kept
+        filtered.append(entry)
+    return filtered, dropped
+
+
+def query_installed_components(serial):
+    raw = adb_output(
+        serial,
+        "shell",
+        "cmd",
+        "package",
+        "query-activities",
+        "--brief",
+        "-a",
+        "android.intent.action.MAIN",
+        "-c",
+        "android.intent.category.LAUNCHER",
+    )
+    return parse_query_activities(raw)
+
+
 def apply_deployment(serial, parsed, repo_root):
-    deduped, dupes, short = deduplicate_workspace(parsed["screen0_folders"])
+    installed_keys = query_installed_components(serial)
+    live_screen0, dropped_screen0 = filter_installed_apps(parsed["screen0_folders"], installed_keys)
+    live_hotseat, dropped_hotseat = filter_installed_apps(parsed["hotseat_folders"], installed_keys)
+    deduped, dupes, short = deduplicate_workspace(live_screen0)
     ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_dir = f"files/home/.backup-{ts}"
     q_backup = shlex.quote(backup_dir)
-    adb_output(
+    run_as_sh(
         serial,
-        "shell",
-        "run-as",
-        "dev.omalauncher",
-        "sh",
-        "-c",
         f"mkdir -p {q_backup} files/style files/widgets/.removed files/home && "
-        f"cp -f files/home/layout.toml {shlex.quote(backup_dir + '/layout.toml')} 2>/dev/null || true; "
-        f"cp -f files/home/dock.json {shlex.quote(backup_dir + '/dock.json')} 2>/dev/null || true; "
-        f"cp -f files/style/style.toml {shlex.quote(backup_dir + '/style.toml')} 2>/dev/null || true",
+        f"(cp -f files/home/layout.toml {shlex.quote(backup_dir + '/layout.toml')} 2>/dev/null || true) && "
+        f"(cp -f files/home/dock.json {shlex.quote(backup_dir + '/dock.json')} 2>/dev/null || true) && "
+        f"(cp -f files/style/style.toml {shlex.quote(backup_dir + '/style.toml')} 2>/dev/null || true)",
     )
 
     adb_output(serial, "shell", "am", "force-stop", "dev.omalauncher")
     time.sleep(0.4)
 
-    existing_raw = adb_output(
-        serial,
-        "shell",
-        "run-as",
-        "dev.omalauncher",
-        "sh",
-        "-c",
-        "ls -1 files/widgets 2>/dev/null || true",
-    )
+    existing_raw = run_as_sh(serial, "ls -1 files/widgets 2>/dev/null || true")
     existing = [l.strip() for l in existing_raw.splitlines() if l.strip()]
     plan = build_deploy_plan(existing)
 
@@ -557,20 +608,12 @@ def apply_deployment(serial, parsed, repo_root):
     for stale in plan["remove_widgets"]:
         q_src = shlex.quote(f"files/widgets/{stale}")
         q_dst = shlex.quote(f"files/widgets/.removed/{stale}")
-        adb_output(
-            serial,
-            "shell",
-            "run-as",
-            "dev.omalauncher",
-            "sh",
-            "-c",
-            f"mv -f {q_src} {q_dst} 2>/dev/null || true",
-        )
+        run_as_sh(serial, f"mv -f {q_src} {q_dst} 2>/dev/null || true")
 
     write_app_file_atomic(
         serial,
         "files/home/dock.json",
-        build_dock_json(parsed["hotseat_folders"]).encode("utf-8"),
+        build_dock_json(live_hotseat).encode("utf-8"),
     )
     write_app_file_atomic(
         serial,
@@ -579,7 +622,13 @@ def apply_deployment(serial, parsed, repo_root):
     )
 
     adb_output(serial, "shell", "am", "start", "-n", "dev.omalauncher/.MainActivity")
-    return {"backup_dir": backup_dir, "duplicates_skipped": dupes, "short_folders": short, "plan": plan}
+    return {
+        "backup_dir": backup_dir,
+        "duplicates_skipped": dupes,
+        "dropped_uninstalled": dropped_screen0 + dropped_hotseat,
+        "short_folders": short,
+        "plan": plan,
+    }
 
 
 def main():
