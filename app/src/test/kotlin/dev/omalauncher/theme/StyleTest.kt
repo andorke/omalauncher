@@ -228,4 +228,25 @@ class StyleTest {
         assertEquals(1, parsed.problems.size)
         assertTrue(parsed.problems.single().contains("\"nothing\""))
     }
+
+    @Test fun agentDeckKeysRoundTripAndDefaultsStayContiguous() {
+        val parsed =
+            StyleFile.decode(
+                Toml.parse(
+                    """
+                    [agent]
+                    deck = "on"
+                    deck-mode = "full"
+                    status-pos = "top"
+                    """.trimIndent(),
+                ),
+            )
+        assertEquals(emptyList<String>(), parsed.problems)
+        assertEquals("on", parsed.style[Style.AGENT_DECK])
+        assertEquals("full", parsed.style[Style.AGENT_DECK_MODE])
+        assertEquals("top", parsed.style[Style.AGENT_DECK_STATUS_POS])
+
+        val headers = StyleFile.defaultsText().lines().filter { it.startsWith("[") && it.endsWith("]") }
+        assertEquals(headers.distinct(), headers)
+    }
 }

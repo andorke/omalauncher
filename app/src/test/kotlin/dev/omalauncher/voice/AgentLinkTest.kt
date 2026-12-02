@@ -1,10 +1,15 @@
 package dev.omalauncher.voice
 
+import dev.omalauncher.linux.Proot
+import dev.omalauncher.widgets.WidgetEngine
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import kotlin.io.path.createTempDirectory
 
 class AgentLinkTest {
     private val written = ArrayList<JSONObject>()
@@ -382,5 +387,46 @@ class AgentLinkTest {
         agy.prompt("проверь батарею")
         val sentText = written.single().getJSONObject("params").getJSONArray("prompt").getJSONObject(0).getString("text")
         assertTrue(sentText.startsWith("($combined)\n\nпроверь батарею"))
+    }
+
+    @Test fun claudeCodexAndAcpEmitTelemetryOnlyWhenPresent() {
+        val claude = ClaudeLink(write)
+        val initEvs = claude.read("""{"type":"system","subtype":"init","model":"claude-opus-4-6"}""")
+        assertTrue(initEvs.any { it is LinkEvent.Telemetry && it.model == "claude-opus-4-6" })
+        val resEvs = claude.read("""{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":40000,"output_tokens":10000}}""")
+        assertTrue(resEvs.any { it is LinkEvent.Telemetry && it.contextPercent == 25 })
+
+        val acp = AcpLink(write, "agy acp")
+        acp.open(null)
+        acp.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        val newEvs = acp.read("""{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModelId":"gemini-2.5-pro"}}}""")
+        assertTrue(newEvs.any { it is LinkEvent.Telemetry && it.model == "gemini-2.5-pro" })
+        val usageEvs = acp.read("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":64000,"size":100000}}}""")
+        assertEquals(listOf(LinkEvent.Telemetry(contextPercent = 64)), usageEvs)
+
+        val codex = CodexLink(write)
+        codex.open(null)
+        codex.read("""{"id":1,"result":{}}""")
+        val startEvs = codex.read("""{"id":2,"result":{"thread":{"id":"t1","model":"gpt-5.4"}}}""")
+        assertTrue(startEvs.any { it is LinkEvent.Telemetry && it.model == "gpt-5.4" })
+        val tokEvs = codex.read("""{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"totalTokens":80000},"modelContextWindow":200000}}}""")
+        assertEquals(listOf(LinkEvent.Telemetry(contextPercent = 40)), tokEvs)
+
+        assertEquals("${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", effectiveCwd("opencode"))
+        assertEquals(Proot.GUEST_HOME, effectiveCwd("agy"))
+    }
+
+    @Test fun readGitBranchParsesSymbolicAndDetachedHead() {
+        val dir = createTempDirectory().toFile()
+        try {
+            assertNull(readGitBranch(dir))
+            File(dir, ".git").mkdirs()
+            File(dir, ".git/HEAD").writeText("ref: refs/heads/custom-design\n")
+            assertEquals("custom-design", readGitBranch(dir))
+            File(dir, ".git/HEAD").writeText("248ac183deadbeef\n")
+            assertEquals("248ac18", readGitBranch(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

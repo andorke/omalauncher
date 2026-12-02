@@ -236,6 +236,18 @@ object LauncherStyle {
 
     val unfoldedLayout get() = style[Style.UNFOLDED_LAYOUT]
 
+    val agentDeck
+        get() =
+            when (style[Style.AGENT_DECK]) {
+                "on" -> true
+                "off" -> false
+                else -> isNothing
+            }
+
+    val agentDeckMode get() = style[Style.AGENT_DECK_MODE]
+
+    val agentDeckStatusTop get() = style[Style.AGENT_DECK_STATUS_POS] == "top"
+
     val tileBorder: Color get() = color(style[Style.TILE_BORDER], Palette.border)
 
     val focusBorder: Color get() = color(style[Style.TILE_BORDER_FOCUSED], LauncherStyle.signalColor)

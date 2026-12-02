@@ -815,6 +815,7 @@ class VoiceSession(
                     notice = "$name: " + e.message.ifEmpty { str(R.string.voice_failed) }
                     return
                 }
+                is LinkEvent.Telemetry -> Unit
             }
         }
     }

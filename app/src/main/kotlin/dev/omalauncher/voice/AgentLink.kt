@@ -5,6 +5,7 @@ import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.widgets.WidgetEngine
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 sealed interface LinkEvent {
     data class Session(
@@ -53,6 +54,11 @@ sealed interface LinkEvent {
 
     data class Failed(
         val message: String,
+    ) : LinkEvent
+
+    data class Telemetry(
+        val model: String? = null,
+        val contextPercent: Int? = null,
     ) : LinkEvent
 }
 
@@ -142,6 +148,34 @@ fun voiceLink(
     voicePrompt: String = VOICE_PROMPT,
 ): AgentLink? = VOICE_FACTORIES[bin]?.invoke(write, voicePrompt)
 
+fun effectiveCwd(bin: String): String =
+    when (bin) {
+        "opencode", "kilo" -> "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}"
+        else -> Proot.GUEST_HOME
+    }
+
+fun readGitBranch(dir: File): String? {
+    val git = File(dir, ".git")
+    val headFile =
+        when {
+            git.isDirectory -> File(git, "HEAD")
+            git.isFile -> {
+                val ptr = runCatching { git.readText().trim() }.getOrNull() ?: return null
+                if (!ptr.startsWith("gitdir:")) return null
+                val rel = ptr.removePrefix("gitdir:").trim()
+                val target = if (rel.startsWith("/")) File(rel) else File(dir, rel)
+                File(target, "HEAD")
+            }
+            else -> return null
+        }
+    val head = runCatching { headFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+    return when {
+        head.startsWith("ref: refs/heads/") -> head.removePrefix("ref: refs/heads/").trim().ifEmpty { null }
+        head.startsWith("ref: ") -> head.removePrefix("ref: ").substringAfterLast('/').trim().ifEmpty { null }
+        else -> head.take(7)
+    }
+}
+
 /**
  * Claude Code over stream-json both ways: `claude -p --input-format stream-json`, one user message per prompt,
  * its partial messages as the reply streams, and approvals through `--permission-prompt-tool stdio`.
@@ -204,7 +238,10 @@ class ClaudeLink(
         when (ev.optString("type")) {
             "system" ->
                 when (ev.optString("subtype")) {
-                    "init" -> out += LinkEvent.Ready
+                    "init" -> {
+                        out += LinkEvent.Ready
+                        ev.optString("model").takeIf { it.isNotEmpty() }?.let { out += LinkEvent.Telemetry(model = it) }
+                    }
                     "api_retry" -> out += LinkEvent.Retrying(ev.optString("error", "network"))
                 }
             "stream_event" -> {
@@ -229,13 +266,25 @@ class ClaudeLink(
                     val images = if (name == "Read") listOfNotNull(input.optString("file_path").takeIf(::isImage)) else emptyList()
                     out += LinkEvent.Step(Steps.label(name, input), images, sub)
                 }
-            "result" ->
+            "result" -> {
+                ev.optJSONObject("usage")?.let { u ->
+                    val total =
+                        u.optLong("input_tokens") +
+                            u.optLong("cache_read_input_tokens") +
+                            u.optLong("cache_creation_input_tokens") +
+                            u.optLong("output_tokens")
+                    if (total > 0L) {
+                        val window = claudeContextWindow(ev).coerceAtLeast(1L)
+                        out += LinkEvent.Telemetry(contextPercent = ((total * 100L) / window).toInt().coerceIn(0, 100))
+                    }
+                }
                 out +=
                     if (ev.optBoolean("is_error")) {
                         LinkEvent.Done(error = ev.optString("result").ifEmpty { ev.optString("subtype") })
                     } else {
                         LinkEvent.Done()
                     }
+            }
             "control_request" -> {
                 val id = ev.optString("request_id")
                 val req = ev.optJSONObject("request") ?: JSONObject()
@@ -366,7 +415,7 @@ class AcpLink(
             val id = session
             if (id != null) {
                 loading = true
-                call("session/load", json("sessionId" to id, "cwd" to cwd, "mcpServers" to JSONArray())) { _, e -> loaded(e) }
+                call("session/load", json("sessionId" to id, "cwd" to cwd, "mcpServers" to JSONArray())) { result, e -> loaded(result, e) }
             } else {
                 newSession()
             }
@@ -380,13 +429,20 @@ class AcpLink(
             val id = result?.optString("sessionId")?.takeIf { it.isNotEmpty() }
             if (id == null) return@call listOf(LinkEvent.Failed(error?.let(::reason).orEmpty()))
             session = id
-            listOf(LinkEvent.Session(id)) + becomeReady()
+            val telemetry = acpModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+            listOf(LinkEvent.Session(id)) + becomeReady() + telemetry
         }
     }
 
-    private fun loaded(error: JSONObject?): List<LinkEvent> {
+    private fun loaded(
+        result: JSONObject?,
+        error: JSONObject?,
+    ): List<LinkEvent> {
         loading = false
-        if (error == null) return becomeReady()
+        if (error == null) {
+            val telemetry = acpModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+            return becomeReady() + telemetry
+        }
         session = null
         primed = false
         newSession()
@@ -442,6 +498,7 @@ class AcpLink(
                     ?.let { listOf(LinkEvent.Text(it)) } ?: emptyList()
             "tool_call" -> listOf(LinkEvent.Working, LinkEvent.Step(Steps.acpLabel(u), Steps.acpPaths(u).filter(::isImage)))
             "agent_thought_chunk" -> listOf(LinkEvent.Thinking)
+            "usage_update" -> acpUsage(u)?.let { listOf(it) } ?: emptyList()
             else -> emptyList()
         }
 
@@ -533,7 +590,10 @@ class CodexLink(
             notify("initialized")
             if (resume != null) {
                 call("thread/resume", threadParams().put("threadId", resume)) { result, e ->
-                    if (e == null && started(result) != null) return@call becomeReady()
+                    if (e == null && started(result) != null) {
+                        val telemetry = codexModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+                        return@call becomeReady() + telemetry
+                    }
                     listOf(LinkEvent.ResumeFailed).also { startThread() }
                 }
             } else {
@@ -549,7 +609,8 @@ class CodexLink(
     private fun startThread() {
         call("thread/start", threadParams()) { result, error ->
             val id = started(result) ?: return@call listOf(LinkEvent.Failed(error?.optString("message").orEmpty()))
-            listOf(LinkEvent.Session(id)) + becomeReady()
+            val telemetry = codexModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+            listOf(LinkEvent.Session(id)) + becomeReady() + telemetry
         }
     }
 
@@ -630,6 +691,7 @@ class CodexLink(
                 }
             "item/fileChange/requestApproval" ->
                 ask("f", id) { LinkEvent.Ask(it, acts[params.optString("itemId")] ?: Act(Act.Verb.Edit), params.optString("reason"), "codex:fileChange") }
+            "thread/tokenUsage/updated" -> codexUsage(params)?.let { listOf(it) } ?: emptyList()
             // Its other questions (user input, MCP forms, more permissions): not something to answer by voice.
             else -> null
         }
@@ -920,3 +982,44 @@ internal fun JSONObject.firstString(vararg keys: String) = keys.firstNotNullOfOr
 internal fun json(vararg fields: Pair<String, Any?>) = JSONObject().apply { for ((k, v) in fields) put(k, v) }
 
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
+
+private fun claudeContextWindow(ev: JSONObject): Long {
+    val usage = ev.optJSONObject("modelUsage")
+    if (usage != null) {
+        val keys = usage.keys()
+        while (keys.hasNext()) {
+            val w = usage.optJSONObject(keys.next())?.optLong("contextWindow", 0L) ?: 0L
+            if (w > 0L) return w
+        }
+    }
+    return 200_000L
+}
+
+private fun acpModel(result: JSONObject?): String? =
+    result?.optJSONObject("models")?.optString("currentModelId")?.takeIf { it.isNotEmpty() }
+        ?: result?.optString("model")?.takeIf { it.isNotEmpty() }
+
+private fun acpUsage(u: JSONObject): LinkEvent.Telemetry? {
+    val used = u.optLong("used", -1L)
+    val size = u.optLong("size", 0L)
+    if (used >= 0L && size > 0L) {
+        return LinkEvent.Telemetry(contextPercent = ((used * 100L) / size).toInt().coerceIn(0, 100))
+    }
+    val pct = u.optInt("contextPercent", -1)
+    return if (pct in 0..100) LinkEvent.Telemetry(contextPercent = pct) else null
+}
+
+private fun codexModel(result: JSONObject?): String? =
+    result?.optString("model")?.takeIf { it.isNotEmpty() }
+        ?: result?.optJSONObject("thread")?.optString("model")?.takeIf { it.isNotEmpty() }
+
+private fun codexUsage(params: JSONObject): LinkEvent.Telemetry? {
+    val usage = params.optJSONObject("tokenUsage") ?: params
+    val total =
+        usage.optJSONObject("total")?.optLong("totalTokens", 0L)?.takeIf { it > 0L }
+            ?: usage.optJSONObject("last")?.optLong("totalTokens", 0L)?.takeIf { it > 0L }
+            ?: usage.optLong("totalTokens", 0L)
+    if (total <= 0L) return null
+    val window = usage.optLong("modelContextWindow", 200_000L).coerceAtLeast(1L)
+    return LinkEvent.Telemetry(contextPercent = ((total * 100L) / window).toInt().coerceIn(0, 100))
+}
