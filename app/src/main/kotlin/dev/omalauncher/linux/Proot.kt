@@ -72,6 +72,8 @@ class Proot(
             "$GUEST_HOME/.config/omarchy/backgrounds" to LauncherData.userBackgroundsDir(context),
         )
 
+    fun dataBindMap(): Map<String, File> = dataBinds.toMap()
+
     /**
      * Android's Chinese, Japanese and Korean font, which the guest has none of (Arch's is ~300 MB).
      * Absent on some devices; the guest then goes without, as before.

@@ -272,7 +272,7 @@ class WidgetEngine(
         keybarShown += if (shown) 1 else -1
     }
 
-    fun stripSpec(): WidgetSpec? = listOf(STRIP, STOCK_STRIP).firstNotNullOfOrNull { name -> specs.firstOrNull { it.file.name == name && it.kind == OwlKind.Strip && it.program != null } }
+    fun stripSpec(): WidgetSpec? = listOf(STRIP, STOCK_STRIP).firstNotNullOfOrNull { name -> specs.firstOrNull { it.file.name == name && it.kind == OwlKind.Strip && it.program != null && !waitsForLinux(it) } }
 
     fun stripInstance(): WidgetInstance? = stripSpec()?.let(::instance)
 
@@ -677,6 +677,7 @@ class WidgetEngine(
             loaded = true
             val first = pages.firstOrNull { p -> itemsOn(p).any { !it.isFace } }
             if (first != null && first != 1) arrangePages(pages)
+            layout.initColumns(runtime.style.style[Style.COLUMNS], runtime.style.style[Style.UNFOLDED_COLUMNS])
             home.loaded()
         }
         checkDependencies(parsed)

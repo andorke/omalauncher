@@ -110,6 +110,14 @@ class WidgetLayout(
 
     fun columnsOf(screen: Screen) = columnsBy[screen]?.intValue ?: mainColumns
 
+    fun initColumns(
+        main: Int,
+        unfolded: Int,
+    ) {
+        if (!has(Screen.MAIN)) mainColumns = main
+        if (!has(Screen.UNFOLDED)) columnsBy[Screen.UNFOLDED]?.intValue = unfolded
+    }
+
     val columns get() = columnsOf(screen)
 
     init {

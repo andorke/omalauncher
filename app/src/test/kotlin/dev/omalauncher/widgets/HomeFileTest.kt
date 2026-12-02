@@ -108,4 +108,24 @@ class HomeFileTest {
             assertTrue(problems, part in problems)
         }
     }
+
+    @Test fun fiveColumnLayoutPreservesFifthColumnFolderWithoutDoubleRescale() {
+        val text =
+            """
+            version = 1
+            columns = 5
+            [[page]]
+            tiles = [
+              { folder = "Работа", apps = ["a", "b"], x = 3, y = 1 },
+              { folder = "Сбер", apps = ["c", "d"], x = 4, y = 1 }
+            ]
+            """.trimIndent()
+        val decoded = HomeFile.decode(Toml.parse(text), 5)
+        assertEquals(emptyList<String>(), decoded.problems)
+        assertEquals(5, decoded.layout.columns)
+        val tiles = (decoded.layout.pages.single() as TilePage).tiles.filterIsInstance<FolderTile>()
+        val sber = tiles.first { it.name == "Сбер" }
+        assertEquals(Cell(4, 1, 0, 0), sber.cell)
+        assertEquals(Cell(4, 1, 1, 1), Cell(4, 1, 1, 1).rescaled(5, 5))
+    }
 }

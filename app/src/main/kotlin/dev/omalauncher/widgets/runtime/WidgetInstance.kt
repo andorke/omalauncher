@@ -170,6 +170,8 @@ interface Services {
 
     fun guestFile(path: String): java.io.File?
 
+    fun hostBoundFile(path: String): java.io.File? = null
+
     fun fileUpdates(path: String): Flow<String>
 
     fun terminal(
@@ -741,7 +743,8 @@ class WidgetInstance(
                     var due = true
                     while (isActive) {
                         snapshotFlow { active() }.first { it }
-                        if (g.optional && !linux()) {
+                        val hostBound = g.kind == "file" && (g.arg?.const as? Str)?.v?.let(services::hostBoundFile) != null
+                        if (g.optional && !linux() && !hostBound) {
                             write(slot, Null)
                             snapshotFlow { linux() }.first { it }
                             continue
@@ -1301,3 +1304,37 @@ class WidgetInstance(
 private fun httpFailure(r: ShellResult) = "${if (r.code > 0) "HTTP ${r.code}" else "request failed"}: ${r.err}"
 
 private fun commandFailure(r: ShellResult) = "exit ${r.code}: ${r.err.lines().take(3).joinToString(" / ")}"
+
+fun resolveHostBoundPath(
+    guestPath: String,
+    dataBinds: Map<String, java.io.File>,
+    guestHome: String = "/root",
+): java.io.File? {
+    val expanded =
+        when {
+            guestPath == "~" -> guestHome
+            guestPath.startsWith("~/") -> "$guestHome/${guestPath.removePrefix("~/")}"
+            guestPath.startsWith("/") -> guestPath
+            else -> return null
+        }
+    val parts = ArrayList<String>()
+    for (seg in expanded.split('/')) {
+        when (seg) {
+            "", "." -> Unit
+            ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex) else return null
+            else -> parts += seg
+        }
+    }
+    val normalized = "/" + parts.joinToString("/")
+    for ((guestRoot, hostDir) in dataBinds) {
+        val root = guestRoot.trimEnd('/')
+        if (normalized == root || normalized.startsWith("$root/")) {
+            val rel = normalized.removePrefix(root).removePrefix("/")
+            val target = if (rel.isEmpty()) hostDir else java.io.File(hostDir, rel)
+            val rootCanon = runCatching { hostDir.canonicalFile }.getOrElse { hostDir }
+            val targetCanon = runCatching { target.canonicalFile }.getOrElse { target }
+            return if (targetCanon == rootCanon || targetCanon.path.startsWith(rootCanon.path + java.io.File.separator)) target else null
+        }
+    }
+    return null
+}
