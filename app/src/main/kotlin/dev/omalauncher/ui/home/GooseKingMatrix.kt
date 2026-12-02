@@ -42,12 +42,24 @@ fun GooseKingMatrix(
 ) {
     val covered = LocalHomeCovered.current
     var timeSec by remember(state) { mutableFloatStateOf(0f) }
+    var burstDone by remember(state) { mutableStateOf(false) }
     var pokeStartNanos by remember { mutableStateOf<Long?>(null) }
     var pokeElapsed by remember { mutableStateOf<Float?>(null) }
 
-    val animating = (state != GooseState.Off && state != GooseState.Ready) || pokeStartNanos != null
-    LaunchedEffect(state, animating, pokeStartNanos) {
+    val finiteBurstSec =
+        when (state) {
+            GooseState.Done -> 2.2f
+            GooseState.Cancelled -> 1.4f
+            GooseState.Failed -> 1.4f
+            else -> null
+        }
+
+    LaunchedEffect(state, pokeStartNanos) {
         if (state == GooseState.Off && pokeStartNanos == null) {
+            timeSec = 0f
+            return@LaunchedEffect
+        }
+        if (finiteBurstSec != null && burstDone && pokeStartNanos == null) {
             timeSec = 0f
             return@LaunchedEffect
         }
@@ -64,10 +76,12 @@ fun GooseKingMatrix(
         }
         var origin = 0L
         while (isActive) {
+            var finished = false
             withFrameNanos { now ->
                 if (covered()) return@withFrameNanos
                 if (origin == 0L) origin = now
-                timeSec = (now - origin) / 1_000_000_000f
+                val elapsed = (now - origin) / 1_000_000_000f
+                timeSec = elapsed
                 val ps = pokeStartNanos
                 if (ps != null) {
                     val pe = (now - ps) / 1_000_000_000f
@@ -77,8 +91,13 @@ fun GooseKingMatrix(
                     } else {
                         pokeElapsed = pe
                     }
+                } else if (finiteBurstSec != null && elapsed >= finiteBurstSec) {
+                    burstDone = true
+                    timeSec = 0f
+                    finished = true
                 }
             }
+            if (finished) break
         }
     }
 

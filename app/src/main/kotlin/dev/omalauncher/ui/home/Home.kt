@@ -459,7 +459,8 @@ fun HomeScreen(
             per = per,
             deckPage = homePageNum.takeIf { LauncherStyle.agentDeck && !turned && per == 1 },
             deckMode = deckMode,
-            imeBottomPx = if (deckActive && state.promptFocused) ime.getBottom(density) else 0,
+            imeBottomPx = if (deckActive && !terminals.typing) ime.getBottom(density) else 0,
+            promptBarPx = with(density) { barRoom.roundToPx() },
             deckSlot = { deckMod ->
                 LauncherDirection {
                     AgentDeckView(

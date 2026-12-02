@@ -677,7 +677,11 @@ class WidgetEngine(
             loaded = true
             val first = pages.firstOrNull { p -> itemsOn(p).any { !it.isFace } }
             if (first != null && first != 1) arrangePages(pages)
-            layout.initColumns(runtime.style.style[Style.COLUMNS], runtime.style.style[Style.UNFOLDED_COLUMNS])
+            val mainCols = runtime.style.style[Style.COLUMNS]
+            val unfoldedCols = runtime.style.style[Style.UNFOLDED_COLUMNS]
+            layout.initColumns(mainCols, unfoldedCols)
+            layout.regrid(mainCols, itemsByPageOn(Screen.MAIN).values.toList(), Screen.MAIN)
+            layout.regrid(unfoldedCols, itemsByPageOn(Screen.UNFOLDED).values.toList(), Screen.UNFOLDED)
             home.loaded()
         }
         checkDependencies(parsed)

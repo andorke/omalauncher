@@ -159,6 +159,65 @@ class ImportPixelLauncherTest(unittest.TestCase):
             set(plan["remove_widgets"]),
         )
 
+    def test_pixel_10_pro_row5_folders_stay_in_workspace_not_hotseat(self):
+        mod = load_module()
+        home_xml = """<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node bounds="[0,0][1280,2856]" class="android.widget.FrameLayout">
+    <node resource-id="com.google.android.apps.nexuslauncher:id/workspace" bounds="[0,0][1280,2320]" class="android.view.ViewGroup">
+      <node content-desc="Folder: Сбер" text="Сбер" class="com.android.launcher3.folder.FolderIcon" bounds="[1000,1980][1240,2260]" />
+      <node content-desc="Folder: Работа" text="Работа" class="com.android.launcher3.folder.FolderIcon" bounds="[760,1980][1000,2260]" />
+    </node>
+    <node resource-id="com.google.android.apps.nexuslauncher:id/hotseat" bounds="[0,2320][1280,2560]" class="android.view.ViewGroup">
+      <node content-desc="Folder: Chat" text="Chat" class="com.android.launcher3.folder.FolderIcon" bounds="[260,2340][500,2540]" />
+    </node>
+  </node>
+</hierarchy>
+"""
+        ws, hs = mod.collect_folder_nodes_on_home(home_xml)
+        self.assertEqual(["Работа", "Сбер"], [n["title"] for n in ws])
+        self.assertEqual(["Chat"], [n["title"] for n in hs])
+
+    def test_resolve_folder_apps_rejects_short_or_ambiguous_fuzzy_matches(self):
+        mod = load_module()
+        catalog = {
+            "Alpha One": "com.a/.One",
+            "Alpha Two": "com.a/.Two",
+            "СберБанк Онлайн": "ru.sberbankmobile/.Main",
+        }
+        resolved, missing = mod.resolve_folder_apps(["Al", "Alpha", "СберБанк Онл…"], catalog)
+        self.assertEqual([{"key": "ru.sberbankmobile/.Main", "label": "СберБанк Онл…"}], resolved)
+        self.assertEqual(["Al", "Alpha"], missing)
+
+    def test_apply_deployment_force_stops_before_writing_files(self):
+        mod = load_module()
+        calls = []
+
+        def fake_adb(serial, *args, input_bytes=None):
+            calls.append(args)
+            if len(args) >= 6 and "ls -1 files/widgets" in args[5]:
+                return "10-today.owl\nmy'odd.owl\n"
+            return ""
+
+        mod.adb_output = fake_adb
+        mod.time.sleep = lambda _: None
+        parsed = {
+            "screen0_folders": [
+                {"title": "Сбер", "apps": [{"key": "a/.A", "label": "A"}, {"key": "b/.B", "label": "B"}]}
+            ],
+            "hotseat_folders": [
+                {"title": "Chat", "apps": [{"key": "a/.A", "label": "A"}]}
+            ],
+        }
+        repo_root = Path(__file__).resolve().parent.parent
+        mod.apply_deployment("SER", parsed, repo_root)
+        stop_idx = next(i for i, c in enumerate(calls) if c == ("shell", "am", "force-stop", "dev.omalauncher"))
+        style_idx = next(i for i, c in enumerate(calls) if "style.toml" in " ".join(c) and "cat >" in " ".join(c))
+        start_idx = next(i for i, c in enumerate(calls) if c == ("shell", "am", "start", "-n", "dev.omalauncher/.MainActivity"))
+        self.assertLess(stop_idx, style_idx)
+        self.assertLess(style_idx, start_idx)
+        self.assertTrue(any("my'\"'\"'odd.owl" in " ".join(c) for c in calls))
+
 
 if __name__ == "__main__":
     unittest.main()

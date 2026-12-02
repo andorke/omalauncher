@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -275,7 +276,8 @@ private fun DesktopScreen(
                 Column(Modifier.graphicsLayer { if (!panelShown) translationX = state.barShift() * size.width }) {
                     CompositionLocalProvider(LocalBackdrop provides backdrop) {
                         // Compose's focus search doesn't go between the strip and home's tiles.
-                        if (LauncherStyle.recentApps && !drawerOpen && !(state.agentDeckActive && state.promptFocused)) {
+                        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                        if (LauncherStyle.recentApps && !drawerOpen && !(state.agentDeckActive && imeVisible)) {
                             RecentStrip(
                                 runtime,
                                 Modifier

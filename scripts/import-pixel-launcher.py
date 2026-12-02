@@ -4,6 +4,7 @@ import datetime
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -167,12 +168,20 @@ def resolve_folder_apps(labels, catalog):
     for label in labels:
         if is_excluded(label):
             continue
-        key = catalog.get(label) or lower_map.get(label.lower())
+        low = label.lower().strip()
+        key = catalog.get(label) or lower_map.get(low)
         if not key:
-            for k, v in lower_map.items():
-                if k.startswith(label.lower()) or label.lower().startswith(k):
-                    key = v
-                    break
+            ellipsized = low.endswith("…") or low.endswith("...")
+            stripped = low.rstrip("….").strip()
+            min_len = 3 if ellipsized else 4
+            if len(stripped) >= min_len:
+                matches = {
+                    v
+                    for k, v in lower_map.items()
+                    if k.startswith(stripped) or (len(k) >= 4 and stripped.startswith(k))
+                }
+                if len(matches) == 1:
+                    key = next(iter(matches))
         if key:
             if key not in seen_keys:
                 seen_keys.add(key)
@@ -387,6 +396,17 @@ def collect_folder_nodes_on_home(xml_text):
     root = ET.fromstring(xml_text)
     workspace_nodes = []
     hotseat_nodes = []
+    has_hotseat_container = any(
+        "hotseat" in (n.attrib.get("resource-id") or "") for n in root.iter("node")
+    )
+    screen_h = 0
+    for n in root.iter("node"):
+        b = parse_bounds(n.attrib.get("bounds"))
+        if b is not None and b[3] > screen_h:
+            screen_h = b[3]
+    if screen_h <= 0:
+        screen_h = 2400
+    hotseat_cutoff = int(screen_h * 0.84)
 
     def walk(node, in_hotseat):
         res_id = node.attrib.get("resource-id") or ""
@@ -410,7 +430,7 @@ def collect_folder_nodes_on_home(xml_text):
                 "cx": bounds[4],
                 "cy": bounds[5],
             }
-            if hot or bounds[5] > 1900:
+            if hot or (not has_hotseat_container and bounds[5] > hotseat_cutoff):
                 hotseat_nodes.append(item)
             else:
                 workspace_nodes.append(item)
@@ -485,7 +505,7 @@ def write_app_file_atomic(serial, rel_path, content_bytes):
         "dev.omalauncher",
         "sh",
         "-c",
-        f"cat > '{tmp_path}' && mv '{tmp_path}' '{rel_path}'",
+        f"cat > {shlex.quote(tmp_path)} && mv {shlex.quote(tmp_path)} {shlex.quote(rel_path)}",
         input_bytes=content_bytes,
     )
 
@@ -494,6 +514,7 @@ def apply_deployment(serial, parsed, repo_root):
     deduped, dupes, short = deduplicate_workspace(parsed["screen0_folders"])
     ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_dir = f"files/home/.backup-{ts}"
+    q_backup = shlex.quote(backup_dir)
     adb_output(
         serial,
         "shell",
@@ -501,11 +522,14 @@ def apply_deployment(serial, parsed, repo_root):
         "dev.omalauncher",
         "sh",
         "-c",
-        f"mkdir -p '{backup_dir}' files/style files/widgets/.removed files/home && "
-        f"cp -f files/home/layout.toml '{backup_dir}/layout.toml' 2>/dev/null || true; "
-        f"cp -f files/home/dock.json '{backup_dir}/dock.json' 2>/dev/null || true; "
-        f"cp -f files/style/style.toml '{backup_dir}/style.toml' 2>/dev/null || true",
+        f"mkdir -p {q_backup} files/style files/widgets/.removed files/home && "
+        f"cp -f files/home/layout.toml {shlex.quote(backup_dir + '/layout.toml')} 2>/dev/null || true; "
+        f"cp -f files/home/dock.json {shlex.quote(backup_dir + '/dock.json')} 2>/dev/null || true; "
+        f"cp -f files/style/style.toml {shlex.quote(backup_dir + '/style.toml')} 2>/dev/null || true",
     )
+
+    adb_output(serial, "shell", "am", "force-stop", "dev.omalauncher")
+    time.sleep(0.4)
 
     existing_raw = adb_output(
         serial,
@@ -531,6 +555,8 @@ def apply_deployment(serial, parsed, repo_root):
         write_app_file_atomic(serial, dst_name, data)
 
     for stale in plan["remove_widgets"]:
+        q_src = shlex.quote(f"files/widgets/{stale}")
+        q_dst = shlex.quote(f"files/widgets/.removed/{stale}")
         adb_output(
             serial,
             "shell",
@@ -538,7 +564,7 @@ def apply_deployment(serial, parsed, repo_root):
             "dev.omalauncher",
             "sh",
             "-c",
-            f"mv -f 'files/widgets/{stale}' 'files/widgets/.removed/{stale}' 2>/dev/null || true",
+            f"mv -f {q_src} {q_dst} 2>/dev/null || true",
         )
 
     write_app_file_atomic(
@@ -552,8 +578,6 @@ def apply_deployment(serial, parsed, repo_root):
         build_layout_toml(deduped).encode("utf-8"),
     )
 
-    adb_output(serial, "shell", "am", "force-stop", "dev.omalauncher")
-    time.sleep(0.5)
     adb_output(serial, "shell", "am", "start", "-n", "dev.omalauncher/.MainActivity")
     return {"backup_dir": backup_dir, "duplicates_skipped": dupes, "short_folders": short, "plan": plan}
 

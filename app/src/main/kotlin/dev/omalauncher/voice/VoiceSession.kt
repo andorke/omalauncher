@@ -44,6 +44,7 @@ class VoiceSession(
     private val agents: AgentStore,
     private val speaker: Speaker,
     private val hub: AgentHub? = null,
+    private val keepHubAlive: () -> Boolean = { true },
 ) {
     enum class Phase { Off, Starting, Idle, Thinking, Working, Approval }
 
@@ -427,8 +428,8 @@ class VoiceSession(
             val current = agent?.takeIf { a -> voiceAgents.any { it.bin == a.bin } }
             val pick =
                 wanted?.takeIf { it in voiceAgents }
-                    ?: current
                     ?: voiceAgents.firstOrNull { it.bin == hub.activeBin }
+                    ?: current
                     ?: voiceAgents.firstOrNull { it.bin == readJson(settingsFile)?.optString("agent") }
                     ?: voiceAgents.firstOrNull { it.bin == agents.default?.bin }
                     ?: voiceAgents.firstOrNull()
@@ -487,13 +488,24 @@ class VoiceSession(
         hushed = false
         if (hub != null) {
             approvals.firstOrNull()?.let { a ->
-                hub.appendNote(currentAgent.bin, said)
                 when {
                     a.choices != null -> hub.answerQuestion(a.id, said, currentAgent.bin)
-                    ALWAYS.containsMatchIn(said) -> hub.approve(a.id, allow = true, always = true, bin = currentAgent.bin)
-                    YES.containsMatchIn(said) -> hub.approve(a.id, allow = true, bin = currentAgent.bin)
-                    NO.matches(said) -> hub.approve(a.id, allow = false, bin = currentAgent.bin)
-                    else -> hub.approve(a.id, allow = false, instead = said, bin = currentAgent.bin)
+                    ALWAYS.containsMatchIn(said) -> {
+                        hub.appendUser(currentAgent.bin, said)
+                        hub.approve(a.id, allow = true, always = true, bin = currentAgent.bin)
+                    }
+                    YES.containsMatchIn(said) -> {
+                        hub.appendUser(currentAgent.bin, said)
+                        hub.approve(a.id, allow = true, bin = currentAgent.bin)
+                    }
+                    NO.matches(said) -> {
+                        hub.appendUser(currentAgent.bin, said)
+                        hub.approve(a.id, allow = false, bin = currentAgent.bin)
+                    }
+                    else -> {
+                        hub.appendUser(currentAgent.bin, said)
+                        hub.approve(a.id, allow = false, instead = said, bin = currentAgent.bin)
+                    }
                 }
                 return
             }
@@ -571,8 +583,13 @@ class VoiceSession(
 
     private fun noteAbout() {
         val a = about ?: return
-        if (agent == null || aboutNoted) return
+        val current = agent ?: return
+        if (aboutNoted) return
         aboutNoted = true
+        if (hub != null) {
+            hub.appendNote(current.bin, a.note)
+            return
+        }
         transcript += Entry("note", a.note)
         saveTranscript()
     }
@@ -709,9 +726,13 @@ class VoiceSession(
 
     fun openedAnew(about: About? = null) {
         val old = this.about
-        if (old != null && aboutNoted && transcript.lastOrNull() == Entry("note", old.note)) {
-            transcript.removeAt(transcript.lastIndex)
-            saveTranscript()
+        if (old != null && aboutNoted) {
+            if (hub != null) {
+                agent?.let { hub.removeLastNote(it.bin, old.note) }
+            } else if (transcript.lastOrNull() == Entry("note", old.note)) {
+                transcript.removeAt(transcript.lastIndex)
+                saveTranscript()
+            }
         }
         this.about = about
         aboutSent = null
@@ -791,6 +812,14 @@ class VoiceSession(
     private fun putAside() {
         val a = agent ?: return
         if (!said()) return
+        if (hub != null) {
+            val id = activeTab?.sessionId
+            if (id != null) keepPrevious(a, id, transcript.toList())
+            hub.newSession(a.bin)
+            aboutNoted = false
+            notice = null
+            return
+        }
         val id = session
         stopAgent()
         if (id != null) keepPrevious(a, id, transcript.toList())
@@ -910,7 +939,16 @@ class VoiceSession(
         files.execute { killTree(p) }
     }
 
-    private val idleStop = Runnable { if (screens == 0 && !busy && approvals.isEmpty()) stopAgent() }
+    private val idleStop =
+        Runnable {
+            if (screens == 0 && !busy && approvals.isEmpty()) {
+                if (hub != null) {
+                    if (!keepHubAlive()) agent?.let { hub.release(it.bin) }
+                } else {
+                    stopAgent()
+                }
+            }
+        }
 
     private fun scheduleIdleStop() {
         main.removeCallbacks(idleStop)
@@ -1068,7 +1106,7 @@ class VoiceSession(
         vararg args: Any,
     ) = AppLanguage.stringIn(context, speaker.locale, id, *args) ?: str(id, *args)
 
-    fun shown(act: Act): String = if (act.verb == Act.Verb.Tool) act.what.ifEmpty { str(R.string.voice_step_tool) } else str(STEP.getValue(act.verb), act.what)
+    fun shown(act: Act): String = formatStep(context, act)
 
     private fun said(
         act: Act,
@@ -1113,11 +1151,16 @@ class VoiceSession(
     /** The next owl-check overwrites it. */
     private fun keepImage(guestPath: String) {
         val source = proot.guestFile(guestPath)?.takeIf { it.isFile } ?: return
-        endReply()
         val images = File(dir, "images").apply { mkdirs() }
         images.listFiles()?.sortedBy { it.name }?.dropLast(29)?.forEach { it.delete() }
         val copy = File(images, "${System.nanoTime()}.${source.extension.lowercase()}")
         runCatching { source.copyTo(copy) }.onFailure { return }
+        if (hub != null) {
+            handOver(final = true)
+            agent?.let { hub.appendImage(it.bin, copy.path, guestPath) }
+            return
+        }
+        endReply()
         transcript.lastOrNull()?.takeIf { it.who == "image" && it.text.substringAfterLast('|') == guestPath }?.let {
             File(it.text.substringBefore('|')).delete()
             transcript.removeAt(transcript.lastIndex)
@@ -1225,6 +1268,16 @@ class VoiceSession(
         private val SENTENCE_END = Regex("(?<=[.!?])\\s+")
 
         internal fun needsLogin(notice: String) = LOGIN.containsMatchIn(notice)
+
+        internal fun formatStep(
+            context: Context,
+            act: Act,
+        ): String =
+            if (act.verb == Act.Verb.Tool) {
+                act.what.ifEmpty { context.getString(R.string.voice_step_tool) }
+            } else {
+                context.getString(STEP.getValue(act.verb), act.what)
+            }
 
         private val STEP =
             mapOf(

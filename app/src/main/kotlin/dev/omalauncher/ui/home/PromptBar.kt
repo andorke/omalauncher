@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -124,8 +125,15 @@ internal fun PromptBar(
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
     val deckDirect = state.agentDeckActive && !panelShown
     val agent = runtime.agents.default
+    val deckAgent =
+        if (deckDirect) {
+            runtime.agentHub.activeTab?.let { tab -> runtime.agents.installed.firstOrNull { it.bin == tab.bin } }
+        } else {
+            null
+        }
+    val activeAgent = deckAgent ?: agent
     val linux = linuxPhase(runtime) == LinuxPhase.Installed
-    val opensVoice = rememberOpensVoice(runtime, agent, linux)
+    val opensVoice = rememberOpensVoice(runtime, activeAgent, linux)
 
     fun offerLinux() {
         focusManager.clearFocus()
@@ -208,7 +216,7 @@ internal fun PromptBar(
     }
 
     fun tapMic() {
-        val talker = agent?.takeIf { linux && runtime.voice.opensFor(it) } ?: return talk(hold = false)
+        val talker = activeAgent?.takeIf { linux && runtime.voice.opensFor(it) } ?: return talk(hold = false)
         runtime.voice.prefer(talker)
         runtime.openVoice()
     }
@@ -299,7 +307,11 @@ internal fun PromptBar(
                 capsuleModifier,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                if (!deckDirect) {
+                    AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                } else {
+                    Spacer(Modifier.width(10.dp))
+                }
                 val shown = if (listening) speech.text else text
                 BasicTextField(
                     value = shown,

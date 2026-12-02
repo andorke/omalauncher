@@ -1177,6 +1177,7 @@ private fun TextNode(
             "small", "label" -> 11.sp
             else -> WIDGET_TEXT_SIZE
         }
+    val resolvedSize = textUnit(p.observe("fontSize")) ?: size
     val defaultColor: () -> Color = if (style == "muted" || style == "label") ({ Palette.muted }) else ({ Palette.foreground })
     val color = p.color("color", defaultColor)
     val rtl = p.inst.program.rtl
@@ -1184,14 +1185,14 @@ private fun TextNode(
         if (p.has("font")) {
             fontFamily(p.observe("font"), p.inst)
         } else if (LauncherStyle.isNothing) {
-            if (style == "huge" || style == "title") LauncherStyle.displayFont else LauncherStyle.bodyFont
+            if (style == "huge" || style == "title" || resolvedSize.value >= 22f) LauncherStyle.displayFont else LauncherStyle.bodyFont
         } else {
             LauncherStyle.font
         }
     val textStyle =
         TextStyle(
             fontFamily = font,
-            fontSize = textUnit(p.observe("fontSize")) ?: size,
+            fontSize = resolvedSize,
             fontWeight = weight(p.observe("fontWeight")) ?: if (p.observe("bold")?.truthy == true) FontWeight.Bold else null,
             letterSpacing = textUnit(p.observe("letterSpacing")) ?: androidx.compose.ui.unit.TextUnit.Unspecified,
             fontStyle = if (p.observe("italic")?.truthy == true) FontStyle.Italic else null,

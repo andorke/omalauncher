@@ -281,6 +281,7 @@ internal fun HomeGrid(
     deckPage: Int? = null,
     deckMode: AgentDeckMode = AgentDeckMode.Split,
     imeBottomPx: Int = 0,
+    promptBarPx: Int = 0,
     deckSlot: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -350,10 +351,16 @@ internal fun HomeGrid(
                     Grid(width, height, gap, deckGridPad, cols, false, null, if (deckMode == AgentDeckMode.Split) splitFolderRows else 0, per)
                 }
             }
+        val imeDeckHeight =
+            if (imeBottomPx > 0) {
+                (height - imeBottomPx - promptBarPx - gap - pad.top).coerceAtLeast(with(density) { 160.dp.roundToPx() })
+            } else {
+                null
+            }
         val targetDeckHeight =
             when (deckMode) {
-                AgentDeckMode.Split -> (splitGridTop - gap - pad.top - imeBottomPx).coerceAtLeast(with(density) { 180.dp.roundToPx() })
-                AgentDeckMode.Full -> (height - pad.bottom - pad.top - imeBottomPx).coerceAtLeast(with(density) { 200.dp.roundToPx() })
+                AgentDeckMode.Split -> imeDeckHeight ?: (splitGridTop - gap - pad.top).coerceAtLeast(with(density) { 180.dp.roundToPx() })
+                AgentDeckMode.Full -> imeDeckHeight ?: (height - pad.bottom - pad.top).coerceAtLeast(with(density) { 200.dp.roundToPx() })
                 AgentDeckMode.Collapsed -> collapsedDeckPx
             }
         val animatedDeckHeight by animateFloatAsState(targetDeckHeight.toFloat(), MotionSpecs.DeckSheetSpring, label = "deckHeight")
@@ -479,8 +486,9 @@ internal fun HomeGrid(
                                 }
                             }
                             val (slots, grids) = current
+                            val (dPage, dGrid, _) = latestDeck
                             val over = pagesAt(pager.targetPage, slots)
-                            val g = gridFor(over, grids)
+                            val g = gridFor(over, grids, dPage, dGrid)
                             val side = g.side(position)
                             val at = g.local(position, side)
                             val page = over.getOrNull(side)
@@ -575,7 +583,8 @@ internal fun HomeGrid(
                         if (open == null) arrange.folder = null
                         if (open == null && sel == null && page == dPage && dRect != null && dRect.has(start)) return@awaitEachGesture
                         if (open != null && folderPage != null) {
-                            val fg = FolderGeometry(size.width, g.height, g.cellW, g.cellH, g.gap, open.apps.size, this)
+                            val baseGrid = grids.first
+                            val fg = FolderGeometry(size.width, baseGrid.height, baseGrid.cellW, baseGrid.cellH, baseGrid.gap, open.apps.size, this)
                             val hit = open.apps.indices.firstOrNull { fg.app(it).has(start) }
                             if (open.apps.any { it.key == sel }) {
                                 if (arrange.bar?.has(start) == true) return@awaitEachGesture
@@ -717,12 +726,14 @@ internal fun HomeGrid(
 
             val openFolder = arrange.folder?.let { key -> pagesAt(pager.currentPage, slots).firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
             if (openFolder != null) {
-                val openPage = pagesAt(pager.currentPage, slots).firstOrNull { p -> itemsOn(p).any { it.key == openFolder.key } }
+                val shownOpen = pagesAt(pager.currentPage, slots)
+                val openSide = sideOf(openFolder.key, shownOpen).coerceAtLeast(0)
+                val openPage = shownOpen.getOrNull(openSide)
                 val sourceGrid = if (openPage != null && openPage == deckPage && deckGrid != null) deckGrid else grid
                 val fg = FolderGeometry(width * per, grid.height, grid.cellW, grid.cellH, gap, openFolder.apps.size, density)
                 val folderOrigin =
                     layout.cell(openFolder.key)?.let { cell ->
-                        val r = sourceGrid.rect(openFolder, sourceGrid.fit(cell, openFolder))
+                        val r = sourceGrid.screen(sourceGrid.rect(openFolder, sourceGrid.fit(cell, openFolder)), openSide)
                         Offset((r.left + r.right) / 2f, (r.top + r.bottom) / 2f)
                     }
                 FolderPanel(

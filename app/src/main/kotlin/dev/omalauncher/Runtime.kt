@@ -147,7 +147,7 @@ class Runtime(
     private val agentHubLazy = lazy { AgentHub.create(context, proot, agents) }
     val agentHub by agentHubLazy
 
-    private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker, agentHub) }
+    private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker, agentHub) { style.style[Style.AGENT_DECK] == "on" } }
     val voice by voiceSession
 
     val glance by lazy { GlanceStore(context, calendar, location, widgets.services, scope) }

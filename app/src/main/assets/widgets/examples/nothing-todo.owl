@@ -39,7 +39,7 @@ widget "nothing-todo" {
   state nextId = 100 persist
   state lists = [[], [], [], [], []] persist
 
-  source sync = file("~/.config/omalauncher/todo.json") json optional
+  source sync = file("~/.config/omalauncher/home/todo.json") json optional
 
   on sync {
     if sync != null && len(sync) == 5 {

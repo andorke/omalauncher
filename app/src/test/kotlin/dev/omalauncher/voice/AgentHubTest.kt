@@ -119,4 +119,40 @@ class AgentHubTest {
         assertTrue(codexSession.closed)
         assertEquals(VoiceSession.Phase.Off, codexTab.phase)
     }
+
+    @Test fun staleExitFromClosedSessionDoesNotKillReplacement() {
+        val spawned = mutableListOf<FakeSession>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+                launcher = { spec, _, onEvents ->
+                    val fake = FakeSession(spec.bin).also { it.emit = onEvents }
+                    spawned += fake
+                    onEvents(listOf(LinkEvent.Ready))
+                    fake
+                },
+                postMain = { it() },
+            )
+
+        hub.ensureStarted("agy")
+        val first = spawned[0]
+        val tab = hub.tab("agy")!!
+        assertEquals(VoiceSession.Phase.Idle, tab.phase)
+
+        hub.newSession("agy")
+        assertTrue(first.closed)
+        hub.ensureStarted("agy")
+        val second = spawned[1]
+        assertFalse(second.closed)
+        assertEquals(VoiceSession.Phase.Idle, tab.phase)
+
+        first.emit(listOf(LinkEvent.Failed("exited 137")))
+        assertFalse("stale exit must not close replacement session", second.closed)
+        assertEquals(VoiceSession.Phase.Idle, tab.phase)
+        assertEquals(GooseState.Ready, tab.gooseState)
+        assertEquals(null, tab.notice)
+
+        second.emit(listOf(LinkEvent.Text("Alive!")))
+        assertEquals("Alive!", tab.reply)
+    }
 }

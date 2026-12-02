@@ -135,6 +135,7 @@ class AgentTab(
     internal var afterTool: Boolean = false
     internal var keptEarly: Boolean = false
     internal var handle: AgentSessionHandle? = null
+    internal var generation: Long = 0L
 
     val busy get() = turns > 0
 }
@@ -150,7 +151,8 @@ class AgentHub(
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val initialTabs = initialSpecs.map { spec -> AgentTab(spec.bin, spec.label, spec.proto, spec.cwd) }
 
-    val tabs = mutableStateListOf<AgentTab>().apply { addAll(initialTabs) }
+    var tabs by mutableStateOf<List<AgentTab>>(initialTabs)
+        private set
 
     var activeBin by mutableStateOf(initialTabs.firstOrNull()?.bin.orEmpty())
         private set
@@ -176,8 +178,7 @@ class AgentHub(
             if (old.bin !in keepBins) closeTab(old)
         }
         if (tabs.map { it.bin } != next.map { it.bin }) {
-            tabs.clear()
-            tabs.addAll(next)
+            tabs = next
         }
         if (activeBin.isEmpty() || tabs.none { it.bin == activeBin }) {
             activeBin = tabs.firstOrNull()?.bin.orEmpty()
@@ -198,17 +199,27 @@ class AgentHub(
         t.phase = VoiceSession.Phase.Starting
         t.gooseState = GooseState.Starting
         t.notice = null
+        val gen = ++t.generation
         val spec = AgentTabSpec(t.bin, t.label, t.proto, t.cwd)
         val created =
             launcher(spec, t.sessionId) { evs ->
-                postMain { handleEvents(t, evs) }
+                postMain {
+                    if (t.generation == gen) handleEvents(t, evs)
+                }
             }
         if (created == null) {
-            t.phase = VoiceSession.Phase.Off
-            t.gooseState = GooseState.Off
+            if (t.generation == gen) {
+                t.phase = VoiceSession.Phase.Off
+                t.gooseState = GooseState.Off
+            }
             return null
         }
-        t.handle = created
+        if (t.generation == gen) {
+            t.handle = created
+        } else {
+            created.close()
+            return null
+        }
         return t
     }
 
@@ -255,6 +266,10 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         val a = t.approvals.firstOrNull { it.id == id } ?: return
+        if (t.reply.isNotBlank()) {
+            flushReply(t)
+            t.keptEarly = true
+        }
         t.approvals.remove(a)
         if (always && a.key.isNotEmpty()) t.always += a.key
         val what = if (a.act.verb == Act.Verb.Run) a.act.what else a.label
@@ -281,6 +296,10 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         val a = t.approvals.firstOrNull { it.id == id } ?: return
+        if (t.reply.isNotBlank()) {
+            flushReply(t)
+            t.keptEarly = true
+        }
         t.approvals.remove(a)
         if (answer != null) {
             t.transcript += VoiceSession.Entry("you", answer)
@@ -366,7 +385,48 @@ class AgentHub(
         saveTranscript(t)
     }
 
+    fun appendUser(
+        bin: String,
+        text: String,
+    ) {
+        val t = tab(bin) ?: return
+        if (t.reply.isNotBlank()) {
+            flushReply(t)
+            t.keptEarly = true
+        }
+        t.transcript += VoiceSession.Entry("you", text)
+        saveTranscript(t)
+    }
+
+    fun removeLastNote(
+        bin: String,
+        text: String,
+    ) {
+        val t = tab(bin) ?: return
+        if (t.transcript.lastOrNull() == VoiceSession.Entry("note", text)) {
+            t.transcript.removeAt(t.transcript.lastIndex)
+            saveTranscript(t)
+        }
+    }
+
+    fun appendImage(
+        bin: String,
+        copyPath: String,
+        guestPath: String,
+    ) {
+        val t = tab(bin) ?: return
+        flushReply(t)
+        t.transcript.lastOrNull()?.takeIf { it.who == "image" && it.text.substringAfterLast('|') == guestPath }?.let {
+            val oldFile = File(it.text.substringBefore('|'))
+            files.execute { oldFile.delete() }
+            t.transcript.removeAt(t.transcript.lastIndex)
+        }
+        t.transcript += VoiceSession.Entry("image", "$copyPath|$guestPath")
+        saveTranscript(t)
+    }
+
     private fun closeTab(t: AgentTab) {
+        t.generation++
         val h = t.handle
         t.handle = null
         if (t.turns > 0) saveSession(t, busy = true)
@@ -650,12 +710,21 @@ class AgentHub(
                     Thread({
                         runCatching {
                             started.inputStream.bufferedReader().forEachLine { line ->
-                                val evs = runCatching { link.read(line) }.getOrDefault(emptyList())
-                                if (evs.isNotEmpty()) onEvents(evs)
+                                main.post {
+                                    if (process === started) {
+                                        val evs =
+                                            runCatching { link.read(line) }
+                                                .onFailure { Log.w(TAG, "read failed for ${spec.bin}", it) }
+                                                .getOrDefault(emptyList())
+                                        if (evs.isNotEmpty()) onEvents(evs)
+                                    }
+                                }
                             }
                         }
                         val code = runCatching { started.waitFor() }.getOrDefault(-1)
-                        if (code != 0) onEvents(listOf(LinkEvent.Failed("exited $code")))
+                        main.post {
+                            if (process === started && code != 0) onEvents(listOf(LinkEvent.Failed("exited $code")))
+                        }
                     }, "hub-read-${spec.bin}").apply { isDaemon = true }.start()
                     Thread({
                         runCatching {
@@ -666,24 +735,27 @@ class AgentHub(
                     }, "hub-err-${spec.bin}").apply { isDaemon = true }.start()
 
                     object : AgentSessionHandle {
-                        override fun sendPrompt(text: String) = writer.execute { runCatching { link.prompt(text) } }
+                        override fun sendPrompt(text: String) {
+                            runCatching { link.prompt(text) }.onFailure { Log.w(TAG, "prompt failed for ${spec.bin}", it) }
+                        }
 
                         override fun sendAnswer(
                             id: String,
                             allow: Boolean,
                             always: Boolean,
                             instead: String?,
-                        ): Boolean {
-                            val took = runCatching { link.answer(id, allow, always, instead) }.getOrDefault(false)
-                            return took
-                        }
+                        ): Boolean = runCatching { link.answer(id, allow, always, instead) }.getOrDefault(false)
 
                         override fun sendQuestionAnswer(
                             id: String,
                             answer: String?,
-                        ) = writer.execute { runCatching { link.answerQuestion(id, answer) } }
+                        ) {
+                            runCatching { link.answerQuestion(id, answer) }.onFailure { Log.w(TAG, "answer failed for ${spec.bin}", it) }
+                        }
 
-                        override fun sendCancel() = writer.execute { runCatching { link.cancel() } }
+                        override fun sendCancel() {
+                            runCatching { link.cancel() }.onFailure { Log.w(TAG, "cancel failed for ${spec.bin}", it) }
+                        }
 
                         override fun close() {
                             val p = process
@@ -695,8 +767,11 @@ class AgentHub(
                 branchReader = { cwd ->
                     proot.guestFile(cwd)?.let(::readGitBranch)
                 },
-                postMain = { block -> main.post(block) },
+                postMain = { block ->
+                    if (Looper.myLooper() == Looper.getMainLooper()) block() else main.post(block)
+                },
                 storageDir = storage,
+                stepFormatter = { act -> VoiceSession.formatStep(context, act) },
             )
         }
     }
