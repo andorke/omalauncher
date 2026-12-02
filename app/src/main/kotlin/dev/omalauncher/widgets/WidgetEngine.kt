@@ -1035,6 +1035,7 @@ class WidgetEngine(
     /** Agents run in a project of their own read only their own global file, which points at the guide. */
     fun guestManaged(): List<Managed> =
         listOf(Managed.text(File(proot.home, GUEST_GUIDE), Policy.Owned) { agentGuide(limits) }) +
+            listOf(Managed.text(File(proot.home, GUEST_USER_PROMPT), Policy.Seeded) { USER_PROMPT_TEMPLATE }) +
             listOf("AGENTS.md", "CLAUDE.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { agentGuideCopy(limits) } } +
             AGENT_GLOBAL_FILES.map { Managed.text(File(proot.home, it), Policy.Seeded) { AGENT_GLOBAL_POINTER } } +
             listOf("owl-check", "owl-send").map { bin ->
@@ -1068,108 +1069,131 @@ class WidgetEngine(
 
         const val GUEST_GUIDE = ".config/omalauncher/AGENTS.md"
 
-        /** Global instructions of agents that don't read ~/AGENTS.md from a project of their own: Codex, OpenCode, Qwen Code. */
-        private val AGENT_GLOBAL_FILES = listOf(".codex/AGENTS.md", ".config/opencode/AGENTS.md", ".qwen/QWEN.md")
+        const val GUEST_USER_PROMPT = ".config/omalauncher/USER_PROMPT.md"
+
+        /** Global instructions of agents that don't read ~/AGENTS.md from a project of their own: Codex, OpenCode, Qwen Code, Antigravity. */
+        internal val AGENT_GLOBAL_FILES =
+            listOf(
+                ".codex/AGENTS.md",
+                ".config/opencode/AGENTS.md",
+                ".qwen/QWEN.md",
+                ".gemini/config/rules/omalauncher.md",
+            )
+
+        private val USER_PROMPT_TEMPLATE =
+            """
+            # Мои правила для агентов
+
+            <!-- Добавь ниже свои правила, стиль ответов и личный контекст. Лаунчер не перезаписывает этот файл после правок. -->
+            """.trimIndent() + "\n"
+
+        private val HTML_COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+
+        fun userPromptText(home: File): String? {
+            val file = File(home, GUEST_USER_PROMPT)
+            if (!file.isFile) return null
+            val raw = runCatching { file.readText() }.getOrNull() ?: return null
+            val cleaned =
+                raw
+                    .replace(HTML_COMMENT, "")
+                    .lineSequence()
+                    .filterNot { it.trimStart().startsWith("#") }
+                    .joinToString("\n")
+                    .trim()
+            return cleaned.ifEmpty { null }
+        }
 
         private val AGENT_GLOBAL_POINTER =
             """
             # omalauncher
 
-            This Linux runs inside an Android launcher, omalauncher, as Arch Linux ARM under proot. Before working on
-            the phone, its home screen, widgets or apps (`.owl` files), or on why something doesn't work in this Linux
-            (there is no systemd), read ~/$GUEST_GUIDE: the launcher keeps it up to date.
+            Этот Linux работает внутри Android-лаунчера omalauncher как Arch Linux ARM под proot. Отвечай пользователю на русском языке.
+            Перед работой с телефоном, главным экраном, виджетами и приложениями (`.owl`), или если в этом Linux что-то ведёт себя необычно
+            (нет systemd), прочитай ~/$GUEST_GUIDE (лаунчер держит его актуальным) и пользовательские правила ~/$GUEST_USER_PROMPT.
             """.trimIndent() + "\n"
 
         private val AGENT_GUIDE =
             """
             # omalauncher
 
-            This Arch system runs inside an Android launcher, omalauncher; its source is at
-            https://github.com/SimonSchubert/omalauncher, should you need to understand how the launcher works.
+            Эта система Arch Linux работает внутри Android-лаунчера omalauncher; исходный код:
+            https://github.com/SimonSchubert/omalauncher.
+            Отвечай пользователю на русском языке, если он не просит другой язык. Если файл ~/$GUEST_USER_PROMPT содержит
+            пользовательские правила, учитывай их в работе.
 
-            ## This Linux
+            ## Этот Linux
 
-            It's Arch Linux ARM under proot, not a booted system: you are root already (no sudo needed), and there is no
-            systemd (systemctl, services and timers don't work), no cron, no Docker and no kernel modules. A server, bot or
-            gateway keeps running in the background, but only as long as the terminal or window it was started in stays
-            open, and nothing starts it again: run it in the foreground there. An agent's own scheduler is such a program:
-            Hermes's cron jobs and messaging bots only run while a window with Hermes is open.
+            Это Arch Linux ARM под proot, а не полноценная загруженная система: ты уже root (`sudo` не нужен), здесь нет
+            `systemd` (`systemctl`, сервисы и таймеры не работают), нет `cron`, Docker и модулей ядра. Сервер, бот или шлюз
+            работают в фоне только пока открыто окно или терминал, в котором их запустили, и автоматически не перезапускаются:
+            запускай их на переднем плане.
 
-            Install packages with pacman or yay, command-line tools with mise. A Chromium that a tool downloads
-            (Playwright, an agent's browser) needs --no-sandbox, as you are root, and its libraries from pacman: nss
-            at-spi2-core libcups libxcomposite libxdamage libxrandr mesa cairo pango.
+            Пакеты ставь через `pacman` или `yay`, CLI-инструменты — через `mise`. Скачанному Chromium (Playwright, браузер
+            агента) нужен флаг `--no-sandbox` (ты root) и библиотеки из pacman: `nss at-spi2-core libcups libxcomposite
+            libxdamage libxrandr mesa cairo pango`.
 
-            ## Files and apps
+            ## Файлы и приложения
 
-            /sdcard is the phone's own storage, but it shows only the files Linux put there itself: save files for the
-            user's other apps in /sdcard/Download or /sdcard/Documents (pictures in /sdcard/Pictures). The user's other
-            files are in the phone folders they let Linux reach, which have no path: `omalauncher folders` lists them,
-            `omalauncher ls`, `get` and `put` list and copy files in and out, and `omalauncher pick` lets the user choose
-            any file on the phone. What the user shares to Linux from another app's share sheet is saved in ~/Downloads,
-            text and links as a shared-<date>-<time>.txt file.
+            `/sdcard` — внутренняя память телефона; без доступа ко всем файлам там видны только файлы, созданные самим Linux
+            (сохраняй файлы для других приложений в `/sdcard/Download`, `/sdcard/Documents` или `/sdcard/Pictures`). Остальные
+            папки телефона, к которым пользователь дал доступ, открываются через команды: `omalauncher folders` выводит список,
+            `omalauncher ls`, `get` и `put` показывают и копируют файлы, а `omalauncher pick` открывает системный выбор файлов.
+            То, чем пользователь поделился в Linux через меню «Поделиться», сохраняется в `~/Downloads` (текст и ссылки — в
+            `shared-<date>-<time>.txt`).
 
-            xdg-open opens http(s) links in Android's browser; `omarchy-edit <file>` opens a file in the launcher's
-            editor and `omarchy-files [folder]` its file manager; GUI apps (Wayland) open as windows on the launcher.
+            `xdg-open` открывает http(s)-ссылки в браузере Android; `omarchy-edit <file>` открывает файл в редакторе лаунчера,
+            `omarchy-files [folder]` — файловый менеджер; GUI-приложения (Wayland) открываются как окна поверх лаунчера.
 
-            ## Widgets, apps and panels
+            ## Виджеты, приложения и панели
 
-            Home-screen widgets are `.owl` files in ~/$GUEST_DIR, written in a small declarative language documented in
-            README.md there (and docs/ next to it); so are apps for the app drawer (`app "name" { }`) and panels that
-            swiping up or down on home opens (`panel "name" { }`, picked with gestures.swipe-up and gestures.swipe-down in
-            ~/${StyleStore.GUEST_DIR}/${StyleStore.FILE}). When the user asks for an app, a game or a tool for the phone,
-            write it as an owl app unless they ask for something else, such as a web page or a Linux program; README.md
-            lists games and other examples to start from.
+            Виджеты главного экрана — это файлы `.owl` в `~/$GUEST_DIR` на декларативном языке из `README.md` (и `docs/` рядом);
+            там же лежат приложения меню (`app "name" { }`) и панели для свайпа вверх/вниз (`panel "name" { }`, задаются через
+            `gestures.swipe-up` и `gestures.swipe-down` в `~/${StyleStore.GUEST_DIR}/${StyleStore.FILE}`). Если пользователь
+            просит приложение, игру или инструмент для телефона, пиши его на `.owl`, если не попросили веб-страницу или
+            Linux-программу.
 
-            The app drawer is the panel drawer.owl there: to change the drawer, edit it; .stock-drawer.owl is the drawer
-            as this launcher ships it. Likewise keybar.owl (`keybar "name" { }`) is the terminal key bar over the soft
-            keyboard while typing in a terminal, and .stock-keybar.owl the bar as shipped; strip.owl (`strip "name" { }`)
-            is the strip of recent apps above home's prompt bar, and .stock-strip.owl the strip as shipped.
+            Меню приложений — это панель `drawer.owl` (`.stock-drawer.owl` — исходная версия). Аналогично `keybar.owl`
+            (`keybar "name" { }`) — панель доп. клавиш над клавиатурой терминала (`.stock-keybar.owl` — исходная), а `strip.owl`
+            (`strip "name" { }`) — полоса недавних приложений над строкой ввода (`.stock-strip.owl` — исходная).
 
-            Saved files show up on the phone within a second. After saving, run `owl-check <file>`: it prints the errors
-            and the path of a PNG of the tile or view, drawn with live data; look at it to check the layout. examples/
-            holds more widgets to learn from or move up to use. Scripts and hooks can set a running widget's state or
-            refresh it with `owl-send <file> set <state> <value>` and `owl-send <file> refresh`.
+            Сохранённые файлы подхватываются за секунду. После сохранения запускай `owl-check <file>`: он печатает ошибки и путь
+            к PNG-превью с живыми данными — открой его и проверь вёрстку. В `examples/` лежат готовые примеры. Скрипты и хуки
+            могут обновлять состояние виджета через `owl-send <file> set <state> <value>` и `owl-send <file> refresh`.
 
-            ## The launcher's look and home
+            ## Внешний вид и главный экран
 
-            The launcher's look (theme, background, tile spacing and borders, corners, the system bars' colors, the
-            terminals' font) is ~/${StyleStore.GUEST_DIR}/${StyleStore.FILE}; ${StyleStore.DEFAULTS} next to it lists
-            every setting with its default and range. Changes show within a second; ${StyleStore.ERRORS} there says what
-            was ignored and why.
+            Оформление лаунчера (тема, обои, отступы, скругления, цвета системных панелей, шрифт терминалов) задаётся в
+            `~/${StyleStore.GUEST_DIR}/${StyleStore.FILE}`; рядом лежит `${StyleStore.DEFAULTS}` со всеми параметрами и
+            диапазонами, а `${StyleStore.ERRORS}` показывает, что было проигнорировано.
 
-            Where everything on home is (pages in order, faces, widgets, pinned apps and folders, each tile's cell) is
-            ~/${HomeStore.GUEST_DIR}/${HomeStore.FILE}; edit it to move, resize or pin things or reorder pages;
-            ${HomeStore.ERRORS} next to it says what was left out and why. docs/home.md in the widgets folder explains it.
+            Расположение элементов на главном экране (страницы, экраны, виджеты, закреплённые приложения и папки) хранится в
+            `~/${HomeStore.GUEST_DIR}/${HomeStore.FILE}`; ошибки разбора попадают в `${HomeStore.ERRORS}`. Подробности — в
+            `docs/home.md`.
 
-            ## The phone
+            ## Телефон
 
-            The phone's approximate location, its calendar, the AirPods connected to it and its battery are
-            `omalauncher location`, `omalauncher calendar [days]`, `omalauncher airpods` and `omalauncher battery`
-            (JSON; `omalauncher --help` says more), where the launcher was allowed them.
-            `omalauncher notify <title> [text]` puts a notification on the phone, to tell the user something they should
-            know while away, such as a long task being done; `omalauncher share <file>...` opens Android's share sheet for files, to send them on
-            with an app the user picks. `omalauncher version` prints the launcher's version and the commands it has.
+            Команды доступа к телефону (выводят JSON; подробнее `omalauncher --help`): `omalauncher location`,
+            `omalauncher calendar [days]`, `omalauncher airpods`, `omalauncher battery` (если разрешения выданы).
+            `omalauncher notify <title> [text]` показывает уведомление на телефоне; `omalauncher share <file>...` открывает
+            системное меню «Поделиться»; `omalauncher version` печатает версию лаунчера и список доступных команд.
 
-            ## Other devices
+            ## Другие устройства
 
-            Connected devices (the user's other phones and Omarchy computers with the Omalauncher plugin) keep widgets,
-            their `persist` values, the theme and the background the same as this phone, over SSH on the local network.
-            `omalauncher devices` lists them both ways, with what syncs with each;
-            `omalauncher devices sync <device> theme|background on|off` and `… widget <name> on|off` change that,
-            `omalauncher devices disconnect <device>` forgets one, and `omalauncher devices connect` puts a code on the
-            screen for the user to scan with the other device. Only the user can accept a device, by confirming on the
-            one that scans. `omalauncher-sync call <request>…` sends one request to a device this phone follows and
-            prints its JSON answer (`omalauncher-sync --help` lists them: its widgets, a widget's file or values, its
-            theme…); `--device=<name>` picks one when there are several.
+            Связанные устройства (другие телефоны и компьютеры с Omarchy) синхронизируют виджеты, `persist`-значения, тему и
+            обои по SSH в локальной сети. `omalauncher devices` выводит список устройств; `omalauncher devices sync <device>
+            theme|background on|off` и `… widget <name> on|off` управляют синхронизацией; `omalauncher devices disconnect
+            <device>` отключает устройство; `omalauncher devices connect` показывает код для сканирования на другом устройстве
+            (подтверждает всегда пользователь). `omalauncher-sync call <request>…` отправляет запрос на связанное устройство и
+            возвращает JSON (`omalauncher-sync --help`; `--device=<name>` выбирает устройство).
             """.trimIndent() + "\n"
 
         internal fun agentGuide(limits: BuildLimits) = AGENT_GUIDE + limits.guide
 
         private fun agentGuideCopy(limits: BuildLimits) =
             agentGuide(limits).replaceFirst(
-                "\n\n## This Linux",
-                "\n\nThe launcher keeps this file up to date until it's edited; ~/$GUEST_GUIDE always matches the installed " +
-                    "launcher, so where the two differ, that one is right.\n\n## This Linux",
+                "\n\n## Этот Linux",
+                "\n\nЛаунчер обновляет этот файл, пока ты его не редактировал; эталон ~/$GUEST_GUIDE всегда соответствует " +
+                    "установленной версии лаунчера.\n\n## Этот Linux",
             )
     }
 }
