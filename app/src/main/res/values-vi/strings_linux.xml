@@ -192,6 +192,9 @@
     <string name="licenses_use_omarchy">màu chủ đề đi kèm cho lần chạy đầu</string>
     <string name="licenses_use_nerd_fonts">phông ký hiệu</string>
     <string name="licenses_use_weather_icons">ký hiệu thời tiết trong phông ký hiệu</string>
+    <string name="licenses_use_doto">phông chữ ma trận điểm cho giao diện Nothing và tiện ích</string>
+    <string name="licenses_use_matrix_sans">phông ma trận điểm Cyrillic dự phòng cho giao diện Nothing</string>
+    <string name="licenses_use_inter">phông chữ giao diện cho kiểu Nothing</string>
     <string name="licenses_use_mdi">ký hiệu trong phông ký hiệu</string>
     <string name="licenses_use_compose">giao diện người dùng</string>
     <string name="licenses_use_jetpack">activity, Compose và các thư viện AndroidX khác</string>

@@ -178,6 +178,9 @@
     <string name="licenses_use_omarchy">warna tema yang disertakan untuk saat pertama kali dijalankan</string>
     <string name="licenses_use_nerd_fonts">font simbol</string>
     <string name="licenses_use_weather_icons">glyph cuaca di font simbol</string>
+    <string name="licenses_use_doto">font dot-matrix untuk tampilan Nothing dan widget</string>
+    <string name="licenses_use_matrix_sans">font cadangan dot-matrix Sirilik untuk tampilan Nothing</string>
+    <string name="licenses_use_inter">font teks UI untuk tampilan Nothing</string>
     <string name="licenses_use_mdi">glyph di font simbol</string>
     <string name="licenses_use_compose">antarmuka pengguna</string>
     <string name="licenses_use_jetpack">activity, Compose, dan library AndroidX lainnya</string>

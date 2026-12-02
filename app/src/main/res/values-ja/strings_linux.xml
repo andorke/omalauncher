@@ -177,6 +177,9 @@
     <string name="licenses_use_omarchy">初回起動用に同梱しているテーマカラー</string>
     <string name="licenses_use_nerd_fonts">記号フォント</string>
     <string name="licenses_use_weather_icons">記号フォント内の天気グリフ</string>
+    <string name="licenses_use_doto">Nothingスタイルとウィジェット用のドットマトリクス表示フォント</string>
+    <string name="licenses_use_matrix_sans">Nothingスタイル用のキリル文字ドットマトリクスフォールバックフォント</string>
+    <string name="licenses_use_inter">Nothingスタイル用のUI本文フォント</string>
     <string name="licenses_use_mdi">記号フォント内のグリフ</string>
     <string name="licenses_use_compose">ユーザーインターフェース</string>
     <string name="licenses_use_jetpack">Activity、Compose などの AndroidX ライブラリ</string>

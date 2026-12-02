@@ -138,6 +138,27 @@ private val COMPONENTS =
             "https://erikflowers.github.io/weather-icons/",
         ),
         Component(
+            "Doto",
+            R.string.licenses_use_doto,
+            "ofl-1.1",
+            "Copyright 2024 The Doto Project Authors. Licensed under the SIL Open Font License 1.1.",
+            "https://github.com/oliverlalan/Doto",
+        ),
+        Component(
+            "Matrix Sans",
+            R.string.licenses_use_matrix_sans,
+            "ofl-1.1",
+            "Copyright 2024 Brad Neil (FriedOrange). Licensed under the SIL Open Font License 1.1.",
+            "https://github.com/FriedOrange/MatrixSans",
+        ),
+        Component(
+            "Inter",
+            R.string.licenses_use_inter,
+            "ofl-1.1",
+            "Copyright 2020 The Inter Project Authors. Licensed under the SIL Open Font License 1.1.",
+            "https://rsms.me/inter/",
+        ),
+        Component(
             "Material Design Icons",
             R.string.licenses_use_mdi,
             APACHE,

@@ -178,6 +178,9 @@
     <string name="licenses_use_omarchy">随应用附带、供首次运行使用的主题颜色</string>
     <string name="licenses_use_nerd_fonts">符号字体</string>
     <string name="licenses_use_weather_icons">符号字体中的天气图标</string>
+    <string name="licenses_use_doto">Nothing 外观与小组件的点阵标题字体</string>
+    <string name="licenses_use_matrix_sans">Nothing 外观的西里尔文点阵备用字体</string>
+    <string name="licenses_use_inter">Nothing 外观的界面正文字体</string>
     <string name="licenses_use_mdi">符号字体中的图标</string>
     <string name="licenses_use_compose">用户界面</string>
     <string name="licenses_use_jetpack">activity、Compose 及其他 AndroidX 库</string>

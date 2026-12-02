@@ -234,6 +234,9 @@
     <string name="licenses_use_omarchy">رنگ‌های پوسته برای اولین اجرا</string>
     <string name="licenses_use_nerd_fonts">فونت نمادها</string>
     <string name="licenses_use_weather_icons">نمادهای آب‌وهوا در فونت نمادها</string>
+    <string name="licenses_use_doto">فونت نمایشی نقطه‌ای برای نمای Nothing و ویجت‌ها</string>
+    <string name="licenses_use_matrix_sans">فونت نقطه‌ای پشتیبان سیریلیک برای نمای Nothing</string>
+    <string name="licenses_use_inter">فونت متن رابط کاربری برای نمای Nothing</string>
     <string name="licenses_use_mdi">نمادهایی در فونت نمادها</string>
     <string name="licenses_use_compose">رابط کاربری</string>
     <string name="licenses_use_jetpack">\u200factivity، Compose و دیگر کتابخانه‌های AndroidX</string>

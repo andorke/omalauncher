@@ -181,6 +181,9 @@
     <string name="licenses_use_omarchy">theme-farben, gebündelt für den ersten start</string>
     <string name="licenses_use_nerd_fonts">symbolschrift</string>
     <string name="licenses_use_weather_icons">wettersymbole in der symbolschrift</string>
+    <string name="licenses_use_doto">punktmatrix-displayschrift für das nothing-design und widgets</string>
+    <string name="licenses_use_matrix_sans">kyrillische punktmatrix-ersatzschrift für das nothing-design</string>
+    <string name="licenses_use_inter">ui-schriftart für das nothing-design</string>
     <string name="licenses_use_mdi">glyphen in der symbolschrift</string>
     <string name="licenses_use_compose">benutzeroberfläche</string>
     <string name="licenses_use_jetpack">activity, Compose und andere AndroidX-bibliotheken</string>

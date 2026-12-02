@@ -30,9 +30,61 @@ class LauncherFont(
 
     private val symbols by lazy { listOf(single(R.font.noto_symbols), single(R.font.nerd_symbols)) }
 
+    private val dotDisplay: FontFamily by lazy {
+        runCatching {
+            val doto =
+                Font.Builder(resources, R.font.doto_bold)
+                    .setWeight(700)
+                    .setFontVariationSettings("'wght' 700, 'ROND' 100")
+                    .build()
+            val primary = android.graphics.fonts.FontFamily.Builder(doto).build()
+            val matrix = single(R.font.matrix_sans_print)
+            val typeface =
+                Typeface.CustomFallbackBuilder(primary)
+                    .addCustomFallback(matrix)
+                    .apply { symbols.forEach(::addCustomFallback) }
+                    .setSystemFallback("sans-serif")
+                    .build()
+            FontFamily(androidx.compose.ui.text.font.Typeface(typeface))
+        }.onFailure { Log.w(TAG, "can't build dot font", it) }.getOrDefault(FontFamily.Monospace)
+    }
+
+    private val nothingBody: FontFamily by lazy {
+        runCatching {
+            val regular =
+                Font.Builder(resources, R.font.inter_var)
+                    .setWeight(400)
+                    .setFontVariationSettings("'wght' 400")
+                    .build()
+            val medium =
+                Font.Builder(resources, R.font.inter_var)
+                    .setWeight(500)
+                    .setFontVariationSettings("'wght' 500")
+                    .build()
+            val semi =
+                Font.Builder(resources, R.font.inter_var)
+                    .setWeight(600)
+                    .setFontVariationSettings("'wght' 600")
+                    .build()
+            val primary =
+                android.graphics.fonts.FontFamily.Builder(regular)
+                    .addFont(medium)
+                    .addFont(semi)
+                    .build()
+            val typeface =
+                Typeface.CustomFallbackBuilder(primary)
+                    .apply { symbols.forEach(::addCustomFallback) }
+                    .setSystemFallback("sans-serif")
+                    .build()
+            FontFamily(androidx.compose.ui.text.font.Typeface(typeface))
+        }.onFailure { Log.w(TAG, "can't build body font", it) }.getOrDefault(FontFamily.SansSerif)
+    }
+
     private var shown: List<Face>? = null
 
     fun restore() {
+        LauncherStyle.dotFont = dotDisplay
+        LauncherStyle.nothingBodyFont = nothingBody
         val family = style.style[Style.FONT]
         show(if (family == Style.SYSTEM_FONT) null else cached(family), null)
     }

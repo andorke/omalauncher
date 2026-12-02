@@ -246,6 +246,9 @@
     <string name="licenses_use_omarchy">ألوان السمات المرفقة للتشغيل الأول</string>
     <string name="licenses_use_nerd_fonts">خط الرموز</string>
     <string name="licenses_use_weather_icons">رموز الطقس في خط الرموز</string>
+    <string name="licenses_use_doto">خط عرض نقطي لمظهر Nothing والويدجت</string>
+    <string name="licenses_use_matrix_sans">خط نقطي احتياطي للسيريلية في مظهر Nothing</string>
+    <string name="licenses_use_inter">خط واجهة المستخدم لمظهر Nothing</string>
     <string name="licenses_use_mdi">رموز في خط الرموز</string>
     <string name="licenses_use_compose">واجهة المستخدم</string>
     <string name="licenses_use_jetpack">مكتبات activity و Compose وغيرها من AndroidX</string>

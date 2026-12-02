@@ -180,6 +180,9 @@
     <string name="licenses_use_omarchy">ilk açılış için gelen tema renkleri</string>
     <string name="licenses_use_nerd_fonts">sembol yazı tipi</string>
     <string name="licenses_use_weather_icons">sembol yazı tipindeki hava durumu simgeleri</string>
+    <string name="licenses_use_doto">Nothing görünümü ve widget’lar için nokta matris yazı tipi</string>
+    <string name="licenses_use_matrix_sans">Nothing görünümü için Kiril nokta matris yedek yazı tipi</string>
+    <string name="licenses_use_inter">Nothing görünümü için arayüz yazı tipi</string>
     <string name="licenses_use_mdi">sembol yazı tipindeki simgeler</string>
     <string name="licenses_use_compose">kullanıcı arayüzü</string>
     <string name="licenses_use_jetpack">activity, Compose ve diğer AndroidX kütüphaneleri</string>

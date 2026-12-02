@@ -234,6 +234,9 @@
     <string name="licenses_use_omarchy">theme colors bundled for first run</string>
     <string name="licenses_use_nerd_fonts">symbol font</string>
     <string name="licenses_use_weather_icons">weather glyphs in the symbol font</string>
+    <string name="licenses_use_doto">dot-matrix display font for Nothing appearance and widgets</string>
+    <string name="licenses_use_matrix_sans">Cyrillic dot-matrix fallback font for Nothing appearance</string>
+    <string name="licenses_use_inter">UI body font for Nothing appearance</string>
     <string name="licenses_use_mdi">glyphs in the symbol font</string>
     <string name="licenses_use_compose">user interface</string>
     <string name="licenses_use_jetpack">activity, Compose and other AndroidX libraries</string>

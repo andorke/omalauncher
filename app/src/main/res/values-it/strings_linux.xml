@@ -183,6 +183,9 @@
     <string name="licenses_use_omarchy">colori dei temi inclusi per il primo avvio</string>
     <string name="licenses_use_nerd_fonts">font di simboli</string>
     <string name="licenses_use_weather_icons">glifi meteo nel font di simboli</string>
+    <string name="licenses_use_doto">font a matrice di punti per lo stile Nothing e i widget</string>
+    <string name="licenses_use_matrix_sans">font cirillico a matrice di punti per lo stile Nothing</string>
+    <string name="licenses_use_inter">font dell’interfaccia per lo stile Nothing</string>
     <string name="licenses_use_mdi">glifi nel font di simboli</string>
     <string name="licenses_use_compose">interfaccia utente</string>
     <string name="licenses_use_jetpack">activity, Compose e altre librerie AndroidX</string>

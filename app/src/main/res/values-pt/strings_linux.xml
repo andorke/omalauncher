@@ -184,6 +184,9 @@
     <string name="licenses_use_omarchy">cores dos temas incluídas para a primeira execução</string>
     <string name="licenses_use_nerd_fonts">fonte de símbolos</string>
     <string name="licenses_use_weather_icons">glifos de clima na fonte de símbolos</string>
+    <string name="licenses_use_doto">fonte matricial para o estilo Nothing e widgets</string>
+    <string name="licenses_use_matrix_sans">fonte cirílica matricial alternativa para o estilo Nothing</string>
+    <string name="licenses_use_inter">fonte de interface para o estilo Nothing</string>
     <string name="licenses_use_mdi">glifos na fonte de símbolos</string>
     <string name="licenses_use_compose">interface do usuário</string>
     <string name="licenses_use_jetpack">activity, Compose e outras bibliotecas AndroidX</string>

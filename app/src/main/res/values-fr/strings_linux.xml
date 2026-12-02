@@ -183,6 +183,9 @@
     <string name="licenses_use_omarchy">couleurs de thème fournies pour le premier lancement</string>
     <string name="licenses_use_nerd_fonts">police de symboles</string>
     <string name="licenses_use_weather_icons">glyphes météo de la police de symboles</string>
+    <string name="licenses_use_doto">police matricielle pour le style Nothing et les widgets</string>
+    <string name="licenses_use_matrix_sans">police matricielle cyrillique de secours pour le style Nothing</string>
+    <string name="licenses_use_inter">police d’interface pour le style Nothing</string>
     <string name="licenses_use_mdi">glyphes de la police de symboles</string>
     <string name="licenses_use_compose">interface utilisateur</string>
     <string name="licenses_use_jetpack">activity, Compose et d’autres bibliothèques AndroidX</string>

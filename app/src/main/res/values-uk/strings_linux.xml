@@ -181,6 +181,9 @@
     <string name="licenses_use_omarchy">кольори тем для першого запуску</string>
     <string name="licenses_use_nerd_fonts">шрифт символів</string>
     <string name="licenses_use_weather_icons">погодні значки в шрифті символів</string>
+    <string name="licenses_use_doto">точковий шрифт заголовків для стилю Nothing і віджетів</string>
+    <string name="licenses_use_matrix_sans">кириличний точковий шрифт для стилю Nothing</string>
+    <string name="licenses_use_inter">основний шрифт інтерфейсу для стилю Nothing</string>
     <string name="licenses_use_mdi">значки в шрифті символів</string>
     <string name="licenses_use_compose">інтерфейс користувача</string>
     <string name="licenses_use_jetpack">activity, Compose та інші бібліотеки AndroidX</string>
