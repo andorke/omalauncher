@@ -1187,7 +1187,8 @@ class WidgetEngine(
             `omalauncher volume [stream level]`, `omalauncher modes [dnd on|off|torch on|off]`,
             `omalauncher alarm`, `omalauncher system`,
             `omalauncher ui <tree|tap|click|text|swipe|key|wait>` (в foss-сборке при включённом Accessibility),
-            `omalauncher shell <cmd>` (в foss-сборке через Shizuku) (при наличии разрешений).
+            `omalauncher shell <cmd>` (в foss-сборке через Shizuku), `omalauncher proxy [status|restart]` (статус и перезапуск
+            мобильного SSH-прокси из `~/.config/omalauncher/proxy.json`) (при наличии разрешений).
             `omalauncher notify <title> [text]` показывает уведомление на телефоне; `omalauncher share <file>...` открывает
             системное меню «Поделиться»; `omalauncher version` печатает версию лаунчера и список доступных команд.
 

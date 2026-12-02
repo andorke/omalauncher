@@ -35,6 +35,7 @@ import dev.omalauncher.linux.ComputerLink
 import dev.omalauncher.linux.DeviceSync
 import dev.omalauncher.linux.Pacman
 import dev.omalauncher.linux.Proot
+import dev.omalauncher.linux.ProxyBridge
 import dev.omalauncher.linux.SessionBus
 import dev.omalauncher.linux.SystemUpdates
 import dev.omalauncher.linux.LauncherFont
@@ -130,7 +131,8 @@ class Runtime(
     val phoneFolders = PhoneFolders(context)
 
     /** `omalauncher` in the guest; `phone` is its old name. */
-    private val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, scope) }
+    private val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope) }
+    val proxyBridge by lazy { ProxyBridge(context, proot, scope) }
 
     /** Computers linked through the Omarchy plugin, over SSH to the guest. */
     val computerLink: ComputerLink by lazy { ComputerLink(context, proot, widgets, themes, scope, { deviceSync.devices.isNotEmpty() }).also { it.onPauseChanged = { deviceSync.pauseChanged() } } }
@@ -352,6 +354,7 @@ class Runtime(
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
+                proxyBridge.stop()
                 computerLink.linuxChanged(false)
                 deviceSync.linuxChanged(false)
                 withContext(Dispatchers.IO) { proot.stop() }
@@ -380,6 +383,7 @@ class Runtime(
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
+                proxyBridge.stop()
                 computerLink.linuxChanged(false)
                 deviceSync.linuxChanged(false)
                 withContext(Dispatchers.IO) { proot.killAll() }
@@ -440,6 +444,7 @@ class Runtime(
             provisioner.sync()
             audio.start()
             sessionBus.start()
+            proxyBridge.start()
             synchronized(server) { server.input.setKeymap(proot.keymap.path) }
             agents.load()
         }

@@ -50,6 +50,8 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
                                   wait <text> [ms]
        omalauncher shell <cmd>    privileged Android shell via Shizuku (foss build):
                                   {exitCode, stdout, stderr, truncated}
+       omalauncher proxy [status|restart]
+                                  mobile SSH proxy tunnels status or soft restart
        omalauncher notify <title> [text]
                                   a notification on the phone (tapped, it opens
                                   the home screen); prints nothing
@@ -158,6 +160,7 @@ case $1 in
   notifications) [ $# -le 3 ] || usage ;;
   sms | calls | contacts | clipboard | ui) [ $# -ge 1 ] || usage ;;
   shell) [ $# -eq 2 ] && [ -n "$2" ] || usage ;;
+  proxy) [ $# -le 2 ] || usage ;;
   media) [ $# -le 2 ] || usage ;;
   volume | modes) [ $# -le 3 ] || usage ;;
   airpods) [ $# -le 3 ] || usage ;;

@@ -82,6 +82,7 @@ class PhoneBridge(
     private val folders: PhoneFolders,
     private val link: () -> ComputerLink,
     private val deviceSync: () -> DeviceSync,
+    private val proxyBridge: () -> ProxyBridge,
     private val scope: CoroutineScope,
 ) {
     private val inbox = File(proot.runtimeDir, "phone")
@@ -143,6 +144,7 @@ class PhoneBridge(
                     "system" -> systemInfo()
                     "ui" -> phoneControl.handle(args.drop(1))
                     "shell" -> shizuku.exec(args.drop(1).joinToString(" "))
+                    "proxy" -> proxy(args.getOrNull(1))
                     "share" -> share(args.drop(1).filter { it.isNotEmpty() })
                     "version" -> Answer.Ok(Obj(mapOf("version" to Str(BuildConfig.VERSION_NAME), "versionCode" to Num(BuildConfig.VERSION_CODE.toDouble()), "commands" to Lst(COMMANDS.map(::Str)))))
                     "notify" -> notify(args.getOrNull(1).orEmpty(), args.getOrNull(2)?.takeIf { it.isNotEmpty() })
@@ -417,6 +419,16 @@ class PhoneBridge(
 
     private fun alarm(): Answer = Answer.Ok(widgets().alarm.value())
 
+    private fun proxy(action: String?): Answer =
+        when (action) {
+            null, "status" -> Answer.Ok(proxyBridge().status())
+            "restart" -> {
+                proxyBridge().restart()
+                Answer.Ok(proxyBridge().status())
+            }
+            else -> Answer.Usage("proxy [status|restart]")
+        }
+
     private fun systemInfo(): Answer {
         val am = context.getSystemService(ActivityManager::class.java)
         val mem = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
@@ -644,6 +656,7 @@ class PhoneBridge(
                 "system",
                 "ui",
                 "shell",
+                "proxy",
                 "notify",
                 "share",
                 "folders",
