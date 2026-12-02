@@ -77,7 +77,7 @@ class AgentLinkTest {
         val prompt = written.last()
         assertEquals("session/prompt", prompt.getString("method"))
         val text = prompt.getJSONObject("params").getJSONArray("prompt").getJSONObject(0).getString("text")
-        assertTrue("the first prompt says how to talk", text.startsWith("(You are talking") && text.endsWith("build it"))
+        assertTrue("the first prompt says how to talk", text.startsWith("($VOICE_PROMPT)") && text.endsWith("build it"))
         link.prompt("and again")
         assertEquals(prompt.toString(), written.last().toString())
 
@@ -365,5 +365,22 @@ class AgentLinkTest {
         assertTrue(Steps.covered(Steps.alwaysKey("Bash", "curl y | head"), always))
         assertFalse(Steps.covered(Steps.alwaysKey("Bash", "cd w && rm -rf build"), always))
         assertFalse(Steps.covered(Steps.alwaysKey("Bash", "FOO=1 cd x; echo $(whoami)"), always))
+    }
+
+    @Test fun composeVoicePromptAppendsNonBlankUserRulesAndReachesAgy() {
+        assertEquals(VOICE_PROMPT, composeVoicePrompt(VOICE_PROMPT, null))
+        assertEquals(VOICE_PROMPT, composeVoicePrompt(VOICE_PROMPT, "   "))
+        val combined = composeVoicePrompt(VOICE_PROMPT, "Отвечай на ты.")
+        assertEquals("$VOICE_PROMPT\n\nДополнительные правила пользователя:\nОтвечай на ты.", combined)
+        assertTrue(VOICE_PROMPT.contains("ома лаунчер"))
+
+        val agy = voiceLink("agy", write, combined)!!
+        agy.open(null)
+        agy.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        agy.read("""{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s-agy"}}""")
+        written.clear()
+        agy.prompt("проверь батарею")
+        val sentText = written.single().getJSONObject("params").getJSONArray("prompt").getJSONObject(0).getString("text")
+        assertTrue(sentText.startsWith("($combined)\n\nпроверь батарею"))
     }
 }

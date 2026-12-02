@@ -88,43 +88,59 @@ abstract class AgentLink(
 }
 
 const val VOICE_PROMPT =
-    "You are talking with the user through a voice interface on their phone: what they say reaches you as " +
-        "speech-to-text, which can mishear words, and your replies are read aloud by text-to-speech, so every word " +
-        "takes their time. Talk like a person in a conversation: one to three short sentences, longer only when " +
-        "asked; they'll ask if they want more. Answer, then stop: no preamble, no repeating their question, no " +
-        "offers of further help. Answer in the language the user speaks. Never use markdown, lists, headings, code " +
-        "blocks, tables, emoji or URLs; say numbers, paths and symbols the way you'd say them out loud. For a task " +
-        "with tools, say once in a few words what you're going to do, then work without talking about each step, " +
-        "and at the end say the outcome in a sentence or two, not everything you did. Names are what speech-to-text " +
-        "gets wrong most: the launcher you run in, and its command `omalauncher` (`omalauncher --help`), often come " +
-        "as \"all my launcher\", \"home alarm show\" or the like. Take what they most likely meant and go ahead; ask " +
-        "only when it could be quite different things, rather than searching for words that were misheard. When " +
-        "the user turns down something you asked to do, don't do it another way: say what you'd do instead or ask."
+    "Ты общаешься с пользователем через голосовой интерфейс на телефоне: его слова приходят через распознавание речи, " +
+        "которое может ошибаться, а твои ответы озвучиваются голосом, поэтому каждое лишнее слово тратит время. Говори " +
+        "как человек в живом разговоре: от одного до трёх коротких предложений, длиннее — только если попросят. Ответил — " +
+        "остановись: без вступлений, без повтора вопроса и без дежурных предложений помочь ещё. Отвечай на русском языке, " +
+        "если пользователь сам не перешёл на другой. Никогда не используй markdown, списки, заголовки, блоки кода, таблицы, " +
+        "эмодзи и URL; проговаривай числа, пути и символы так, как говорят вслух. Для задач с инструментами один раз кратко " +
+        "скажи, что собираешься сделать, затем работай молча без комментариев на каждый шаг, а в конце сообщи итог в одном-двух " +
+        "предложениях. Чаще всего распознавание речи искажает названия: сам лаунчер и его команда `omalauncher` (`omalauncher --help`) " +
+        "часто приходят как «ома лаунчер», «дома лаунчер» или «ума лаунчер». Исходи из наиболее вероятного смысла и действуй; " +
+        "переспрашивай только если возможны совсем разные действия. Если пользователь отказал в действии, не делай его обходным " +
+        "путём — скажи, что можно сделать иначе, или спроси."
 
-val VOICE_LINKS: Map<String, (write: (String) -> Unit) -> AgentLink> =
+fun composeVoicePrompt(
+    base: String = VOICE_PROMPT,
+    userPrompt: String?,
+): String {
+    val extra = userPrompt?.trim()?.takeIf { it.isNotEmpty() } ?: return base
+    return "$base\n\nДополнительные правила пользователя:\n$extra"
+}
+
+private val VOICE_FACTORIES: Map<String, (write: (String) -> Unit, voicePrompt: String) -> AgentLink> =
     mapOf(
-        "claude" to ::ClaudeLink,
-        "codex" to { w -> CodexLink(w) },
-        "grok" to { w -> AcpLink(w, "grok agent stdio") },
+        "claude" to { w, p -> ClaudeLink(w, p) },
+        "codex" to { w, p -> CodexLink(w, voicePrompt = p) },
+        "grok" to { w, p -> AcpLink(w, "grok agent stdio", voicePrompt = p) },
         // OpenCode snapshots its folder with git before every turn, and all of home took minutes before its first
         // word; the widgets are what voice is mostly for.
-        "opencode" to { w -> AcpLink(w, "opencode acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}") },
-        "copilot" to { w -> AcpLink(w, "copilot --acp") },
-        "kimi" to { w -> AcpLink(w, "kimi acp") },
-        "cursor-agent" to { w -> AcpLink(w, "cursor-agent acp") },
-        "omp" to { w -> AcpLink(w, "omp acp") },
-        "qwen" to { w -> AcpLink(w, "qwen --acp") },
-        "mcode" to { w -> AcpLink(w, "mcode acp") },
+        "opencode" to { w, p -> AcpLink(w, "opencode acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", p) },
+        "copilot" to { w, p -> AcpLink(w, "copilot --acp", voicePrompt = p) },
+        "kimi" to { w, p -> AcpLink(w, "kimi acp", voicePrompt = p) },
+        "cursor-agent" to { w, p -> AcpLink(w, "cursor-agent acp", voicePrompt = p) },
+        "omp" to { w, p -> AcpLink(w, "omp acp", voicePrompt = p) },
+        "qwen" to { w, p -> AcpLink(w, "qwen --acp", voicePrompt = p) },
+        "mcode" to { w, p -> AcpLink(w, "mcode acp", voicePrompt = p) },
         // Kiro can't load a session, so a conversation picked up later starts a new one.
-        "kiro-cli" to { w -> AcpLink(w, "kiro-cli acp") },
+        "kiro-cli" to { w, p -> AcpLink(w, "kiro-cli acp", voicePrompt = p) },
         // Kilo is OpenCode underneath, with its snapshots: the widgets, as for OpenCode.
-        "kilo" to { w -> AcpLink(w, "kilo acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}") },
-        "devin" to { w -> AcpLink(w, "devin acp") },
-        "commandcode" to { w -> AcpLink(w, "commandcode acp") },
-        "agy" to { w -> AcpLink(w, "agy acp") },
-        "hermes" to { w -> AcpLink(w, "hermes-acp") },
-        "pi" to ::PiLink,
+        "kilo" to { w, p -> AcpLink(w, "kilo acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", p) },
+        "devin" to { w, p -> AcpLink(w, "devin acp", voicePrompt = p) },
+        "commandcode" to { w, p -> AcpLink(w, "commandcode acp", voicePrompt = p) },
+        "agy" to { w, p -> AcpLink(w, "agy acp", voicePrompt = p) },
+        "hermes" to { w, p -> AcpLink(w, "hermes-acp", voicePrompt = p) },
+        "pi" to { w, p -> PiLink(w, p) },
     )
+
+val VOICE_LINKS: Map<String, (write: (String) -> Unit) -> AgentLink> =
+    VOICE_FACTORIES.mapValues { (_, factory) -> { w -> factory(w, VOICE_PROMPT) } }
+
+fun voiceLink(
+    bin: String,
+    write: (String) -> Unit,
+    voicePrompt: String = VOICE_PROMPT,
+): AgentLink? = VOICE_FACTORIES[bin]?.invoke(write, voicePrompt)
 
 /**
  * Claude Code over stream-json both ways: `claude -p --input-format stream-json`, one user message per prompt,
@@ -132,6 +148,7 @@ val VOICE_LINKS: Map<String, (write: (String) -> Unit) -> AgentLink> =
  */
 class ClaudeLink(
     write: (String) -> Unit,
+    private val voicePrompt: String = VOICE_PROMPT,
 ) : AgentLink(write) {
     override val foldsPrompts = true
     override val instructed = true
@@ -141,7 +158,7 @@ class ClaudeLink(
 
     override fun command(resume: String?) =
         "exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
-            "--append-system-prompt ${shellQuote(VOICE_PROMPT)} --allowedTools Read,Glob,Grep,WebSearch,WebFetch " +
+            "--append-system-prompt ${shellQuote(voicePrompt)} --allowedTools Read,Glob,Grep,WebSearch,WebFetch " +
             "--permission-prompt-tool stdio" + (resume?.let { " --resume ${shellQuote(it)}" } ?: "")
 
     override fun open(resume: String?): List<LinkEvent> {
@@ -167,7 +184,7 @@ class ClaudeLink(
             if (allow) {
                 json("behavior" to "allow", "updatedInput" to input)
             } else {
-                json("behavior" to "deny", "message" to (instead?.let { "The user said no, and said: $it" } ?: "The user said no to this."))
+                json("behavior" to "deny", "message" to (instead?.let { "Пользователь отказал и сказал: $it" } ?: "Пользователь отказал в этом действии."))
             }
         respond(json("subtype" to "success", "request_id" to id, "response" to response))
         return true
@@ -326,6 +343,7 @@ class AcpLink(
     write: (String) -> Unit,
     private val serve: String,
     private val cwd: String = Proot.GUEST_HOME,
+    private val voicePrompt: String = VOICE_PROMPT,
 ) : RpcLink(write, jsonrpc = true) {
     private var session: String? = null
     private var loading = false
@@ -376,7 +394,7 @@ class AcpLink(
     }
 
     override fun startTurn(text: String) {
-        val said = if (primed) text else "($VOICE_PROMPT)\n\n$text"
+        val said = if (primed) text else "($voicePrompt)\n\n$text"
         primed = true
         call("session/prompt", json("sessionId" to session, "prompt" to JSONArray().put(json("type" to "text", "text" to said)))) { result, error ->
             finished(LinkEvent.Done(error = error?.let(::reason), cancelled = result?.optString("stopReason") == "cancelled"))
@@ -493,6 +511,7 @@ class AcpLink(
 class CodexLink(
     write: (String) -> Unit,
     private val cwd: String = Proot.GUEST_HOME,
+    private val voicePrompt: String = VOICE_PROMPT,
 ) : RpcLink(write, jsonrpc = false) {
     override val instructed = true
 
@@ -525,7 +544,7 @@ class CodexLink(
         return emptyList()
     }
 
-    private fun threadParams() = json("cwd" to cwd, "approvalPolicy" to "untrusted", "developerInstructions" to VOICE_PROMPT)
+    private fun threadParams() = json("cwd" to cwd, "approvalPolicy" to "untrusted", "developerInstructions" to voicePrompt)
 
     private fun startThread() {
         call("thread/start", threadParams()) { result, error ->
@@ -672,6 +691,7 @@ class CodexLink(
  */
 class PiLink(
     write: (String) -> Unit,
+    private val voicePrompt: String = VOICE_PROMPT,
 ) : AgentLink(write) {
     override val instructed = true
 
@@ -684,7 +704,7 @@ class PiLink(
 
     private var error: String? = null
 
-    override fun command(resume: String?) = "exec pi --mode rpc --append-system-prompt ${shellQuote(VOICE_PROMPT)}"
+    override fun command(resume: String?) = "exec pi --mode rpc --append-system-prompt ${shellQuote(voicePrompt)}"
 
     override fun open(resume: String?): List<LinkEvent> {
         if (resume == null) return becomeReady()

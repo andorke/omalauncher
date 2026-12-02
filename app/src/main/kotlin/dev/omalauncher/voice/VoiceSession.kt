@@ -25,6 +25,7 @@ import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.killTree
 import dev.omalauncher.wayland.GuestImages
+import dev.omalauncher.widgets.WidgetEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
@@ -607,7 +608,8 @@ class VoiceSession(
     private fun start() {
         val a = agent ?: return
         var to: Process? = null
-        val l = VOICE_LINKS.getValue(a.bin).invoke { line -> to?.let { p -> writer.execute { write(p, line) } } }
+        val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home))
+        val l = voiceLink(a.bin, { line -> to?.let { p -> writer.execute { write(p, line) } } }, prompt) ?: return
         link = l
         toldTyping = false
         sent = 0
@@ -1031,11 +1033,11 @@ class VoiceSession(
             val lines = mutableListOf<String>()
             for (a in parts) {
                 when (a) {
-                    is Attachment.Picture -> lines += "[The user attached a picture: ${a.guestPath} — look at it.]"
+                    is Attachment.Picture -> lines += "[Пользователь прикрепил изображение: ${a.guestPath} — посмотри его.]"
                     is Attachment.Pasted -> {
                         // Longer than any run of backticks in it, so a code block inside doesn't end the fence.
                         val fence = "`".repeat(maxOf(3, (Regex("`+").findAll(a.text).maxOfOrNull { it.value.length } ?: 0) + 1))
-                        lines += "[The user pasted this:]\n$fence\n${a.text}\n$fence"
+                        lines += "[Пользователь вставил текст:]\n$fence\n${a.text}\n$fence"
                     }
                 }
             }
@@ -1057,11 +1059,11 @@ class VoiceSession(
         const val QUIET_MS = 120_000L
         const val SILENT_MS = 45_000L
         private const val REMIND_EVERY = 5
-        private const val VOICE_REMINDER = "Still a voice conversation: keep it short."
+        private const val VOICE_REMINDER = "Это по-прежнему голосовой разговор: отвечай кратко."
         private const val TYPING_NOTE =
-            "The user switched to typing: they type their messages and read your replies on screen, nothing is read " +
-                "aloud now. You may say a little more, but keep it plain text without markdown."
-        private const val TALKING_NOTE = "The user is talking again: your replies are read aloud. Keep them short and spoken, as before."
+            "Пользователь переключился на ввод текста: он печатает и читает ответы с экрана, вслух сейчас ничего не " +
+                "озвучивается. Можно отвечать чуть подробнее, но обычным текстом без markdown."
+        private const val TALKING_NOTE = "Пользователь снова говорит голосом: ответы озвучиваются. Держи их короткими и разговорными."
         private val SENTENCE = Regex("[.!?:;](\\s|$)|\\n")
         /*
          * Yes and no to a question, in the screen's languages, as speech-to-text writes them. Not \W or \b: Android's
@@ -1156,7 +1158,7 @@ class VoiceSession(
             s
                 .replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " ")
                 .replace(Regex("\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
-                .replace(Regex("https?://\\S+"), "a link")
+                .replace(Regex("https?://\\S+"), "ссылка")
                 .replace(Regex("[*_#`>|~]"), "")
                 .split(Regex("\\s+"))
                 .filter { it.isNotEmpty() }

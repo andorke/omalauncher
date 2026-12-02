@@ -24,8 +24,8 @@ class AttachmentsTest {
     fun picturesAndTextComeBeforeWhatWasSaid() {
         val parts = listOf(Attachment.Picture(File("/x/a.png"), "/root/.cache/omalauncher/voice-images/a.png"), Attachment.Pasted("error: boom"))
         assertEquals(
-            "[The user attached a picture: /root/.cache/omalauncher/voice-images/a.png — look at it.]\n\n" +
-                "[The user pasted this:]\n```\nerror: boom\n```\n\n" +
+            "[Пользователь прикрепил изображение: /root/.cache/omalauncher/voice-images/a.png — посмотри его.]\n\n" +
+                "[Пользователь вставил текст:]\n```\nerror: boom\n```\n\n" +
                 "what's wrong here?",
             VoiceSession.withAttachments("what's wrong here?", parts),
         )
@@ -34,6 +34,11 @@ class AttachmentsTest {
     @Test
     fun pastedCodeBlocksDontEndTheFence() {
         val text = "see\n```kotlin\nval x = 1\n```"
-        assertEquals("[The user pasted this:]\n````\n$text\n````", VoiceSession.withAttachments("", listOf(Attachment.Pasted(text))))
+        assertEquals("[Пользователь вставил текст:]\n````\n$text\n````", VoiceSession.withAttachments("", listOf(Attachment.Pasted(text))))
+    }
+
+    @Test
+    fun spokenTextReplacesLinksInRussian() {
+        assertEquals("смотри ссылка", VoiceSession.spokenText("смотри https://example.com/a"))
     }
 }
