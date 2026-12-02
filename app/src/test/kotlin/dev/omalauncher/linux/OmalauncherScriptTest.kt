@@ -87,6 +87,13 @@ class OmalauncherScriptTest {
         assertEquals(null, received)
     }
 
+    @Test fun shellPassesFlagsWithoutDoubleDash() {
+        val r = run("shell", "ls", "-la", "/sdcard")
+        assertEquals(0, r.code)
+        assertEquals(listOf("shell", "ls -la /sdcard"), received)
+        assertEquals(0, run("shell", "--help").code)
+    }
+
     @Test fun wrongArgumentsGoToStderrAndExitTwo() {
         for (args in listOf(arrayOf(), arrayOf("nope"), arrayOf("battery", "x"), arrayOf("notify"), arrayOf("notify", ""), arrayOf("share"), arrayOf("share", "missing.txt"))) {
             val r = run(*args)

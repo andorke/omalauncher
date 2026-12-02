@@ -83,6 +83,8 @@
     <string name="permissions_all_files_uses">قراءة وكتابة مباشرة في /sdcard لنظام Linux والوكلاء</string>
     <string name="permissions_accessibility">التحكم بالواجهة (إمكانية الوصول)</string>
     <string name="permissions_accessibility_uses">يسمح للوكلاء بقراءة الشاشة والنقر والكتابة نيابةً عنك</string>
+    <string name="permissions_shizuku">صدفة Shizuku</string>
+    <string name="permissions_shizuku_uses">تشغيل أوامر Android shell المميزة للوكلاء دون روت</string>
     <string name="permissions_notification_access">الوصول إلى الإشعارات</string>
     <string name="permissions_notification_access_uses">نقاط الإشعارات، ما يتم تشغيله الآن، ووضع عدم الإزعاج للأدوات</string>
 

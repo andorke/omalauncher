@@ -205,6 +205,8 @@ dependencies {
     "playImplementation"(libs.play.app.update)
     // Play's library brings fragment 1.0.0, too old for registerForActivityResult.
     "playImplementation"(libs.androidx.fragment)
+    "fossImplementation"(libs.shizuku.api)
+    "fossImplementation"(libs.shizuku.provider)
     testImplementation(libs.junit)
     // android.jar only has stubs of org.json.
     testImplementation(libs.org.json)

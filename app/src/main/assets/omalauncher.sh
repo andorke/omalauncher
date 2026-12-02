@@ -48,6 +48,8 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
                                   swipe <x1> <y1> <x2> <y2> [ms],
                                   key <back|home|recents|notifications|quick_settings>,
                                   wait <text> [ms]
+       omalauncher shell <cmd>    privileged Android shell via Shizuku (foss build):
+                                  {exitCode, stdout, stderr, truncated}
        omalauncher notify <title> [text]
                                   a notification on the phone (tapped, it opens
                                   the home screen); prints nothing
@@ -120,24 +122,34 @@ esac
 # No command has options yet: one given is refused, so adding some later breaks no script.
 cmd=$1
 shift
-words=()
-while [ $# -gt 0 ]; do
-  case $1 in
-    --)
-      shift
-      words+=("$@")
-      break
-      ;;
-    -h | --help) usage help ;;
-    -?*)
-      echo "omalauncher: $cmd has no option $1 (put -- before a word that starts with -)" >&2
-      exit 2
-      ;;
-    *) words+=("$1") ;;
-  esac
-  shift
-done
-set -- "$cmd" ${words[@]+"${words[@]}"}
+if [ "$cmd" = shell ]; then
+  if [ $# -eq 1 ] && { [ "$1" = -h ] || [ "$1" = --help ]; }; then
+    usage help
+  fi
+  [ $# -ge 1 ] || usage
+  [ "$1" = -- ] && shift
+  [ $# -ge 1 ] || usage
+  set -- shell "$*"
+else
+  words=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --)
+        shift
+        words+=("$@")
+        break
+        ;;
+      -h | --help) usage help ;;
+      -?*)
+        echo "omalauncher: $cmd has no option $1 (put -- before a word that starts with -)" >&2
+        exit 2
+        ;;
+      *) words+=("$1") ;;
+    esac
+    shift
+  done
+  set -- "$cmd" ${words[@]+"${words[@]}"}
+fi
 case $1 in
   location | battery | version | folders | apps | alarm | system) [ $# -eq 1 ] || usage ;;
   ls) [ $# -le 2 ] || usage ;;
@@ -145,6 +157,7 @@ case $1 in
   launch | url) [ $# -eq 2 ] && [ -n "$2" ] || usage ;;
   notifications) [ $# -le 3 ] || usage ;;
   sms | calls | contacts | clipboard | ui) [ $# -ge 1 ] || usage ;;
+  shell) [ $# -eq 2 ] && [ -n "$2" ] || usage ;;
   media) [ $# -le 2 ] || usage ;;
   volume | modes) [ $# -le 3 ] || usage ;;
   airpods) [ $# -le 3 ] || usage ;;

@@ -70,6 +70,8 @@
     <string name="permissions_notifications_uses">linux, пока он работает, и виджеты, которые присылают уведомления</string>
     <string name="permissions_accessibility">управление экраном (спецвозможности)</string>
     <string name="permissions_accessibility_uses">позволяет агентам читать экран, нажимать и вводить текст через omalauncher ui</string>
+    <string name="permissions_shizuku">Shizuku shell</string>
+    <string name="permissions_shizuku_uses">запуск привилегированных команд Android shell для агентов без рута (omalauncher shell)</string>
     <string name="permissions_notification_access">доступ к уведомлениям</string>
     <string name="permissions_notification_access_uses">значки уведомлений, что сейчас играет и режим «не беспокоить» для виджетов</string>
     <string name="permissions_all_files">доступ ко всем файлам</string>

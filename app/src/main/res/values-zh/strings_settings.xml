@@ -69,6 +69,8 @@
     <string name="permissions_all_files_uses">供 Linux 和智能体直接读写 /sdcard</string>
     <string name="permissions_accessibility">界面控制（无障碍服务）</string>
     <string name="permissions_accessibility_uses">允许智能体读取屏幕并代你点击和输入文本</string>
+    <string name="permissions_shizuku">Shizuku 命令行</string>
+    <string name="permissions_shizuku_uses">无需 root 即可供智能体运行特权 Android shell 命令</string>
     <string name="permissions_notification_access">通知使用权</string>
     <string name="permissions_notification_access_uses">通知圆点，以及小组件用的正在播放内容和勿扰模式</string>
 

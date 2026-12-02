@@ -70,6 +70,8 @@
     <string name="permissions_all_files_uses">Linux ve ajanlar için /sdcard üzerinde doğrudan okuma ve yazma</string>
     <string name="permissions_accessibility">ekran kontrolü (erişilebilirlik)</string>
     <string name="permissions_accessibility_uses">ajanların ekranı okumasına, dokunmasına ve senin yerine yazmasına izin verir</string>
+    <string name="permissions_shizuku">Shizuku kabuğu</string>
+    <string name="permissions_shizuku_uses">root olmadan ajanlar için yetkili Android shell komutları çalıştırır</string>
     <string name="permissions_notification_access">bildirim erişimi</string>
     <string name="permissions_notification_access_uses">widget’lar için bildirim noktaları, çalan içerik ve rahatsız etmeyin</string>
 

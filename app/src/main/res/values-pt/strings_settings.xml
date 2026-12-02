@@ -71,6 +71,8 @@
     <string name="permissions_all_files_uses">leitura e escrita diretas em /sdcard para Linux e agentes</string>
     <string name="permissions_accessibility">controle de interface (acessibilidade)</string>
     <string name="permissions_accessibility_uses">permite aos agentes ler a tela, tocar e digitar por você</string>
+    <string name="permissions_shizuku">shell Shizuku</string>
+    <string name="permissions_shizuku_uses">executa comandos privilegiados de Android shell para agentes sem root</string>
     <string name="permissions_notification_access">acesso a notificações</string>
     <string name="permissions_notification_access_uses">pontos de notificação, o que está tocando e não perturbe para widgets</string>
 

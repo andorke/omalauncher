@@ -78,6 +78,8 @@
     <string name="permissions_notifications_uses">linux while it runs, widgets that notify you</string>
     <string name="permissions_accessibility">UI control (accessibility)</string>
     <string name="permissions_accessibility_uses">lets agents inspect the screen and tap or type on your behalf</string>
+    <string name="permissions_shizuku">Shizuku shell</string>
+    <string name="permissions_shizuku_uses">runs privileged Android shell commands for agents without root</string>
     <string name="permissions_notification_access">notification access</string>
     <string name="permissions_notification_access_uses">notification dots, what\'s playing and do not disturb for widgets</string>
     <string name="permissions_all_files">all files access</string>

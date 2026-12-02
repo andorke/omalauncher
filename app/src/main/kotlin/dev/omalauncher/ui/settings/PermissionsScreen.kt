@@ -28,6 +28,7 @@ import dev.omalauncher.net.LocalNetwork
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.system.PhoneControlHost
+import dev.omalauncher.system.ShizukuHost
 import dev.omalauncher.system.declares
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.ui.ActionsRow
@@ -75,6 +76,7 @@ fun PermissionsScreen(
     val answered = { _: Boolean -> changed() }
     val appDetails: () -> Unit = { runCatching { context.startActivity(appDetails(context)) } }
     val phoneControl = remember(context) { PhoneControlHost(context) }
+    val shizuku = remember(context) { ShizukuHost(context) }
     val allFilesSettings: () -> Unit = {
         val intent =
             Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
@@ -238,6 +240,17 @@ fun PermissionsScreen(
                         phoneControl.enabled(),
                         phoneControl::openSettings,
                         phoneControl::openSettings,
+                    )
+                } else {
+                    null
+                },
+                if (shizuku.available) {
+                    Permission(
+                        R.string.permissions_shizuku,
+                        stringResource(R.string.permissions_shizuku_uses),
+                        shizuku.ready(),
+                        { shizuku.requestPermission(); changed() },
+                        { shizuku.requestPermission(); changed() },
                     )
                 } else {
                     null

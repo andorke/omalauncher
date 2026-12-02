@@ -69,6 +69,8 @@
     <string name="permissions_all_files_uses">baca dan tulis langsung ke /sdcard untuk Linux dan agen</string>
     <string name="permissions_accessibility">kontrol antarmuka (aksesibilitas)</string>
     <string name="permissions_accessibility_uses">mengizinkan agen membaca layar, mengetuk, dan mengetik untukmu</string>
+    <string name="permissions_shizuku">shell Shizuku</string>
+    <string name="permissions_shizuku_uses">menjalankan perintah Android shell istimewa untuk agen tanpa root</string>
     <string name="permissions_notification_access">akses notifikasi</string>
     <string name="permissions_notification_access_uses">titik notifikasi, yang sedang diputar dan jangan ganggu untuk widget</string>
 
