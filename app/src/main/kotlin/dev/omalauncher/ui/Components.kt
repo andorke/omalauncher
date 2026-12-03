@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -134,14 +136,15 @@ fun PanelFrame(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
     Column(
         modifier
             .fillMaxSize()
             .frame(
                 if (nothing) 1.dp else LauncherStyle.panelBorderWidth,
-                if (nothing) Palette.border else Palette.accent,
-                Palette.background,
-                radius = if (nothing) 24.dp else 20.dp,
+                if (nothing) scheme.outlineVariant else Palette.accent,
+                if (nothing) scheme.surface else Palette.background,
+                radius = if (nothing) 28.dp else 20.dp,
             ).padding(PanelPadding),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,7 +152,20 @@ fun PanelFrame(
             actions()
             if (onClose != null) {
                 val focus = closeFocus?.let { Modifier.focusRequester(it) } ?: Modifier
-                Symbol(Glyph.Close, if (nothing) Palette.muted else Palette.red, focus.clickable(onClick = onClose).padding(8.dp), TextSize.Title)
+                if (nothing) {
+                    Box(
+                        focus
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHigh)
+                            .tactilePress(onTap = onClose, hapticOnTap = true),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Symbol(Glyph.Close, scheme.onSurfaceVariant, fontSize = TextSize.Body)
+                    }
+                } else {
+                    Symbol(Glyph.Close, Palette.red, focus.clickable(onClick = onClose).padding(8.dp), TextSize.Title)
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -164,10 +180,11 @@ fun PanelFrame(
 @Composable
 fun PanelTitle(text: String) {
     if (LauncherStyle.isNothing) {
+        val scheme = MaterialTheme.colorScheme
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(LauncherStyle.signalColor))
-            Spacer(Modifier.width(8.dp))
-            BasicText(text, style = Display.copy(color = Palette.foreground, fontSize = TextSize.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.size(8.dp).clip(CircleShape).background(scheme.primary))
+            Spacer(Modifier.width(10.dp))
+            BasicText(text, style = Display.copy(color = scheme.onSurface, fontSize = TextSize.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     } else {
         BasicText(text, style = Mono.copy(color = Palette.accent, fontSize = TextSize.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -210,6 +227,24 @@ fun BackTitle(
     onBack: (() -> Unit)?,
 ) {
     if (onBack == null) return PanelTitle(text)
+    if (LauncherStyle.isNothing) {
+        val scheme = MaterialTheme.colorScheme
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .tactilePress(onTap = onBack, hapticOnTap = true),
+                contentAlignment = Alignment.Center,
+            ) {
+                Symbol(Glyph.ChevronRight, scheme.primary, Modifier.rotate(180f), TextSize.Title)
+            }
+            Spacer(Modifier.width(10.dp))
+            PanelTitle(text)
+        }
+        return
+    }
     Row(Modifier.clickable(onClick = onBack).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         // The font subset has no left chevron; the right one turned around is the same shape.
         Symbol(Glyph.ChevronRight, Palette.accent, Modifier.padding(end = 6.dp).rotate(180f), TextSize.Title)
@@ -256,15 +291,22 @@ fun Modifier.bleed(gutter: Dp) =
         layout(placeable.width - extra, placeable.height) { placeable.place(-extra / 2, 0) }
     }
 
+@Composable
 fun Modifier.card(
     padding: Dp = 14.dp,
     onClick: (() -> Unit)? = null,
-): Modifier =
-    fillMaxWidth()
-        .clip(LauncherStyle.shape(12.dp))
-        .background(Palette.surface)
+): Modifier {
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    val shape = if (nothing) RoundedCornerShape(20.dp) else LauncherStyle.shape(12.dp)
+    val fill = if (nothing) scheme.surfaceContainerLow else Palette.surface
+    return fillMaxWidth()
+        .clip(shape)
+        .background(fill)
+        .then(if (nothing) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier)
         .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
         .padding(padding)
+}
 
 /**
  * Compose can't lay out a line wider than about 16M px, which a 1 MB widget's one-line data string can be: lines are
@@ -317,36 +359,47 @@ fun <T> ChoicePopup(
         LauncherDirection {
             val selectedFocus = remember { FocusRequester() }
             val nothing = LauncherStyle.isNothing
+            val scheme = MaterialTheme.colorScheme
             Column(
                 Modifier
                     .width(IntrinsicSize.Max)
                     .widthIn(min = minWidth)
                     .frame(
                         if (nothing) 1.dp else 2.dp,
-                        if (nothing) Palette.border else Palette.accent,
-                        if (nothing) Palette.surface else Palette.background,
-                        radius = 16.dp,
+                        if (nothing) scheme.outlineVariant else Palette.accent,
+                        if (nothing) scheme.surfaceContainerHigh else Palette.background,
+                        radius = if (nothing) 20.dp else 16.dp,
                     ).holdsKeys(start = selectedFocus.takeIf { selected in options })
                     .verticalScroll(rememberScrollState())
-                    .padding(4.dp),
+                    .padding(6.dp),
             ) {
                 for (option in options) {
                     val current = option == selected
-                    val activeColor = if (nothing) LauncherStyle.signalColor else Palette.accent
+                    val activeColor = if (nothing) scheme.primary else Palette.accent
+                    val rowBg = if (nothing && current) scheme.primaryContainer else Color.Transparent
+                    val textColor =
+                        when {
+                            nothing && current -> scheme.onPrimaryContainer
+                            nothing -> scheme.onSurface
+                            current -> Palette.accent
+                            else -> Palette.foreground
+                        }
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(rowBg)
                             .then(if (current) Modifier.focusRequester(selectedFocus) else Modifier)
                             .clickable {
                                 onDismiss()
                                 onPick(option)
-                            }.padding(horizontal = 10.dp, vertical = 10.dp),
+                            }.padding(horizontal = 12.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         BasicText(if (current) "● " else "  ", style = Mono.copy(color = activeColor))
                         Column(Modifier.weight(1f)) {
-                            BasicText(label(option), style = Mono.copy(color = if (current) (if (nothing) Palette.foreground else Palette.accent) else Palette.foreground))
-                            sublabel?.invoke(option)?.let { BasicText(it, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small)) }
+                            BasicText(label(option), style = Mono.copy(color = textColor))
+                            sublabel?.invoke(option)?.let { BasicText(it, style = Mono.copy(color = if (nothing) scheme.onSurfaceVariant else Palette.muted, fontSize = TextSize.Small)) }
                         }
                     }
                 }
@@ -385,23 +438,30 @@ fun BracketAction(
     onClick: () -> Unit,
 ) {
     if (LauncherStyle.isNothing) {
-        val interaction = remember { MutableInteractionSource() }
-        val pressed by interaction.collectIsPressedAsState()
-        val scale by animateFloatAsState(if (pressed) 0.92f else 1f, MotionSpecs.PressReboundSpring, label = "chip")
-        val chipColor = if (color == Palette.accent) LauncherStyle.signalColor else color
+        val scheme = MaterialTheme.colorScheme
+        val isAccent = color == Palette.accent
+        val isDanger = color == Palette.red
+        val bg =
+            when {
+                isDanger -> scheme.errorContainer
+                isAccent -> scheme.primaryContainer
+                else -> scheme.surfaceContainerHigh
+            }
+        val fg =
+            when {
+                isDanger -> scheme.onErrorContainer
+                isAccent -> scheme.onPrimaryContainer
+                else -> scheme.onSurface
+            }
         Box(
             modifier
                 .padding(horizontal = 2.dp, vertical = 2.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }.clip(CircleShape)
-                .background(Palette.surface)
-                .border(1.dp, Palette.border, CircleShape)
-                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .clip(CircleShape)
+                .background(bg)
+                .tactilePress(onTap = onClick, hapticOnTap = true)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
-            BasicText(label, style = Mono.copy(color = chipColor, fontSize = TextSize.Small))
+            BasicText(label, style = Mono.copy(color = fg, fontSize = TextSize.Small))
         }
         return
     }
@@ -490,16 +550,17 @@ fun MenuItems(
     top: @Composable ColumnScope.() -> Unit = {},
 ) {
     val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
     Column(
         Modifier
             .width(IntrinsicSize.Max)
             .widthIn(min = minWidth)
             .frame(
                 if (nothing) 1.dp else 2.dp,
-                if (nothing) Palette.border else Palette.accent,
-                if (nothing) Palette.surface else Palette.background,
-                radius = 16.dp,
-            ).padding(vertical = 6.dp),
+                if (nothing) scheme.outlineVariant else Palette.accent,
+                if (nothing) scheme.surfaceContainerHigh else Palette.background,
+                radius = if (nothing) 20.dp else 16.dp,
+            ).padding(vertical = 6.dp, horizontal = if (nothing) 4.dp else 0.dp),
     ) {
         top()
         for ((label, action) in items) {
@@ -507,11 +568,12 @@ fun MenuItems(
                 label,
                 Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
                     .clickable {
                         onDismiss()
                         action()
-                    }.padding(horizontal = 18.dp, vertical = itemPadding),
-                style = Mono.copy(fontSize = TextSize.Item),
+                    }.padding(horizontal = 16.dp, vertical = itemPadding),
+                style = Mono.copy(color = if (nothing) scheme.onSurface else Palette.foreground, fontSize = TextSize.Item),
             )
         }
     }

@@ -73,4 +73,17 @@
     <string name="deck_glance_now">ora</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">inattivo</string>
+    <string name="deck_copied">copiato</string>
+    <string name="deck_code_label">codice</string>
+    <string name="deck_goose_title">RE OCA</string>
+    <string name="deck_meme_kicker">OCA SUL TRONO · PRONTO</string>
+    <string name="deck_meme_1">Zero bug in raggio 5G. Lancia un task e spediamo.</string>
+    <string name="deck_meme_2">La produzione non si sistema da sola. Ordini, capo?</string>
+    <string name="deck_meme_3">Corona dritta, prompt vuoto — inaccettabile.</string>
+    <string name="deck_meme_4">Di\' una parola e rifacciamo metà repo prima di pranzo.</string>
+    <string name="deck_meme_5">Non dormo, accumulo contesto. Scrivi sotto o usa la voce.</string>
+    <string name="deck_quick_1">cosa c\'è oggi?</string>
+    <string name="deck_quick_2">controlla il repo</string>
+    <string name="deck_quick_3">spiega in breve</string>
+    <string name="deck_voice_talk">parla</string>
 </resources>

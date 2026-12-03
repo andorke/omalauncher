@@ -610,6 +610,7 @@ def apply_deployment(serial, parsed, repo_root):
         q_dst = shlex.quote(f"files/widgets/.removed/{stale}")
         run_as_sh(serial, f"mv -f {q_src} {q_dst} 2>/dev/null || true")
 
+    run_as_sh(serial, "rm -f files/home/errors.txt files/style/errors.txt 2>/dev/null || true")
     write_app_file_atomic(
         serial,
         "files/home/dock.json",
@@ -621,6 +622,8 @@ def apply_deployment(serial, parsed, repo_root):
         build_layout_toml(deduped).encode("utf-8"),
     )
 
+    adb_output(serial, "shell", "am", "force-stop", "dev.omalauncher")
+    time.sleep(0.35)
     adb_output(serial, "shell", "am", "start", "-n", "dev.omalauncher/.MainActivity")
     return {
         "backup_dir": backup_dir,

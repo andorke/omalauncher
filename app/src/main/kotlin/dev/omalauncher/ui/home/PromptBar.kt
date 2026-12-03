@@ -6,7 +6,18 @@ import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +26,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +43,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
@@ -77,6 +90,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -96,17 +110,20 @@ import dev.omalauncher.ui.Glyph
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.keyActivated
 import dev.omalauncher.ui.settings.SettingsPage
+import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.tile
 import dev.omalauncher.voice.Speech
 
 enum class PromptRequest { Type, Send, Listen, Release }
 
-val PromptBarHeight = 48.dp
+val PromptBarHeight = 52.dp
 
 @Composable
 internal fun PromptBar(
@@ -296,132 +313,256 @@ internal fun PromptBar(
             )
         }
         val nothing = LauncherStyle.isNothing
-        val capsuleShape = RoundedCornerShape(24.dp)
-        val capsuleModifier =
-            if (nothing) {
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = PromptBarHeight)
-                    .clip(capsuleShape)
-                    .background(Palette.surface.copy(alpha = 0.96f))
-                    .border(1.dp, if (listening || focused) LauncherStyle.signalColor else Palette.border, capsuleShape)
-                    .padding(start = 6.dp, end = 4.dp)
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = PromptBarHeight)
-                    .tile(listening || focused)
-                    .padding(start = 2.dp)
-            }
         val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
-        Box(Modifier.onSizeChanged { frame = it.height }) {
-            Row(
-                capsuleModifier,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (!deckDirect) {
-                    AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
-                } else {
-                    Spacer(Modifier.width(10.dp))
+        val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
+        val hasSend = text.isNotBlank() && !listening && enter.isNotEmpty()
+        val shown = if (listening) speech.text else text
+        val hint =
+            when {
+                listening -> stringResource(R.string.prompt_listening)
+                deckDirect ->
+                    runtime.agentHub.activeTab?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
+                        ?: stringResource(R.string.prompt_hint_apps)
+                !linux || agent == null -> stringResource(R.string.prompt_hint_apps)
+                else -> stringResource(R.string.prompt_hint_ask, agent.bin)
+            }
+        val fieldModifier =
+            Modifier
+                .weight(1f)
+                .focusRequester(focus)
+                .onFocusChanged {
+                    focused = it.isFocused
+                    state.promptFocused = it.isFocused
+                    if (it.isFocused && !panelShown && !state.agentDeckActive) state.open()
                 }
-                val shown = if (listening) speech.text else text
-                BasicTextField(
-                    value = shown,
-                    onValueChange = {
-                        if (!listening) state.query = it
-                        speech.error = null
-                    },
-                    readOnly = listening,
-                    maxLines = 5,
-                    textStyle = Mono.copy(fontSize = TextSize.Item, color = if (listening) activeAccent else Palette.foreground),
-                    cursorBrush = SolidColor(activeAccent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { submit() }),
-                    modifier =
+                // The soft keyboard would otherwise keep Esc to itself.
+                .onInterceptKeyBeforeSoftKeyboard { e ->
+                    if (e.key != Key.Escape || !panelShown) return@onInterceptKeyBeforeSoftKeyboard false
+                    if (e.type == KeyEventType.KeyUp) {
+                        focusManager.clearFocus()
+                        state.close()
+                    }
+                    true
+                }
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val oneLine = '\n' !in text
+                    when {
+                        e.key == Key.Enter && !e.isShiftPressed -> submit()
+                        text.isEmpty() && panelShown && (e.key == Key.Tab || e.key == Key.DirectionUp) ->
+                            focusManager.moveFocus(if (e.key == Key.Tab && e.isShiftPressed) FocusDirection.Previous else FocusDirection.Up)
+                        text.isEmpty() && e.key == Key.DirectionRight -> focusManager.moveFocus(FocusDirection.Right)
+                        e.key == Key.Tab -> return@onPreviewKeyEvent drawerKey(if (e.isShiftPressed) "shift-tab" else "tab")
+                        e.key == Key.DirectionUp && oneLine -> return@onPreviewKeyEvent drawerKey("up")
+                        e.key == Key.DirectionDown && oneLine -> return@onPreviewKeyEvent drawerKey("down")
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    true
+                }
+
+        Box(Modifier.onSizeChanged { frame = it.height }) {
+            if (nothing) {
+                val scheme = MaterialTheme.colorScheme
+                val pillShape = RoundedCornerShape(NothingTokens.ComposerRadius)
+                val pillBorder by animateColorAsState(
+                    targetValue = if (listening || focused) scheme.primary else scheme.outlineVariant,
+                    animationSpec = tween(180),
+                    label = "composerBorder",
+                )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
                         Modifier
                             .weight(1f)
-                            .focusRequester(focus)
-                            .onFocusChanged {
-                                focused = it.isFocused
-                                state.promptFocused = it.isFocused
-                                if (it.isFocused && !panelShown && !state.agentDeckActive) state.open()
+                            .heightIn(min = PromptBarHeight)
+                            .clip(pillShape)
+                            .background(scheme.surfaceContainerHigh.copy(alpha = 0.98f))
+                            .border(1.dp, pillBorder, pillShape)
+                            .then(
+                                if (listening) {
+                                    Modifier.drawBehind {
+                                        val h = 3.dp.toPx()
+                                        drawRect(scheme.primary, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ).padding(start = 6.dp, end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (deckDirect) {
+                            Box(
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.surfaceContainerHighest)
+                                    .tactilePress(onTap = { state.open() }, hapticOnTap = true),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AppsGridGlyph(scheme.onSurfaceVariant)
                             }
-                            // The soft keyboard would otherwise keep Esc to itself.
-                            .onInterceptKeyBeforeSoftKeyboard { e ->
-                                if (e.key != Key.Escape || !panelShown) return@onInterceptKeyBeforeSoftKeyboard false
-                                if (e.type == KeyEventType.KeyUp) {
-                                    focusManager.clearFocus()
-                                    state.close()
-                                }
-                                true
-                            }
-                            .onPreviewKeyEvent { e ->
-                                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                val oneLine = '\n' !in text
-                                when {
-                                    e.key == Key.Enter && !e.isShiftPressed -> submit()
-                                    text.isEmpty() && panelShown && (e.key == Key.Tab || e.key == Key.DirectionUp) ->
-                                        focusManager.moveFocus(if (e.key == Key.Tab && e.isShiftPressed) FocusDirection.Previous else FocusDirection.Up)
-                                    text.isEmpty() && e.key == Key.DirectionRight -> focusManager.moveFocus(FocusDirection.Right)
-                                    e.key == Key.Tab -> return@onPreviewKeyEvent drawerKey(if (e.isShiftPressed) "shift-tab" else "tab")
-                                    e.key == Key.DirectionUp && oneLine -> return@onPreviewKeyEvent drawerKey("up")
-                                    e.key == Key.DirectionDown && oneLine -> return@onPreviewKeyEvent drawerKey("down")
-                                    else -> return@onPreviewKeyEvent false
-                                }
-                                true
+                        } else {
+                            AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                        }
+                        BasicTextField(
+                            value = shown,
+                            onValueChange = {
+                                if (!listening) state.query = it
+                                speech.error = null
                             },
-                    decorationBox = { inner ->
-                        Box(Modifier.padding(vertical = 12.dp)) {
-                        if (shown.isEmpty()) {
-                            val hint =
-                                when {
-                                    listening -> stringResource(R.string.prompt_listening)
-                                    deckDirect ->
-                                        runtime.agentHub.activeTab?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
-                                            ?: stringResource(R.string.prompt_hint_apps)
-                                    !linux || agent == null -> stringResource(R.string.prompt_hint_apps)
-                                    else -> stringResource(R.string.prompt_hint_ask, agent.bin)
+                            readOnly = listening,
+                            maxLines = 5,
+                            textStyle = Mono.copy(fontSize = 16.sp, lineHeight = 22.sp, color = if (listening) scheme.primary else scheme.onSurface),
+                            cursorBrush = SolidColor(scheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submit() }),
+                            modifier = fieldModifier,
+                            decorationBox = { inner ->
+                                Box(Modifier.padding(vertical = 14.dp, horizontal = 6.dp)) {
+                                    if (shown.isEmpty()) {
+                                        BasicText(hint, style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 16.sp, lineHeight = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    inner()
                                 }
-                            BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = text.isNotEmpty() && !listening,
+                            enter = scaleIn(tween(150), initialScale = 0.7f) + fadeIn(tween(120)),
+                            exit = scaleOut(tween(120), targetScale = 0.7f) + fadeOut(tween(100)),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.surfaceContainerHighest)
+                                    .tactilePress(onTap = { state.query = "" }, hapticOnTap = true),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Symbol(Glyph.Close, scheme.onSurfaceVariant, fontSize = 14.sp)
+                            }
                         }
-                        inner()
+                    }
+
+                    val orbBg by animateColorAsState(
+                        targetValue =
+                            when {
+                                listening -> scheme.error
+                                hasSend -> scheme.primary
+                                else -> scheme.primaryContainer
+                            },
+                        animationSpec = tween(180),
+                        label = "orbBg",
+                    )
+                    val orbCorner by animateDpAsState(
+                        targetValue = if (hasSend || listening) 18.dp else 26.dp,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+                        label = "orbCorner",
+                    )
+                    val orbShape = RoundedCornerShape(orbCorner)
+                    Box(
+                        Modifier
+                            .size(PromptBarHeight)
+                            .clip(orbShape)
+                            .background(orbBg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AnimatedContent(
+                            targetState = hasSend,
+                            transitionSpec = {
+                                (scaleIn(MotionSpecs.PressReboundSpring, initialScale = 0.62f) + fadeIn(tween(150))) togetherWith
+                                    (scaleOut(tween(110), targetScale = 0.62f) + fadeOut(tween(100)))
+                            },
+                            label = "sendOrMic",
+                        ) { sendMode ->
+                            if (sendMode) {
+                                Box(
+                                    Modifier
+                                        .size(PromptBarHeight)
+                                        .tactilePress(onTap = ::submit, hapticOnTap = true),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    SendArrowIcon(scheme.onPrimary)
+                                }
+                            } else {
+                                MicButton(
+                                    listening = listening,
+                                    voice = opensVoice,
+                                    standaloneOrb = true,
+                                    onTap = { if (speech.listening) speech.stop() else tapMic() },
+                                    onHold = { talk(hold = true) },
+                                    onRelease = { if (speech.listening) speech.stop() },
+                                    onCancel = {
+                                        speech.cancel()
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    },
+                                )
+                            }
                         }
-                    },
-                )
-                val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
-                if (text.isNotBlank() && !listening && enter.isNotEmpty()) {
-                    if (nothing) {
-                        Box(
-                            Modifier
-                                .padding(horizontal = 4.dp)
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(Palette.foreground)
-                                .clickable(onClick = ::submit),
-                            contentAlignment = Alignment.Center,
-                        ) { SendArrowIcon(Palette.background) }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = PromptBarHeight)
+                        .tile(listening || focused)
+                        .padding(start = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!deckDirect) {
+                        AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
                     } else {
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    BasicTextField(
+                        value = shown,
+                        onValueChange = {
+                            if (!listening) state.query = it
+                            speech.error = null
+                        },
+                        readOnly = listening,
+                        maxLines = 5,
+                        textStyle = Mono.copy(fontSize = TextSize.Item, color = if (listening) activeAccent else Palette.foreground),
+                        cursorBrush = SolidColor(activeAccent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { submit() }),
+                        modifier = fieldModifier,
+                        decorationBox = { inner ->
+                            Box(Modifier.padding(vertical = 12.dp)) {
+                                if (shown.isEmpty()) {
+                                    BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                inner()
+                            }
+                        },
+                    )
+                    if (hasSend) {
                         Box(
                             Modifier.clickable(onClick = ::submit).padding(horizontal = 10.dp, vertical = 12.dp),
                         ) { BasicText(enter, style = Mono.copy(color = Palette.accent)) }
                     }
+                    MicButton(
+                        listening = listening,
+                        voice = opensVoice,
+                        standaloneOrb = false,
+                        onTap = { if (speech.listening) speech.stop() else tapMic() },
+                        onHold = { talk(hold = true) },
+                        onRelease = { if (speech.listening) speech.stop() },
+                        onCancel = {
+                            speech.cancel()
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                    )
                 }
-                MicButton(
-                    listening = listening,
-                    voice = opensVoice,
-                    onTap = { if (speech.listening) speech.stop() else tapMic() },
-                    onHold = { talk(hold = true) },
-                    onRelease = { if (speech.listening) speech.stop() },
-                    onCancel = {
-                        speech.cancel()
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    },
-                )
             }
             if (agentsOpen) AgentsMenu(runtime, onDismiss = { agentsOpen = false }, onManage = ::manageAgents)
-            if (listening) {
+            if (listening && !nothing) {
                 Box(
-                    Modifier.matchParentSize().then(if (nothing) Modifier.clip(capsuleShape) else Modifier).drawBehind {
+                    Modifier.matchParentSize().drawBehind {
                         val h = 3.dp.toPx()
                         drawRect(activeAccent, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
                     },
@@ -437,6 +578,7 @@ private const val HOLD_MILLIS = 250L
 private fun MicButton(
     listening: Boolean,
     voice: Boolean,
+    standaloneOrb: Boolean = false,
     onTap: () -> Unit,
     onHold: () -> Unit,
     onRelease: () -> Unit,
@@ -446,12 +588,18 @@ private fun MicButton(
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
     val cancel by rememberUpdatedState(onCancel)
-    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    val iconColor =
+        when {
+            standaloneOrb && listening -> scheme.onError
+            standaloneOrb -> scheme.onPrimaryContainer
+            listening -> Palette.background
+            else -> Palette.foreground
+        }
     Box(
         Modifier
-            .size(if (nothing) 40.dp else PromptBarHeight)
-            .then(if (nothing) Modifier.clip(CircleShape) else Modifier)
-            .background(if (listening) Palette.red else Color.Transparent)
+            .size(PromptBarHeight)
+            .then(if (standaloneOrb) Modifier else Modifier.background(if (listening) Palette.red else Color.Transparent))
             .keyActivated({ tap() }, null, ring = true)
             .pointerInput(Unit) {
                 val slop = 64.dp.toPx()
@@ -493,17 +641,31 @@ private fun MicButton(
                 }
             },
         contentAlignment = Alignment.Center,
-    ) { if (voice && !listening) VoiceIcon(Palette.foreground) else MicIcon(if (listening) Palette.background else Palette.foreground) }
+    ) { if (voice && !listening) VoiceIcon(iconColor) else MicIcon(iconColor) }
+}
+
+@Composable
+private fun AppsGridGlyph(color: Color) {
+    Canvas(Modifier.size(18.dp)) {
+        val u = size.width / 18f
+        val r = 2.1f * u
+        val a = 5.4f * u
+        val b = 12.6f * u
+        drawCircle(color, r, Offset(a, a))
+        drawCircle(color, r, Offset(b, a))
+        drawCircle(color, r, Offset(a, b))
+        drawCircle(color, r, Offset(b, b))
+    }
 }
 
 @Composable
 private fun SendArrowIcon(color: Color) {
-    Canvas(Modifier.size(16.dp)) {
-        val u = size.width / 16f
-        val stroke = 1.9f * u
-        drawLine(color, Offset(8f * u, 13f * u), Offset(8f * u, 3.5f * u), stroke, StrokeCap.Round)
-        drawLine(color, Offset(4f * u, 7.5f * u), Offset(8f * u, 3.5f * u), stroke, StrokeCap.Round)
-        drawLine(color, Offset(12f * u, 7.5f * u), Offset(8f * u, 3.5f * u), stroke, StrokeCap.Round)
+    Canvas(Modifier.size(20.dp)) {
+        val u = size.width / 20f
+        val stroke = 2.3f * u
+        drawLine(color, Offset(10f * u, 16f * u), Offset(10f * u, 4.2f * u), stroke, StrokeCap.Round)
+        drawLine(color, Offset(5.2f * u, 9f * u), Offset(10f * u, 4.2f * u), stroke, StrokeCap.Round)
+        drawLine(color, Offset(14.8f * u, 9f * u), Offset(10f * u, 4.2f * u), stroke, StrokeCap.Round)
     }
 }
 

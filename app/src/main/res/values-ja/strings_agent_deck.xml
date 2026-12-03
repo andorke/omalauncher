@@ -73,4 +73,17 @@
     <string name="deck_glance_now">今</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">待機</string>
+    <string name="deck_copied">コピー済み</string>
+    <string name="deck_code_label">コード</string>
+    <string name="deck_goose_title">ガチョウ王</string>
+    <string name="deck_meme_kicker">王座で待機中 · 準備完了</string>
+    <string name="deck_meme_1">5G圏内にバグなし。タスクを投げれば即出荷。</string>
+    <string name="deck_meme_2">本番環境は自動で直らない。ボス、ご命令を？</string>
+    <string name="deck_meme_3">王冠は完璧なのにプロンプトが空とはけしからん。</string>
+    <string name="deck_meme_4">一言くれれば昼前にリポ半分リファクタします。</string>
+    <string name="deck_meme_5">寝てない、コンテキスト蓄積中。下に書くか音声で。</string>
+    <string name="deck_quick_1">今日の予定は？</string>
+    <string name="deck_quick_2">リポを確認</string>
+    <string name="deck_quick_3">要点だけ教えて</string>
+    <string name="deck_voice_talk">話す</string>
 </resources>

@@ -117,6 +117,8 @@ class AgentTab(
 
     val transcript = mutableStateListOf<VoiceSession.Entry>()
 
+    val chat = AgentChatProjection()
+
     val steps = mutableStateListOf<String>()
 
     var reply by mutableStateOf("")
@@ -248,6 +250,8 @@ class AgentHub(
         for (entry in extraEntries) t.transcript += entry
         val shown = (displayText ?: trimmed).trim()
         if (shown.isNotEmpty()) t.transcript += VoiceSession.Entry("you", shown)
+        val imgs = extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
+        t.chat.onUserPrompt(shown, imgs)
         saveTranscript(t)
         saveSession(t, busy = true)
         t.phase = VoiceSession.Phase.Thinking
@@ -274,6 +278,7 @@ class AgentHub(
         if (always && a.key.isNotEmpty()) t.always += a.key
         val what = if (a.act.verb == Act.Verb.Run) a.act.what else a.label
         t.transcript += VoiceSession.Entry("note", (if (allow) "✓ " else "✗ ") + what)
+        t.chat.onApprovalResolved(id, allow, instead)
         saveTranscript(t)
         val took = t.handle?.sendAnswer(id, allow, always, instead) ?: true
         if (!took && instead != null) {
@@ -305,6 +310,7 @@ class AgentHub(
             t.transcript += VoiceSession.Entry("you", answer)
             saveTranscript(t)
         }
+        t.chat.onQuestionResolved(id, answer)
         t.handle?.sendQuestionAnswer(id, answer)
         settle(t)
         t.approvals.firstOrNull()?.let { next -> listener?.onHubApproval(t.bin, next, t.speakReplies) }
@@ -318,6 +324,7 @@ class AgentHub(
         if (t.turns > 0) t.handle?.sendCancel()
         t.turns = 0
         flushReply(t)
+        t.chat.onDone(error = null, cancelled = true)
         t.phase = if (t.handle != null) VoiceSession.Phase.Idle else VoiceSession.Phase.Off
         t.gooseState = if (t.handle != null) GooseState.Cancelled else GooseState.Off
         saveSession(t, busy = false)
@@ -327,6 +334,7 @@ class AgentHub(
         val t = tab(bin) ?: return
         closeTab(t)
         t.transcript.clear()
+        t.chat.reset()
         t.steps.clear()
         t.approvals.clear()
         t.reply = ""
@@ -371,6 +379,7 @@ class AgentHub(
         if (lines != null) {
             t.transcript.clear()
             t.transcript.addAll(lines)
+            t.chat.hydrateFromTranscript(lines)
             saveTranscript(t)
         }
         saveSession(t, busy = false)
@@ -382,6 +391,7 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         t.transcript += VoiceSession.Entry("note", text)
+        t.chat.onNote(text)
         saveTranscript(t)
     }
 
@@ -395,6 +405,7 @@ class AgentHub(
             t.keptEarly = true
         }
         t.transcript += VoiceSession.Entry("you", text)
+        t.chat.onUserMessage(text)
         saveTranscript(t)
     }
 
@@ -422,6 +433,7 @@ class AgentHub(
             t.transcript.removeAt(t.transcript.lastIndex)
         }
         t.transcript += VoiceSession.Entry("image", "$copyPath|$guestPath")
+        t.chat.onImage(copyPath, guestPath)
         saveTranscript(t)
     }
 
@@ -467,6 +479,7 @@ class AgentHub(
                     if (t.afterTool && t.reply.isNotEmpty() && !t.reply.last().isWhitespace()) d = " " + d.trimStart()
                     t.afterTool = false
                     t.reply += d
+                    t.chat.onText(d)
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.phase = VoiceSession.Phase.Working
                         t.gooseState = GooseState.Text
@@ -474,6 +487,7 @@ class AgentHub(
                     listener?.onHubText(t.bin, d, t.speakReplies)
                 }
                 LinkEvent.Thinking -> {
+                    t.chat.onThinking()
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.phase = VoiceSession.Phase.Thinking
                         t.gooseState = GooseState.Thinking
@@ -494,6 +508,7 @@ class AgentHub(
                     val label = stepFormatter(e.act)
                     t.statusDetail = e.act.what.ifEmpty { label }
                     t.steps += (if (e.sub) "  " else "") + label
+                    t.chat.onStep(e.act, label, e.sub)
                     while (t.steps.size > 50) t.steps.removeAt(0)
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.gooseState = if (e.sub) GooseState.Subtask else GooseState.fromVerb(e.act.verb)
@@ -507,6 +522,7 @@ class AgentHub(
                         t.handle?.sendAnswer(e.id, true, false, null)
                     } else {
                         t.approvals += a
+                        t.chat.onAsk(a)
                         if (t.approvals.size == 1) {
                             t.phase = VoiceSession.Phase.Approval
                             t.gooseState = GooseState.Ask
@@ -522,6 +538,7 @@ class AgentHub(
                     saveTranscript(t)
                     val a = VoiceSession.Approval(e.id, Act(Act.Verb.Tool), e.question, e.question, "", "", e.choices)
                     t.approvals += a
+                    t.chat.onQuestion(a)
                     if (t.approvals.size == 1) {
                         t.phase = VoiceSession.Phase.Approval
                         t.gooseState = GooseState.Question
@@ -536,6 +553,8 @@ class AgentHub(
                     val said = t.reply
                     t.keptEarly = false
                     flushReply(t)
+                    val chatErr = e.error?.let { VoiceSession.failure(it, said).take(200) }
+                    t.chat.onDone(error = chatErr, cancelled = e.cancelled)
                     saveSession(t, busy = t.busy)
                     if (e.error != null) {
                         t.notice = VoiceSession.failure(e.error, said).take(200)
@@ -556,7 +575,9 @@ class AgentHub(
                 }
                 is LinkEvent.Failed -> {
                     closeTab(t)
-                    t.notice = e.message.ifEmpty { "failed" }
+                    val msg = e.message.ifEmpty { "failed" }
+                    t.notice = msg
+                    t.chat.onFailed(msg)
                     t.gooseState = GooseState.Failed
                     return
                 }
@@ -609,6 +630,7 @@ class AgentHub(
                 }.getOrNull().orEmpty()
             t.transcript.clear()
             t.transcript.addAll(lines)
+            t.chat.hydrateFromTranscript(lines)
         }
     }
 

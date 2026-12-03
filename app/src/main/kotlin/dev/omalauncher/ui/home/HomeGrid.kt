@@ -333,14 +333,13 @@ internal fun HomeGrid(
             remember(grid, constraints.maxWidth) {
                 if (per == 1) grid else Grid(constraints.maxWidth, height, gap, pad, cols, turned, if (turned) layout.portraitRows(windowSize) else null, grid.rows)
             }
-        val collapsedDeckPx = with(density) { 94.dp.roundToPx() }
         val splitFolderRows = 2
-        val splitFolderH = (splitFolderRows * grid.cellW.roundToInt() + gap).coerceIn(1, ((height - pad.top - pad.bottom) / 2).coerceAtLeast(1))
-        val splitGridTop = (height - pad.bottom - splitFolderH).coerceAtLeast(pad.top + collapsedDeckPx + gap)
+        val minDeckPx = with(density) { 210.dp.roundToPx() }
+        val splitFolderH = (splitFolderRows * (grid.cellW * 1.12f).roundToInt() + gap).coerceIn(1, ((height - pad.top - pad.bottom - minDeckPx).coerceAtLeast(1)))
+        val splitGridTop = (height - pad.bottom - splitFolderH).coerceAtLeast(pad.top + minDeckPx + gap)
         val deckGridPad =
             when (deckMode) {
                 AgentDeckMode.Split -> pad.copy(top = splitGridTop)
-                AgentDeckMode.Collapsed -> pad.copy(top = pad.top + collapsedDeckPx + gap)
                 AgentDeckMode.Full -> pad
             }
         val deckGrid =
@@ -353,15 +352,14 @@ internal fun HomeGrid(
             }
         val imeDeckHeight =
             if (imeBottomPx > 0) {
-                (height - imeBottomPx - promptBarPx - gap - pad.top).coerceAtLeast(with(density) { 160.dp.roundToPx() })
+                (height - imeBottomPx - promptBarPx - gap - pad.top).coerceAtLeast(with(density) { 180.dp.roundToPx() })
             } else {
                 null
             }
         val targetDeckHeight =
             when (deckMode) {
-                AgentDeckMode.Split -> imeDeckHeight ?: (splitGridTop - gap - pad.top).coerceAtLeast(with(density) { 180.dp.roundToPx() })
-                AgentDeckMode.Full -> imeDeckHeight ?: (height - pad.bottom - pad.top).coerceAtLeast(with(density) { 200.dp.roundToPx() })
-                AgentDeckMode.Collapsed -> collapsedDeckPx
+                AgentDeckMode.Split -> imeDeckHeight ?: (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)
+                AgentDeckMode.Full -> imeDeckHeight ?: (height - pad.bottom - pad.top).coerceAtLeast(minDeckPx)
             }
         val animatedDeckHeight by animateFloatAsState(targetDeckHeight.toFloat(), MotionSpecs.DeckSheetSpring, label = "deckHeight")
         val deckRect =

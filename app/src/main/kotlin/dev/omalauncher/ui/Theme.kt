@@ -100,6 +100,7 @@ object Palette {
     val isLight get() = current.isLight
     val background get() = current.background
     val surface get() = current.surface
+    val surfaceElevated get() = lerp(current.surface, current.foreground, if (current.isLight) 0.045f else 0.055f)
     val overlay get() = current.overlay
     val foreground get() = current.foreground
     val muted get() = current.muted
@@ -372,15 +373,25 @@ private class MonoCache(
 )
 
 object TextSize {
-    val Small = 12.sp
+    val Micro = 11.sp
 
-    val Body = 14.sp
+    val Small = 12.5.sp
 
-    val Item = 15.sp
+    val Body = 14.5.sp
 
-    val Large = 16.sp
+    val Item = 15.5.sp
 
-    val Title = 18.sp
+    val Large = 16.5.sp
+
+    val Title = 18.5.sp
+}
+
+object NothingTokens {
+    val CardRadius = 24.dp
+    val InnerRadius = 16.dp
+    val BubbleRadius = 18.dp
+    val ComposerRadius = 26.dp
+    val MinTouch = 48.dp
 }
 
 /**

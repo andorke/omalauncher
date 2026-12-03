@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -133,7 +134,7 @@ private fun DesktopScreen(
     val forceDotField = LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots"
     val showDotField = !runtime.themes.liveWallpaperActive && (forceDotField || (LauncherStyle.dotFieldActive && runtime.themes.wallpaper == null))
     if (showDotField) {
-        DotFieldCanvas(state.wallpaperOffset, dotController, Modifier.fillMaxSize())
+        DotFieldCanvas({ state.wallpaperOffset }, dotController, Modifier.fillMaxSize())
     } else if (!runtime.themes.liveWallpaperActive) {
         runtime.themes.wallpaper?.let { bmp ->
             Canvas(Modifier.fillMaxSize().graphicsLayer()) {
@@ -307,22 +308,28 @@ private fun FileErrors(files: List<Pair<String, List<String>>>) {
     var hidden by remember { mutableStateOf(emptySet<String>()) }
     val shown = files.map { (name, errors) -> name to errors.filterNot { "$name: $it" in hidden } }.filter { it.second.isNotEmpty() }
     if (shown.isEmpty()) return
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
     Box(Modifier.fillMaxSize().safePadding().padding(PanelGap), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = ReadingWidth).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(PanelGap)) {
             for ((name, errors) in shown) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .frame(2.dp, Palette.red, Palette.background)
-                        .clickable { hidden = hidden + errors.map { "$name: $it" } }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .frame(
+                            if (nothing) 1.dp else 2.dp,
+                            if (nothing) scheme.error else Palette.red,
+                            if (nothing) scheme.errorContainer else Palette.background,
+                            radius = if (nothing) 22.dp else 12.dp,
+                        ).clickable { hidden = hidden + errors.map { "$name: $it" } }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    BasicText(pluralStringResource(R.plurals.home_file_problems, errors.size, name, errors.size), style = Mono.copy(color = Palette.red))
-                    for (line in errors.take(MAX_ERRORS)) BasicText(line, style = Mono.copy(fontSize = TextSize.Small))
+                    BasicText(pluralStringResource(R.plurals.home_file_problems, errors.size, name, errors.size), style = Mono.copy(color = if (nothing) scheme.onErrorContainer else Palette.red))
+                    for (line in errors.take(MAX_ERRORS)) BasicText(line, style = Mono.copy(color = if (nothing) scheme.onErrorContainer else Palette.foreground, fontSize = TextSize.Small))
                     val more = errors.size - MAX_ERRORS
                     BasicText(
                         if (more > 0) pluralStringResource(R.plurals.home_file_problems_more, more, more) else stringResource(R.string.home_file_problems_hide),
-                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+                        style = Mono.copy(color = if (nothing) scheme.onErrorContainer.copy(alpha = 0.72f) else Palette.muted, fontSize = TextSize.Small),
                     )
                 }
             }

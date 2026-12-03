@@ -73,4 +73,17 @@
     <string name="deck_glance_now">зараз</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">спить</string>
+    <string name="deck_copied">скопійовано</string>
+    <string name="deck_code_label">код</string>
+    <string name="deck_goose_title">ГУСАК-КОРОЛЬ</string>
+    <string name="deck_meme_kicker">ГУСАК НА ТРОНІ · ГОТОВИЙ</string>
+    <string name="deck_meme_1">Жодного бага в радіусі 5G. Кидай задачу — рознесемо.</string>
+    <string name="deck_meme_2">Продакшн сам себе не полагодить. Командуй, шефе!</string>
+    <string name="deck_meme_3">Корона на місці, промпт порожній — непорядок.</string>
+    <string name="deck_meme_4">Скажи слово — перепишемо пів репо до обіду.</string>
+    <string name="deck_meme_5">Я не сплю, я збираю контекст. Пиши нижче або тисни голос.</string>
+    <string name="deck_quick_1">що по справах?</string>
+    <string name="deck_quick_2">перевір репо</string>
+    <string name="deck_quick_3">поясни стисло</string>
+    <string name="deck_voice_talk">говорити</string>
 </resources>

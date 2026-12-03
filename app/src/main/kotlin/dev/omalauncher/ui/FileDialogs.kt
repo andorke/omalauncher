@@ -46,6 +46,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.window.Dialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -63,15 +64,22 @@ internal fun DialogFrame(
     Dialog(onDismissRequest = onDismiss) {
         // A dialog is a window of its own, and without supportsRtl Android lays every window out left to right.
         LauncherDirection {
+            val nothing = LauncherStyle.isNothing
+            val scheme = MaterialTheme.colorScheme
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .frame(2.dp, Palette.accent, Palette.surface, radius = 24.dp)
+                    .frame(
+                        if (nothing) 1.dp else 2.dp,
+                        if (nothing) scheme.outlineVariant else Palette.accent,
+                        if (nothing) scheme.surfaceContainerHigh else Palette.surface,
+                        radius = if (nothing) 28.dp else 24.dp,
+                    )
                     // A dialog's own window doesn't pass Esc to the activity's.
                     .onKeyEvent { e ->
                         (e.key == Key.Escape).also { if (it && e.type == KeyEventType.KeyUp) onDismiss() }
                     }.holdsKeys(start)
-                    .padding(20.dp),
+                    .padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) { content() }
         }

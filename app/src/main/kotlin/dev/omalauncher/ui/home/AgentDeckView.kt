@@ -1,12 +1,17 @@
 package dev.omalauncher.ui.home
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,12 +29,18 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,18 +54,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.ai.elements.ui.chat.Conversation
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.shellQuote
+import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
@@ -63,8 +78,8 @@ import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
-import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.tactilePress
+import dev.omalauncher.voice.AgentChatProjection
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.VoiceSession
@@ -75,11 +90,10 @@ import kotlin.math.roundToInt
 enum class AgentDeckMode(val id: String) {
     Split("split"),
     Full("full"),
-    Collapsed("collapsed"),
     ;
 
     companion object {
-        fun fromId(id: String?): AgentDeckMode = entries.firstOrNull { it.id == id } ?: Split
+        fun fromId(id: String?): AgentDeckMode = if (id == "full") Full else Split
     }
 }
 
@@ -90,6 +104,22 @@ fun isAgentDeckActive(
     homePage: Int,
     panelShown: Boolean,
 ): Boolean = deckEnabled && !faceShowing && activePage == homePage && !panelShown
+
+private val EMPTY_MEMES =
+    intArrayOf(
+        R.string.deck_meme_1,
+        R.string.deck_meme_2,
+        R.string.deck_meme_3,
+        R.string.deck_meme_4,
+        R.string.deck_meme_5,
+    )
+
+private val QUICK_PROMPTS =
+    intArrayOf(
+        R.string.deck_quick_1,
+        R.string.deck_quick_2,
+        R.string.deck_quick_3,
+    )
 
 @Composable
 fun AgentDeckView(
@@ -102,45 +132,37 @@ fun AgentDeckView(
     modifier: Modifier = Modifier,
 ) {
     val active = hub.activeTab
-    Column(
+    val scheme = MaterialTheme.colorScheme
+    val alert = active?.approvals?.isNotEmpty() == true
+    val borderColor by animateColorAsState(
+        targetValue = if (alert) scheme.primary else scheme.outlineVariant,
+        animationSpec = tween(220),
+        label = "deckBorder",
+    )
+
+    Surface(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        shape = RoundedCornerShape(28.dp),
+        color = scheme.surfaceContainerLow.copy(alpha = 0.97f),
+        contentColor = scheme.onSurface,
+        border = BorderStroke(1.dp, borderColor),
     ) {
-        GlanceRibbon(glance)
+        Column(Modifier.fillMaxSize()) {
+            GlanceRibbon(glance)
+            DeckHairline()
 
-        if (active == null) {
-            EmptyDeckNotice(onOpenAgents)
-            return@Column
-        }
+            if (active == null) {
+                EmptyDeckNotice(onOpenAgents)
+                return@Column
+            }
 
-        if (mode == AgentDeckMode.Collapsed) {
-            CollapsedTicker(
-                tab = active,
-                onExpand = { onModeChange(AgentDeckMode.Split) },
-            )
-            return@Column
-        }
-
-        val hasApproval = active.approvals.isNotEmpty()
-        val cardShape = RoundedCornerShape(24.dp)
-        val borderColor = if (hasApproval) LauncherStyle.signalColor else Palette.border
-        Column(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .clip(cardShape)
-                .background(Palette.surface.copy(alpha = 0.96f))
-                .border(1.dp, borderColor, cardShape)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
             MagneticAgentTabBar(
                 tabs = hub.tabs,
                 activeBin = active.bin,
                 onSelect = hub::selectTab,
-                onCollapse = { onModeChange(AgentDeckMode.Collapsed) },
                 onNewSession = { hub.newSession(active.bin) },
             )
+            DeckHairline()
 
             val openTerminal = {
                 val cmd = "cd ${shellQuote(active.cwd)} && ${active.bin}; exec bash"
@@ -158,9 +180,11 @@ fun AgentDeckView(
                     onToggleFull = toggleFull,
                     fullMode = mode == AgentDeckMode.Full,
                 )
+                DeckHairline()
             }
 
             GooseHeroStrip(active)
+            DeckHairline()
 
             var prevIndex by remember { mutableIntStateOf(0) }
             val currentIndex = hub.tabs.indexOfFirst { it.bin == active.bin }.coerceAtLeast(0)
@@ -171,8 +195,8 @@ fun AgentDeckView(
                 targetState = active.bin,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 transitionSpec = {
-                    (slideInHorizontally { w -> direction * (w / 5) } + fadeIn()) togetherWith
-                        (slideOutHorizontally { w -> -direction * (w / 5) } + fadeOut())
+                    (slideInHorizontally(tween(220)) { w -> direction * (w / 5) } + fadeIn(tween(180))) togetherWith
+                        (slideOutHorizontally(tween(170)) { w -> -direction * (w / 5) } + fadeOut(tween(140)))
                 },
                 label = "agentTabFeed",
             ) { bin ->
@@ -186,6 +210,7 @@ fun AgentDeckView(
             }
 
             if (!LauncherStyle.agentDeckStatusTop) {
+                DeckHairline()
                 AgentDeckStatusBar(
                     tab = active,
                     onOpenTerminal = openTerminal,
@@ -198,58 +223,84 @@ fun AgentDeckView(
 }
 
 @Composable
+private fun DeckHairline() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)))
+}
+
+@Composable
 private fun GlanceRibbon(glance: GlanceStore) {
+    val scheme = MaterialTheme.colorScheme
     val item = glance.activeItem()
     val count = glance.items.size
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Palette.surface.copy(alpha = 0.88f))
-            .border(1.dp, if (item.urgent) LauncherStyle.signalColor.copy(alpha = 0.55f) else Palette.border, RoundedCornerShape(16.dp))
+            .background(scheme.surfaceContainer.copy(alpha = 0.72f))
             .tactilePress(onTap = { glance.cycle() }, hapticOnTap = true)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             Modifier
-                .size(5.dp)
+                .size(7.dp)
                 .clip(CircleShape)
-                .background(if (item.urgent) LauncherStyle.signalColor else Palette.muted),
+                .background(if (item.urgent) scheme.primary else scheme.primary.copy(alpha = 0.72f)),
         )
-        BasicText(
-            item.tag,
-            style = Display.copy(color = if (item.urgent) LauncherStyle.signalColor else Palette.muted, fontSize = 10.sp),
-            maxLines = 1,
-            softWrap = false,
-        )
-        BasicText(
-            item.headline,
-            Modifier.weight(1f),
-            style = Mono.copy(color = Palette.foreground, fontSize = 12.sp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        AnimatedContent(
+            targetState = item.tag to item.headline,
+            modifier = Modifier.weight(1f),
+            transitionSpec = {
+                (slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(180))) togetherWith
+                    (slideOutVertically(tween(150)) { -it / 2 } + fadeOut(tween(130)))
+            },
+            label = "glanceText",
+        ) { (tag, headline) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                BasicText(
+                    tag,
+                    style = Display.copy(color = if (item.urgent) scheme.primary else scheme.onSurfaceVariant, fontSize = 11.5.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                BasicText(
+                    headline,
+                    Modifier.weight(1f),
+                    style = Mono.copy(color = scheme.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         item.tempLabel?.let { temp ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                WxDotIcon(item.wx, LauncherStyle.signalColor)
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                WxVectorIcon(item.wx, scheme.primary)
                 BasicText(
                     temp,
-                    style = Display.copy(color = Palette.foreground, fontSize = 11.sp),
+                    style = Display.copy(color = scheme.onSurface, fontSize = 12.5.sp),
                     maxLines = 1,
                     softWrap = false,
                 )
             }
         }
         if (count > 1) {
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 for (i in 0 until count.coerceAtMost(5)) {
                     Box(
                         Modifier
-                            .size(if (i == glance.activeIndex) 5.dp else 3.5.dp)
+                            .size(if (i == glance.activeIndex) 6.dp else 4.dp)
                             .clip(CircleShape)
-                            .background(if (i == glance.activeIndex) LauncherStyle.signalColor else Palette.border),
+                            .background(if (i == glance.activeIndex) scheme.primary else scheme.outlineVariant),
                     )
                 }
             }
@@ -258,31 +309,31 @@ private fun GlanceRibbon(glance: GlanceStore) {
 }
 
 @Composable
-private fun WxDotIcon(
+private fun WxVectorIcon(
     kind: WxKind,
     color: Color,
 ) {
-    Canvas(Modifier.size(12.dp)) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val r = size.width * 0.14f
+    Canvas(Modifier.size(14.dp)) {
+        val u = size.width / 14f
+        val stroke = Stroke(width = 1.5f * u, cap = StrokeCap.Round)
         when (kind) {
             WxKind.Sun -> {
-                drawCircle(color, r * 1.4f, Offset(cx, cy))
-                drawCircle(color.copy(alpha = 0.6f), r * 0.6f, Offset(cx, r))
-                drawCircle(color.copy(alpha = 0.6f), r * 0.6f, Offset(cx, size.height - r))
-                drawCircle(color.copy(alpha = 0.6f), r * 0.6f, Offset(r, cy))
-                drawCircle(color.copy(alpha = 0.6f), r * 0.6f, Offset(size.width - r, cy))
+                drawCircle(color, 3.2f * u, Offset(7f * u, 7f * u), style = stroke)
+                drawLine(color, Offset(7f * u, 1.4f * u), Offset(7f * u, 2.5f * u), 1.4f * u, StrokeCap.Round)
+                drawLine(color, Offset(7f * u, 11.5f * u), Offset(7f * u, 12.6f * u), 1.4f * u, StrokeCap.Round)
+                drawLine(color, Offset(1.4f * u, 7f * u), Offset(2.5f * u, 7f * u), 1.4f * u, StrokeCap.Round)
+                drawLine(color, Offset(11.5f * u, 7f * u), Offset(12.6f * u, 7f * u), 1.4f * u, StrokeCap.Round)
             }
             WxKind.Rain, WxKind.Storm -> {
-                drawCircle(color.copy(alpha = 0.8f), r * 1.2f, Offset(cx - r, cy - r * 0.6f))
-                drawCircle(color.copy(alpha = 0.8f), r * 1.1f, Offset(cx + r, cy - r * 0.6f))
-                drawCircle(color, r * 0.7f, Offset(cx - r, cy + r * 1.6f))
-                drawCircle(color, r * 0.7f, Offset(cx + r, cy + r * 1.6f))
+                drawCircle(color, 2.8f * u, Offset(5.5f * u, 5.5f * u))
+                drawCircle(color, 2.2f * u, Offset(9.2f * u, 6.2f * u))
+                drawLine(color, Offset(4.5f * u, 10.2f * u), Offset(3.8f * u, 12.4f * u), 1.4f * u, StrokeCap.Round)
+                drawLine(color, Offset(8.5f * u, 10.2f * u), Offset(7.8f * u, 12.4f * u), 1.4f * u, StrokeCap.Round)
             }
             else -> {
-                drawCircle(color.copy(alpha = 0.85f), r * 1.25f, Offset(cx - r * 0.8f, cy))
-                drawCircle(color.copy(alpha = 0.85f), r * 1.1f, Offset(cx + r * 0.9f, cy + r * 0.2f))
+                drawCircle(color, 3.1f * u, Offset(5.6f * u, 6.8f * u))
+                drawCircle(color, 2.5f * u, Offset(9.2f * u, 7.6f * u))
+                drawLine(color, Offset(4.5f * u, 9.6f * u), Offset(9.8f * u, 9.6f * u), 2.4f * u, StrokeCap.Round)
             }
         }
     }
@@ -293,9 +344,9 @@ private fun MagneticAgentTabBar(
     tabs: List<AgentTab>,
     activeBin: String,
     onSelect: (String) -> Unit,
-    onCollapse: () -> Unit,
     onNewSession: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val bounds = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
     val pillX = remember { Animatable(0f) }
@@ -313,9 +364,11 @@ private fun MagneticAgentTabBar(
     }
 
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             Modifier
@@ -327,9 +380,9 @@ private fun MagneticAgentTabBar(
                     Modifier
                         .offset { IntOffset(pillX.value.roundToInt(), 0) }
                         .width(with(density) { pillW.value.toDp() })
-                        .height(28.dp)
+                        .height(36.dp)
                         .clip(CircleShape)
-                        .background(Palette.foreground),
+                        .background(scheme.primaryContainer),
                 )
             }
             Row(
@@ -341,29 +394,29 @@ private fun MagneticAgentTabBar(
                     val live = t.phase != VoiceSession.Phase.Off
                     Row(
                         Modifier
-                            .height(28.dp)
+                            .height(36.dp)
                             .onGloballyPositioned { coords ->
                                 bounds[t.bin] = coords.positionInParent().x to coords.size.width.toFloat()
                             }.clip(CircleShape)
                             .clickable { onSelect(t.bin) }
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (selected || live) {
                             Box(
                                 Modifier
-                                    .size(if (selected) 5.dp else 4.dp)
+                                    .size(if (selected) 7.dp else 5.dp)
                                     .clip(CircleShape)
-                                    .background(if (live) LauncherStyle.signalColor else Palette.muted),
+                                    .background(if (live) scheme.primary else scheme.onSurfaceVariant),
                             )
                         }
                         BasicText(
                             t.label.uppercase(),
                             style =
                                 Display.copy(
-                                    color = if (selected) Palette.background else Palette.muted,
-                                    fontSize = 11.sp,
+                                    color = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                    fontSize = 13.sp,
                                 ),
                             maxLines = 1,
                             softWrap = false,
@@ -375,38 +428,26 @@ private fun MagneticAgentTabBar(
 
         Box(
             Modifier
-                .height(26.dp)
+                .height(36.dp)
                 .clip(CircleShape)
-                .background(Palette.background)
-                .border(1.dp, Palette.border, CircleShape)
+                .background(scheme.secondaryContainer)
                 .tactilePress(onTap = onNewSession, hapticOnTap = true)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
             BasicText(
                 stringResource(R.string.deck_new_session),
-                style = Mono.copy(color = Palette.muted, fontSize = 10.sp),
+                style = Mono.copy(color = scheme.onSecondaryContainer, fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 softWrap = false,
             )
-        }
-
-        Box(
-            Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(Palette.background)
-                .border(1.dp, Palette.border, CircleShape)
-                .tactilePress(onTap = onCollapse, hapticOnTap = true),
-            contentAlignment = Alignment.Center,
-        ) {
-            BasicText("–", style = Mono.copy(color = Palette.muted, fontSize = 12.sp))
         }
     }
 }
 
 @Composable
 private fun GooseHeroStrip(tab: AgentTab) {
+    val scheme = MaterialTheme.colorScheme
     var poked by remember { mutableStateOf(false) }
     LaunchedEffect(poked) {
         if (poked) {
@@ -417,74 +458,91 @@ private fun GooseHeroStrip(tab: AgentTab) {
 
     val state = tab.gooseState
     val isError = state == GooseState.Failed
-    val isHot = state != GooseState.Off && state != GooseState.Ready && state != GooseState.Done && state != GooseState.Cancelled
-    val badgeBg =
+    val isDone = state == GooseState.Done
+    val isHot = state != GooseState.Off && state != GooseState.Ready && !isDone && state != GooseState.Cancelled
+    val targetBadgeBg =
         when {
-            isError -> Palette.red.copy(alpha = 0.16f)
-            isHot -> LauncherStyle.signalSoftColor
-            else -> Palette.background
+            isError -> scheme.errorContainer
+            isDone -> scheme.tertiaryContainer
+            isHot -> scheme.primaryContainer
+            else -> scheme.surfaceContainerHigh
         }
-    val badgeColor =
+    val targetBadgeColor =
         when {
-            isError -> Palette.red
-            isHot -> LauncherStyle.signalColor
-            else -> Palette.muted
+            isError -> scheme.onErrorContainer
+            isDone -> scheme.onTertiaryContainer
+            isHot -> scheme.onPrimaryContainer
+            else -> scheme.onSurfaceVariant
         }
+    val badgeBg by animateColorAsState(targetBadgeBg, tween(200), label = "badgeBg")
+    val badgeColor by animateColorAsState(targetBadgeColor, tween(200), label = "badgeFg")
 
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(Palette.background)
-            .border(1.dp, Palette.border, RoundedCornerShape(16.dp))
-            .padding(8.dp),
+            .background(scheme.surfaceContainer.copy(alpha = 0.65f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         GooseKingMatrix(
             state = state,
-            size = 54.dp,
+            size = 72.dp,
             onPoke = { poked = true },
         )
         Column(
             Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                BasicText(
+                    stringResource(R.string.deck_goose_title),
+                    style = Display.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
                 Box(
                     Modifier
                         .clip(CircleShape)
                         .background(badgeBg)
-                        .border(1.dp, badgeColor.copy(alpha = 0.45f), CircleShape)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
                 ) {
                     BasicText(
                         stringResource(GooseKingFrames.badgeRes(state)),
-                        style = Display.copy(color = badgeColor, fontSize = 9.5.sp),
+                        style = Display.copy(color = badgeColor, fontSize = 10.5.sp),
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
-                if (tab.statusDetail.isNotEmpty()) {
-                    BasicText(
-                        tab.statusDetail,
-                        Modifier.weight(1f).padding(start = 8.dp),
-                        style = MonoCode.copy(color = Palette.muted, fontSize = 9.5.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-            BasicText(
-                stringResource(if (poked) R.string.goose_quote_poke else GooseKingFrames.quoteRes(state)),
-                style = Mono.copy(color = Palette.foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val quoteText = stringResource(if (poked) R.string.goose_quote_poke else GooseKingFrames.quoteRes(state))
+            AnimatedContent(
+                targetState = quoteText,
+                transitionSpec = {
+                    (slideInVertically(tween(180)) { it / 3 } + fadeIn(tween(160))) togetherWith
+                        (slideOutVertically(tween(130)) { -it / 3 } + fadeOut(tween(110)))
+                },
+                label = "gooseQuote",
+            ) { q ->
+                BasicText(
+                    q,
+                    style = Mono.copy(color = scheme.onSurface, fontSize = 13.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (tab.statusDetail.isNotEmpty() && tab.busy) {
+                BasicText(
+                    tab.statusDetail,
+                    style = MonoCode.copy(color = scheme.primary, fontSize = 11.5.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -496,263 +554,195 @@ private fun AgentTabFeed(
     onOpenAgents: () -> Unit,
     hasInstalledAgent: Boolean,
 ) {
-    val entries =
-        buildList {
-            if (tab.reply.isNotBlank()) add(VoiceSession.Entry("agent", tab.reply))
-            addAll(tab.transcript.asReversed())
-        }
-    val approval = tab.approvals.firstOrNull()
+    val scheme = MaterialTheme.colorScheme
+    val dotField = LocalDotField.current
+    val chatState = tab.chat.state
+    val isEmpty = chatState.messages.isEmpty() && chatState.inputRequests.isEmpty() && !tab.busy
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (entries.isEmpty() && approval == null) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BasicText(
-                        stringResource(if (hasInstalledAgent) R.string.deck_empty_hint else R.string.deck_no_agents),
-                        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
-                        maxLines = 2,
-                    )
-                    if (!hasInstalledAgent) {
-                        DeckPillButton(stringResource(R.string.deck_install_agents), primary = false, onClick = onOpenAgents)
+    Column(Modifier.fillMaxSize()) {
+        if (isEmpty) {
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!hasInstalledAgent) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            stringResource(R.string.deck_no_agents),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        Button(onClick = onOpenAgents) {
+                            Text(stringResource(R.string.deck_install_agents))
+                        }
                     }
+                } else {
+                    MemeEmptyStage(
+                        bin = tab.bin,
+                        onQuickSend = { prompt ->
+                            dotField?.trigger(0.5f, 0.55f)
+                            hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
+                        },
+                    )
                 }
             }
         } else {
-            LazyColumn(
-                Modifier.weight(1f).fillMaxWidth(),
-                reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
-                contentPadding = PaddingValues(vertical = 2.dp),
-            ) {
-                items(entries.size) { idx ->
-                    val entry = entries[idx]
-                    when (entry.who) {
-                        "you" -> {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                Box(
-                                    Modifier
-                                        .widthIn(max = 260.dp)
-                                        .clip(RoundedCornerShape(15.dp, 15.dp, 4.dp, 15.dp))
-                                        .background(Palette.foreground)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) {
-                                    BasicText(entry.text, style = Mono.copy(color = Palette.background, fontSize = 12.sp))
-                                }
-                            }
-                        }
-                        "note" -> {
-                            Row(Modifier.fillMaxWidth()) {
-                                Box(
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .background(Palette.background)
-                                        .border(1.dp, Palette.border, CircleShape)
-                                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                                ) {
-                                    BasicText(entry.text, style = MonoCode.copy(color = Palette.muted, fontSize = 10.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        else -> {
-                            Row(Modifier.fillMaxWidth()) {
-                                Box(
-                                    Modifier
-                                        .widthIn(max = 290.dp)
-                                        .clip(RoundedCornerShape(4.dp, 15.dp, 15.dp, 15.dp))
-                                        .background(Palette.background)
-                                        .border(1.dp, Palette.border, RoundedCornerShape(4.dp, 15.dp, 15.dp, 15.dp))
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                ) {
-                                    BasicText(entry.text, style = Mono.copy(color = Palette.foreground, fontSize = 12.sp))
-                                }
-                            }
-                        }
+            Conversation(
+                state = chatState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                onRegenerate = {
+                    tab.chat.lastUserPrompt()?.let { prompt ->
+                        hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
                     }
-                }
-            }
-        }
-
-        tab.notice?.let { msg ->
-            BasicText(
-                msg,
-                style = MonoCode.copy(color = Palette.red, fontSize = 10.5.sp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                },
+                onDismissError = { tab.chat.onDismissError() },
+                onToolApproval = { toolCallId, approved ->
+                    hub.approve(toolCallId, allow = approved, always = false, bin = tab.bin)
+                },
+                onToolDecision = { toolCallId, decision ->
+                    hub.approve(
+                        id = toolCallId,
+                        allow = decision.approved,
+                        always = decision.remember,
+                        instead = decision.reason,
+                        bin = tab.bin,
+                    )
+                },
+                onInputResponse = { requestId, response ->
+                    hub.answerQuestion(requestId, AgentChatProjection.extractAnswer(response), bin = tab.bin)
+                },
             )
         }
 
-        if (approval != null) {
-            InlineApprovalCard(
-                approval = approval,
-                onAllow = { hub.approve(approval.id, allow = true, always = false, bin = tab.bin) },
-                onAlways = { hub.approve(approval.id, allow = true, always = true, bin = tab.bin) },
-                onDeny = { hub.approve(approval.id, allow = false, always = false, bin = tab.bin) },
-                onChoice = { choice -> hub.answerQuestion(approval.id, choice, bin = tab.bin) },
-                onSkip = { hub.answerQuestion(approval.id, null, bin = tab.bin) },
-            )
-        } else if (tab.busy) {
+        if (tab.busy && tab.approvals.isEmpty()) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .background(scheme.surfaceContainer.copy(alpha = 0.72f))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 BasicText(
                     tab.steps.lastOrNull().orEmpty(),
                     Modifier.weight(1f),
-                    style = MonoCode.copy(color = Palette.muted, fontSize = 10.sp),
+                    style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 12.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                DeckPillButton(stringResource(R.string.deck_stop), primary = false, danger = true) { hub.cancel(tab.bin) }
+                Button(
+                    onClick = { hub.cancel(tab.bin) },
+                    colors = ButtonDefaults.buttonColors(containerColor = scheme.errorContainer, contentColor = scheme.onErrorContainer),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    modifier = Modifier.height(34.dp),
+                ) {
+                    Text(stringResource(R.string.deck_stop), style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun InlineApprovalCard(
-    approval: VoiceSession.Approval,
-    onAllow: () -> Unit,
-    onAlways: () -> Unit,
-    onDeny: () -> Unit,
-    onChoice: (String) -> Unit,
-    onSkip: () -> Unit,
+private fun MemeEmptyStage(
+    bin: String,
+    onQuickSend: (String) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    var memeIdx by remember(bin) { mutableIntStateOf(bin.hashCode().and(0x7fffffff) % EMPTY_MEMES.size) }
+
     Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Palette.background)
-            .border(1.dp, LauncherStyle.signalColor, RoundedCornerShape(14.dp))
-            .padding(9.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BasicText(
-            approval.label,
-            style = Mono.copy(color = Palette.foreground, fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (approval.detail.isNotBlank() && approval.detail != approval.label) {
-            Box(
+        Surface(
+            modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Palette.surface)
-                    .padding(horizontal = 7.dp, vertical = 4.dp),
+                    .tactilePress(onTap = { memeIdx = (memeIdx + 1) % EMPTY_MEMES.size }, hapticOnTap = true),
+            shape = RoundedCornerShape(22.dp),
+            color = scheme.surfaceContainer,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.7f)),
+        ) {
+            Column(
+                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                BasicText(
-                    approval.detail,
-                    style = MonoCode.copy(color = Palette.muted, fontSize = 10.sp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary))
+                    BasicText(
+                        stringResource(R.string.deck_meme_kicker),
+                        style = Display.copy(color = scheme.primary, fontSize = 11.5.sp),
+                        maxLines = 1,
+                    )
+                }
+                AnimatedContent(
+                    targetState = memeIdx,
+                    transitionSpec = {
+                        (slideInVertically(tween(200)) { it / 3 } + fadeIn(tween(180))) togetherWith
+                            (slideOutVertically(tween(140)) { -it / 3 } + fadeOut(tween(120)))
+                    },
+                    label = "memeQuote",
+                ) { i ->
+                    Text(
+                        stringResource(EMPTY_MEMES[i]),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = scheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                    )
+                }
+            }
+        }
+
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (promptRes in QUICK_PROMPTS) {
+                val prompt = stringResource(promptRes)
+                SuggestionChip(
+                    onClick = { onQuickSend(prompt) },
+                    label = { Text(prompt, style = MaterialTheme.typography.labelLarge) },
+                    shape = CircleShape,
+                    colors =
+                        SuggestionChipDefaults.suggestionChipColors(
+                            containerColor = scheme.surfaceContainerHigh,
+                            labelColor = scheme.onSurface,
+                        ),
+                    border = BorderStroke(1.dp, scheme.outlineVariant),
                 )
             }
         }
-        val choices = approval.choices
-        if (choices != null) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (c in choices) {
-                    DeckPillButton(c, primary = true) { onChoice(c) }
-                }
-                DeckPillButton(stringResource(R.string.deck_skip), primary = false, onClick = onSkip)
-            }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DeckPillButton(stringResource(R.string.deck_allow), primary = true, onClick = onAllow)
-                DeckPillButton(stringResource(R.string.deck_always), primary = false, onClick = onAlways)
-                DeckPillButton(stringResource(R.string.deck_deny), primary = false, danger = true, onClick = onDeny)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CollapsedTicker(
-    tab: AgentTab,
-    onExpand: () -> Unit,
-) {
-    val line =
-        tab.reply.ifBlank {
-            tab.transcript.lastOrNull()?.text
-                ?: stringResource(GooseKingFrames.quoteRes(tab.gooseState))
-        }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(Palette.surface.copy(alpha = 0.96f))
-            .border(1.dp, Palette.border, RoundedCornerShape(24.dp))
-            .tactilePress(onTap = onExpand, hapticOnTap = true)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-    ) {
-        GooseKingMatrix(state = tab.gooseState, size = 34.dp, mini = true)
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                BasicText(tab.label.uppercase(), style = Display.copy(color = LauncherStyle.signalColor, fontSize = 10.5.sp))
-                BasicText(stringResource(GooseKingFrames.badgeRes(tab.gooseState)), style = MonoCode.copy(color = Palette.muted, fontSize = 9.5.sp))
-            }
-            BasicText(line, style = Mono.copy(color = Palette.foreground, fontSize = 11.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        BasicText(stringResource(R.string.deck_expand), style = Mono.copy(color = Palette.muted, fontSize = 10.sp))
     }
 }
 
 @Composable
 private fun EmptyDeckNotice(onOpenAgents: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(Palette.surface.copy(alpha = 0.94f))
-            .border(1.dp, Palette.border, RoundedCornerShape(20.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        BasicText(
+        Text(
             stringResource(R.string.deck_no_agents),
             Modifier.weight(1f),
-            style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
         )
-        DeckPillButton(stringResource(R.string.deck_install_agents), primary = true, onClick = onOpenAgents)
-    }
-}
-
-@Composable
-private fun DeckPillButton(
-    label: String,
-    primary: Boolean,
-    danger: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val bg = if (primary) Palette.foreground else Palette.surface
-    val fg =
-        when {
-            primary -> Palette.background
-            danger -> Palette.red
-            else -> Palette.foreground
+        Button(onClick = onOpenAgents) {
+            Text(stringResource(R.string.deck_install_agents))
         }
-    val stroke =
-        when {
-            primary -> Palette.foreground
-            danger -> Palette.red.copy(alpha = 0.5f)
-            else -> Palette.border
-        }
-    Box(
-        Modifier
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, stroke, CircleShape)
-            .tactilePress(onTap = onClick, hapticOnTap = true)
-            .padding(horizontal = 11.dp, vertical = 5.dp),
-    ) {
-        BasicText(label, style = Mono.copy(color = fg, fontSize = 11.sp, fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Normal), maxLines = 1, softWrap = false)
     }
 }

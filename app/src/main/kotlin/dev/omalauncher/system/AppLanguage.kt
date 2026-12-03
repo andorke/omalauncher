@@ -115,7 +115,7 @@ object AppLanguage {
         val now = LocaleList.getDefault()
         val wanted = picked.value?.let { LocaleList(latinDigits(Locale.forLanguageTag(it))) } ?: latinDigits(now)
         if (now != wanted) LocaleList.setDefault(wanted)
-        app?.let { rightToLeft = it.resources.getBoolean(R.bool.rtl) }
+        app?.let { a -> runCatching { rightToLeft = a.resources.getBoolean(R.bool.rtl) } }
     }
 
     /** Android itself sets the default Locale only on a configuration change. */

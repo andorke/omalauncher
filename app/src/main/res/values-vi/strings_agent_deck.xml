@@ -73,4 +73,17 @@
     <string name="deck_glance_now">bây giờ</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">ngủ</string>
+    <string name="deck_copied">đã chép</string>
+    <string name="deck_code_label">mã</string>
+    <string name="deck_goose_title">VUA NGỖNG</string>
+    <string name="deck_meme_kicker">NGỖNG TRÊN NGAI · SẴN SÀNG</string>
+    <string name="deck_meme_1">Không một lỗi nào trong vùng 5G. Giao việc là chiến.</string>
+    <string name="deck_meme_2">Production không tự sửa đâu. Sếp ra lệnh đi?</string>
+    <string name="deck_meme_3">Vương miện ngay ngắn, ô nhập trống trơn — không ổn.</string>
+    <string name="deck_meme_4">Nói một câu là tái cấu trúc nửa repo trước bữa trưa.</string>
+    <string name="deck_meme_5">Không ngủ đâu, đang gom ngữ cảnh. Gõ bên dưới hoặc nói.</string>
+    <string name="deck_quick_1">hôm nay có gì?</string>
+    <string name="deck_quick_2">kiểm tra repo</string>
+    <string name="deck_quick_3">tóm tắt nhanh</string>
+    <string name="deck_voice_talk">nói</string>
 </resources>

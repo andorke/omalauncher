@@ -73,4 +73,17 @@
     <string name="deck_glance_now">сейчас</string>
     <string name="deck_glance_clear">Сегодня всё спокойно</string>
     <string name="deck_status_offline">спит</string>
+    <string name="deck_copied">скопировано</string>
+    <string name="deck_code_label">код</string>
+    <string name="deck_goose_title">ГУСЬ-КОРОЛЬ</string>
+    <string name="deck_meme_kicker">ГУСЬ НА ТРОНЕ · СЕТЬ ГОТОВА</string>
+    <string name="deck_meme_1">Ни одного бага в радиусе 5G. Закинь задачку — разнесём.</string>
+    <string name="deck_meme_2">Продакшн сам себя не починит. Командуй, шеф!</string>
+    <string name="deck_meme_3">Корона на месте, промпт пустой — непорядок.</string>
+    <string name="deck_meme_4">Скажи слово — перепишем полрепы до обеда.</string>
+    <string name="deck_meme_5">Я не сплю, я коплю контекст. Пиши ниже или жми голос.</string>
+    <string name="deck_quick_1">что по делам?</string>
+    <string name="deck_quick_2">проверь репу</string>
+    <string name="deck_quick_3">объясни кратко</string>
+    <string name="deck_voice_talk">говорить</string>
 </resources>

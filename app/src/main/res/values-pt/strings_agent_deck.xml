@@ -73,4 +73,17 @@
     <string name="deck_glance_now">agora</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">dormindo</string>
+    <string name="deck_copied">copiado</string>
+    <string name="deck_code_label">código</string>
+    <string name="deck_goose_title">REI GANSO</string>
+    <string name="deck_meme_kicker">GANSO NO TRONO · PRONTO</string>
+    <string name="deck_meme_1">Zero bugs no alcance 5G. Manda a tarefa que a gente entrega.</string>
+    <string name="deck_meme_2">Produção não se conserta sozinha. Suas ordens, chefe?</string>
+    <string name="deck_meme_3">Coroa reta, prompt vazio — inaceitável.</string>
+    <string name="deck_meme_4">Diga uma palavra e refatoramos meio repo antes do almoço.</string>
+    <string name="deck_meme_5">Não estou dormindo, estou juntando contexto. Digite ou fale.</string>
+    <string name="deck_quick_1">o que há hoje?</string>
+    <string name="deck_quick_2">verifique o repo</string>
+    <string name="deck_quick_3">resuma rápido</string>
+    <string name="deck_voice_talk">falar</string>
 </resources>

@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.dp
@@ -367,25 +369,29 @@ internal fun SearchField(
     onGo: () -> Unit,
     placeholder: String,
 ) {
-    val style = Mono.copy(fontSize = TextSize.Item)
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    val style = Mono.copy(fontSize = TextSize.Large, color = if (nothing) scheme.onSurface else Palette.foreground)
+    val shape = if (nothing) CircleShape else LauncherStyle.shape(26.dp)
     BasicTextField(
         value = query,
         onValueChange = onChange,
         singleLine = true,
         textStyle = style,
-        cursorBrush = SolidColor(Palette.accent),
+        cursorBrush = SolidColor(if (nothing) scheme.primary else Palette.accent),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { onGo() }),
         modifier =
             Modifier
                 .leavesUpDown()
                 .fillMaxWidth()
-                .clip(LauncherStyle.shape(24.dp))
-                .background(Palette.surface)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .clip(shape)
+                .background(if (nothing) scheme.surfaceContainerHigh else Palette.surface)
+                .then(if (nothing) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier)
+                .padding(horizontal = 20.dp, vertical = 14.dp),
         decorationBox = { inner ->
             Box {
-                if (query.isEmpty()) BasicText(placeholder, style = style.copy(color = Palette.muted))
+                if (query.isEmpty()) BasicText(placeholder, style = style.copy(color = if (nothing) scheme.onSurfaceVariant else Palette.muted))
                 inner()
             }
         },
@@ -397,22 +403,26 @@ internal fun SettingsButton(
     runtime: Runtime,
     onClick: () -> Unit,
 ) {
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    val shape = if (nothing) CircleShape else LauncherStyle.shape(24.dp)
     Box(
         Modifier
-            .size(44.dp)
-            .clip(LauncherStyle.shape(22.dp))
-            .background(Palette.surface)
+            .size(50.dp)
+            .clip(shape)
+            .background(if (nothing) scheme.surfaceContainerHigh else Palette.surface)
+            .then(if (nothing) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Image(Icons.Gear, stringResource(R.string.home_settings), Modifier.size(22.dp), colorFilter = ColorFilter.tint(Palette.accent))
+        Image(Icons.Gear, stringResource(R.string.home_settings), Modifier.size(22.dp), colorFilter = ColorFilter.tint(if (nothing) scheme.primary else Palette.accent))
         if ((runtime.updates.pending?.count ?: 0) > 0) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
+                    .padding(9.dp)
                     .size(8.dp)
-                    .background(Palette.red, CircleShape),
+                    .background(if (nothing) scheme.error else Palette.red, CircleShape),
             )
         }
     }

@@ -73,4 +73,17 @@
     <string name="deck_glance_now">jetzt</string>
     <string name="deck_glance_clear">heute alles ruhig</string>
     <string name="deck_status_offline">schläft</string>
+    <string name="deck_copied">kopiert</string>
+    <string name="deck_code_label">code</string>
+    <string name="deck_goose_title">GÄNSEKÖNIG</string>
+    <string name="deck_meme_kicker">GANS AM THRON · BEREIT</string>
+    <string name="deck_meme_1">keine bugs in 5g-reichweite. gib mir eine aufgabe.</string>
+    <string name="deck_meme_2">produktion repariert sich nicht selbst. was steht an, chef?</string>
+    <string name="deck_meme_3">krone sitzt, prompt ist leer — so geht das nicht.</string>
+    <string name="deck_meme_4">sag ein wort und wir bauen das halbe repo um.</string>
+    <string name="deck_meme_5">ich schlafe nicht, ich sammle kontext. tippe oder sprich.</string>
+    <string name="deck_quick_1">was steht heute an?</string>
+    <string name="deck_quick_2">prüf das repo</string>
+    <string name="deck_quick_3">kurz erklärt</string>
+    <string name="deck_voice_talk">sprechen</string>
 </resources>

@@ -73,4 +73,17 @@
     <string name="deck_glance_now">sekarang</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">tidur</string>
+    <string name="deck_copied">disalin</string>
+    <string name="deck_code_label">kode</string>
+    <string name="deck_goose_title">RAJA ANGSA</string>
+    <string name="deck_meme_kicker">ANGSA DI TAHTA · SIAP</string>
+    <string name="deck_meme_1">Nol bug di jangkauan 5G. Kirim tugas, langsung gas.</string>
+    <string name="deck_meme_2">Produksi tidak bisa memperbaiki dirinya sendiri. Perintah, bos?</string>
+    <string name="deck_meme_3">Mahkota rapi, prompt kosong — tidak bisa diterima.</string>
+    <string name="deck_meme_4">Ucapkan satu kata, setengah repo kita rapikan sebelum makan siang.</string>
+    <string name="deck_meme_5">Bukan tidur, lagi kumpulin konteks. Ketik atau tekan suara.</string>
+    <string name="deck_quick_1">agenda hari ini?</string>
+    <string name="deck_quick_2">cek repo</string>
+    <string name="deck_quick_3">jelaskan singkat</string>
+    <string name="deck_voice_talk">bicara</string>
 </resources>

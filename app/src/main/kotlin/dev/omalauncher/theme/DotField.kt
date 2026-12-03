@@ -1,5 +1,6 @@
 package dev.omalauncher.theme
 
+import android.graphics.Bitmap
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,19 +10,26 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 data class DotRipple(
     val originX: Float,
@@ -118,18 +126,62 @@ object DotFieldGeometry {
             y += spacing
         }
     }
+
+    internal fun buildCachedBitmap(
+        widthPx: Int,
+        heightPx: Int,
+        spacingPx: Float,
+        radiusPx: Float,
+        bgArgb: Int,
+        fgArgb: Int,
+    ): ImageBitmap {
+        val pad = ceil(spacingPx).toInt().coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(widthPx + pad * 2, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        canvas.drawColor(bgArgb)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val r = android.graphics.Color.red(fgArgb)
+        val g = android.graphics.Color.green(fgArgb)
+        val b = android.graphics.Color.blue(fgArgb)
+        val wf = widthPx.toFloat().coerceAtLeast(1f)
+        val hf = heightPx.toFloat().coerceAtLeast(1f)
+        var y = spacingPx * 0.5f
+        while (y < hf) {
+            val ny = (y / hf).coerceIn(0f, 1f)
+            var x = spacingPx * 0.5f
+            while (x < bmp.width) {
+                val nx = ((x - pad) / wf).coerceIn(0f, 1f)
+                val a = (dotAlpha(nx, ny) * 255f).toInt().coerceIn(0, 255)
+                paint.color = android.graphics.Color.argb(a, r, g, b)
+                canvas.drawCircle(x, y, radiusPx, paint)
+                x += spacingPx
+            }
+            y += spacingPx
+        }
+        return bmp.asImageBitmap()
+    }
+}
+
+private class DotFieldBitmapCache {
+    var width = 0
+    var height = 0
+    var bgArgb = 0
+    var fgArgb = 0
+    var pad = 0
+    var bitmap: ImageBitmap? = null
 }
 
 @Composable
 fun DotFieldCanvas(
-    xOffset: Float,
+    xOffset: () -> Float,
     controller: DotFieldController,
     modifier: Modifier = Modifier,
 ) {
     val bg = Palette.background
     val fg = Palette.foreground
     val sig = LauncherStyle.signalColor
-    var frameNanos by androidx.compose.runtime.remember { mutableLongStateOf(0L) }
+    val cache = remember { DotFieldBitmapCache() }
+    var frameNanos by remember { mutableLongStateOf(0L) }
     val animating = controller.activeRipples.isNotEmpty()
     LaunchedEffect(animating) {
         while (controller.activeRipples.isNotEmpty()) {
@@ -141,35 +193,65 @@ fun DotFieldCanvas(
         }
     }
     Canvas(modifier.fillMaxSize()) {
-        drawRect(bg)
+        val w = size.width.roundToInt()
+        val h = size.height.roundToInt()
+        if (w <= 0 || h <= 0) return@Canvas
         val spacing = DotFieldGeometry.SPACING_DP.dp.toPx().coerceAtLeast(12f)
         val baseRadius = DotFieldGeometry.RADIUS_DP.dp.toPx().coerceAtLeast(1f)
-        val shift = (xOffset - 0.5f) * spacing * 1.5f
-        val startX = spacing * 0.5f - spacing + ((shift % spacing) + spacing) % spacing
+        val bgArgb = bg.toArgb()
+        val fgArgb = fg.toArgb()
+        val pad = ceil(spacing).toInt().coerceAtLeast(1)
+        if (cache.bitmap == null || cache.width != w || cache.height != h || cache.bgArgb != bgArgb || cache.fgArgb != fgArgb) {
+            cache.width = w
+            cache.height = h
+            cache.bgArgb = bgArgb
+            cache.fgArgb = fgArgb
+            cache.pad = pad
+            cache.bitmap = DotFieldGeometry.buildCachedBitmap(w, h, spacing, baseRadius, bgArgb, fgArgb)
+        }
+        val shift = (xOffset() - 0.5f) * spacing * 1.5f
+        val modShift = ((shift % spacing) + spacing) % spacing
+        cache.bitmap?.let { bmp ->
+            drawImage(bmp, dstOffset = IntOffset((-cache.pad + modShift).roundToInt(), 0))
+        }
         val now = if (animating) frameNanos else 0L
         val ripples = if (animating) controller.activeRipples else emptyList()
-        var y = spacing * 0.5f
-        while (y < size.height) {
-            val ny = (y / size.height).coerceIn(0f, 1f)
-            var x = startX
-            while (x < size.width + spacing) {
-                val nx = (x / size.width).coerceIn(0f, 1f)
-                var boost = 0f
-                if (ripples.isNotEmpty()) {
-                    for (rp in ripples) {
-                        val b = DotFieldGeometry.rippleBoost(x, y, size.width, size.height, rp, now)
-                        if (b > boost) boost = b
+        if (ripples.isEmpty()) return@Canvas
+        val startX = spacing * 0.5f - spacing + modShift
+        val maxDim = max(size.width, size.height)
+        val bandWidth = maxDim * 0.12f
+        for (rp in ripples) {
+            val ageNs = now - rp.startNanos
+            if (ageNs < 0L || ageNs >= DotFieldGeometry.RIPPLE_DURATION_NS) continue
+            val progress = ageNs.toFloat() / DotFieldGeometry.RIPPLE_DURATION_NS
+            val ox = rp.originX * size.width
+            val oy = rp.originY * size.height
+            val waveR = progress * maxDim * 1.45f
+            val rMin = (waveR - bandWidth).coerceAtLeast(0f)
+            val rMax = waveR + bandWidth
+            val minRow = floor(((oy - rMax - spacing * 0.5f) / spacing).toDouble()).toInt().coerceAtLeast(0)
+            val maxRow = ceil(((oy + rMax - spacing * 0.5f) / spacing).toDouble()).toInt()
+            val minCol = floor(((ox - rMax - startX) / spacing).toDouble()).toInt().coerceAtLeast(0)
+            val maxCol = ceil(((ox + rMax - startX) / spacing).toDouble()).toInt()
+            val fade = (1f - progress).coerceIn(0f, 1f)
+            for (row in minRow..maxRow) {
+                val y = spacing * 0.5f + row * spacing
+                if (y < 0f || y >= size.height) continue
+                val dy = y - oy
+                val dy2 = dy * dy
+                if (dy2 > rMax * rMax) continue
+                for (col in minCol..maxCol) {
+                    val x = startX + col * spacing
+                    if (x < -spacing || x >= size.width + spacing) continue
+                    val dist = hypot(x - ox, dy)
+                    if (dist < rMin || dist > rMax) continue
+                    val boost = ((1f - abs(dist - waveR) / bandWidth).coerceIn(0f, 1f)) * fade
+                    if (boost > 0.04f) {
+                        val a = min(0.95f, 0.24f + boost * 0.72f)
+                        drawCircle(sig.copy(alpha = a), baseRadius * (1f + boost * 0.85f), Offset(x, y))
                     }
                 }
-                if (boost > 0.04f) {
-                    val a = min(0.95f, 0.24f + boost * 0.72f)
-                    drawCircle(sig.copy(alpha = a), baseRadius * (1f + boost * 0.85f), Offset(x, y))
-                } else {
-                    drawCircle(fg.copy(alpha = DotFieldGeometry.dotAlpha(nx, ny)), baseRadius, Offset(x, y))
-                }
-                x += spacing
             }
-            y += spacing
         }
     }
 }

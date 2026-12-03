@@ -17,7 +17,11 @@ val sherpaAar = file("libs/sherpa-onnx.aar")
 
 android {
     namespace = "dev.omalauncher"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
     ndkVersion = prootNdk
 
     defaultConfig {
@@ -197,6 +201,11 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
+    implementation(libs.compose.animation)
+    implementation(libs.compose.material3)
+    implementation(platform(libs.ai.elements.bom))
+    implementation(libs.ai.elements.chat)
+    implementation(libs.ai.elements.ui)
     implementation(libs.commons.compress)
     implementation(libs.androidsvg)
     implementation(libs.zxing.core)

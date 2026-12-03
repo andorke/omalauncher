@@ -7,14 +7,21 @@ import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +57,7 @@ import dev.omalauncher.ui.BracketAction
 import dev.omalauncher.ui.ChoicePopup
 import dev.omalauncher.ui.Glyph
 import dev.omalauncher.ui.JobLog
+import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.OverlayPanel
 import dev.omalauncher.ui.Palette
@@ -183,24 +191,68 @@ private fun languageRow(): SettingsRow {
 @Composable
 private fun SettingsRows(rows: List<SettingsRow>) {
     val next = remember { FocusRequester() }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (row in rows) {
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(if (nothing) 3.dp else 8.dp)) {
+        rows.forEachIndexed { index, row ->
             key(row.title) {
                 var open by remember { mutableStateOf(false) }
-                Row(
+                val base =
                     when (row.title) {
                         R.string.settings_home_app, R.string.settings_local_network -> Modifier.passesKeys(next)
                         R.string.settings_android -> Modifier.focusRequester(next)
                         else -> Modifier
-                    }.card(onClick = { if (row.menu != null) open = !open else row.onClick() }),
+                    }
+                val rowMod =
+                    if (nothing) {
+                        val top = if (index == 0) 24.dp else 6.dp
+                        val bottom = if (index == rows.lastIndex) 24.dp else 6.dp
+                        val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+                        base
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(scheme.surfaceContainerLow)
+                            .clickable { if (row.menu != null) open = !open else row.onClick() }
+                            .padding(horizontal = 18.dp, vertical = 15.dp)
+                    } else {
+                        base.card(onClick = { if (row.menu != null) open = !open else row.onClick() })
+                    }
+                Row(
+                    rowMod,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        BasicText(stringResource(row.title), style = Mono.copy(fontSize = TextSize.Item))
-                        BasicText(row.subtitle, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(
+                            stringResource(row.title),
+                            style = Mono.copy(color = if (nothing) scheme.onSurface else Palette.foreground, fontSize = TextSize.Item),
+                        )
+                        BasicText(
+                            row.subtitle,
+                            style = Mono.copy(color = if (nothing) scheme.onSurfaceVariant else Palette.muted, fontSize = TextSize.Small),
+                        )
                     }
                     Box {
-                        Symbol(if (row.menu == null) Glyph.ChevronRight else if (open) Glyph.ChevronUp else Glyph.ChevronDown, Palette.accent, fontSize = TextSize.Title)
+                        if (nothing) {
+                            Box(
+                                Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Symbol(
+                                    if (row.menu == null) Glyph.ChevronRight else if (open) Glyph.ChevronUp else Glyph.ChevronDown,
+                                    scheme.primary,
+                                    fontSize = TextSize.Item,
+                                )
+                            }
+                        } else {
+                            Symbol(
+                                if (row.menu == null) Glyph.ChevronRight else if (open) Glyph.ChevronUp else Glyph.ChevronDown,
+                                Palette.accent,
+                                fontSize = TextSize.Title,
+                            )
+                        }
                         if (open) row.menu?.invoke { open = false }
                     }
                 }

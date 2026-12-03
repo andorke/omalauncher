@@ -73,4 +73,17 @@
     <string name="deck_glance_now">اکنون</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">خواب</string>
+    <string name="deck_copied">کپی شد</string>
+    <string name="deck_code_label">کد</string>
+    <string name="deck_goose_title">شاه غاز</string>
+    <string name="deck_meme_kicker">غاز روی تخت · آماده</string>
+    <string name="deck_meme_1">هیچ باگی در محدوده 5G نیست. یک کار بده تا پیش ببریم.</string>
+    <string name="deck_meme_2">محیط پروداکشن خودش درست نمی‌شود. دستور چیست، رئیس؟</string>
+    <string name="deck_meme_3">تاج سر جایش است ولی ورودی خالی مانده — قابل قبول نیست.</string>
+    <string name="deck_meme_4">یک کلمه بگو تا نصف مخزن را تا ناهار بازنویسی کنیم.</string>
+    <string name="deck_meme_5">نخوابیده‌ام، دارم کانتکست جمع می‌کنم. پایین بنویس یا حرف بزن.</string>
+    <string name="deck_quick_1">امروز چه خبر؟</string>
+    <string name="deck_quick_2">مخزن را چک کن</string>
+    <string name="deck_quick_3">خلاصه بگو</string>
+    <string name="deck_voice_talk">صحبت</string>
 </resources>

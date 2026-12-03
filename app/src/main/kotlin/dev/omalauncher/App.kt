@@ -23,7 +23,11 @@ class App : Application() {
         AppLanguage.load(this, base)
     }
 
-    override fun getResources(): Resources = AppLanguage.resources(baseContext, super.getResources())
+    override fun getResources(): Resources {
+        val base = super.getResources() ?: return Resources.getSystem()
+        val ctx = baseContext ?: return base
+        return runCatching { AppLanguage.resources(ctx, base) }.getOrDefault(base)
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         // Android has set the default Locale back to the phone's.

@@ -73,4 +73,17 @@
     <string name="deck_glance_now">şimdi</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">uykuda</string>
+    <string name="deck_copied">kopyalandı</string>
+    <string name="deck_code_label">kod</string>
+    <string name="deck_goose_title">KAZ KRAL</string>
+    <string name="deck_meme_kicker">TAHTTA KAZ · HAZIR</string>
+    <string name="deck_meme_1">5G menzilinde sıfır hata. Görevi at, hemen halledelim.</string>
+    <string name="deck_meme_2">Canlı ortam kendi kendini düzeltmez. Emrin nedir, patron?</string>
+    <string name="deck_meme_3">Taç yerinde ama istem boş — kabul edilemez.</string>
+    <string name="deck_meme_4">Tek kelime et, öğlene kadar reponun yarısını yenileyelim.</string>
+    <string name="deck_meme_5">Uyumuyorum, bağlam biriktiriyorum. Aşağı yaz veya konuş.</string>
+    <string name="deck_quick_1">bugün ne var?</string>
+    <string name="deck_quick_2">repoyu kontrol et</string>
+    <string name="deck_quick_3">kısaca anlat</string>
+    <string name="deck_voice_talk">konuş</string>
 </resources>

@@ -6,12 +6,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.tactilePress
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,7 +95,7 @@ fun FolderTile(
         modifier
             .tileFrame(focused)
             .clearAndSetSemantics { contentDescription = spoken }
-            .pointerInput(folder.key) { detectTapGestures(onTap = { onTap() }) }
+            .tactilePress(onTap = onTap, hapticOnTap = true)
             .padding(4.dp),
     ) {
         val showLabel = showsLabel()
@@ -104,7 +106,7 @@ fun FolderTile(
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
             val medallion = LauncherStyle.isNothing && LauncherStyle.bareAppIcons
-            val inner = if (medallion) badge * 0.62f else badge
+            val inner = if (medallion) badge * 0.68f else badge
             val mini = inner * 0.47f
             val grid = @Composable {
                 Column(verticalArrangement = Arrangement.spacedBy(inner * 0.06f)) {
@@ -217,9 +219,10 @@ internal fun FolderPanel(
     val startDx = (origin?.x ?: panelCenterX) - panelCenterX
     val startDy = (origin?.y ?: panelCenterY) - panelCenterY
     val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
     val borderW = if (nothing) 1.dp else 2.dp
-    val borderCol = if (nothing) Palette.border else Palette.accent
-    val panelFill = if (nothing) Palette.surface else Palette.background
+    val borderCol = if (nothing) scheme.outlineVariant else Palette.accent
+    val panelFill = if (nothing) scheme.surfaceContainerHigh else Palette.background
     Box(
         Modifier
             .fillMaxSize()
@@ -243,7 +246,7 @@ internal fun FolderPanel(
                 Modifier
                     .offset { IntOffset(p.left, p.top) }
                     .size(with(density) { p.width.toDp() }, with(density) { p.height.toDp() })
-                    .frame(borderW, borderCol, panelFill, radius = if (nothing) 24.dp else 20.dp),
+                    .frame(borderW, borderCol, panelFill, radius = if (nothing) 28.dp else 20.dp),
             )
             val hd = geometry.header
             Box(
@@ -255,7 +258,7 @@ internal fun FolderPanel(
             ) {
                 val style =
                     if (nothing) {
-                        Display.copy(color = Palette.foreground, fontSize = TextSize.Item, textAlign = TextAlign.Center)
+                        Display.copy(color = scheme.onSurface, fontSize = TextSize.Title, textAlign = TextAlign.Center)
                     } else {
                         Mono.copy(color = Palette.foreground, fontSize = TextSize.Item, textAlign = TextAlign.Center)
                     }

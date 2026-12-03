@@ -73,4 +73,17 @@
     <string name="deck_glance_now">now</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">sleep</string>
+    <string name="deck_copied">copied</string>
+    <string name="deck_code_label">code</string>
+    <string name="deck_goose_title">GOOSE KING</string>
+    <string name="deck_meme_kicker">GOOSE ON THRONE · READY</string>
+    <string name="deck_meme_1">Zero bugs in 5G range. Drop a task and we ship.</string>
+    <string name="deck_meme_2">Production won\'t fix itself. Your orders, boss?</string>
+    <string name="deck_meme_3">Crown is straight, prompt is empty — unacceptable.</string>
+    <string name="deck_meme_4">Say the word and we refactor half the repo before lunch.</string>
+    <string name="deck_meme_5">Not sleeping, hoarding context. Type below or hit voice.</string>
+    <string name="deck_quick_1">what\'s on today?</string>
+    <string name="deck_quick_2">check the repo</string>
+    <string name="deck_quick_3">brief me fast</string>
+    <string name="deck_voice_talk">talk</string>
 </resources>

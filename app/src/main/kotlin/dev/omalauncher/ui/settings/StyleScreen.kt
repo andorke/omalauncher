@@ -4,6 +4,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.annotation.StringRes
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -11,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -878,9 +881,10 @@ private fun NumberSlider(
         style.update { it.with(setting, v) }
     }
     val nothing = LauncherStyle.isNothing
-    val accent = if (nothing) LauncherStyle.signalColor else Palette.accent
-    val track = if (nothing) Palette.border else Palette.surface
-    val bg = Palette.background
+    val scheme = MaterialTheme.colorScheme
+    val accent = if (nothing) scheme.primary else Palette.accent
+    val track = if (nothing) scheme.outlineVariant else Palette.surface
+    val bg = if (nothing) scheme.surface else Palette.background
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         OptionLabel(stringResource(label))
         Spacer(
@@ -1002,31 +1006,51 @@ private fun StyleOption(
     onSelect: (Int) -> Unit,
 ) {
     val nothing = LauncherStyle.isNothing
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    val scheme = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         OptionLabel(stringResource(label))
         Box(Modifier.horizontalScroll(rememberScrollState())) {
-            Row(Modifier.frame(1.dp, Palette.border, radius = if (nothing) 16.dp else 12.dp)) {
+            val containerShape = if (nothing) CircleShape else LauncherStyle.shape(12.dp)
+            Row(
+                Modifier
+                    .frame(
+                        1.dp,
+                        if (nothing) scheme.outlineVariant else Palette.border,
+                        if (nothing) scheme.surfaceContainerHigh else Color.Transparent,
+                        radius = if (nothing) 24.dp else 12.dp,
+                    ).padding(if (nothing) 3.dp else 0.dp),
+            ) {
                 options.forEachIndexed { i, option ->
                     val active = i == selected
-                    val bg =
+                    val targetBg =
                         when {
                             !active -> Color.Transparent
-                            nothing -> Palette.foreground
+                            nothing -> scheme.primaryContainer
                             else -> Palette.accent
                         }
+                    val targetFg =
+                        when {
+                            active && nothing -> scheme.onPrimaryContainer
+                            active -> Palette.background
+                            nothing -> scheme.onSurfaceVariant
+                            else -> Palette.foreground
+                        }
+                    val bg by animateColorAsState(targetBg, tween(180), label = "optBg")
+                    val textColor by animateColorAsState(targetFg, tween(180), label = "optFg")
                     Row(
                         Modifier
+                            .clip(containerShape)
                             .background(bg)
                             .clickable { onSelect(i) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (nothing && active) {
-                            Box(Modifier.padding(end = 6.dp).size(4.dp).clip(CircleShape).background(LauncherStyle.signalColor))
+                            Box(Modifier.padding(end = 6.dp).size(6.dp).clip(CircleShape).background(scheme.primary))
                         }
                         BasicText(
                             option,
-                            style = Mono.copy(color = if (active) Palette.background else Palette.foreground),
+                            style = Mono.copy(color = textColor, fontSize = TextSize.Body),
                             softWrap = false,
                         )
                     }

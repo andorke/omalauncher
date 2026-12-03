@@ -1,7 +1,9 @@
 [versions]
 agp = "9.5.3"
 kotlin = "2.4.21"
-compose-multiplatform = "1.12.2"
+androidx-compose = "1.13.0-alpha03"
+material3 = "1.5.0-alpha29"
+ai-elements = "0.3.0"
 androidx-activity = "1.13.0"
 androidsvg = "1.4"
 commons-compress = "1.28.0"
@@ -14,9 +16,14 @@ shizuku = "13.1.5"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
-compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose-multiplatform" }
-compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose-multiplatform" }
-compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "compose-multiplatform" }
+compose-runtime = { module = "androidx.compose.runtime:runtime", version.ref = "androidx-compose" }
+compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "androidx-compose" }
+compose-ui = { module = "androidx.compose.ui:ui", version.ref = "androidx-compose" }
+compose-animation = { module = "androidx.compose.animation:animation", version.ref = "androidx-compose" }
+compose-material3 = { module = "androidx.compose.material3:material3", version.ref = "material3" }
+ai-elements-bom = { module = "io.github.junelegency:ai-elements-bom", version.ref = "ai-elements" }
+ai-elements-chat = { module = "io.github.junelegency:ai-elements-chat" }
+ai-elements-ui = { module = "io.github.junelegency:ai-elements-ui" }
 junit = { module = "junit:junit", version.ref = "junit" }
 org-json = { module = "org.json:json", version.ref = "org-json" }
 androidsvg = { module = "com.caverock:androidsvg-aar", version.ref = "androidsvg" }

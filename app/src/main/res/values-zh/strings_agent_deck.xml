@@ -73,4 +73,17 @@
     <string name="deck_glance_now">现在</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">休眠</string>
+    <string name="deck_copied">已复制</string>
+    <string name="deck_code_label">代码</string>
+    <string name="deck_goose_title">鹅王</string>
+    <string name="deck_meme_kicker">鹅王就座 · 随时待命</string>
+    <string name="deck_meme_1">5G 范围内零 Bug。丢个任务，马上交付。</string>
+    <string name="deck_meme_2">线上环境不会自己修好。老板，下令吧？</string>
+    <string name="deck_meme_3">王冠戴正了，输入框还空着——这可不行。</string>
+    <string name="deck_meme_4">一句话，午饭前把半个仓库重构完。</string>
+    <string name="deck_meme_5">没在睡觉，在攒上下文。下面打字或点语音。</string>
+    <string name="deck_quick_1">今天有什么事？</string>
+    <string name="deck_quick_2">检查仓库</string>
+    <string name="deck_quick_3">简短说明</string>
+    <string name="deck_voice_talk">说话</string>
 </resources>

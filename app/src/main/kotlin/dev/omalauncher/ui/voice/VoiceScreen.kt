@@ -174,18 +174,24 @@ import dev.omalauncher.ui.DialogFrame
 import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.Icons
 import dev.omalauncher.ui.JobLog
+import androidx.compose.material3.MaterialTheme
+import dev.ai.elements.ui.chat.Conversation
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.card
+import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.AgentDeckStatusBar
 import dev.omalauncher.ui.home.GooseKingFrames
 import dev.omalauncher.ui.home.GooseKingMatrix
 import dev.omalauncher.ui.home.GooseState
 import dev.omalauncher.ui.home.MicIcon
 import dev.omalauncher.ui.home.VoiceIcon
+import dev.omalauncher.voice.AgentChatProjection
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.ui.settings.SettingsPage
 
@@ -316,10 +322,12 @@ fun VoiceScreen(
     val yellow = Palette.named("yellow") ?: Palette.accent
     // The keyboard coming up mustn't turn a phone held upright into landscape.
     val wide = LocalWindowInfo.current.containerSize.let { it.width > it.height }
+    val scheme = MaterialTheme.colorScheme
+    val nothing = LauncherStyle.isNothing
 
-    Box(Modifier.fillMaxSize().background(Palette.background).safeDrawingPadding()) {
+    Box(Modifier.fillMaxSize().background(if (nothing) scheme.surface else Palette.background).safeDrawingPadding()) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.weight(1f)) {
                     val options = if (linux == LinuxState.Installed) session.linked else session.voiceAgents
                     val installed = session.voiceAgents
@@ -329,11 +337,12 @@ fun VoiceScreen(
                     BasicText(
                         if (many) "$name ▾" else name,
                         Modifier
-                            .clip(LauncherStyle.shape(8.dp))
+                            .clip(if (nothing) CircleShape else LauncherStyle.shape(8.dp))
+                            .then(if (nothing) Modifier.background(scheme.primaryContainer) else Modifier)
                             .clickable(enabled = pickable) { picking = true }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = if (nothing) 14.dp else 8.dp, vertical = if (nothing) 8.dp else 6.dp)
                             .graphicsLayer { alpha = if (pickable || !many) 1f else 0.5f },
-                        style = Mono.copy(color = Palette.accent, fontSize = TextSize.Title),
+                        style = if (nothing) Display.copy(color = scheme.onPrimaryContainer, fontSize = TextSize.Item) else Mono.copy(color = Palette.accent, fontSize = TextSize.Title),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -398,6 +407,7 @@ fun VoiceScreen(
                                 val cmd = "cd ${shellQuote(activeTab.cwd)} && ${activeTab.bin}; exec bash"
                                 runtime.terminal(cmd, session.agent?.name ?: activeTab.label, session.agent)
                             },
+                            standalone = true,
                         )
                     }
                 }
@@ -434,18 +444,53 @@ fun VoiceScreen(
                     val orbTop by animateDpAsState(if (talking && !wide) 0.dp else ((maxHeight - unit) / 2).coerceAtLeast(0.dp), spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow), label = "orb")
                     val orbStart by animateDpAsState(if (talking && wide) left else (maxWidth - orb) / 2, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow), label = "orbX")
                     if (talking) {
-                        LazyColumn(
-                            Modifier
-                                .fillMaxHeight()
-                                .padding(top = if (wide) 0.dp else unit)
-                                .then(if (wide) Modifier.offset(x = left + orb + 16.dp) else Modifier.align(Alignment.TopCenter))
-                                .width(list),
-                            reverseLayout = true,
-                            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            val entries = items()
-                            items(entries.size) { i -> Message(entries[i], bitmaps, onErase = speech::erase) { viewing = it } }
+                        val activeTab = session.activeTab
+                        if (nothing && activeTab != null) {
+                            Column(
+                                Modifier
+                                    .fillMaxHeight()
+                                    .padding(top = if (wide) 0.dp else unit)
+                                    .then(if (wide) Modifier.offset(x = left + orb + 16.dp) else Modifier.align(Alignment.TopCenter))
+                                    .width(list),
+                            ) {
+                                Conversation(
+                                    state = activeTab.chat.state,
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    onRegenerate = {
+                                        activeTab.chat.lastUserPrompt()?.let(session::ask)
+                                    },
+                                    onDismissError = { activeTab.chat.onDismissError() },
+                                    onToolApproval = { toolCallId, approved ->
+                                        session.answer(toolCallId, approved)
+                                    },
+                                    onToolDecision = { toolCallId, decision ->
+                                        session.answer(toolCallId, decision.approved, always = decision.remember)
+                                    },
+                                    onInputResponse = { requestId, response ->
+                                        session.reply(requestId, AgentChatProjection.extractAnswer(response))
+                                    },
+                                )
+                                if (speech.listening && speech.text.isNotBlank()) {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                        Hearing(speech.text, speech::erase)
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                Modifier
+                                    .fillMaxHeight()
+                                    .padding(top = if (wide) 0.dp else unit)
+                                    .then(if (wide) Modifier.offset(x = left + orb + 16.dp) else Modifier.align(Alignment.TopCenter))
+                                    .width(list),
+                                reverseLayout = true,
+                                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                val entries = items()
+                                items(entries.size) { i -> Message(entries[i], bitmaps, onErase = speech::erase) { viewing = it } }
+                            }
                         }
                     }
                     val touch = remember { MutableInteractionSource() }
@@ -546,7 +591,103 @@ fun VoiceScreen(
                                 )
                             }
                         }
-                    if (typing) {
+                    if (typing && nothing) {
+                        val empty = draft.text.isBlank() && session.attached.isEmpty()
+                        val fieldShape = RoundedCornerShape(NothingTokens.ComposerRadius)
+                        val orbBg by animateColorAsState(
+                            when {
+                                empty && stoppable -> scheme.error
+                                !empty -> scheme.primary
+                                else -> scheme.surfaceContainerHigh
+                            },
+                            tween(180),
+                            label = "voiceSendBg",
+                        )
+                        val orbFg =
+                            when {
+                                empty && stoppable -> scheme.onError
+                                !empty -> scheme.onPrimary
+                                else -> scheme.onSurfaceVariant
+                            }
+                        val orbCorner by animateDpAsState(if (!empty || stoppable) 18.dp else 26.dp, label = "voiceOrbCorner")
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp)
+                                    .clip(fieldShape)
+                                    .background(scheme.surfaceContainerHigh)
+                                    .border(1.dp, scheme.outlineVariant, fieldShape)
+                                    .padding(start = 6.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (canHear) {
+                                    Box(Modifier.size(40.dp).clip(CircleShape).tactilePress(onTap = { switchTyping() }), contentAlignment = Alignment.Center) {
+                                        MicIcon(scheme.primary)
+                                    }
+                                }
+                                AttachButton()
+                                val style = Mono.copy(color = scheme.onSurface, fontSize = 15.5.sp, lineHeight = 21.sp)
+                                BasicTextField(
+                                    state = draft,
+                                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 5),
+                                    textStyle = style,
+                                    cursorBrush = SolidColor(scheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    onKeyboardAction = { send() },
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .focusRequester(field)
+                                            .contentReceiver { content ->
+                                                if (!content.hasMediaType(MediaType.Image)) return@contentReceiver content
+                                                val description = content.clipEntry.clipData.description
+                                                val mime = (0 until description.mimeTypeCount).map(description::getMimeType).firstOrNull { it.startsWith("image/") }
+                                                content.consume { item ->
+                                                    val uri = item.uri ?: return@consume false
+                                                    session.attachPicture(uri, mime, keep = content)
+                                                    true
+                                                }
+                                            }
+                                            .onPreviewKeyEvent {
+                                                if (it.key != Key.Enter || it.isShiftPressed) return@onPreviewKeyEvent false
+                                                if (it.type == KeyEventType.KeyDown) send()
+                                                true
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                                    decorator = { inner ->
+                                        Box {
+                                            if (draft.text.isEmpty()) BasicText(session.approvals.firstOrNull().let { if (it == null) stringResource(R.string.voice_message, agentName) else if (it.choices != null) stringResource(R.string.voice_your_answer) else stringResource(R.string.voice_answer_hint) }, style = style.copy(color = scheme.onSurfaceVariant))
+                                            inner()
+                                        }
+                                    },
+                                )
+                            }
+                            val orbShape = RoundedCornerShape(orbCorner)
+                            Box(
+                                Modifier
+                                    .size(52.dp)
+                                    .clip(orbShape)
+                                    .background(orbBg)
+                                    .tactilePress(
+                                        onTap = { if (empty && stoppable) stop() else send() },
+                                        hapticOnTap = true,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (empty && stoppable) {
+                                    Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(orbFg))
+                                } else {
+                                    BasicText("↑", style = Display.copy(color = orbFg, fontSize = 20.sp))
+                                }
+                            }
+                        }
+                    } else if (typing) {
                         Row(
                             Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -596,6 +737,74 @@ fun VoiceScreen(
                             val empty = draft.text.isBlank() && session.attached.isEmpty()
                             if (empty && stoppable) BracketAction(stringResource(R.string.voice_stop), Palette.red) { stop() } else BracketAction(stringResource(R.string.voice_send), if (empty) Palette.muted else Palette.accent) { send() }
                         }
+                    } else if (nothing) {
+                        val ctaBg by animateColorAsState(
+                            when {
+                                speech.listening || stoppable -> scheme.error
+                                else -> scheme.primary
+                            },
+                            tween(180),
+                            label = "voiceCtaBg",
+                        )
+                        val ctaFg = if (speech.listening || stoppable) scheme.onError else scheme.onPrimary
+                        val ctaCorner by animateDpAsState(if (speech.listening || stoppable) 18.dp else 28.dp, label = "voiceCtaCorner")
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AttachButton()
+                            }
+                            Row(
+                                Modifier
+                                    .height(52.dp)
+                                    .clip(RoundedCornerShape(ctaCorner))
+                                    .background(ctaBg)
+                                    .tactilePress(
+                                        onTap = { if (!speech.listening && stoppable) stop() else talk() },
+                                        hapticOnTap = true,
+                                    ).padding(horizontal = 26.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (!speech.listening && stoppable) {
+                                    Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(ctaFg))
+                                    BasicText(
+                                        stringResource(R.string.voice_stop),
+                                        style = Display.copy(color = ctaFg, fontSize = 14.sp),
+                                    )
+                                } else {
+                                    MicIcon(ctaFg)
+                                    BasicText(
+                                        stringResource(if (speech.listening) R.string.deck_voice_listening else R.string.deck_voice_talk),
+                                        style = Display.copy(color = ctaFg, fontSize = 14.sp),
+                                    )
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .height(50.dp)
+                                    .clip(CircleShape)
+                                    .background(scheme.secondaryContainer)
+                                    .tactilePress(onTap = { switchTyping() }, hapticOnTap = true)
+                                    .padding(horizontal = 18.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                BasicText(
+                                    stringResource(R.string.voice_type),
+                                    style = Display.copy(color = scheme.onSecondaryContainer, fontSize = 13.sp),
+                                )
+                            }
+                        }
                     } else {
                         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 4.dp)) {
                             AttachButton(Modifier.align(Alignment.CenterStart))
@@ -608,8 +817,9 @@ fun VoiceScreen(
         }
 
         val ask = session.approvals.firstOrNull()
+        val inlineHandled = nothing && talking && session.activeTab != null
         val above = if (ready) with(LocalDensity.current) { bottomHeight.toDp() } else 0.dp
-        AnimatedVisibility(ask != null, Modifier.align(Alignment.BottomCenter).padding(bottom = above).widthIn(max = 560.dp), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+        AnimatedVisibility(ask != null && !inlineHandled, Modifier.align(Alignment.BottomCenter).padding(bottom = above).widthIn(max = 560.dp), enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
             val a = ask ?: return@AnimatedVisibility
             val choices = a.choices
             if (choices != null) {
@@ -1315,10 +1525,25 @@ private fun TopIcon(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
-) = Box(
-    Modifier.size(44.dp).clip(LauncherStyle.shape(22.dp)).clickable(onClick = onClick),
-    contentAlignment = Alignment.Center,
-) { Image(icon, label, Modifier.size(24.dp), colorFilter = ColorFilter.tint(Palette.muted)) }
+) {
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .then(if (nothing) Modifier.background(scheme.surfaceContainerHigh) else Modifier)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            icon,
+            label,
+            Modifier.size(22.dp),
+            colorFilter = ColorFilter.tint(if (nothing) scheme.onSurfaceVariant else Palette.muted),
+        )
+    }
+}
 
 @Composable
 private fun Chip(
@@ -1327,11 +1552,20 @@ private fun Chip(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     onClick: () -> Unit,
-) = BasicText(
-    text,
-    modifier.clip(LauncherStyle.shape(8.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f },
-    style = Mono.copy(color = color, fontSize = TextSize.Small, textAlign = TextAlign.Center),
-)
+) {
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    BasicText(
+        text,
+        modifier
+            .clip(if (nothing) CircleShape else LauncherStyle.shape(8.dp))
+            .then(if (nothing) Modifier.background(scheme.surfaceContainerHigh) else Modifier)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = if (nothing) 12.dp else 8.dp, vertical = if (nothing) 8.dp else 6.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
+        style = Mono.copy(color = if (nothing && color == Palette.muted) scheme.onSurfaceVariant else color, fontSize = TextSize.Small, textAlign = TextAlign.Center),
+    )
+}
 
 @Composable
 private fun Missing(
@@ -1391,8 +1625,9 @@ private fun NothingVoiceHero(
         }
     }
 
-    val sig = LauncherStyle.signalColor
-    val dim = Palette.border
+    val scheme = MaterialTheme.colorScheme
+    val sig = scheme.primary
+    val dim = scheme.outlineVariant
 
     BoxWithConstraints(
         modifier.graphicsLayer {
@@ -1404,15 +1639,15 @@ private fun NothingVoiceHero(
         val avail = minDp(maxWidth, maxHeight)
         val auraSize =
             if (compact) {
-                (avail * 0.94f).coerceIn(56.dp, 108.dp)
+                (avail * 0.96f).coerceIn(66.dp, 118.dp)
             } else {
-                minDp(maxWidth * 0.88f, (maxHeight - 56.dp).coerceAtLeast(88.dp)).coerceAtMost(188.dp)
+                minDp(maxWidth * 0.92f, (maxHeight - 52.dp).coerceAtLeast(100.dp)).coerceAtMost(216.dp)
             }
         val gooseSize =
             if (compact) {
-                (auraSize * 0.74f).coerceIn(42.dp, 78.dp)
+                (auraSize * 0.78f).coerceIn(52.dp, 88.dp)
             } else {
-                (auraSize * 0.75f).coerceIn(64.dp, 142.dp)
+                (auraSize * 0.78f).coerceIn(76.dp, 168.dp)
             }
 
         Column(
@@ -1477,7 +1712,7 @@ private fun NothingVoiceHero(
                 BasicText(
                     stringResource(GooseKingFrames.quoteRes(gooseState)),
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    style = Display.copy(color = Palette.foreground, fontSize = 11.sp, textAlign = TextAlign.Center),
+                    style = Display.copy(color = Palette.foreground, fontSize = 13.sp, lineHeight = 17.sp, textAlign = TextAlign.Center),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

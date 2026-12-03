@@ -73,4 +73,17 @@
     <string name="deck_glance_now">maintenant</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">veille</string>
+    <string name="deck_copied">copié</string>
+    <string name="deck_code_label">code</string>
+    <string name="deck_goose_title">ROI OIE</string>
+    <string name="deck_meme_kicker">OIE SUR LE TRÔNE · PRÊT</string>
+    <string name="deck_meme_1">Zéro bug en portée 5G. Balance une tâche et on livre.</string>
+    <string name="deck_meme_2">La prod ne va pas se réparer seule. Tes ordres, chef ?</string>
+    <string name="deck_meme_3">Couronne droite, prompt vide — inacceptable.</string>
+    <string name="deck_meme_4">Dis un mot et on refait la moitié du dépôt avant midi.</string>
+    <string name="deck_meme_5">Je ne dors pas, je stocke du contexte. Écris ou parle.</string>
+    <string name="deck_quick_1">quoi de neuf ?</string>
+    <string name="deck_quick_2">vérifie le dépôt</string>
+    <string name="deck_quick_3">résumé rapide</string>
+    <string name="deck_voice_talk">parler</string>
 </resources>

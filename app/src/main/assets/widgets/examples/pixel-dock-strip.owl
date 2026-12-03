@@ -53,110 +53,119 @@ strip "pixel-dock" {
       }
     }
   } else {
-    Row {
+    Column {
       fill: width
-      height: 62
-      justify: spaceEvenly
-      align: center
-      padding: [6, 2]
-      for folder, i in folders.take(5) {
-        let preview = (folder.apps ?? []).take(4)
-        let isOpen = openIndex == i
-        Box {
-          weight: 1
-          align: center
-          Column {
-            gap: 2
+      gap: 4
+      Box {
+        fill: width
+        height: 1
+        background: alpha(border, 0.45)
+      }
+      Row {
+        fill: width
+        height: 70
+        justify: spaceEvenly
+        align: center
+        padding: [4, 2]
+        for folder, i in folders.take(5) {
+          let preview = (folder.apps ?? []).take(4)
+          let isOpen = openIndex == i
+          Box {
+            weight: 1
             align: center
-            onTap: {
-              openIndex = isOpen ? -1 : i
-              haptic("light")
-            }
-            Box {
-              size: 46
-              align: center
-              padding: 7
-              radius: 23 * corners
-              background: alpha(surface, 0.94)
-              border: 1
-              borderColor: isOpen ? signal : border
-              if len(preview) == 1 {
-                AppGlyph { appKey: preview[0].key; label: preview[0].label; glyphSize: 26 }
-              } else if len(preview) == 2 {
-                Row {
-                  gap: 3
-                  align: center
-                  for item in preview {
-                    AppGlyph { appKey: item.key; label: item.label; glyphSize: 15 }
-                  }
-                }
-              } else {
-                Grid {
-                  columns: 2
-                  gap: 3
-                  for item in preview {
-                    AppGlyph { appKey: item.key; label: item.label; glyphSize: 14 }
-                  }
-                }
-              }
-            }
-            Text {
-              text: folder.name ?? ""
-              fontSize: 9
-              color: isOpen ? signal : muted
-              align: center
-              maxLines: 1
-            }
-          }
-          Popup {
-            visible: isOpen
-            position: above
-            gap: 8
-            onDismiss: openIndex = -1
-            width: 264
-            padding: 12
-            radius: 22 * corners
-            background: surface
-            border: 1
-            borderColor: border
             Column {
-              gap: 10
-              fill: width
-              Row {
-                gap: 6
-                align: center
-                Text { text: "●"; color: signal; fontSize: 8 }
-                Text { text: upper(folder.name ?? ""); font: dot; fontSize: 13; letterSpacing: 1; maxLines: 1 }
+              gap: 3
+              align: center
+              onTap: {
+                openIndex = isOpen ? -1 : i
+                haptic("light")
               }
-              Grid {
-                columns: 3
-                gap: 10
-                for item in (folder.apps ?? []) {
-                  Column {
+              Box {
+                size: 52
+                align: center
+                padding: 8
+                radius: 26 * corners
+                background: alpha(surface, 0.96)
+                border: 1
+                borderColor: isOpen ? signal : border
+                if len(preview) == 1 {
+                  AppGlyph { appKey: preview[0].key; label: preview[0].label; glyphSize: 28 }
+                } else if len(preview) == 2 {
+                  Row {
                     gap: 4
                     align: center
-                    padding: [4, 6]
-                    radius: 14 * corners
-                    onTap: {
-                      openIndex = -1
-                      haptic("light")
-                      open("a:" + item.key)
+                    for item in preview {
+                      AppGlyph { appKey: item.key; label: item.label; glyphSize: 16 }
                     }
-                    Box {
-                      size: 44
-                      align: center
-                      radius: 22 * corners
-                      background: background
-                      border: 1
-                      borderColor: border
-                      AppGlyph { appKey: item.key; label: item.label; glyphSize: 24 }
+                  }
+                } else {
+                  Grid {
+                    columns: 2
+                    gap: 3
+                    for item in preview {
+                      AppGlyph { appKey: item.key; label: item.label; glyphSize: 15 }
                     }
-                    Text {
-                      text: item.label ?? ""
-                      fontSize: 10
-                      color: foreground
+                  }
+                }
+              }
+              Text {
+                text: folder.name ?? ""
+                fontSize: 11
+                color: isOpen ? signal : muted
+                align: center
+                maxLines: 1
+              }
+            }
+            Popup {
+              visible: isOpen
+              position: above
+              gap: 10
+              onDismiss: openIndex = -1
+              width: 288
+              padding: 14
+              radius: 24 * corners
+              background: surface
+              border: 1
+              borderColor: border
+              Column {
+                gap: 12
+                fill: width
+                Row {
+                  gap: 7
+                  align: center
+                  Text { text: "●"; color: signal; fontSize: 9 }
+                  Text { text: upper(folder.name ?? ""); font: dot; fontSize: 15; letterSpacing: 1; maxLines: 1 }
+                }
+                Grid {
+                  columns: 3
+                  gap: 12
+                  for item in (folder.apps ?? []) {
+                    Column {
+                      gap: 5
                       align: center
-                      maxLines: 1
+                      padding: [4, 6]
+                      radius: 16 * corners
+                      onTap: {
+                        openIndex = -1
+                        haptic("light")
+                        open("a:" + item.key)
+                      }
+                      Box {
+                        size: 50
+                        align: center
+                        radius: 25 * corners
+                        background: background
+                        border: 1
+                        borderColor: border
+                        AppGlyph { appKey: item.key; label: item.label; glyphSize: 26 }
+                      }
+                      Text {
+                        text: item.label ?? ""
+                        fontSize: 11.5
+                        color: foreground
+                        align: center
+                        maxLines: 1
+                      }
                     }
                   }
                 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,7 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.frame
+import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.tile
 
 @Composable
@@ -63,7 +65,7 @@ fun ShortcutTile(
         modifier
             .alpha(if (paused) PausedAlpha else 1f)
             .tileFrame(focused)
-            .pointerInput(shortcut.key) { detectTapGestures(onTap = { onTap() }) }
+            .tactilePress(onTap = onTap, hapticOnTap = true)
             .padding(4.dp),
     ) {
         val showLabel = showsLabel()
@@ -102,8 +104,10 @@ fun ShortcutTile(
 @Composable
 internal fun Modifier.notificationDot(show: Boolean): Modifier {
     if (!show) return this
-    val fill = LauncherStyle.signalColor
-    val ring = Palette.background
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
+    val fill = if (nothing) scheme.primary else LauncherStyle.signalColor
+    val ring = if (nothing) scheme.surface else Palette.background
     return drawWithContent {
         drawContent()
         val radius = size.width * 0.114f
@@ -150,11 +154,12 @@ internal fun TileLabel(text: String) {
 @Composable
 internal fun IconBadge(
     size: Dp,
-    fill: Color = Palette.surface,
+    fill: Color = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.surfaceContainer else Palette.surface,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val nothing = LauncherStyle.isNothing
     val shape = LauncherStyle.shape(size / 2)
-    val rim = if (LauncherStyle.isNothing) Modifier.border(1.dp, Palette.border, shape) else Modifier
+    val rim = if (nothing) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape) else Modifier
     Box(Modifier.size(size).clip(shape).background(fill).then(rim), contentAlignment = Alignment.Center, content = content)
 }
 

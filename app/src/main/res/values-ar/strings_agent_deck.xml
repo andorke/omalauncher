@@ -73,4 +73,17 @@
     <string name="deck_glance_now">الآن</string>
     <string name="deck_glance_clear">All clear today</string>
     <string name="deck_status_offline">نائم</string>
+    <string name="deck_copied">تم النسخ</string>
+    <string name="deck_code_label">كود</string>
+    <string name="deck_goose_title">الملك الإوزة</string>
+    <string name="deck_meme_kicker">الإوزة على العرش · جاهز</string>
+    <string name="deck_meme_1">لا أخطاء في نطاق 5G. أرسل مهمة ولننطلق.</string>
+    <string name="deck_meme_2">الإنتاج لن يصلح نفسه. ما أوامرك يا رئيس؟</string>
+    <string name="deck_meme_3">التاج ثابت والمربع فارغ — غير مقبول.</string>
+    <string name="deck_meme_4">قل كلمة ونعيد كتابة نصف المشروع قبل الغداء.</string>
+    <string name="deck_meme_5">لست نائماً، أجمع السياق. اكتب بالأسفل أو اضغط الصوت.</string>
+    <string name="deck_quick_1">ما الجديد اليوم؟</string>
+    <string name="deck_quick_2">افحص المستودع</string>
+    <string name="deck_quick_3">اشرح باختصار</string>
+    <string name="deck_voice_talk">تحدث</string>
 </resources>
