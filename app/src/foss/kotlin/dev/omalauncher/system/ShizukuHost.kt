@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuRemoteProcess
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -92,9 +93,15 @@ class ShizukuHost(
             val stderrRef = AtomicReference("")
             val tOut = readStreamAsync(proc.inputStream, stdoutRef)
             val tErr = readStreamAsync(proc.errorStream, stderrRef)
-            val finished = runCatching { proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+            val finished =
+                runCatching { proc.waitForTimeout(timeoutMs, TimeUnit.MILLISECONDS) }.getOrElse { error ->
+                    runCatching { proc.destroy() }
+                    tOut.join(1_000L)
+                    tErr.join(1_000L)
+                    return@withContext PhoneBridge.Answer.Error("shell wait failed: ${error.message ?: error.javaClass.simpleName}")
+                }
             if (!finished) {
-                runCatching { proc.destroyForcibly() }
+                runCatching { proc.destroy() }
                 tOut.join(1_000L)
                 tErr.join(1_000L)
                 return@withContext PhoneBridge.Answer.Error("shell timed out after ${timeoutMs / 1_000L}s")
@@ -116,7 +123,7 @@ class ShizukuHost(
         }
     }
 
-    private suspend fun startShellProcess(command: String): Result<Process> {
+    private suspend fun startShellProcess(command: String): Result<ShizukuRemoteProcess> {
         val first = runCatching { newProcess(arrayOf("sh", "-c", command)) }
         if (first.isSuccess) return first
         if (awaitState() != ShizukuState.READY) return first
@@ -198,9 +205,9 @@ class ShizukuHost(
         }
 
     // Android Shizuku 13.1.5 marks Shizuku.newProcess @RestrictTo so reflection invokes it cleanly.
-    private fun newProcess(cmd: Array<String>): Process {
+    private fun newProcess(cmd: Array<String>): ShizukuRemoteProcess {
         val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
-        return m.invoke(null, cmd, null, null) as Process
+        return m.invoke(null, cmd, null, null) as ShizukuRemoteProcess
     }
 }

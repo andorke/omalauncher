@@ -122,10 +122,34 @@ itself, so Omarchy's Super+Space and Super+Enter can't be used.
 ```sh
 ./scripts/fetch-proot.sh          # Termux's proot, built with patches/proot -> app/src/main/jniLibs (needs bsdtar, python3)
 JAVA_HOME=<JDK 17> ./scripts/fetch-sherpa.sh  # sherpa-onnx, voice's speech recognition -> app/libs (needs unzip)
-./gradlew :app:installFossDebug
+./gradlew :app:assembleFossDebug
+python3 scripts/deploy-foss.py --serial SERIAL --apk app/build/outputs/apk/foss/debug/app-foss-debug.apk
 # optional: skip the 830 MB download on the device
 adb push ArchLinuxARM-aarch64-latest.tar.gz /sdcard/Android/data/dev.omalauncher/files/
 ```
+
+For updates to an existing `fossDebug` install, use `deploy-foss.py` with the
+device's explicit ADB serial. It currently targets Android 17 (API 37) on Pixel
+10 Pro. It installs in place with `adb install -r`, keeps the existing signing identity,
+and checks the app's data and previously granted permissions. Signing failures
+stop the update. Keep the same debug keystore across builds.
+
+The update command requires an existing Linux setup and Shizuku authorization
+in both Android and Shizuku. It checks a real shell command after updating. If
+the connection is missing, it reconnects to the running server; restoring a
+previous authorization may restart Shizuku. Explicitly denied access, changed
+UIDs and unknown configuration formats stop recovery. New permissions must be
+authorized in Shizuku. Local snapshots and the result are saved under the
+ignored `research/shizuku-persistence/` directory. JDK and Android SDK build tools
+are needed for connection recovery; no helper app or background watcher is
+installed. Updating an APK may restart the launcher and its Linux processes.
+
+For a first install, use `./gradlew :app:installFossDebug` and authorize Shizuku
+before using the update command. Uninstalling or clearing app data resets the
+installation; permission preservation applies to updates in place.
+
+The [archived implementation plan](docs/plans/2026-12-04-shizuku-persistence.md)
+includes the manual test cases and the outstanding verification status.
 
 Tests: `./gradlew :owl:test :app:testFossDebugUnitTest`. `./gradlew :owl:owlJar`
 builds `owl/build/cli/owl.jar`, the checker the widget store's CI runs.
