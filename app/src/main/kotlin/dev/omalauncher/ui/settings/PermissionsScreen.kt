@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +78,10 @@ fun PermissionsScreen(
     val appDetails: () -> Unit = { runCatching { context.startActivity(appDetails(context)) } }
     val phoneControl = remember(context) { PhoneControlHost(context) }
     val shizuku = remember(context) { ShizukuHost(context) }
+    DisposableEffect(shizuku) {
+        val stop = shizuku.observe { changed() }
+        onDispose { stop() }
+    }
     val allFilesSettings: () -> Unit = {
         val intent =
             Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
@@ -250,7 +255,7 @@ fun PermissionsScreen(
                         stringResource(R.string.permissions_shizuku_uses),
                         shizuku.ready(),
                         { shizuku.requestPermission(); changed() },
-                        { shizuku.requestPermission(); changed() },
+                        { shizuku.openManager() },
                     )
                 } else {
                     null

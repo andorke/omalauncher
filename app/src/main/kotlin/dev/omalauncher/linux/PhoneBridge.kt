@@ -29,6 +29,7 @@ import dev.omalauncher.apps.AndroidAppCatalog
 import dev.omalauncher.storage.PhoneFolders
 import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.ShizukuHost
+import dev.omalauncher.system.ShizukuState
 import dev.omalauncher.system.declares
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.system.postLinuxNotification
@@ -431,7 +432,7 @@ class PhoneBridge(
             else -> Answer.Usage("proxy [status|restart]")
         }
 
-    private fun systemInfo(): Answer {
+    private suspend fun systemInfo(): Answer {
         val am = context.getSystemService(ActivityManager::class.java)
         val mem = ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
         val stat = StatFs(Environment.getDataDirectory().path)
@@ -447,6 +448,7 @@ class PhoneBridge(
             }
         val pm = context.getSystemService(PowerManager::class.java)
         val allFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+        val shizukuState = shizuku.awaitState()
         return Answer.Ok(
             Obj(
                 mapOf(
@@ -460,7 +462,8 @@ class PhoneBridge(
                     "screenOn" to bool(pm?.isInteractive == true),
                     "allFiles" to bool(allFiles),
                     "accessibility" to bool(phoneControl.enabled()),
-                    "shizuku" to bool(shizuku.ready()),
+                    "shizuku" to bool(shizukuState == ShizukuState.READY),
+                    "shizukuState" to Str(shizukuState.wireName),
                 ),
             ),
         )
