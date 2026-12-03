@@ -378,6 +378,8 @@ class AgentLinkTest {
         val combined = composeVoicePrompt(VOICE_PROMPT, "Отвечай на ты.")
         assertEquals("$VOICE_PROMPT\n\nДополнительные правила пользователя:\nОтвечай на ты.", combined)
         assertTrue(VOICE_PROMPT.contains("ома лаунчер"))
+        assertTrue(VOICE_PROMPT.contains("без слопа"))
+        assertFalse(VOICE_PROMPT.contains("проговаривай числа"))
 
         val agy = voiceLink("agy", write, combined)!!
         agy.open(null)
