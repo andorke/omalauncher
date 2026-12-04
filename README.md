@@ -165,6 +165,21 @@ In debug builds you can launch guest commands with
 - [AGENTS.md](AGENTS.md): working on the code, as a person or a coding agent:
   build and test, the rules for changes, commit style
 
+## Настройка Codex
+
+Проектные скиллы Codex находятся в `.agents/skills/`: OpenSpec и Android-набор
+(`material-3`, `android-hidden-api`, `android-native-cpp`, `android-ml-hardware`,
+`litert`). Требования и задачи новых изменений ведём в `openspec/`.
+Состав установки и контрольные суммы записаны в `.project-kit/installed.json`.
+
+OpenSpec запускается через `./scripts/openspec`; требуется Node.js 22.20+.
+На другой машине сначала установите закреплённую версию:
+
+```sh
+npm install --prefix "$HOME/.local/share/project-kit/openspec-2.2.0" --save-exact --ignore-scripts --no-audit --no-fund @fission-ai/openspec@2.2.0
+./scripts/openspec --version
+```
+
 ## Layout
 
 - `app/`: the Android app (Kotlin, Jetpack Compose, and the JNI bridge in `src/main/cpp`)
