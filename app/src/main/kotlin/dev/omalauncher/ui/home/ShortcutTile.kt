@@ -29,7 +29,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.remember
@@ -66,24 +67,41 @@ fun ShortcutTile(
     clone: Boolean = false,
     dot: Boolean = false,
     labelAlpha: (() -> Float)? = null,
+    onLongPressWithBounds: ((android.graphics.Rect?) -> Unit)? = null,
 ) {
     val mono = LauncherStyle.monochromeIcons
     val bare = LauncherStyle.bareAppIcons
     val name = spokenLabel(label, shortcut.profile, clone)
     val spoken = if (dot) stringResource(R.string.home_app_has_notifications, name) else name
     val view = LocalView.current
-    val iconBoundsRef = remember { arrayOfNulls<android.graphics.Rect>(1) }
+    val iconCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val screenLoc = remember { IntArray(2) }
-    val reusableRect = remember { android.graphics.Rect() }
+    val windowLoc = remember { IntArray(2) }
+
+    fun sourceBounds(): android.graphics.Rect? {
+        val coords = iconCoordinates[0]?.takeIf { it.isAttached } ?: return null
+        val bounds = coords.boundsInWindow()
+        if (bounds.isEmpty) return null
+        view.getLocationOnScreen(screenLoc)
+        view.getLocationInWindow(windowLoc)
+        val x = screenLoc[0] - windowLoc[0]
+        val y = screenLoc[1] - windowLoc[1]
+        return android.graphics.Rect(
+            x + bounds.left.roundToInt(),
+            y + bounds.top.roundToInt(),
+            x + bounds.right.roundToInt(),
+            y + bounds.bottom.roundToInt(),
+        )
+    }
     BoxWithConstraints(
         modifier
             .alpha(if (paused) PausedAlpha else 1f)
             .tileFrame(focused)
             .tactilePress(
                 onTap = {
-                    if (onTapWithBounds != null) onTapWithBounds(iconBoundsRef[0]) else onTap()
+                    if (onTapWithBounds != null) onTapWithBounds(sourceBounds()) else onTap()
                 },
-                onLongPress = onLongPress,
+                onLongPress = onLongPressWithBounds?.let { { it(sourceBounds()) } } ?: onLongPress,
                 hapticOnTap = true,
             )
             .padding(4.dp),
@@ -100,17 +118,7 @@ fun ShortcutTile(
             val initialsFont = if (LauncherStyle.isNothing) LauncherStyle.displayFont else LauncherStyle.bodyFont
             Box(
                 Modifier
-                    .onGloballyPositioned { coords ->
-                        val b = coords.boundsInRoot()
-                        view.getLocationOnScreen(screenLoc)
-                        reusableRect.set(
-                            screenLoc[0] + b.left.roundToInt(),
-                            screenLoc[1] + b.top.roundToInt(),
-                            screenLoc[0] + b.right.roundToInt(),
-                            screenLoc[1] + b.bottom.roundToInt(),
-                        )
-                        iconBoundsRef[0] = reusableRect
-                    }
+                    .onGloballyPositioned { iconCoordinates[0] = it }
                     .notificationDot(dot),
             ) {
                 when {

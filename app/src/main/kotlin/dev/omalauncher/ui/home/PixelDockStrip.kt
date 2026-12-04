@@ -303,6 +303,13 @@ internal class DockFolderHost {
         }
     }
 
+    fun closeAfterLaunch(liftProgress: MutableFloatState? = null) {
+        liftProgress?.floatValue = 0f
+        naming = false
+        active = null
+        exiting = null
+    }
+
     fun markClosed(key: String) {
         val ex = exiting
         if (ex != null && ex.folder.key == key) {
@@ -664,6 +671,7 @@ internal fun DockFolderOverlay(
     val safeTop = WindowInsets.statusBars.getTop(density)
     val safeBottom = WindowInsets.navigationBars.getBottom(density) + with(density) { (PromptBarHeight + EdgeGap).roundToPx() }
     var selectedKey by remember(active?.folder?.key) { mutableStateOf<String?>(null) }
+    var selectedIconBounds by remember(active?.folder?.key) { mutableStateOf<android.graphics.Rect?>(null) }
     var actionBarRect by remember(active?.folder?.key) { mutableStateOf<IntRect?>(null) }
     BackHandler(enabled = active != null && active.phase != FolderPhase.Closing && !host.naming) {
         if (selectedKey != null) selectedKey = null else host.dismiss()
@@ -772,21 +780,22 @@ internal fun DockFolderOverlay(
                                     icon = icon,
                                     focused = focused,
                                     modifier = placed,
-                                    onTap = {
-                                        if (!isActive) return@ShortcutTile
-                                        if (selectedKey != null) {
-                                            selectedKey = null
-                                        } else {
-                                            runtime.open(shortcut, anchorView = view)
-                                        }
-                                    },
-                                    onLongPress = if (isActive) { { selectedKey = shortcut.key } } else null,
+                                    onTap = {},
+                                    onLongPressWithBounds =
+                                        if (isActive && req.phase != FolderPhase.Closing) { bounds ->
+                                            selectedIconBounds = bounds
+                                            selectedKey = shortcut.key
+                                        } else null,
                                     onTapWithBounds = { bounds ->
-                                        if (!isActive) return@ShortcutTile
+                                        val folder = host.active
+                                        if (!isActive || folder?.folder?.key != req.folder.key || folder.phase == FolderPhase.Closing) {
+                                            return@ShortcutTile
+                                        }
                                         if (selectedKey != null) {
                                             selectedKey = null
                                         } else {
                                             runtime.open(shortcut, anchorView = view, sourceBounds = bounds)
+                                            host.closeAfterLaunch(liftProgress)
                                         }
                                     },
                                     paused = runtime.androidApps.paused(shortcut.profile),
@@ -802,7 +811,16 @@ internal fun DockFolderOverlay(
                                 val appIdx = homeFolder.apps.indexOfFirst { it.key == item.key }
                                 val (menu, offered) =
                                     offeredShortcuts(item.key) {
-                                        app?.let { shortcutMenu(runtime, it, page = { 1 }, onOpen = { host.dismiss() }) }
+                                        app?.let {
+                                            shortcutMenu(
+                                                runtime,
+                                                it,
+                                                page = { 1 },
+                                                launchFrom = view,
+                                                launchBounds = { selectedIconBounds },
+                                                onOpen = { host.closeAfterLaunch(liftProgress) },
+                                            )
+                                        }
                                     }
                                 if (offered != null) {
                                     LauncherDirection {
