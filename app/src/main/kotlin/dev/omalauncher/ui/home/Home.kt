@@ -417,6 +417,7 @@ fun HomeScreen(
             itemsOn = engine::itemsOn,
             layout = engine.layout,
             arrange = arrange,
+            folderTargets = state.folderTapTargets,
             modifier =
                 Modifier
                     .weight(1f)
@@ -683,7 +684,10 @@ private fun HomeTile(
                 runtime.open(item, anchorView = view)
             }
             is Folder -> { ->
-                state.closeDockFolder()
+                arrange.handoverOpening = arrange.folder != null || state.dockFolderOpen
+                state.closeDockFolderHandover()
+                state.editing = null
+                arrange.naming = false
                 arrange.folder = item.key
             }
         }

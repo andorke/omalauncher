@@ -244,6 +244,8 @@ internal class Arrange {
 
     var handoverClosing by mutableStateOf(false)
 
+    var handoverOpening by mutableStateOf(false)
+
     var naming by mutableStateOf(false)
 
     var bar by mutableStateOf<IntRect?>(null)
@@ -300,6 +302,7 @@ internal fun HomeGrid(
     promptBarPx: Int = 0,
     deckSlot: (@Composable (Modifier) -> Unit)? = null,
     folderLift: MutableFloatState? = null,
+    folderTargets: FolderTapTargets? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -632,8 +635,27 @@ internal fun HomeGrid(
                                     safeTop = safeTopNow,
                                     safeBottom = safeBottomNow,
                                 )
+                            val renameLift = if (arrange.naming && imeBottomPx() > 0) {
+                                (fg.panel.bottom + 16.dp.roundToPx() - (size.height - imeBottomPx())).coerceAtLeast(0)
+                            } else 0
+                            val visiblePanel = IntRect(fg.panel.left, fg.panel.top - renameLift, fg.panel.right, fg.panel.bottom - renameLift)
+                            if (!visiblePanel.has(start) && arrange.bar?.has(start) != true) {
+                                down.consume()
+                                var moved = false
+                                val released = trackUntilUp(down.id) { position ->
+                                    if ((position - start).getDistance() > viewConfiguration.touchSlop) moved = true
+                                }
+                                if (released != null && !moved) {
+                                    arrange.naming = false
+                                    onSelect(null)
+                                    val rootPoint = start + rootOriginRef[0]
+                                    val switched = folderTargets?.openAt(rootPoint, 48.dp.toPx(), "grid:${open.key}") == true
+                                    if (!switched) arrange.folder = null
+                                }
+                                return@awaitEachGesture
+                            }
                             if (arrange.naming) {
-                                if (fg.panel.has(start)) return@awaitEachGesture
+                                if (visiblePanel.has(start)) return@awaitEachGesture
                                 down.consume()
                                 arrange.naming = false
                                 trackUntilUp(down.id)
@@ -749,6 +771,7 @@ internal fun HomeGrid(
             CompositionLocalProvider(
                 LocalLongPressClaim provides claims,
                 LocalFolderBadgeBounds provides badgeBounds,
+                LocalFolderTapTargets provides folderTargets,
                 LocalHiddenFolderKey provides { hiddenFolderKey.value },
             ) {
                 // Composing the page beyond, a face's shaders drawn with it, as a swipe started held up its first frames.
@@ -859,6 +882,7 @@ private fun HomeFolderOverlay(
 ) {
     val density = LocalDensity.current
     var folderOverlay by remember { mutableStateOf<FolderOverlayState>(FolderOverlayState.Closed) }
+    var exitingOverlay by remember { mutableStateOf<FolderOverlayState.Active?>(null) }
     val shownOpen = slots.getOrElse(pager.currentPage) { listOf(1) }
     val openFolder = arrange.folder?.let { key -> shownOpen.firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
     val nextOverlayGeometry =
@@ -906,7 +930,19 @@ private fun HomeFolderOverlay(
                     FolderPhase.Opening
                 }
             onHiddenFolderChange(f.key)
-            folderOverlay = FolderOverlayState.Active(f, fg, anchorRect, nextPhase, handoverClose = false)
+            val previous = currentOverlay as? FolderOverlayState.Active
+            val sameRequest = previous?.folder?.key == f.key && previous.phase != FolderPhase.Closing
+            if (previous != null && previous.folder.key != f.key) {
+                exitingOverlay = previous.copy(phase = FolderPhase.Closing, handoverClose = true)
+            } else if (exitingOverlay?.folder?.key == f.key) {
+                exitingOverlay = null
+            }
+            folderOverlay = FolderOverlayState.Active(
+                f, fg, anchorRect, nextPhase,
+                handoverOpen = arrange.handoverOpening || previous?.handoverOpen == true,
+                id = if (sameRequest) checkNotNull(previous).id else Any(),
+            )
+            arrange.handoverOpening = false
         } else if (currentOverlay is FolderOverlayState.Active && currentOverlay.phase != FolderPhase.Closing) {
             val handover = arrange.handoverClosing
             arrange.handoverClosing = false
@@ -916,40 +952,49 @@ private fun HomeFolderOverlay(
     DisposableEffect(Unit) {
         onDispose { onHiddenFolderChange(null) }
     }
-    val activeOverlay = folderOverlay as? FolderOverlayState.Active ?: return
-    val suppressHandover = activeOverlay.handoverClose || arrange.handoverClosing
-    FolderPanel(
-        activeOverlay.folder,
-        activeOverlay.geometry,
-        tile,
-        arrange.carry?.item?.key,
-        selected = selected.takeIf { !arrange.holding && activeOverlay.phase != FolderPhase.Closing },
-        actions = actions,
-        onBar = { arrange.bar = it },
-        naming = arrange.naming && activeOverlay.phase != FolderPhase.Closing,
-        onStartNaming = { arrange.naming = true },
-        onName = { onRenameFolder(activeOverlay.folder, it) },
-        onNamed = { arrange.naming = false },
-        anchorRect = activeOverlay.anchorRect,
-        phase = activeOverlay.phase,
-        liftProgress = if (suppressHandover) null else folderLift,
-        onOpened = {
-            val cur = folderOverlay
-            if (cur is FolderOverlayState.Active && cur.folder.key == activeOverlay.folder.key && cur.phase == FolderPhase.Opening) {
-                folderOverlay = cur.copy(phase = FolderPhase.Open)
+    val activeOverlay = folderOverlay as? FolderOverlayState.Active
+    val panels = listOfNotNull(exitingOverlay?.let { it to false }, activeOverlay?.let { it to true })
+    for ((overlay, isActive) in panels) {
+        androidx.compose.runtime.key(overlay.id) {
+            val closingHandover = overlay.handoverClose || (isActive && arrange.handoverClosing)
+            Box(Modifier.fillMaxSize().zIndex(if (isActive) 2f else 1f)) {
+                FolderPanel(
+                    overlay.folder,
+                    overlay.geometry,
+                    tile,
+                    arrange.carry?.item?.key,
+                    selected = selected.takeIf { isActive && !arrange.holding && overlay.phase != FolderPhase.Closing },
+                    actions = { item -> if (isActive) actions(item) },
+                    onBar = { if (isActive) arrange.bar = it },
+                    naming = isActive && arrange.naming && overlay.phase != FolderPhase.Closing,
+                    onStartNaming = { if (isActive) arrange.naming = true },
+                    onName = { if (isActive) onRenameFolder(overlay.folder, it) },
+                    onNamed = { if (isActive) arrange.naming = false },
+                    anchorRect = overlay.anchorRect,
+                    phase = overlay.phase,
+                    liftProgress = folderLift.takeIf { isActive && !closingHandover },
+                    onOpened = {
+                        val current = folderOverlay as? FolderOverlayState.Active
+                        if (current != null && current.id === overlay.id && current.phase == FolderPhase.Opening) {
+                            folderOverlay = current.copy(phase = FolderPhase.Open)
+                        }
+                    },
+                    onClosed = {
+                        if (exitingOverlay?.id === overlay.id) exitingOverlay = null
+                        val current = folderOverlay as? FolderOverlayState.Active
+                        if (current != null && current.id === overlay.id && current.phase == FolderPhase.Closing) {
+                            folderOverlay = FolderOverlayState.Closed
+                            onHiddenFolderChange(null)
+                        }
+                    },
+                    drawScrim = isActive && !closingHandover,
+                    holdLiftAtOne = isActive && overlay.handoverOpen,
+                    fastClose = !isActive || closingHandover,
+                    resetLiftOnDispose = isActive && !closingHandover,
+                )
             }
-        },
-        onClosed = {
-            val cur = folderOverlay
-            if (cur is FolderOverlayState.Active && cur.folder.key == activeOverlay.folder.key && cur.phase == FolderPhase.Closing) {
-                folderOverlay = FolderOverlayState.Closed
-                onHiddenFolderChange(null)
-            }
-        },
-        drawScrim = !suppressHandover,
-        fastClose = suppressHandover,
-        resetLiftOnDispose = !suppressHandover,
-    )
+        }
+    }
 }
 
 @Composable

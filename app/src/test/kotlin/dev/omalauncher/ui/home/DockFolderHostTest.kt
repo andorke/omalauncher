@@ -8,6 +8,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DockFolderHostTest {
+    @Test fun oldCloseCannotFinishAReopenedFolder() {
+        val first = DockFolder(0, "first", "", emptyList())
+        val second = DockFolder(1, "second", "", emptyList())
+        val host = DockFolderHost()
+        host.open(first, null)
+        val old = checkNotNull(host.active)
+        host.switchTo(second, null)
+        host.switchTo(first, null)
+        host.dismiss()
+        host.markClosed(old)
+        assertEquals(first.key, host.active?.folder?.key)
+        host.markClosed(checkNotNull(host.active))
+        assertNull(host.active)
+    }
+
     @Test fun launchClosesBothPanelsWithoutWaitingForAFrame() {
         val first = DockFolder(0, "first", "", emptyList())
         val second = DockFolder(1, "second", "", emptyList())

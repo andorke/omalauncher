@@ -125,6 +125,7 @@ fun FolderTile(
     val hiddenFolderKey = LocalHiddenFolderKey.current
     BoxWithConstraints(
         modifier
+            .then(folderTapTarget("grid:${folder.key}", LocalFolderTapTargets.current, onTap))
             .graphicsLayer {
                 alpha = if (hiddenFolderKey() == folder.key) 0f else 1f
             }
@@ -309,6 +310,8 @@ internal sealed interface FolderOverlayState {
         val anchorRect: Rect?,
         val phase: FolderPhase,
         val handoverClose: Boolean = false,
+        val handoverOpen: Boolean = false,
+        val id: Any = Any(),
     ) : FolderOverlayState
 }
 

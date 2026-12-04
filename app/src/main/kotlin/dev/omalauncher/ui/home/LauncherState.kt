@@ -7,6 +7,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
@@ -21,6 +22,9 @@ import dev.omalauncher.ui.settings.SettingsPage
 
 class LauncherState {
     val drawer = Animatable(0f)
+
+    var drawerClosing by mutableStateOf(false)
+        private set
 
     var onSettings: (SettingsPage, Int) -> Unit = { _, _ -> }
 
@@ -78,6 +82,8 @@ class LauncherState {
 
     var homeFolderOpen by mutableStateOf(false)
 
+    internal val folderTapTargets = FolderTapTargets()
+
     var dockFolderOpen by mutableStateOf(false)
 
     var closeHomeFolder: () -> Unit = {}
@@ -85,6 +91,8 @@ class LauncherState {
     var closeHomeFolderHandover: () -> Unit = {}
 
     var closeDockFolder: () -> Unit = {}
+
+    var closeDockFolderHandover: () -> Unit = {}
 
     fun closeFolders() {
         closeHomeFolder()
@@ -107,13 +115,20 @@ class LauncherState {
     ) = composeScope?.launch { drawer.animateTo(target, spring(stiffness = stiffness)) }
         ?: scope.launch { drawer.snapTo(target) }
 
-    fun open() = animate(1f, Spring.StiffnessMediumLow)
+    fun open(): Job {
+        drawerClosing = false
+        return animate(1f, Spring.StiffnessMediumLow)
+    }
 
-    fun close() = animate(0f, Spring.StiffnessMedium)
+    fun close(): Job {
+        drawerClosing = true
+        return animate(0f, Spring.StiffnessMedium)
+    }
 
     /** Compose animations pause while the launcher is in the background, and could leave an invisible drawer catching touches. */
-    fun closeNow() =
-        scope.launch {
+    fun closeNow(): Job {
+        drawerClosing = true
+        return scope.launch {
             drawer.snapTo(0f)
             if (pulled != null && pull.targetValue > 0.5f) {
                 pull.snapTo(1f)
@@ -122,13 +137,17 @@ class LauncherState {
                 pulled = null
             }
         }
+    }
 
     fun toggle() = if (drawer.targetValue > 0.5f) close() else open()
 
     private var lastDragUp = false
 
     fun dragBy(fraction: Float) = scope.launch {
-        if (fraction != 0f) lastDragUp = fraction > 0
+        if (fraction != 0f) {
+            lastDragUp = fraction > 0
+            drawerClosing = fraction < 0
+        }
         drawer.snapTo((drawer.value + fraction).coerceIn(0f, 1f)) }
 
     val pull = Animatable(0f)

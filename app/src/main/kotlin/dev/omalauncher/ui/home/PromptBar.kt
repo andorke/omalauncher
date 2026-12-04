@@ -225,6 +225,7 @@ internal fun PromptBar(
     }
     val text = state.query
     var focused by remember { mutableStateOf(false) }
+    var drawerOwnsInput by remember { mutableStateOf(false) }
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
     val deckDirect = state.agentDeckActive && !panelShown
     val agent = runtime.agents.default
@@ -463,12 +464,14 @@ internal fun PromptBar(
         }
         state.promptRequest = null
     }
-    LaunchedEffect(panelShown) {
+    LaunchedEffect(panelShown, state.drawerClosing) {
         // Focusing the field can raise the soft keyboard.
-        if (panelShown && !speech.listening) {
+        if (panelShown && !state.drawerClosing && !speech.listening) {
+            drawerOwnsInput = true
             focus.requestFocus()
             if (runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it) }?.second?.program?.keyboard != false) keyboard?.show() else keyboard?.hide()
-        } else if (!panelShown && focused && !state.agentDeckActive) {
+        } else if (drawerOwnsInput) {
+            drawerOwnsInput = false
             focusManager.clearFocus()
             keyboard?.hide()
         }

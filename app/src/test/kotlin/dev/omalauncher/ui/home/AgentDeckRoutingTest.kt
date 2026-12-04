@@ -595,7 +595,7 @@ class AgentDeckRoutingTest {
         val r2 = Rect(60f, 100f, 110f, 150f)
 
         host.open(f1, r1)
-        host.markOpened("dock:0")
+        host.markOpened(checkNotNull(host.active))
         assertEquals(setOf("dock:0"), host.hiddenFolderKeys())
 
         host.switchTo(f2, r2)
@@ -606,7 +606,7 @@ class AgentDeckRoutingTest {
         assertEquals(FolderPhase.Closing, host.exiting?.phase)
         assertEquals(setOf("dock:0", "dock:1"), host.hiddenFolderKeys())
 
-        host.markClosed("dock:0")
+        host.markClosed(checkNotNull(host.exiting))
         assertNull(host.exiting)
         assertEquals("dock:1", host.active?.folder?.key)
         assertEquals(setOf("dock:1"), host.hiddenFolderKeys())

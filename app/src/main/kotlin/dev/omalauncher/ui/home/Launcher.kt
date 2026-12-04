@@ -132,6 +132,7 @@ private fun DesktopScreen(
     SideEffect {
         state.dockFolderOpen = dockHost.active != null
         state.closeDockFolder = { dockHost.dismiss() }
+        state.closeDockFolderHandover = { dockHost.dismiss(handover = true) }
     }
     BackHandler {
         when {
@@ -299,7 +300,7 @@ private fun DesktopScreen(
                                 }
                             },
                             hiddenFolderKeys = { dockHost.hiddenFolderKeys() },
-                            onFolderBounds = dockState::updateCircleBounds,
+                            folderTargets = state.folderTapTargets,
                             modifier = stripMod,
                         )
                     } else {
@@ -385,8 +386,8 @@ private fun DesktopScreen(
         onRenameFolder = dockState::rename,
         onRemoveApp = dockState::removeApp,
         onMoveApp = dockState::moveApp,
-        onFindFolderAt = dockState::findFolderAt,
         liftProgress = folderLift,
+        folderTargets = state.folderTapTargets,
     )
     HomeMenu(runtime, state)
     PulledPanel(runtime, state)
