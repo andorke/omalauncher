@@ -285,7 +285,15 @@ class Style(
             Setting.Flag(
                 "agent.mascot-3d",
                 false,
-                "Render the Agent Deck mascot as volumetric 3D LED spheres; long-press the mascot or toggle its badge.",
+                "Render the agent mascot as a 3D model.",
+            )
+
+        val MASCOT_MODEL =
+            Setting.Choice(
+                "agent.mascot-model",
+                "led-spheres",
+                listOf("led-spheres", "plush-agy"),
+                "Appearance of the 3D agent mascot: \"led-spheres\" or \"plush-agy\".",
             )
     }
 
@@ -323,7 +331,7 @@ object StyleFile {
         with(Style) {
             listOf(THEME, BACKGROUND, FONT, APPEARANCE, ACCENT_SOURCE, WALLPAPER_PATTERN, APP_TILES, RECENT_APPS, EMPTY_PAGE_LEFT, EMPTY_PAGE_RIGHT, HOME_PAGE, COLUMNS, FORCE_SINGLE_PAGE, COVER_SCREEN, UNFOLDED_LAYOUT, UNFOLDED_COLUMNS, GAPS_IN, GAPS_OUT, TILE_OPACITY, TILE_FROST, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
                 listOf(SCREEN_GAPS_OUT, SCREEN_BORDER_WIDTH, KEYBAR_GAPS_OUT, KEYBAR_BORDER_WIDTH, MONOCHROME_ICONS, ICON_LOOK, ICON_SHAPE, ICON_PACK, CORNER_SCALE) +
-                listOf(STATUS_BAR_SHOWN) + STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_BUILT_IN, TERMINAL_FONT, TERMINAL_TEXT, TERMINAL_SUGGESTIONS, KEYBOARD_BUTTON, SWIPE_UP, SWIPE_DOWN, AGENT_DECK, AGENT_DECK_MODE, AGENT_DECK_STATUS_POS, MASCOT_NAME, MASCOT_3D)
+                listOf(STATUS_BAR_SHOWN) + STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_BUILT_IN, TERMINAL_FONT, TERMINAL_TEXT, TERMINAL_SUGGESTIONS, KEYBOARD_BUTTON, SWIPE_UP, SWIPE_DOWN, AGENT_DECK, AGENT_DECK_MODE, AGENT_DECK_STATUS_POS, MASCOT_NAME, MASCOT_3D, MASCOT_MODEL)
         }
 
     private val byKey = ALL.associateBy { it.key }

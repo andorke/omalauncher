@@ -14,7 +14,10 @@ import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.AgentStore
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.killTree
+import dev.omalauncher.ui.home.GooseAction
 import dev.omalauncher.ui.home.GooseState
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import dev.omalauncher.widgets.WidgetEngine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,6 +26,24 @@ import java.io.RandomAccessFile
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+private val gitDiffCommand = Regex("""(?:^|[;&|]\s*)\s*(?:/[^\s]+/)?git\s+(?:(?:--no-pager|-C\s+\S+)\s+)*diff(?:\s|$)""")
+
+internal fun isReadingDiff(step: LinkEvent.Step): Boolean {
+    if (step.act.verb == Act.Verb.Read) {
+        val path = (step.location ?: step.act.what).lowercase()
+        return path.endsWith(".diff") || path.endsWith(".patch")
+    }
+    if (step.act.verb != Act.Verb.Run) return false
+    val command = step.inputJson?.let { runCatching { JSONObject(it).optString("command") }.getOrNull() }
+    return gitDiffCommand.containsMatchIn(command.orEmpty().ifEmpty { step.act.what })
+}
+
+internal fun goosePlanCompleted(previous: List<PlanStep>, current: List<PlanStep>): Boolean =
+    previous.isNotEmpty() &&
+        previous.size == current.size &&
+        previous.any { it.status != PlanStepStatus.Completed } &&
+        current.all { done -> done.status == PlanStepStatus.Completed && previous.any { it.id == done.id && it.label == done.label } }
 
 enum class ApprovalMode(val id: String) {
     Auto("auto"),
@@ -126,6 +147,10 @@ class AgentTab(
 
     var gooseState by mutableStateOf(GooseState.Off)
         internal set
+
+    internal val gooseActions = MutableSharedFlow<GooseAction>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    internal var lastGoosePlan: List<PlanStep> = emptyList()
+    internal var lastDiffCallId: String? = null
 
     var lastAct by mutableStateOf<Act?>(null)
         internal set
@@ -603,7 +628,9 @@ class AgentHub(
                 attachments = next.attachments,
                 fromQueue = true,
             )
-        if (!sent) {
+        if (sent) {
+            t.gooseActions.tryEmit(GooseAction.QueuePickup)
+        } else {
             t.queue.add(0, next)
             t.queuePaused = true
             saveQueue(t)
@@ -682,6 +709,8 @@ class AgentHub(
         t.turns = 0
         t.totalTurns = 0
         t.lastAct = null
+        t.lastGoosePlan = emptyList()
+        t.lastDiffCallId = null
         t.statusDetail = ""
         t.lastTurnDurationMs = null
         t.turnStartedAtMs = null
@@ -811,9 +840,7 @@ class AgentHub(
                         t.gooseState = GooseState.Ready
                     }
                 }
-                LinkEvent.ResumeFailed -> {
-                    t.gooseState = GooseState.Retrying
-                }
+                LinkEvent.ResumeFailed -> markRetrying(t)
                 is LinkEvent.Telemetry -> applyTelemetry(t, e)
                 is LinkEvent.Text -> {
                     val d = e.text
@@ -847,6 +874,10 @@ class AgentHub(
                 is LinkEvent.Step -> {
                     if (t.reply.isNotBlank()) flushReply(t)
                     t.lastAct = e.act
+                    if ((e.callId == null || e.callId != t.lastDiffCallId) && isReadingDiff(e)) {
+                        t.lastDiffCallId = e.callId
+                        t.gooseActions.tryEmit(GooseAction.ReadDiff)
+                    }
                     val label = stepFormatter(e.act)
                     t.statusDetail = e.detail.ifEmpty { e.act.what.ifEmpty { label } }
                     t.steps += (if (e.sub) "  " else "") + label
@@ -878,6 +909,10 @@ class AgentHub(
                     for (img in e.images) captureGuestImage(t.bin, img)
                 }
                 is LinkEvent.PlanUpdate -> {
+                    if (goosePlanCompleted(t.lastGoosePlan, e.steps)) {
+                        t.gooseActions.tryEmit(GooseAction.PlanComplete)
+                    }
+                    t.lastGoosePlan = e.steps
                     t.chat.onPlanUpdate(e.steps)
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.gooseState = GooseState.Plan
@@ -966,7 +1001,7 @@ class AgentHub(
                 }
                 is LinkEvent.Retrying -> {
                     t.notice = e.error
-                    t.gooseState = GooseState.Retrying
+                    markRetrying(t)
                 }
                 is LinkEvent.Failed -> {
                     if (t.queue.isNotEmpty()) t.queuePaused = true
@@ -979,6 +1014,11 @@ class AgentHub(
                 }
             }
         }
+    }
+
+    private fun markRetrying(tab: AgentTab) {
+        if (tab.gooseState != GooseState.Retrying) tab.gooseActions.tryEmit(GooseAction.RetryTimer)
+        tab.gooseState = GooseState.Retrying
     }
 
     private fun applyTelemetry(

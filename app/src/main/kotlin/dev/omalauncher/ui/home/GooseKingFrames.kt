@@ -91,8 +91,10 @@ object GooseKingFrames {
         pokeCombo: Int = 1,
         gazeX: Float = 0f,
         gazeY: Float = 0f,
+        reuse: ByteArray? = null,
     ): ByteArray {
-        val g = ByteArray(SIZE * SIZE)
+        val g = reuse ?: ByteArray(SIZE * SIZE)
+        if (reuse != null) g.fill(OFF)
         if (pokeElapsedSec != null && pokeElapsedSec in 0f..0.85f) {
             drawPokeReaction(g, state, pokeElapsedSec, pokeCombo.coerceIn(1, 3))
             return g

@@ -263,4 +263,6 @@
     <string name="deck_queue_resume">Resume</string>
     <string name="deck_queue_send_now">Now</string>
     <string name="deck_link_missing">File not found</string>
+    <string name="goose_model_led_spheres" translatable="false">LED Spheres</string>
+    <string name="goose_model_plush_agy" translatable="false">Plush agy</string>
 </resources>

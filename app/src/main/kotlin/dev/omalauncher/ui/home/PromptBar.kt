@@ -188,16 +188,20 @@ internal fun PromptBar(
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     val galleryPicker =
         rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
-            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            val tab = runtime.agentHub.activeTab
             attachScope.launch {
-                for (uri in uris) attachStore.importUri(uri)
+                var added = false
+                for (uri in uris) if (attachStore.importUri(uri)) added = true
+                if (added) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
             }
         }
     val filePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            val tab = runtime.agentHub.activeTab
             attachScope.launch {
-                for (uri in uris) attachStore.importUri(uri)
+                var added = false
+                for (uri in uris) if (attachStore.importUri(uri)) added = true
+                if (added) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
             }
         }
     val cameraLauncher =
@@ -205,7 +209,10 @@ internal fun PromptBar(
             val file = pendingCameraFile
             pendingCameraFile = null
             if (saved && file != null) {
-                attachScope.launch { attachStore.importCameraFile(file) }
+                val tab = runtime.agentHub.activeTab
+                attachScope.launch {
+                    if (attachStore.importCameraFile(file)) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
+                }
             } else {
                 file?.delete()
             }
@@ -341,7 +348,8 @@ internal fun PromptBar(
                     out
                 }.getOrNull()
             if (bmp != null) {
-                attachStore.importBitmap(bmp, "screen")
+                val tab = runtime.agentHub.activeTab
+                if (attachStore.importBitmap(bmp, "screen")) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
                 bmp.recycle()
             } else {
                 attachStore.lastError = AttachmentErrorKind.Failed
@@ -359,12 +367,17 @@ internal fun PromptBar(
         val item = clip.getItemAt(0)
         val uri = item.uri
         if (uri != null) {
-            attachScope.launch { attachStore.importUri(uri) }
+            val tab = runtime.agentHub.activeTab
+            attachScope.launch {
+                if (attachStore.importUri(uri)) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
+            }
             return
         }
         val pasted = item.coerceToText(context)?.toString()?.trim().orEmpty()
         if (pasted.isNotEmpty()) {
-            attachStore.attachPastedText(pasted)
+            if (attachStore.attachPastedText(pasted)) {
+                runtime.agentHub.activeTab?.gooseActions?.tryEmit(GooseAction.Attachment)
+            }
         } else {
             attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
         }

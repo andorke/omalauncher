@@ -5,13 +5,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -80,6 +76,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.semantics.Role as SemanticRole
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -174,9 +174,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 enum class AgentDeckMode(val id: String) {
     Split("split"),
@@ -440,6 +438,10 @@ fun AgentDeckView(
             var activeEgg by remember { mutableStateOf<GooseEasterEgg?>(null) }
             var eggSeq by remember { mutableIntStateOf(0) }
             var snapActive by remember { mutableStateOf(false) }
+            var snapRewinding by remember { mutableStateOf(false) }
+            var snapContactFired by remember { mutableStateOf(false) }
+            var snapSeed by remember { mutableStateOf<GooseSnapSeed?>(null) }
+            val gooseProjection = remember { GooseProjection() }
             val snapElapsedState = remember { mutableFloatStateOf(0f) }
             var snapQuoteVisible by remember { mutableStateOf(false) }
             var snapWordVisible by remember { mutableStateOf(false) }
@@ -458,53 +460,44 @@ fun AgentDeckView(
             val haptics = LocalHapticFeedback.current
             val view = LocalView.current
             val density = LocalDensity.current
-            val snapSpherePool = remember { ArrayList<ProjectedSphere>(280) }
+            val deckMotionVisible = agentMotionVisible()
             LaunchedEffect(poked, lastPokeMs) {
                 if (poked) {
                     delay(1_200L)
                     poked = false
                 }
             }
-            LaunchedEffect(activeEgg, eggSeq) {
+            LaunchedEffect(activeEgg, eggSeq, deckMotionVisible) {
                 val running = activeEgg ?: return@LaunchedEffect
-                delay(running.durationMs)
+                if (deckMotionVisible) delay(running.durationMs)
                 activeEgg = null
             }
-            LaunchedEffect(snapActive) {
-                if (!snapActive) {
-                    snapElapsedState.floatValue = 0f
-                    snapQuoteVisible = false
-                    snapWordVisible = false
-                    return@LaunchedEffect
-                }
-                var startNanos = 0L
-                var hapticFired = false
-                while (snapActive) {
+            LaunchedEffect(snapActive, deckMotionVisible, snapRewinding) {
+                if (!snapActive) return@LaunchedEffect
+                val initial = snapElapsedState.floatValue
+                val start = withFrameNanos { it }
+                val rewindSpeed = (initial / 0.55f).coerceAtLeast(1f)
+                while (deckMotionVisible) {
+                    val delta = withFrameNanos { (it - start) / 1_000_000_000f }
                     val elapsed =
-                        withFrameNanos { frameNanos ->
-                            if (startNanos == 0L) startNanos = frameNanos
-                            ((frameNanos - startNanos) / 1_000_000_000f).coerceAtLeast(0f)
-                        }
+                        if (snapRewinding) (initial - delta * rewindSpeed).coerceAtLeast(0f)
+                        else (initial + delta).coerceAtMost(THANOS_SNAP_DURATION_SEC)
                     snapElapsedState.floatValue = elapsed
-                    if (elapsed >= THANOS_SNAP_MOMENT_SEC && !hapticFired) {
-                        hapticFired = true
-                        snapQuoteVisible = true
-                        snapWordVisible = true
+                    if (!snapRewinding && !snapContactFired && elapsed >= THANOS_SNAP_MOMENT_SEC) {
+                        snapContactFired = true
                         triggerGooseHaptic(view, haptics)
                     }
-                    if (snapWordVisible && elapsed > THANOS_SNAP_MOMENT_SEC + 0.95f) {
-                        snapWordVisible = false
-                    }
-                    if (elapsed >= THANOS_SNAP_DURATION_SEC) {
-                        runtime.style.update { it.with(Style.MASCOT_3D, false) }
-                        snapActive = false
-                        snapElapsedState.floatValue = 0f
-                        snapQuoteVisible = false
-                        snapWordVisible = false
-                        snapAssemblyPlan = emptyList()
-                        break
-                    }
+                    snapQuoteVisible = elapsed >= THANOS_SNAP_MOMENT_SEC
+                    snapWordVisible = elapsed >= THANOS_SNAP_MOMENT_SEC && elapsed < THANOS_SNAP_MOMENT_SEC + 0.95f
+                    if (elapsed == 0f && snapRewinding || elapsed >= THANOS_SNAP_DURATION_SEC) break
                 }
+                if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
+                snapHold2d = !snapRewinding
+                snapActive = false
+                snapQuoteVisible = false
+                snapWordVisible = false
+                snapAssemblyPlan = emptyList()
+                snapSeed = null
             }
             LaunchedEffect(LauncherStyle.mascot3d, snapActive) {
                 if (!snapActive && !LauncherStyle.mascot3d) snapHold2d = false
@@ -530,8 +523,20 @@ fun AgentDeckView(
                 hub.refreshQuota(active.bin, force = false)
             }
 
+            val setMascot3d: (Boolean) -> Unit = { want3d ->
+                popover = DeckPopover.None
+                poked = false
+                activeEgg = null
+                if (snapActive) {
+                    snapRewinding = want3d
+                } else {
+                    runtime.style.update { it.with(Style.MASCOT_3D, want3d) }
+                }
+            }
             val startThanosSnap: () -> Unit = {
-                if (!snapActive) {
+                if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    setMascot3d(false)
+                } else if (!snapActive) {
                     val compactPx = with(density) { 78.dp.toPx() }
                     val topPadPx = with(density) { 2.dp.toPx() }
                     snapSquareBounds =
@@ -548,22 +553,15 @@ fun AgentDeckView(
                     poked = false
                     gaze.x.floatValue = 0f
                     gaze.y.floatValue = 0f
-                    snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(active.gooseState, timeSec = 0.2f))
+                    snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(active.gooseState, timeSec = 0f))
                     snapElapsedState.floatValue = 0f
                     snapQuoteVisible = false
                     snapWordVisible = false
+                    snapSeed = gooseProjection.capture()
                     snapHold2d = true
+                    snapRewinding = false
+                    snapContactFired = false
                     snapActive = true
-                }
-            }
-            val enter3dWithKnock: () -> Unit = {
-                if (!snapActive) {
-                    popover = DeckPopover.None
-                    poked = false
-                    runtime.style.update { it.with(Style.MASCOT_3D, true) }
-                    eggBag.markPlayed(GooseEasterEgg.FootKnock)
-                    activeEgg = GooseEasterEgg.FootKnock
-                    eggSeq++
                 }
             }
             val openTerminal = {
@@ -727,6 +725,7 @@ fun AgentDeckView(
                     snapQuoteVisible = snapQuoteVisible,
                     snapElapsedProvider = { snapElapsedState.floatValue },
                     snapAssemblyPlan = snapAssemblyPlan,
+                    projection = gooseProjection,
                     gazeProvider = gazeProvider,
                     onGooseBoundsChanged = { coords ->
                         val root = deckCoords
@@ -741,7 +740,7 @@ fun AgentDeckView(
                     },
                     onPoke = {
                         if (snapActive) return@FloatingDeckOverlay
-                        if (LauncherStyle.mascot3d) {
+                        if (is3d) {
                             popover = DeckPopover.None
                             poked = false
                             activeEgg = eggBag.next()
@@ -761,10 +760,10 @@ fun AgentDeckView(
                     },
                     onLongPressMascot = {
                         if (snapActive) return@FloatingDeckOverlay
-                        if (LauncherStyle.mascot3d) {
+                        if (is3d) {
                             startThanosSnap()
                         } else {
-                            enter3dWithKnock()
+                            setMascot3d(true)
                         }
                     },
                     onToggleAgentPicker = {
@@ -782,28 +781,14 @@ fun AgentDeckView(
                     modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
                 )
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = snapActive,
-                    enter = fadeIn(tween(140)),
-                    exit = fadeOut(tween(240)),
-                    modifier = Modifier.fillMaxSize().zIndex(5.5f),
-                ) {
+                if (snapActive) {
+                    val snapSpherePool = remember { ArrayList<ProjectedSphere>(280) }
+                    val snapModel = GooseModel.fromKey(LauncherStyle.mascotModel)
                     val snapAccent = if (LauncherStyle.isNothing) scheme.primary else LauncherStyle.signalColor
                     val badgeHalfW = with(density) { 46.dp.toPx() }
                     val badgeH = with(density) { 26.dp.toPx() }
                     val riseMaxPx = with(density) { 38.dp.toPx() }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val ev = awaitPointerEvent()
-                                        for (change in ev.changes) change.consume()
-                                    }
-                                }
-                            },
-                    ) {
+                    Box(Modifier.fillMaxSize().zIndex(5.5f)) {
                         Canvas(Modifier.fillMaxSize()) {
                             drawThanosSnapOverlay(
                                 elapsedSec = snapElapsedState.floatValue,
@@ -811,6 +796,8 @@ fun AgentDeckView(
                                 assemblyPlan = snapAssemblyPlan,
                                 accent = snapAccent,
                                 pool = snapSpherePool,
+                                model = snapModel,
+                                seed = snapSeed,
                             )
                         }
                         androidx.compose.animation.AnimatedVisibility(
@@ -876,7 +863,7 @@ fun AgentDeckView(
                     visible = popover == DeckPopover.AgentPicker,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = 42.dp, start = 8.dp).zIndex(5f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = 42.dp, start = 8.dp).zIndex(6f),
                 ) {
                     AgentPickerPopover(
                         tabs = hub.tabs,
@@ -887,15 +874,7 @@ fun AgentDeckView(
                         approvalMode = hub.approvalMode,
                         onSetApprovalMode = hub::setApprovalMode,
                         onSetEffort = { level -> hub.setEffort(level, active.bin) },
-                        onSet3d = { want3d ->
-                            if (want3d == LauncherStyle.mascot3d) {
-                                popover = DeckPopover.None
-                            } else if (want3d) {
-                                enter3dWithKnock()
-                            } else {
-                                startThanosSnap()
-                            }
-                        },
+                        onSet3d = setMascot3d,
                         onSelect = { bin ->
                             hub.selectTab(bin)
                             popover = DeckPopover.None
@@ -1355,6 +1334,7 @@ private fun FloatingDeckOverlay(
     snapQuoteVisible: Boolean,
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
+    projection: GooseProjection,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
@@ -1420,6 +1400,7 @@ private fun FloatingDeckOverlay(
             snapQuoteVisible = snapQuoteVisible,
             snapElapsedProvider = snapElapsedProvider,
             snapAssemblyPlan = snapAssemblyPlan,
+            projection = projection,
             gazeProvider = gazeProvider,
             onGooseBoundsChanged = onGooseBoundsChanged,
             onPoke = onPoke,
@@ -1507,6 +1488,7 @@ private fun CenterGooseCluster(
     snapQuoteVisible: Boolean,
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
+    projection: GooseProjection,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
@@ -1566,9 +1548,11 @@ private fun CenterGooseCluster(
                 activeEgg = activeEgg,
                 eggSeq = eggSeq,
                 activity = activity,
+                actions = tab.gooseActions,
                 snapActive = snapActive,
                 snapElapsedProvider = snapElapsedProvider,
                 snapAssemblyPlan = snapAssemblyPlan,
+                sharedProjection = projection,
                 gazeProvider = gazeProvider,
                 pokeCombo = pokeCombo,
                 onPoke = onPoke,
@@ -1678,23 +1662,26 @@ private fun CenterGooseCluster(
 }
 
 @Composable
-private fun BlinkingAccentDot(
+private fun AccentStatusDot(
     color: Color,
     dotSize: androidx.compose.ui.unit.Dp = 6.dp,
 ) {
-    val infinite = rememberInfiniteTransition(label = "museDot")
-    val pulse =
-        infinite.animateFloat(
-            initialValue = 0.28f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(720, easing = LinearEasing), RepeatMode.Reverse),
-            label = "museDotPulse",
-        )
+    val visible = agentMotionVisible()
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(visible) {
+        if (visible && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            pulse.snapTo(0f)
+            pulse.animateTo(1f, tween(460))
+        }
+    }
     Canvas(Modifier.size(dotSize)) {
         val p = pulse.value
-        val c = Offset(size.width * 0.5f, size.height * 0.5f)
-        drawCircle(color = color.copy(alpha = 0.28f * p), radius = size.minDimension * 0.48f, center = c)
-        drawCircle(color = color.copy(alpha = p), radius = size.minDimension * 0.30f, center = c)
+        val radius = size.minDimension
+        val center = this.center
+        if (p < 1f) {
+            drawCircle(color.copy(alpha = 0.30f * (1f - p)), radius * (0.32f + p * 0.18f), center)
+        }
+        drawCircle(color, radius * 0.30f, center)
     }
 }
 
@@ -1863,6 +1850,36 @@ private fun AgentPickerPopover(
                                     ),
                             )
                         }
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                val selected = GooseModel.fromKey(LauncherStyle.mascotModel)
+                for (model in GooseModel.entries) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (selected == model) scheme.primaryContainer else scheme.surfaceContainerLowest)
+                            .selectable(
+                                selected = selected == model,
+                                role = SemanticRole.RadioButton,
+                                onClick = { styleStore.update { it.with(Style.MASCOT_MODEL, model.key) } },
+                            )
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(
+                            stringResource(model.title),
+                            style = Mono.copy(
+                                color = if (selected == model) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
                     }
                 }
             }
@@ -2087,7 +2104,7 @@ private fun SessionInspectPopover(
                     )
                 }
                 if (active.refreshingQuota) {
-                    BlinkingAccentDot(scheme.primary, dotSize = 7.dp)
+                    AccentStatusDot(scheme.primary, dotSize = 7.dp)
                 } else {
                     val effortLabel = formatEffortLabel(active.effort)
                     Row(
@@ -3484,6 +3501,7 @@ private fun DeckTurnHeaderPill(
             transitionSpec = {
                 fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(110))
             },
+            contentKey = { if (it is DeckTurnHeaderMode.WorkingTools) DeckTurnHeaderMode.WorkingTools::class else it },
             label = "turnHeaderContent",
         ) { current ->
             Row(
@@ -3492,18 +3510,8 @@ private fun DeckTurnHeaderPill(
             ) {
                 when (current) {
                     DeckTurnHeaderMode.Thinking -> {
-                        AgentTypingMatrix()
-                        BasicText(
-                            stringResource(R.string.mascot_act_thinking),
-                            style =
-                                Mono.copy(
-                                    color = scheme.onSurface,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        val thinking = stringResource(R.string.mascot_act_thinking)
+                        AgentTypingMatrix(Modifier.semantics { contentDescription = thinking })
                     }
                     is DeckTurnHeaderMode.WorkingTools -> {
                         val countLabel =
@@ -3512,7 +3520,7 @@ private fun DeckTurnHeaderPill(
                             } else {
                                 stringResource(R.string.deck_tools_steps, current.count)
                             }
-                        BlinkingAccentDot(scheme.primary, dotSize = 5.5.dp)
+                        AccentStatusDot(scheme.primary, dotSize = 5.5.dp)
                         BasicText(
                             "${stringResource(R.string.deck_tools_working)} · $countLabel",
                             Modifier.weight(1f, fill = false),
@@ -3842,48 +3850,36 @@ private fun toolVerbRes(name: String): Int =
 @Composable
 private fun AgentTypingMatrix(modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val infinite = rememberInfiniteTransition(label = "typingDotMatrix")
-    val phase =
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
-            label = "typingDotPhase",
-        )
+    val visible = agentMotionVisible()
+    val phase = remember { mutableIntStateOf(-1) }
+    LaunchedEffect(visible) {
+        phase.intValue = -1
+        if (!visible || !android.animation.ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        while (true) {
+            for (step in 0..7) {
+                phase.intValue = step
+                delay(85)
+            }
+            phase.intValue = -1
+            delay(2_000)
+        }
+    }
     Canvas(modifier.size(width = 28.dp, height = 14.dp)) {
-        val cols = 5
-        val rows = 3
-        val stepX = size.width / cols
-        val stepY = size.height / rows
-        val baseR = minOf(stepX, stepY) * 0.28f
-        val p = phase.value
-        val accent = scheme.primary
-        val dotColor = scheme.onSurface
-        for (r in 0 until rows) {
-            val cy = stepY * (r + 0.5f)
-            for (c in 0 until cols) {
-                val wave = ((sin((p - c * 0.68f - r * 0.48f).toDouble()).toFloat() + 1f) * 0.5f)
-                val radius = baseR * (0.72f + 0.34f * wave)
-                val center = Offset(stepX * (c + 0.5f), cy)
-                val isSpark = c == 2 && r == 1
-                if (isSpark) {
-                    drawCircle(
-                        color = accent.copy(alpha = 0.30f * wave),
-                        radius = radius * 1.78f,
-                        center = center,
-                    )
-                    drawCircle(
-                        color = accent.copy(alpha = 0.52f + 0.48f * wave),
-                        radius = radius * 1.08f,
-                        center = center,
-                    )
-                } else {
-                    drawCircle(
-                        color = dotColor.copy(alpha = 0.16f + 0.80f * wave),
-                        radius = radius,
-                        center = center,
-                    )
-                }
+        val stepX = size.width / 5
+        val stepY = size.height / 3
+        val radius = minOf(stepX, stepY) * 0.27f
+        val step = phase.intValue
+        for (row in 0..2) {
+            for (column in 0..4) {
+                val distance = kotlin.math.abs(step - column - row)
+                val wave = if (step < 0) 0f else (1f - distance * 0.42f).coerceAtLeast(0f)
+                val spark = row == 1 && column == 2
+                val color = if (spark) scheme.primary else scheme.onSurface
+                drawCircle(
+                    color.copy(alpha = if (spark) 0.6f + wave * 0.4f else 0.25f + wave * 0.65f),
+                    radius * (1f + wave * 0.26f),
+                    Offset(stepX * (column + 0.5f), stepY * (row + 0.5f)),
+                )
             }
         }
     }
