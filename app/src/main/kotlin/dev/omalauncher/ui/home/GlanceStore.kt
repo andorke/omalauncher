@@ -54,12 +54,38 @@ data class GlanceWeather(
     val updatedAtMs: Long,
 )
 
+sealed interface GlanceKind {
+    data object Torch : GlanceKind
+
+    data class LiveActivity(
+        val app: String,
+    ) : GlanceKind
+
+    data class MeetingSoon(
+        val inMinutes: Int,
+    ) : GlanceKind
+
+    data object AirPods : GlanceKind
+
+    data class MeetingLater(
+        val timeLabel: String,
+    ) : GlanceKind
+
+    data object Alarm : GlanceKind
+
+    data object Weather : GlanceKind
+
+    data object ClearDay : GlanceKind
+}
+
 data class GlanceItem(
     val tag: String,
     val headline: String,
     val tempLabel: String?,
     val wx: WxKind,
     val urgent: Boolean,
+    val meta: String? = null,
+    val kind: GlanceKind = GlanceKind.ClearDay,
 )
 
 object GlanceReducer {
@@ -85,6 +111,9 @@ object GlanceReducer {
         nextAlarmMs: Long?,
         airpods: AirPodsSnap?,
         weather: GlanceWeather?,
+        torchOn: Boolean = false,
+        torchLabel: String = "TORCH",
+        torchHeadline: String = "Flashlight on",
         todayLabel: String = "TODAY",
         alarmLabel: String = "ALARM",
         weatherLabel: String = "WEATHER",
@@ -97,11 +126,32 @@ object GlanceReducer {
         val wx = weather?.kind ?: WxKind.Cloud
         val out = ArrayList<GlanceItem>()
 
+        if (torchOn) {
+            out +=
+                GlanceItem(
+                    tag = torchLabel,
+                    headline = torchHeadline,
+                    tempLabel = temp,
+                    wx = wx,
+                    urgent = true,
+                    kind = GlanceKind.Torch,
+                )
+        }
+
         for (item in ongoing.take(2)) {
             val tag = item.app.ifBlank { "LIVE" }.uppercase(Locale.getDefault()).take(14)
             val line = listOf(item.title, item.text).filter { it.isNotBlank() }.joinToString(" · ").take(64)
             if (line.isNotEmpty()) {
-                out += GlanceItem(tag = tag, headline = line, tempLabel = temp, wx = wx, urgent = true)
+                out +=
+                    GlanceItem(
+                        tag = tag,
+                        headline = line,
+                        tempLabel = temp,
+                        wx = wx,
+                        urgent = true,
+                        meta = item.app.takeIf { it.isNotBlank() && !line.startsWith(it, ignoreCase = true) },
+                        kind = GlanceKind.LiveActivity(tag),
+                    )
             }
         }
 
@@ -110,8 +160,16 @@ object GlanceReducer {
         if (soon != null) {
             val diffMin = ((soon.startMs - nowMs) / 60_000L).toInt()
             val whenText = if (diffMin <= 0) nowLabel else inMinutes(diffMin)
-            val tag = soon.calendar.ifBlank { todayLabel }.uppercase(Locale.getDefault()).take(14)
-            out += GlanceItem(tag = tag, headline = "${soon.title} · $whenText", tempLabel = temp, wx = wx, urgent = diffMin <= 15)
+            out +=
+                GlanceItem(
+                    tag = todayLabel,
+                    headline = soon.title,
+                    tempLabel = temp,
+                    wx = wx,
+                    urgent = diffMin <= 15,
+                    meta = whenText,
+                    kind = GlanceKind.MeetingSoon(diffMin),
+                )
         }
 
         if (airpods != null && airpods.connected) {
@@ -122,27 +180,53 @@ object GlanceReducer {
                 ).joinToString(" ")
             val anc = if (airpods.anc) "ANC" else ""
             val line = listOf(anc, bat).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { airpodsLabel }
-            out += GlanceItem(tag = airpodsLabel, headline = line, tempLabel = temp, wx = wx, urgent = false)
+            out += GlanceItem(tag = airpodsLabel, headline = line, tempLabel = temp, wx = wx, urgent = false, meta = airpodsLabel, kind = GlanceKind.AirPods)
         }
 
         val later = upcoming.firstOrNull { it != soon }
         if (later != null) {
             val hm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(later.startMs))
-            out += GlanceItem(tag = todayLabel, headline = "$hm · ${later.title}", tempLabel = temp, wx = wx, urgent = false)
+            out +=
+                GlanceItem(
+                    tag = todayLabel,
+                    headline = later.title,
+                    tempLabel = temp,
+                    wx = wx,
+                    urgent = false,
+                    meta = hm,
+                    kind = GlanceKind.MeetingLater(hm),
+                )
         }
 
         if (nextAlarmMs != null && nextAlarmMs in nowMs..(nowMs + SOON_ALARM_MS)) {
             val hm = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nextAlarmMs))
-            out += GlanceItem(tag = alarmLabel, headline = hm, tempLabel = temp, wx = wx, urgent = false)
+            out += GlanceItem(tag = alarmLabel, headline = "$alarmLabel · $hm", tempLabel = temp, wx = wx, urgent = false, meta = hm, kind = GlanceKind.Alarm)
         }
 
         if (weather != null) {
-            out += GlanceItem(tag = weatherLabel, headline = weather.summary.ifBlank { formatTemp(weather.tempC) }, tempLabel = temp, wx = wx, urgent = false)
+            out +=
+                GlanceItem(
+                    tag = weatherLabel,
+                    headline = weather.summary.ifBlank { formatTemp(weather.tempC) },
+                    tempLabel = temp,
+                    wx = wx,
+                    urgent = false,
+                    kind = GlanceKind.Weather,
+                )
         }
 
         if (out.isEmpty()) {
             val dateLine = SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date(nowMs))
-            out += GlanceItem(tag = todayLabel, headline = "$dateLine · $clearLabel", tempLabel = temp, wx = wx, urgent = false)
+            out +=
+                GlanceItem(
+                    tag = todayLabel,
+                    headline = dateLine,
+                    tempLabel = temp,
+                    wx = wx,
+                    urgent = false,
+                    meta = clearLabel,
+                    kind = GlanceKind.ClearDay,
+                )
         }
         return out
     }
@@ -163,11 +247,21 @@ class GlanceStore(
     private var airpods: AirPodsSnap? = null
     private var weather: GlanceWeather? = readCachedWeather()
 
+    var torchOn by mutableStateOf(false)
+        private set
+
+    var torchSinceMs by mutableStateOf(0L)
+        private set
+
     var items by mutableStateOf(reduceNow())
         private set
 
     var activeIndex by mutableIntStateOf(0)
         private set
+
+    fun toggleTorch() {
+        services.modes.torch(Str("toggle"))
+    }
 
     private var visible = false
     private var jobs: List<Job> = emptyList()
@@ -216,6 +310,16 @@ class GlanceStore(
                     }
                 },
                 scope.launch {
+                    services.modes.updates().collectLatest { v ->
+                        val nextTorch = ((v as? Obj)?.fields?.get("torch") as? Bool)?.v == true
+                        if (nextTorch != torchOn) {
+                            torchOn = nextTorch
+                            torchSinceMs = if (nextTorch) System.currentTimeMillis() else 0L
+                            refresh()
+                        }
+                    }
+                },
+                scope.launch {
                     location.updates().collectLatest { v ->
                         val obj = v as? Obj ?: return@collectLatest
                         val lat = (obj.fields["lat"] as? Num)?.v ?: return@collectLatest
@@ -239,6 +343,9 @@ class GlanceStore(
             nextAlarmMs = nextAlarmMs,
             airpods = airpods,
             weather = weather,
+            torchOn = torchOn,
+            torchLabel = context.getString(R.string.qs_torch),
+            torchHeadline = context.getString(R.string.deck_glance_torch_on),
             todayLabel = context.getString(R.string.deck_glance_today),
             alarmLabel = context.getString(R.string.deck_glance_alarm),
             weatherLabel = context.getString(R.string.deck_glance_weather),

@@ -1,6 +1,7 @@
 package dev.omalauncher.ui.home
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.activity.compose.BackHandler
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -60,6 +62,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import dev.omalauncher.linux.ComputerLink
 import dev.omalauncher.ui.settings.LinkComputerScreen
+import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.Runtime
 import dev.omalauncher.theme.DotFieldCanvas
 import dev.omalauncher.theme.DotFieldController
@@ -67,6 +70,7 @@ import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.widgets.HomeStore
+import dev.omalauncher.widgets.WidgetEngine
 import dev.omalauncher.widgets.checkSecretsCommand
 import dev.omalauncher.widgets.editWidgetCommand
 import dev.omalauncher.widgets.publishWidgetCommand
@@ -80,6 +84,7 @@ import dev.omalauncher.widgets.render.LocalHomeCovered
 import dev.omalauncher.widgets.render.LocalInputFocus
 import dev.omalauncher.widgets.render.LocalMenuOpened
 import dev.omalauncher.ui.EdgeGap
+import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LeftToRight
 import dev.omalauncher.ui.Mono
@@ -103,7 +108,8 @@ fun LauncherRoot(
     state.bindScope()
     val ready = runtime.launcherReady
     // With our live wallpaper active the window is transparent and Android draws the wallpaper behind it.
-    val showOwnBackground = !ready || !runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null
+    val nothingSmoked = LauncherStyle.isNothing && LauncherStyle.dotFieldActive && !runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null
+    val showOwnBackground = !ready || (!runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null && !nothingSmoked)
     Box(
         Modifier
             .fillMaxSize()
@@ -120,6 +126,13 @@ private fun DesktopScreen(
     state: LauncherState,
 ) {
     val context = LocalContext.current
+    val dockState = rememberDockFoldersState(context.filesDir)
+    val dockHost = remember { DockFolderHost() }
+    val folderLift = remember { mutableFloatStateOf(0f) }
+    SideEffect {
+        state.dockFolderOpen = dockHost.active != null
+        state.closeDockFolder = { dockHost.dismiss() }
+    }
     BackHandler {
         when {
             state.shared != null -> state.shared = null
@@ -134,7 +147,8 @@ private fun DesktopScreen(
     val forceDotField = LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots"
     val showDotField = !runtime.themes.liveWallpaperActive && (forceDotField || (LauncherStyle.dotFieldActive && runtime.themes.wallpaper == null))
     if (showDotField) {
-        DotFieldCanvas({ state.wallpaperOffset }, dotController, Modifier.fillMaxSize())
+        val smokedGlass = LauncherStyle.isNothing && !runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null
+        DotFieldCanvas({ state.wallpaperOffset }, dotController, Modifier.fillMaxSize(), translucent = smokedGlass)
     } else if (!runtime.themes.liveWallpaperActive) {
         runtime.themes.wallpaper?.let { bmp ->
             Canvas(Modifier.fillMaxSize().graphicsLayer()) {
@@ -153,7 +167,7 @@ private fun DesktopScreen(
     val covered = remember(state) { { state.homeCovered || runtime.widgets.openScreen != null } }
     val backdrop = remember(runtime, state) { Backdrop({ if (LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots") null else runtime.themes.background }, { state.wallpaperOffset }) }
     CompositionLocalProvider(LocalHomeCovered provides covered, LocalBackdrop provides backdrop, LocalDotField provides dotController) {
-        HomeScreen(runtime, state, Modifier.fillMaxSize())
+        HomeScreen(runtime, state, Modifier.fillMaxSize(), folderLift = folderLift)
     }
 
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
@@ -245,6 +259,51 @@ private fun DesktopScreen(
             }
         }
     } else {
+        if (side == null && (!runtime.terminals.typing || runtime.terminals.keyboardLeaving) && LauncherStyle.recentApps && !drawerOpen) {
+            val dockBottomPad = with(LocalDensity.current) { state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + HomeGap + EdgeGap) }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .safePadding()
+                    .padding(bottom = dockBottomPad),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                    val stripMod =
+                        Modifier
+                            .graphicsLayer {
+                                if (!panelShown) translationX = state.barShift() * size.width
+                                val lift = folderLift.floatValue.coerceIn(0f, 1f)
+                                val s = 1f - 0.025f * lift
+                                scaleX = s
+                                scaleY = s
+                            }
+                            .leavesWith(state)
+                            .homeSwipe(runtime, state, enabled = !locked)
+                            .lockedTaps(locked)
+                            .focusRequester(state.stripEntry)
+                            .focusGroup()
+                    if (dockState.folders.isNotEmpty()) {
+                        PixelDockStrip(
+                            runtime = runtime,
+                            folders = dockState.folders,
+                            onOpenFolder = { folder, anchorRect ->
+                                state.closeHomeFolder()
+                                dockHost.open(folder, anchorRect)
+                            },
+                            hiddenFolderKey = { dockHost.active?.takeUnless { it.removedEmpty }?.folder?.key },
+                            modifier = stripMod,
+                        )
+                    } else {
+                        RecentStrip(
+                            runtime,
+                            stripMod,
+                            home = state.homeEntry,
+                        )
+                    }
+                }
+            }
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -265,7 +324,28 @@ private fun DesktopScreen(
                 // Composing and measuring the drawer's list on each opening held a Galaxy Tab A8's first frame for 120-220 ms.
                 var drawerKept by remember(drawer) { mutableStateOf(false) }
                 LaunchedEffect(drawer, panelShown) { if (panelShown) drawerKept = true }
-                if ((panelShown || drawerKept) && drawer != null) {
+                val useOneSearch = LauncherStyle.isNothing && LauncherStyle.style[Style.SWIPE_UP] == WidgetEngine.DRAWER
+                if (useOneSearch && (panelShown || drawerKept)) {
+                    val keys = if (panelShown) Modifier.holdsKeys(enters = false, traps = false) else Modifier
+                    val hidden = remember(state) { { state.drawer.value <= 0.01f } }
+                    OneSearchDrawer(
+                        runtime = runtime,
+                        state = state,
+                        handlers = handlers,
+                        hidden = hidden,
+                        onAskDeck = { q ->
+                            val targetBin = runtime.agentHub.activeTab?.bin
+                            if (targetBin != null && runtime.agents.installed.any { it.bin == targetBin }) {
+                                dotController.trigger(0.5f, 0.55f)
+                                runtime.agentHub.sendPrompt(q, speakReplies = false, bin = targetBin)
+                            } else {
+                                state.query = q
+                                state.show(SettingsPage.Agents)
+                            }
+                        },
+                        modifier = Modifier.placedWhile { panelShown }.then(slide).then(keys),
+                    )
+                } else if ((panelShown || drawerKept) && drawer != null) {
                     val keys = if (panelShown) Modifier.holdsKeys(enters = false, traps = false) else Modifier
                     val hidden = remember(state) { { state.drawer.value <= 0.01f } }
                     CompositionLocalProvider(LocalMenuOpened provides release) {
@@ -274,22 +354,16 @@ private fun DesktopScreen(
                 }
             }
             if (!runtime.terminals.typing || runtime.terminals.keyboardLeaving) {
-                Column(Modifier.graphicsLayer { if (!panelShown) translationX = state.barShift() * size.width }) {
+                Column(
+                    Modifier.graphicsLayer {
+                        if (!panelShown) translationX = state.barShift() * size.width
+                        val lift = folderLift.floatValue.coerceIn(0f, 1f)
+                        val s = 1f - 0.025f * lift
+                        scaleX = s
+                        scaleY = s
+                    },
+                ) {
                     CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                        // Compose's focus search doesn't go between the strip and home's tiles.
-                        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                        if (LauncherStyle.recentApps && !drawerOpen && !(state.agentDeckActive && imeVisible)) {
-                            RecentStrip(
-                                runtime,
-                                Modifier
-                                    .leavesWith(state)
-                                    .homeSwipe(runtime, state, enabled = !locked)
-                                    .lockedTaps(locked)
-                                    .focusRequester(state.stripEntry)
-                                    .focusGroup(),
-                                home = state.homeEntry,
-                            )
-                        }
                         PromptBar(runtime, state, modifier = Modifier.homeSwipe(runtime, state, enabled = !locked).lockedTaps(locked))
                     }
                 }
@@ -297,6 +371,14 @@ private fun DesktopScreen(
         }
     }
 
+    DockFolderOverlay(
+        runtime = runtime,
+        host = dockHost,
+        onRenameFolder = dockState::rename,
+        onRemoveApp = dockState::removeApp,
+        onMoveApp = dockState::moveApp,
+        liftProgress = folderLift,
+    )
     HomeMenu(runtime, state)
     PulledPanel(runtime, state)
     ThemesOverlay(runtime, state)
@@ -444,11 +526,14 @@ private fun Modifier.placedWhile(shown: () -> Boolean): Modifier {
     }
 }
 
-private fun Modifier.leavesWith(state: LauncherState): Modifier =
+private fun Modifier.leavesWith(
+    state: LauncherState,
+    hidden: () -> Boolean = { false },
+): Modifier =
     layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)
-        val height = if (state.drawer.value > 0.01f) 0 else placeable.height
-        layout(placeable.width, height) { placeable.place(0, height - placeable.height) }
+        val height = if (state.drawer.value > 0.01f || hidden()) 0 else placeable.height
+        layout(placeable.width, height) { if (height > 0) placeable.place(0, height - placeable.height) }
     }.graphicsLayer {
         val out = (state.drawer.value * 2f).coerceIn(0f, 1f)
         alpha = 1f - out

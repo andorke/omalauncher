@@ -16,6 +16,8 @@ class PhoneControlHost(
 
     fun enabled(): Boolean = PhoneControlService.current.get() != null
 
+    fun expandNotifications(): Boolean = PhoneControlService.current.get()?.performKey("notifications") == true
+
     fun openSettings() {
         runCatching {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

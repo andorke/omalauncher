@@ -200,12 +200,16 @@ internal fun AppHit.icons(runtime: Runtime): Pair<ImageBitmap?, ImageBitmap?> =
         is AppHit.Shortcut -> runtime.androidApps.icons[shortcut.key] to runtime.androidApps.masks[shortcut.key]
     }
 
-internal fun AppHit.open(runtime: Runtime) {
+internal fun AppHit.open(
+    runtime: Runtime,
+    anchorView: android.view.View? = null,
+    sourceBounds: android.graphics.Rect? = null,
+) {
     runtime.usage.record(key)
     when (this) {
         is AppHit.Linux -> runtime.launch(app)
-        is AppHit.Android -> runtime.androidApps.open(app)
-        is AppHit.Shortcut -> runtime.androidApps.open(shortcut)
+        is AppHit.Android -> runtime.androidApps.open(app, anchorView, sourceBounds)
+        is AppHit.Shortcut -> runtime.androidApps.open(shortcut, anchorView, sourceBounds)
         is AppHit.Owl -> runtime.openOwlApp(spec.file.name)
     }
 }

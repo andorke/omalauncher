@@ -19,9 +19,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
 
 object MotionSpecs {
-    val DeckSheetSpring: SpringSpec<Float> = spring(dampingRatio = 0.78f, stiffness = 420f)
+    val DeckSheetSpring: SpringSpec<Float> = spring(dampingRatio = 0.90f, stiffness = 460f)
     val TabPillSpring: SpringSpec<Float> = spring(dampingRatio = 0.72f, stiffness = 520f)
-    val FolderMorphSpring: SpringSpec<Float> = spring(dampingRatio = 0.78f, stiffness = 460f)
+    val FolderMorphSpring: SpringSpec<Float> = spring(dampingRatio = 0.72f, stiffness = 400f)
+    val FolderCloseSpring: SpringSpec<Float> = spring(dampingRatio = 0.90f, stiffness = 480f)
     val PressReboundSpring: SpringSpec<Float> = spring(dampingRatio = 0.56f, stiffness = 580f)
     val CascadeSpring: SpringSpec<Float> = spring(dampingRatio = 0.74f, stiffness = 540f)
     val MessagePopSpring: SpringSpec<Float> = spring(dampingRatio = 0.76f, stiffness = 480f)

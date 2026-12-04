@@ -76,6 +76,19 @@ class LauncherState {
 
     var onHomeAgain: () -> Unit = {}
 
+    var homeFolderOpen by mutableStateOf(false)
+
+    var dockFolderOpen by mutableStateOf(false)
+
+    var closeHomeFolder: () -> Unit = {}
+
+    var closeDockFolder: () -> Unit = {}
+
+    fun closeFolders() {
+        closeHomeFolder()
+        closeDockFolder()
+    }
+
     /** Compose animations need a composition's frame clock. */
     private var composeScope: CoroutineScope? = null
     private val scope get() = composeScope ?: CoroutineScope(Dispatchers.Main)

@@ -1,5 +1,6 @@
 package dev.omalauncher.apps
 
+import android.app.ActivityOptions
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -17,12 +18,15 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.Bundle
 import android.os.Process
 import android.os.UserHandle
 import android.os.UserManager
 import android.util.Log
+import android.view.View
 import androidx.annotation.WorkerThread
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -270,60 +274,100 @@ class AndroidAppCatalog(
     }
 
     /** The system may ask for the work PIN before it turns work apps back on. */
-    fun open(app: AndroidApp) = open(app.component, app.user)
+    fun open(
+        app: AndroidApp,
+        anchorView: View? = null,
+        sourceBounds: Rect? = null,
+    ) = open(app.component, app.user, anchorView, sourceBounds)
 
     fun open(
         component: ComponentName,
         profile: Long?,
+        anchorView: View? = null,
+        sourceBounds: Rect? = null,
     ) {
         val user = userOf(profile)
         if (user == null) {
             Log.w(TAG, "cannot open $component: its profile $profile is gone")
             return
         }
-        open(component, user)
+        open(component, user, anchorView, sourceBounds)
+    }
+
+    private fun launchOptions(
+        anchorView: View?,
+        sourceBounds: Rect?,
+    ): Bundle? {
+        if (anchorView == null || sourceBounds == null || sourceBounds.isEmpty) return null
+        return runCatching {
+            val loc = IntArray(2)
+            anchorView.getLocationOnScreen(loc)
+            val localX = (sourceBounds.left - loc[0]).coerceAtLeast(0)
+            val localY = (sourceBounds.top - loc[1]).coerceAtLeast(0)
+            ActivityOptions.makeClipRevealAnimation(
+                anchorView,
+                localX,
+                localY,
+                sourceBounds.width().coerceAtLeast(1),
+                sourceBounds.height().coerceAtLeast(1),
+            ).toBundle()
+        }.getOrNull()
     }
 
     private fun open(
         component: ComponentName,
         user: UserHandle,
+        anchorView: View? = null,
+        sourceBounds: Rect? = null,
     ) {
         if (resume(user)) return
+        val opts = launchOptions(anchorView, sourceBounds)
         runCatching {
-            if (user == Process.myUserHandle()) {
-                // As Launcher3 does for its own profile; only an intent can ask for no open-an-app animation.
-                context.startActivity(
-                    Intent(Intent.ACTION_MAIN)
-                        .addCategory(Intent.CATEGORY_LAUNCHER)
-                        .setComponent(component)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_NO_ANIMATION),
-                )
-            } else {
-                launcherApps.startMainActivity(component, user, null, null)
-            }
-        }.onFailure { Log.w(TAG, "cannot open $component in $user", it) }
+            launcherApps.startMainActivity(component, user, sourceBounds, opts)
+        }.onFailure {
+            runCatching {
+                if (user == Process.myUserHandle()) {
+                    context.startActivity(
+                        Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_LAUNCHER)
+                            .setComponent(component)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+                        opts,
+                    )
+                }
+            }.onFailure { e -> Log.w(TAG, "cannot open $component in $user", e) }
+        }
     }
 
-    fun open(shortcut: AndroidShortcut) = open(shortcut.ref, shortcut.user)
+    fun open(
+        shortcut: AndroidShortcut,
+        anchorView: View? = null,
+        sourceBounds: Rect? = null,
+    ) = open(shortcut.ref, shortcut.user, anchorView, sourceBounds)
 
     fun open(
         ref: ShortcutRef,
         profile: Long?,
+        anchorView: View? = null,
+        sourceBounds: Rect? = null,
     ) {
         val user = userOf(profile)
         if (user == null) {
             Log.w(TAG, "cannot open shortcut $ref: its profile $profile is gone")
             return
         }
-        open(ref, user)
+        open(ref, user, anchorView, sourceBounds)
     }
 
     private fun open(
         ref: ShortcutRef,
         user: UserHandle,
+        anchorView: View? = null,
+        sourceBounds: Rect? = null,
     ) {
         if (resume(user)) return
-        runCatching { launcherApps.startShortcut(ref.packageName, ref.id, null, null, user) }
+        val opts = launchOptions(anchorView, sourceBounds)
+        runCatching { launcherApps.startShortcut(ref.packageName, ref.id, sourceBounds, opts, user) }
             .onFailure { Log.w(TAG, "cannot open shortcut $ref in $user", it) }
     }
 

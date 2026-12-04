@@ -134,7 +134,11 @@ class Bootstrap(
     private val pacman: Pacman,
     private val provisioner: Provisioner,
 ) {
-    private val _state = MutableStateFlow<LinuxState>(LinuxState.Checking)
+    private val journal = StepJournal(File(proot.filesDir, "rootfs-steps.json"))
+
+    val rootfsReady: Boolean get() = journal.setupComplete && proot.rootfs.isDirectory
+
+    private val _state = MutableStateFlow<LinuxState>(if (rootfsReady) LinuxState.Installed else LinuxState.Checking)
     val state = _state.asStateFlow()
 
     val isInstalled get() = _state.value == LinuxState.Installed
@@ -145,7 +149,6 @@ class Bootstrap(
     val updates = _updates.asStateFlow()
 
     private val log = OutputTail(200)
-    private val journal = StepJournal(File(proot.filesDir, "rootfs-steps.json"))
 
     private val choiceFile get() = File(proot.filesDir, "setup-agents")
 
@@ -199,7 +202,10 @@ class Bootstrap(
         withContext(Dispatchers.IO) {
             try {
                 when {
-                    journal.setupComplete -> update()
+                    journal.setupComplete -> {
+                        if (proot.rootfs.isDirectory) _state.value = LinuxState.Installed
+                        update()
+                    }
                     !choiceFile.exists() -> {
                         _state.value = LinuxState.NotInstalled
                         if (proot.rootfs.exists()) runCatching { LauncherData.deleteTree(proot.rootfs) }.onFailure { Log.e(TAG, "leftover rootfs", it) }
@@ -214,7 +220,11 @@ class Bootstrap(
                     return@withContext
                 }
                 Log.e(TAG, "setup failed", e)
-                _state.value = LinuxState.Failed(stage, e.message ?: e.toString(), log.toList())
+                if (rootfsReady) {
+                    _state.value = LinuxState.Installed
+                } else {
+                    _state.value = LinuxState.Failed(stage, e.message ?: e.toString(), log.toList())
+                }
             }
         }
 

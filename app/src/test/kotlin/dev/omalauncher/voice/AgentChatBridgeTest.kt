@@ -5,7 +5,6 @@ import dev.ai.elements.core.model.ChatStatus
 import dev.ai.elements.core.model.ReasoningPart
 import dev.ai.elements.core.model.Role
 import dev.ai.elements.core.model.TextPart
-import dev.ai.elements.core.model.ToolCategory
 import dev.ai.elements.core.model.ToolKind
 import dev.ai.elements.core.model.ToolPart
 import dev.ai.elements.core.model.ToolState
@@ -62,7 +61,7 @@ class AgentChatBridgeTest {
 
         val running = proj.state.messages.last().parts.single() as ToolPart
         assertEquals(ToolState.INPUT_AVAILABLE, running.state)
-        assertEquals(ToolCategory.READ, running.category)
+        assertNull(running.category)
         assertEquals("App.kt", running.location)
         assertEquals(ToolKind.Function, running.kind)
 
@@ -88,7 +87,7 @@ class AgentChatBridgeTest {
         val tp = proj.state.messages.last().parts.single() as ToolPart
         assertEquals("ask-1", tp.id)
         assertEquals(ToolState.APPROVAL_REQUESTED, tp.state)
-        assertEquals(ToolCategory.EXECUTE, tp.category)
+        assertNull(tp.category)
 
         proj.onApprovalResolved("ask-1", allow = true, now = 2200L)
         assertEquals(ToolState.INPUT_AVAILABLE, (proj.state.messages.last().parts.single() as ToolPart).state)

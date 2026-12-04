@@ -155,4 +155,26 @@ class AgentHubTest {
         second.emit(listOf(LinkEvent.Text("Alive!")))
         assertEquals("Alive!", tab.reply)
     }
+
+    @Test fun defaultTabPrefersAgyEvenBeforeInstallScanCompletes() {
+        val fallbackSpecs = AgentHub.specsFor(emptyList())
+        assertEquals("agy", fallbackSpecs.first().bin)
+
+        val claudeOnly = listOf(AgentTabSpec("claude", "claude", "STREAM", "/root"))
+        val hub =
+            AgentHub(
+                initialSpecs = claudeOnly,
+                launcher = { _, _, _ -> null },
+                postMain = { it() },
+            )
+        assertEquals("claude", hub.activeBin)
+
+        val installed = dev.omalauncher.linux.AGENTS.filter { it.bin in setOf("claude", "codex", "agy") }
+        hub.syncInstalled(installed)
+        assertEquals("agy", hub.activeBin)
+
+        hub.selectTab("codex")
+        hub.syncInstalled(installed)
+        assertEquals("codex", hub.activeBin)
+    }
 }

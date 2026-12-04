@@ -62,6 +62,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.focusGroup
@@ -116,6 +117,7 @@ fun HomeScreen(
     runtime: Runtime,
     state: LauncherState,
     modifier: Modifier = Modifier,
+    folderLift: MutableFloatState? = null,
 ) {
     val engine = runtime.widgets
     val linuxState = linuxPhase(runtime)
@@ -155,7 +157,14 @@ fun HomeScreen(
 
     val terminals = runtime.terminals
     val editing = state.editing != null || arrange.folder != null
-    SideEffect { terminals.editing = editing }
+    SideEffect {
+        terminals.editing = editing
+        state.homeFolderOpen = arrange.folder != null
+        state.closeHomeFolder = {
+            arrange.naming = false
+            arrange.folder = null
+        }
+    }
     // A BackHandler composed later takes Back first.
     BackHandler(enabled = terminals.locked) { terminals.unlock() }
     BackHandler(enabled = terminals.typing) { terminals.deactivate() }
@@ -235,13 +244,14 @@ fun HomeScreen(
     }
     val fullSlots = slots.map { it.all(::full) }
     val homePageNum = homePage()
+    val drawerShown by remember(state) { androidx.compose.runtime.derivedStateOf { state.drawer.value > 0.01f } }
     val deckActive =
         isAgentDeckActive(
             deckEnabled = LauncherStyle.agentDeck,
             faceShowing = faceShowing,
             activePage = engine.activePage,
             homePage = homePageNum,
-            panelShown = state.drawer.value > 0.01f,
+            panelShown = drawerShown,
         )
     var deckMode by remember { mutableStateOf(AgentDeckMode.fromId(LauncherStyle.agentDeckMode)) }
     LaunchedEffect(LauncherStyle.agentDeckMode) { deckMode = AgentDeckMode.fromId(LauncherStyle.agentDeckMode) }
@@ -350,6 +360,10 @@ fun HomeScreen(
             .fillMaxSize()
             .homeSwipe(runtime, state, enabled = !terminals.typing && state.editing == null && arrange.folder == null && !terminals.locked)
             .graphicsLayer {
+                if (terminals.active == null) {
+                    translationY = 0f
+                    return@graphicsLayer
+                }
                 val keys = if (extraKeys) terminals.extraKeysHeight.takeIf { it > 0f } ?: ExtraKeysHeight.toPx() else 0f
                 translationY =
                     -terminals.liftFor(
@@ -459,7 +473,7 @@ fun HomeScreen(
             per = per,
             deckPage = homePageNum.takeIf { LauncherStyle.agentDeck && !turned && per == 1 },
             deckMode = deckMode,
-            imeBottomPx = if (deckActive && !terminals.typing) ime.getBottom(density) else 0,
+            imeBottomPx = { if (deckActive && !terminals.typing) ime.getBottom(density) else 0 },
             promptBarPx = with(density) { barRoom.roundToPx() },
             deckSlot = { deckMod ->
                 LauncherDirection {
@@ -470,6 +484,11 @@ fun HomeScreen(
                         mode = deckMode,
                         onModeChange = { deckMode = it },
                         onOpenAgents = { state.show(SettingsPage.Agents) },
+                        onSwipeDownShade = {
+                            if (runtime.swipeDownTarget() is SwipeDownTarget.Notifications) {
+                                runtime.expandNotificationShade()
+                            }
+                        },
                         modifier = deckMod,
                     )
                 }
@@ -521,6 +540,7 @@ fun HomeScreen(
             onGroup = { app, target -> engine.shortcuts.group(app, target) },
             onReorder = { app, before -> engine.shortcuts.moveBefore(app.key, before) },
             onRenameFolder = { folder, name -> engine.shortcuts.rename(folder.key, name) },
+            folderLift = folderLift,
         )
         }
     }
@@ -649,14 +669,17 @@ private fun HomeTile(
     val engine = runtime.widgets
     val terminals = runtime.terminals
     val density = LocalDensity.current
+    val view = LocalView.current
     val open: () -> Unit =
         when (item) {
             is WidgetItem -> { -> engine.tap(item.spec) }
             is Shortcut -> { ->
-                arrange.folder = null
-                runtime.open(item)
+                runtime.open(item, anchorView = view)
             }
-            is Folder -> { -> arrange.folder = item.key }
+            is Folder -> { ->
+                state.closeDockFolder()
+                arrange.folder = item.key
+            }
         }
     var keyed by remember(item.key) { mutableStateOf(false) }
     val inside = remember(item.key) { FocusRequester() }
@@ -700,20 +723,26 @@ private fun HomeTile(
                 focused = highlighted,
                 modifier = tile,
                 onTap = open,
+                onTapWithBounds = { bounds -> runtime.open(item, anchorView = view, sourceBounds = bounds) },
                 paused = runtime.androidApps.paused(item.profile),
                 clone = runtime.androidApps.cloned(item.profile),
                 dot = runtime.hasDot(item),
             )
-        is Folder ->
+        is Folder -> {
+            val mono = LauncherStyle.monochromeIcons
+            val preview = remember(item.apps) { item.apps.take(4) }
+            val icons = preview.map { runtime.shortcutIcon(it, mono) }
+            val labels = remember(preview, runtime.androidApps.labels) { preview.map { runtime.shortcutLabel(it) } }
             FolderTile(
                 folder = item,
-                icons = item.apps.take(4).map { runtime.shortcutIcon(it, LauncherStyle.monochromeIcons) },
-                labels = item.apps.take(4).map { runtime.shortcutLabel(it) },
+                icons = icons,
+                labels = labels,
                 focused = highlighted,
                 modifier = tile,
                 onTap = open,
                 dot = item.apps.any(runtime::hasDot),
             )
+        }
     }
 }
 

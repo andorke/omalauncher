@@ -10,6 +10,8 @@ class PhoneControlHost(
 
     fun enabled(): Boolean = false
 
+    fun expandNotifications(): Boolean = false
+
     fun openSettings() {}
 
     internal suspend fun handle(args: List<String>): PhoneBridge.Answer =

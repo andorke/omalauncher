@@ -91,21 +91,24 @@ private fun buildPaletteColorScheme(
     tertiary: Color,
     isLight: Boolean,
 ): ColorScheme {
-    val bg = palette.background
+    val baseBg = palette.background
     val fg = palette.foreground
     val surf = palette.surface
     val muted = palette.muted
     val border = palette.border
     val err = palette.red
-    val primaryContainer = lerp(surf, primary, if (isLight) 0.18f else 0.28f)
-    val secondaryContainer = lerp(surf, fg, if (isLight) 0.08f else 0.12f)
-    val tertiaryContainer = lerp(surf, tertiary, if (isLight) 0.16f else 0.24f)
+    val bg = lerp(baseBg, primary, if (isLight) 0.03f else 0.025f)
+    val primaryContainer = if (isLight) lerp(Color.White, primary, 0.22f) else lerp(surf, primary, 0.34f)
+    val secondaryContainer = lerp(surf, primary, if (isLight) 0.12f else 0.16f)
+    val tertiaryContainer = lerp(surf, tertiary, if (isLight) 0.18f else 0.28f)
     val errorContainer = lerp(surf, err, if (isLight) 0.16f else 0.26f)
     val lowest = if (isLight) Color.White else lerp(bg, Color.Black, 0.25f)
-    val low = lerp(bg, surf, 0.72f)
-    val mid = surf
-    val high = lerp(surf, fg, if (isLight) 0.045f else 0.065f)
-    val highest = lerp(surf, fg, if (isLight) 0.09f else 0.12f)
+    val low = lerp(lerp(bg, surf, 0.72f), primary, if (isLight) 0.04f else 0.045f)
+    val mid = lerp(surf, primary, if (isLight) 0.055f else 0.06f)
+    val high = lerp(lerp(surf, fg, if (isLight) 0.045f else 0.065f), primary, if (isLight) 0.075f else 0.085f)
+    val highest = lerp(lerp(surf, fg, if (isLight) 0.09f else 0.12f), primary, if (isLight) 0.10f else 0.11f)
+    val tintedOutline = lerp(border, primary, 0.22f)
+    val tintedOutlineVariant = lerp(border, primary, 0.18f).copy(alpha = if (isLight) 0.60f else 0.62f)
 
     return if (isLight) {
         lightColorScheme(
@@ -132,8 +135,8 @@ private fun buildPaletteColorScheme(
             surfaceContainer = mid,
             surfaceContainerHigh = high,
             surfaceContainerHighest = highest,
-            outline = border,
-            outlineVariant = border.copy(alpha = 0.55f),
+            outline = tintedOutline,
+            outlineVariant = tintedOutlineVariant,
             error = err,
             onError = onColorFor(err),
             errorContainer = errorContainer,
@@ -164,8 +167,8 @@ private fun buildPaletteColorScheme(
             surfaceContainer = mid,
             surfaceContainerHigh = high,
             surfaceContainerHighest = highest,
-            outline = border,
-            outlineVariant = border.copy(alpha = 0.55f),
+            outline = tintedOutline,
+            outlineVariant = tintedOutlineVariant,
             error = err,
             onError = onColorFor(err),
             errorContainer = errorContainer,

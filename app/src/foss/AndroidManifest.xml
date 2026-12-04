@@ -15,6 +15,7 @@
          copying through SAF. Restricted on Google Play, so declared only in the foss build. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <uses-feature
         android:name="android.hardware.telephony"

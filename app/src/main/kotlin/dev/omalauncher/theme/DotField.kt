@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -18,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -53,7 +55,9 @@ class DotFieldController {
     }
 
     fun prune(nowNanos: Long) {
-        ripples.removeAll { nowNanos - it.startNanos > DotFieldGeometry.RIPPLE_DURATION_NS }
+        if (ripples.any { nowNanos - it.startNanos > DotFieldGeometry.RIPPLE_DURATION_NS }) {
+            ripples.removeAll { nowNanos - it.startNanos > DotFieldGeometry.RIPPLE_DURATION_NS }
+        }
     }
 }
 
@@ -176,19 +180,22 @@ fun DotFieldCanvas(
     xOffset: () -> Float,
     controller: DotFieldController,
     modifier: Modifier = Modifier,
+    translucent: Boolean = false,
 ) {
-    val bg = Palette.background
-    val fg = Palette.foreground
-    val sig = LauncherStyle.signalColor
+    val scheme = MaterialTheme.colorScheme
+    val sig = if (LauncherStyle.isNothing) scheme.primary else LauncherStyle.signalColor
+    val baseBg = if (LauncherStyle.isNothing) lerp(Palette.background, sig, 0.03f) else Palette.background
+    val bg = if (translucent) baseBg.copy(alpha = if (Palette.isLight) 0.72f else 0.78f) else baseBg
+    val fg = if (LauncherStyle.isNothing) lerp(Palette.foreground, sig, 0.16f) else Palette.foreground
     val cache = remember { DotFieldBitmapCache() }
-    var frameNanos by remember { mutableLongStateOf(0L) }
+    val frameNanos = remember { mutableLongStateOf(0L) }
     val animating = controller.activeRipples.isNotEmpty()
     LaunchedEffect(animating) {
         while (controller.activeRipples.isNotEmpty()) {
             withFrameNanos {
                 val now = System.nanoTime()
                 controller.prune(now)
-                frameNanos = now
+                frameNanos.longValue = now
             }
         }
     }
@@ -214,7 +221,7 @@ fun DotFieldCanvas(
         cache.bitmap?.let { bmp ->
             drawImage(bmp, dstOffset = IntOffset((-cache.pad + modShift).roundToInt(), 0))
         }
-        val now = if (animating) frameNanos else 0L
+        val now = if (animating) frameNanos.longValue else 0L
         val ripples = if (animating) controller.activeRipples else emptyList()
         if (ripples.isEmpty()) return@Canvas
         val startX = spacing * 0.5f - spacing + modShift

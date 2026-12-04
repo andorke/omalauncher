@@ -30,6 +30,8 @@ import dev.omalauncher.storage.PhoneFolders
 import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.ShizukuHost
 import dev.omalauncher.system.ShizukuState
+import dev.omalauncher.theme.Style
+import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.system.declares
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.system.postLinuxNotification
@@ -85,6 +87,7 @@ class PhoneBridge(
     private val deviceSync: () -> DeviceSync,
     private val proxyBridge: () -> ProxyBridge,
     private val scope: CoroutineScope,
+    private val styleStore: () -> StyleStore? = { null },
 ) {
     private val inbox = File(proot.runtimeDir, "phone")
     private val phoneControl = PhoneControlHost(context)
@@ -141,6 +144,7 @@ class PhoneBridge(
                     "media" -> media(args.getOrNull(1))
                     "volume" -> volume(args.drop(1))
                     "modes" -> modes(args.drop(1))
+                    "mascot" -> mascot(args.drop(1))
                     "alarm" -> alarm()
                     "system" -> systemInfo()
                     "ui" -> phoneControl.handle(args.drop(1))
@@ -420,6 +424,20 @@ class PhoneBridge(
         }
     }
 
+    private suspend fun mascot(args: List<String>): Answer {
+        val store = styleStore() ?: return Answer.Error("mascot: style store unavailable")
+        val next = args.joinToString(" ").trim()
+        if (next.isEmpty()) {
+            val current = withContext(Dispatchers.Main) { store.style[Style.MASCOT_NAME] }
+            return Answer.Ok(Obj(mapOf("name" to Str(current))))
+        }
+        val clipped = next.take(36)
+        withContext(Dispatchers.Main) {
+            store.update { it.with(Style.MASCOT_NAME, clipped) }
+        }
+        return Answer.Ok(Obj(mapOf("name" to Str(clipped))))
+    }
+
     private fun alarm(): Answer = Answer.Ok(widgets().alarm.value())
 
     private fun proxy(action: String?): Answer =
@@ -657,6 +675,7 @@ class PhoneBridge(
                 "media",
                 "volume",
                 "modes",
+                "mascot",
                 "alarm",
                 "system",
                 "ui",

@@ -88,43 +88,31 @@ object GooseKingFrames {
         timeSec: Float,
         pokeElapsedSec: Float? = null,
         audioLevel: Float = 0f,
+        pokeCombo: Int = 1,
+        gazeX: Float = 0f,
+        gazeY: Float = 0f,
     ): ByteArray {
         val g = ByteArray(SIZE * SIZE)
         if (pokeElapsedSec != null && pokeElapsedSec in 0f..0.85f) {
-            val sh = sin(pokeElapsedSec * 36f).roundToInt().toFloat()
-            val hop = if (pokeElapsedSec < 0.35f) -1f else 0f
-            drawGoose(
-                g = g,
-                bx = sh * 0.5f,
-                by = hop,
-                headDx = 1f,
-                headDy = -1f,
-                beakOpen = pokeElapsedSec < 0.55f,
-                eye = if (pokeElapsedSec < 0.4f) EyeState.X else EyeState.Happy,
-                wing = WingMode.Flap,
-                tailUp = 1,
-                crownDy = -2f,
-                crownTilt = sh,
-                glint = 1,
-                t = pokeElapsedSec,
-            )
-            if (pokeElapsedSec < 0.6f) {
-                px(g, 21f, 5f, SIGNAL)
-                px(g, 22f, 4f, SIGNAL)
-                px(g, 22f, 7f, SIGNAL)
-            }
+            drawPokeReaction(g, state, pokeElapsedSec, pokeCombo.coerceIn(1, 3))
             return g
         }
 
         val t = timeSec.coerceAtLeast(0f)
         val blink = (t % 3.8f) > 3.62f
         val lvl = audioLevel.coerceIn(0f, 1f)
+        val hasGaze = abs(gazeX) > 0.08f || abs(gazeY) > 0.08f
 
         when (state) {
-            GooseState.Off -> drawSleepGoose(g, t)
+            GooseState.Off ->
+                if (hasGaze) {
+                    drawSleepGoose(g, t, gazeX = gazeX, gazeY = gazeY)
+                } else {
+                    drawSleepGoose(g, t)
+                }
             GooseState.Starting -> {
                 if (t >= STARTING_BURST_SEC) {
-                    drawCalmIdle(g, t - STARTING_BURST_SEC)
+                    drawCalmIdle(g, t - STARTING_BURST_SEC, gazeX = gazeX, gazeY = gazeY)
                 } else {
                     val u = min(1f, t / 0.95f)
                     val dropY =
@@ -152,7 +140,7 @@ object GooseKingFrames {
                     }
                 }
             }
-            GooseState.Ready -> drawCalmIdle(g, t)
+            GooseState.Ready -> drawCalmIdle(g, t, gazeX = gazeX, gazeY = gazeY)
             GooseState.Thinking -> {
                 val scan = sin(t * 3.0f)
                 val eye =
@@ -176,25 +164,7 @@ object GooseKingFrames {
                 }
             }
             GooseState.Working -> {
-                val step = sin(t * 12f)
-                drawGoose(
-                    g = g,
-                    by = if (step > 0f) -0.6f else 0f,
-                    headDx = 1f,
-                    headDy = if (step > 0f) -0.5f else 0.4f,
-                    legL = if (step > 0f) -1f else 0f,
-                    legR = if (step < 0f) -1f else 0f,
-                    wing = WingMode.Flap,
-                    crownDy = if (step > 0f) -0.7f else 0.3f,
-                    glint = (t * 3f).toInt() % 3,
-                    t = t,
-                )
-                val prog = (t * 10f).toInt() % 16
-                var i = 0
-                while (i < 16) {
-                    px(g, 4f + i, 23f, if (i <= prog) SIGNAL else DIM)
-                    i += 2
-                }
+                drawCodingLaptopGoose(g, t, showProgressBar = true)
             }
             GooseState.Run -> drawSprintGoose(g, t)
             GooseState.Read -> {
@@ -220,39 +190,10 @@ object GooseKingFrames {
                 }
             }
             GooseState.Edit -> {
-                val scrib = sin(t * 16f)
-                drawGoose(
-                    g = g,
-                    bx = -2f,
-                    headDx = scrib * 0.6f,
-                    headDy = 0.6f + cos(t * 16f) * 0.5f,
-                    crownDy = scrib * 0.35f,
-                    t = t,
-                )
-                line(g, 14f, 10f + scrib * 0.4f, 17f, 11f + scrib * 0.8f, SIGNAL)
-                rect(g, 18, 7, 4, 1, FG)
-                rect(g, 18, 9, 3, 1, DIM)
-                rect(g, 18, 11, 2 + ((t * 8f).toInt() % 3), 1, SIGNAL)
-                rect(g, 18, 13, 4, 1, FG)
-                if (sin(t * 20f) > 0.25f) px(g, 17f, 8f, CROWN)
+                drawCodingLaptopGoose(g, t, showProgressBar = false)
             }
             GooseState.Write -> {
-                val lines = ((t * 3.2f).toInt() % 5) + 1
-                drawGoose(
-                    g = g,
-                    bx = -2f,
-                    headDy = min(2f, -0.5f + lines * 0.45f),
-                    glint = 1,
-                    t = t,
-                )
-                rect(g, 17, 5, 6, 13, DIM)
-                rect(g, 18, 6, 4, 11, OFF)
-                for (i in 0 until lines) {
-                    val w = if (i == lines - 1) 1 + ((t * 12f).toInt() % 3) else 3
-                    for (c in 0 until w) {
-                        px(g, 18f + c, 7f + i * 2f, if (i == lines - 1 && c == w - 1) SIGNAL else FG)
-                    }
-                }
+                drawCodingLaptopGoose(g, t, showProgressBar = false, sparkOffset = 1)
             }
             GooseState.Delete -> {
                 val chomp = sin(t * 14f) > 0f
@@ -625,11 +566,216 @@ object GooseKingFrames {
 
     private enum class WingMode { Rest, Puff, Flap, Up }
 
+    private fun drawPokeReaction(
+        g: ByteArray,
+        state: GooseState,
+        pe: Float,
+        combo: Int,
+    ) {
+        val sh = sin(pe * 36f).roundToInt().toFloat()
+        val hop = -sin((pe / 0.85f) * PI.toFloat()) * 1.6f
+        when (state) {
+            GooseState.Off, GooseState.Ready -> {
+                when (combo) {
+                    1 -> {
+                        drawGoose(
+                            g = g,
+                            by = if (pe < 0.4f) -0.5f else 0f,
+                            headDx = 0.6f,
+                            eye = EyeState.Normal,
+                            crownTilt = 0.6f,
+                            t = pe,
+                        )
+                        px(g, 18f, 4f, SIGNAL)
+                        px(g, 19f, 4f, SIGNAL)
+                        px(g, 18f, 5f, SIGNAL)
+                    }
+                    2 -> {
+                        drawGoose(
+                            g = g,
+                            bx = sh * 0.6f,
+                            by = hop,
+                            headDx = 1f,
+                            headDy = -0.8f,
+                            beakOpen = pe < 0.65f,
+                            eye = EyeState.X,
+                            wing = WingMode.Flap,
+                            tailUp = 1,
+                            crownDx = 1.5f,
+                            crownDy = -1.5f,
+                            crownTilt = 2.2f,
+                            glint = 1,
+                            t = pe,
+                        )
+                    }
+                    else -> {
+                        drawGoose(
+                            g = g,
+                            bx = sh * 0.4f,
+                            by = hop,
+                            headDx = 0.8f,
+                            headDy = -1f,
+                            beakOpen = true,
+                            eye = EyeState.Normal,
+                            wing = WingMode.Up,
+                            tailUp = 1,
+                            crownDy = -2.2f,
+                            glint = 2,
+                            t = pe,
+                        )
+                        for (lx in 14..23) px(g, lx.toFloat(), 6f + hop, SIGNAL)
+                        px(g, 4f, 3f, CROWN)
+                        px(g, 20f, 2f, SIGNAL)
+                    }
+                }
+            }
+            GooseState.Thinking, GooseState.Search, GooseState.SearchWeb, GooseState.Plan, GooseState.Read -> {
+                drawGoose(
+                    g = g,
+                    by = hop * 0.6f,
+                    headDx = 0.5f,
+                    eye = EyeState.Happy,
+                    wing = WingMode.Puff,
+                    crownTilt = -0.7f,
+                    glint = 1,
+                    t = pe,
+                )
+                val speed = if (combo >= 2) 14f else 8f
+                for (i in 0 until 4) {
+                    val a = pe * speed + i * (PI.toFloat() / 2f)
+                    px(g, 18f + cos(a) * 3.2f, 10f + sin(a) * 3.2f, if (i % 2 == 0) SIGNAL else CROWN)
+                }
+            }
+            GooseState.Edit, GooseState.Write, GooseState.Run, GooseState.Delete, GooseState.Working, GooseState.Tool, GooseState.Subtask -> {
+                drawGoose(
+                    g = g,
+                    bx = sh * 0.4f,
+                    by = hop * 0.7f,
+                    headDx = 0.6f,
+                    wing = WingMode.Flap,
+                    crownDy = -0.8f,
+                    glint = 2,
+                    t = pe,
+                )
+                for (vx in 10..15) px(g, vx.toFloat(), 7f + hop * 0.7f, SIGNAL)
+                px(g, 20f, 12f + (sh * 1.5f), SIGNAL)
+                px(g, 22f, 14f - (sh * 1.5f), CROWN)
+            }
+            GooseState.Ask, GooseState.Question -> {
+                drawGoose(
+                    g = g,
+                    by = hop,
+                    headDx = 1f,
+                    beakOpen = true,
+                    wing = WingMode.Up,
+                    tailUp = 1,
+                    t = pe,
+                )
+                val bellX = 20f + sh
+                px(g, bellX, 9f, CROWN)
+                px(g, bellX + 1f, 9f, CROWN)
+                px(g, bellX, 10f, CROWN)
+                px(g, bellX + 1f, 10f, CROWN)
+                px(g, bellX, 11f, SIGNAL)
+            }
+            GooseState.Done -> {
+                val toss = -sin((pe / 0.85f) * PI.toFloat()) * 4.8f
+                drawGoose(
+                    g = g,
+                    by = hop * 0.8f,
+                    eye = EyeState.Happy,
+                    beakOpen = pe < 0.5f,
+                    wing = WingMode.Up,
+                    tailUp = 1,
+                    crownDy = toss,
+                    crownTilt = sh * 1.2f,
+                    glint = 1,
+                    t = pe,
+                )
+                px(g, 3f, 3f + sh, SIGNAL)
+                px(g, 21f, 4f - sh, CROWN)
+                px(g, 5f, 8f, CROWN)
+                px(g, 20f, 9f, SIGNAL)
+            }
+            GooseState.Failed, GooseState.Cancelled -> {
+                drawGoose(
+                    g = g,
+                    bx = sh * 0.5f,
+                    by = hop * 0.5f,
+                    eye = if (combo >= 2) EyeState.Normal else EyeState.X,
+                    wing = WingMode.Puff,
+                    crownColor = if (combo >= 2) SIGNAL else CROWN,
+                    t = pe,
+                )
+                val rise = (pe * 6f)
+                px(g, 19f, (6f - rise).coerceAtLeast(1f), ERROR)
+                px(g, 21f, (5f - rise).coerceAtLeast(1f), DIM)
+            }
+            else -> {
+                drawGoose(
+                    g = g,
+                    bx = sh * 0.5f,
+                    by = hop,
+                    headDx = 1f,
+                    headDy = -1f,
+                    beakOpen = pe < 0.55f,
+                    eye = if (pe < 0.4f) EyeState.X else EyeState.Happy,
+                    wing = WingMode.Flap,
+                    tailUp = 1,
+                    crownDy = -2f,
+                    crownTilt = sh,
+                    glint = 1,
+                    t = pe,
+                )
+            }
+        }
+    }
+
+    private fun drawCodingLaptopGoose(
+        g: ByteArray,
+        t: Float,
+        showProgressBar: Boolean,
+        sparkOffset: Int = 0,
+    ) {
+        val typing = sin(t * 16f)
+        val headDy = 0.5f + if (typing > 0f) -0.35f else 0.35f
+        drawGoose(
+            g = g,
+            bx = -2f,
+            headDx = typing * 0.45f,
+            headDy = headDy,
+            crownDy = typing * 0.25f,
+            glint = ((t * 3f).toInt() + sparkOffset) % 3,
+            t = t,
+        )
+        val visorY = (7f + headDy).roundToInt().toFloat()
+        for (vx in 9..13) px(g, vx.toFloat(), visorY, SIGNAL)
+        for (ly in 11..17) px(g, 20f, ly.toFloat(), DIM)
+        for (ly in 11..16) px(g, 19f, ly.toFloat(), SIGNAL)
+        for (lx in 15..20) px(g, lx.toFloat(), 17f, DIM)
+        val tapY = if (((t * 12f).toInt() + sparkOffset) % 2 == 0) 16f else 15f
+        px(g, 14f, tapY, FG)
+        px(g, 15f, tapY, FG)
+        val spY = 9f - (((t * 5f).toInt() + sparkOffset) % 3)
+        px(g, 19f, spY, SIGNAL)
+        px(g, 21f, spY + 1f, CROWN)
+        if (showProgressBar) {
+            val prog = (t * 10f).toInt() % 16
+            var i = 0
+            while (i < 16) {
+                px(g, 4f + i, 23f, if (i <= prog) SIGNAL else DIM)
+                i += 2
+            }
+        }
+    }
+
     private fun drawCalmIdle(
         g: ByteArray,
         t: Float,
         proud: Boolean = false,
         sheepish: Boolean = false,
+        gazeX: Float = 0f,
+        gazeY: Float = 0f,
     ) {
         val p = t % 14f
         val breathe = if (sin(t * 2.2f) > 0.55f) -0.45f else 0f
@@ -706,14 +852,19 @@ object GooseKingFrames {
             crownTilt = crownTilt,
             glint = glint,
             t = t,
+            gazeX = gazeX,
+            gazeY = gazeY,
         )
     }
 
     private fun drawSleepGoose(
         g: ByteArray,
         t: Float,
+        gazeX: Float = 0f,
+        gazeY: Float = 0f,
     ) {
         val breathe = if (sin(t * 1.9f) > 0.35f) -1f else 0f
+        val peeking = abs(gazeX) > 0.08f || abs(gazeY) > 0.08f
         drawRows(
             g,
             3f,
@@ -736,8 +887,14 @@ object GooseKingFrames {
                 "WWWW ",
             ),
         )
-        px(g, 13f, 12f + breathe * 0.5f, DIM)
-        px(g, 14f, 12f + breathe * 0.5f, DIM)
+        if (peeking) {
+            val ex = (13.5f + gazeX * 1.2f).coerceIn(12f, 15f)
+            val ey = (12f + breathe * 0.5f + gazeY * 0.8f).coerceIn(11f, 13f)
+            px(g, ex, ey, OFF)
+        } else {
+            px(g, 13f, 12f + breathe * 0.5f, DIM)
+            px(g, 14f, 12f + breathe * 0.5f, DIM)
+        }
         for (dx in 0..3) px(g, 16f + dx, 12f + breathe * 0.5f, BEAK)
         for (dx in 0..2) px(g, 16f + dx, 13f + breathe * 0.5f, BEAK)
         drawCrown(g, 13f, 10f + breathe * 0.5f, tilt = 1f, glint = -1, color = CROWN)
@@ -834,6 +991,8 @@ object GooseKingFrames {
         glint: Int = -1,
         crownColor: Byte = CROWN,
         t: Float = 0f,
+        gazeX: Float = 0f,
+        gazeY: Float = 0f,
     ) {
         drawRows(
             g,
@@ -916,8 +1075,9 @@ object GooseKingFrames {
             }
         }
 
-        val hx = 12f + bx + headDx
-        val hy = 7f + by + headDy
+        val hasGaze = abs(gazeX) > 0.08f || abs(gazeY) > 0.08f
+        val hx = 12f + bx + headDx + if (hasGaze) gazeX * 0.9f else 0f
+        val hy = 7f + by + headDy + if (hasGaze) gazeY * 0.6f else 0f
         val nx0 = 12.6f + bx
         val ny0 = 14.3f + by
         val mx = (nx0 + hx) * 0.5f - 1.3f
@@ -946,7 +1106,14 @@ object GooseKingFrames {
         val ex = hx + 1f
         val ey = hy
         when (eye) {
-            EyeState.Normal -> px(g, ex, ey, OFF)
+            EyeState.Normal ->
+                if (hasGaze) {
+                    val gx = (ex + gazeX * 1.15f).coerceIn(hx - 1f, hx + 2f)
+                    val gy = (ey + gazeY * 0.9f).coerceIn(hy - 1f, hy + 1f)
+                    px(g, gx, gy, OFF)
+                } else {
+                    px(g, ex, ey, OFF)
+                }
             EyeState.LookL -> px(g, hx - 1f, ey, OFF)
             EyeState.LookUp -> px(g, ex, ey - 1f, OFF)
             EyeState.Blink -> {

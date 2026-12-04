@@ -144,6 +144,7 @@
     <string name="gestures_swipe_up">свайп угору</string>
     <string name="gestures_swipe_down">свайп униз</string>
     <string name="gestures_nothing">нічого</string>
+    <string name="gestures_notifications">шторка сповіщень</string>
     <string name="gestures_has_errors">%1$s (з помилками)</string>
     <string name="gestures_missing">%1$s (немає файлу)</string>
     <string name="gestures_edit">змінити</string>
@@ -168,6 +169,12 @@
     <string name="style_accent_source">акцент</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">фіолетовий</string>
+    <string name="style_accent_sage">шавлія</string>
+    <string name="style_accent_sand">пісочний</string>
+    <string name="style_accent_red">червоний</string>
+    <string name="style_accent_blue">синій</string>
+    <string name="style_accent_rose">рожевий</string>
     <string name="style_accent_theme">тема</string>
     <string name="style_icon_look">стиль значків</string>
     <string name="style_icon_auto">авто</string>
@@ -178,4 +185,10 @@
     <string name="style_wallpaper_auto">авто</string>
     <string name="style_wallpaper_dots">крапки</string>
     <string name="style_wallpaper_off">вимк</string>
+    <string name="style_icon_shape">форма значків</string>
+    <string name="style_shape_circle">коло</string>
+    <string name="style_shape_square">квадрат</string>
+    <string name="style_shape_cookie4">печиво 4</string>
+    <string name="style_shape_cookie7">печиво 7</string>
+    <string name="style_shape_arch">арка</string>
 </resources>

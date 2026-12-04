@@ -153,7 +153,7 @@ class Style(
         val THEME = Setting.Name("theme", "The Omarchy theme, by its directory name in ~/.local/share/omarchy/themes or ~/.config/omarchy/themes (yours win).")
         val BACKGROUND = Setting.Name("background", "A file name from the theme's backgrounds/ or ~/.config/omarchy/backgrounds/<theme>/. Unset: the theme's first.")
         val APPEARANCE = Setting.Choice("appearance", "omarchy", listOf("omarchy", "nothing"), "Visual skin of the launcher: \"omarchy\" or \"nothing\".")
-        val ACCENT_SOURCE = Setting.Choice("accent.source", "system", listOf("system", "aqua", "theme"), "Signal accent source in Nothing mode: \"system\" (Material You), \"aqua\" (Pantone 2027 Aqua Splash), or \"theme\".")
+        val ACCENT_SOURCE = Setting.Choice("accent.source", "system", SystemAccent.CHOICES, "Accent color of the launcher: \"system\" (Material You), \"aqua\", \"violet\", \"sage\", \"sand\", \"red\", \"blue\", \"rose\", or \"theme\".")
         val WALLPAPER_PATTERN = Setting.Choice("wallpaper.pattern", "auto", listOf("auto", "none", "dots"), "Procedural dot-field wallpaper pattern: \"auto\" (on in Nothing mode), \"dots\", or \"none\".")
 
         val APP_TILES = Setting.Flag("home.app-tiles", true, "Apps on home in a tile like a widget; false draws bare icons on the wallpaper.")
@@ -212,6 +212,7 @@ class Style(
 
         val MONOCHROME_ICONS = Setting.Flag("icons.monochrome", false, "App icons as silhouettes in the accent color, as on Omarchy, rather than in their own colors.")
         val ICON_LOOK = Setting.Choice("icons.look", "auto", listOf("auto", "accent", "neutral", "dots"), "Monochrome icon style: \"auto\" (neutral in Nothing mode, accent in Omarchy), \"accent\", \"neutral\", or \"dots\" (11x11 dot matrix).")
+        val ICON_SHAPE = Setting.Choice("icons.shape", "circle", listOf("circle", "square", "cookie4", "cookie7", "arch"), "Expressive icon and folder badge shape in Nothing mode: \"circle\", \"square\", \"cookie4\", \"cookie7\", or \"arch\".")
         val ICON_PACK = Setting.Name("icons.pack", "An installed icon pack's package name (Arcticons: \"com.donnnno.arcticons\") whose icons Android apps take; apps it doesn't cover keep their own. Unset: apps' own icons. Works with icons.monochrome.")
 
         val CORNER_SCALE = Setting.Number("corners.scale", 0.0, 0.0..2.0, "Multiplies every frame's corner radius: 0 square (Omarchy), 0.5 soft, 1 round like stock Android.")
@@ -249,8 +250,8 @@ class Style(
         val SWIPE_DOWN =
             Setting.Text(
                 "gestures.swipe-down",
-                "none",
-                "What swiping down on home opens: \"none\" nothing, or a panel's file name in ~/.config/omalauncher/widgets (\"my-panel.owl\"); one that's gone or doesn't compile opens nothing.",
+                "notifications",
+                "What swiping down on home opens: \"notifications\" for the system notification shade, \"none\" for nothing, or a panel's file name in ~/.config/omalauncher/widgets (\"my-panel.owl\"); one that's gone or doesn't compile opens nothing.",
             )
 
         val AGENT_DECK =
@@ -273,6 +274,18 @@ class Style(
                 "bottom",
                 listOf("bottom", "top"),
                 "Position of the AgentDeck hardware status line: \"bottom\" or \"top\".",
+            )
+        val MASCOT_NAME =
+            Setting.Text(
+                "agent.mascot-name",
+                "Гусь Петр",
+                "Display name of the launcher's mascot shown on the Agent Deck; change with `omalauncher mascot \"New Name\"` or edit here.",
+            )
+        val MASCOT_3D =
+            Setting.Flag(
+                "agent.mascot-3d",
+                false,
+                "Render the Agent Deck mascot as volumetric 3D LED spheres; long-press the mascot or toggle its badge.",
             )
     }
 
@@ -309,8 +322,8 @@ object StyleFile {
     val ALL: List<Setting<*>> =
         with(Style) {
             listOf(THEME, BACKGROUND, FONT, APPEARANCE, ACCENT_SOURCE, WALLPAPER_PATTERN, APP_TILES, RECENT_APPS, EMPTY_PAGE_LEFT, EMPTY_PAGE_RIGHT, HOME_PAGE, COLUMNS, FORCE_SINGLE_PAGE, COVER_SCREEN, UNFOLDED_LAYOUT, UNFOLDED_COLUMNS, GAPS_IN, GAPS_OUT, TILE_OPACITY, TILE_FROST, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
-                listOf(SCREEN_GAPS_OUT, SCREEN_BORDER_WIDTH, KEYBAR_GAPS_OUT, KEYBAR_BORDER_WIDTH, MONOCHROME_ICONS, ICON_LOOK, ICON_PACK, CORNER_SCALE) +
-                listOf(STATUS_BAR_SHOWN) + STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_BUILT_IN, TERMINAL_FONT, TERMINAL_TEXT, TERMINAL_SUGGESTIONS, KEYBOARD_BUTTON, SWIPE_UP, SWIPE_DOWN, AGENT_DECK, AGENT_DECK_MODE, AGENT_DECK_STATUS_POS)
+                listOf(SCREEN_GAPS_OUT, SCREEN_BORDER_WIDTH, KEYBAR_GAPS_OUT, KEYBAR_BORDER_WIDTH, MONOCHROME_ICONS, ICON_LOOK, ICON_SHAPE, ICON_PACK, CORNER_SCALE) +
+                listOf(STATUS_BAR_SHOWN) + STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_BUILT_IN, TERMINAL_FONT, TERMINAL_TEXT, TERMINAL_SUGGESTIONS, KEYBOARD_BUTTON, SWIPE_UP, SWIPE_DOWN, AGENT_DECK, AGENT_DECK_MODE, AGENT_DECK_STATUS_POS, MASCOT_NAME, MASCOT_3D)
         }
 
     private val byKey = ALL.associateBy { it.key }

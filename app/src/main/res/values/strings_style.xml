@@ -173,6 +173,7 @@
     <string name="gestures_swipe_down">swipe down</string>
     <!-- What a swipe opens when it opens no panel. -->
     <string name="gestures_nothing">nothing</string>
+    <string name="gestures_notifications">notification shade</string>
     <!-- %1$s is a panel's name. -->
     <string name="gestures_has_errors">%1$s (has errors)</string>
     <!-- %1$s is the file name of a panel that is gone. -->
@@ -204,6 +205,12 @@
     <string name="style_accent_source">accent</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">violet</string>
+    <string name="style_accent_sage">sage</string>
+    <string name="style_accent_sand">sand</string>
+    <string name="style_accent_red">red</string>
+    <string name="style_accent_blue">blue</string>
+    <string name="style_accent_rose">rose</string>
     <string name="style_accent_theme">theme</string>
     <string name="style_icon_look">icon style</string>
     <string name="style_icon_auto">auto</string>
@@ -214,4 +221,10 @@
     <string name="style_wallpaper_auto">auto</string>
     <string name="style_wallpaper_dots">dots</string>
     <string name="style_wallpaper_off">off</string>
+    <string name="style_icon_shape">icon shape</string>
+    <string name="style_shape_circle">circle</string>
+    <string name="style_shape_square">square</string>
+    <string name="style_shape_cookie4">cookie 4</string>
+    <string name="style_shape_cookie7">cookie 7</string>
+    <string name="style_shape_arch">arch</string>
 </resources>

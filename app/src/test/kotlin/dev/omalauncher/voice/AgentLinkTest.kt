@@ -404,7 +404,10 @@ class AgentLinkTest {
         val newEvs = acp.read("""{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModelId":"gemini-2.5-pro"}}}""")
         assertTrue(newEvs.any { it is LinkEvent.Telemetry && it.model == "gemini-2.5-pro" })
         val usageEvs = acp.read("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":64000,"size":100000}}}""")
-        assertEquals(listOf(LinkEvent.Telemetry(contextPercent = 64)), usageEvs)
+        assertEquals(listOf(LinkEvent.Telemetry(contextPercent = 64, contextUsedTokens = 64_000L, contextWindowTokens = 100_000L)), usageEvs)
+
+        val infoEvs = acp.read("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","title":"Проверка Репозитория"}}}""")
+        assertEquals(listOf(LinkEvent.Telemetry(sessionTitle = "Проверка Репозитория")), infoEvs)
 
         val codex = CodexLink(write)
         codex.open(null)
@@ -412,7 +415,7 @@ class AgentLinkTest {
         val startEvs = codex.read("""{"id":2,"result":{"thread":{"id":"t1","model":"gpt-5.4"}}}""")
         assertTrue(startEvs.any { it is LinkEvent.Telemetry && it.model == "gpt-5.4" })
         val tokEvs = codex.read("""{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"totalTokens":80000},"modelContextWindow":200000}}}""")
-        assertEquals(listOf(LinkEvent.Telemetry(contextPercent = 40)), tokEvs)
+        assertEquals(listOf(LinkEvent.Telemetry(contextPercent = 40, contextUsedTokens = 80_000L, contextWindowTokens = 200_000L)), tokEvs)
 
         assertEquals("${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", effectiveCwd("opencode"))
         assertEquals(Proot.GUEST_HOME, effectiveCwd("agy"))

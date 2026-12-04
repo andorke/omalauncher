@@ -19,14 +19,17 @@ import dev.omalauncher.widgets.WidgetEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 data class AgentTabSpec(
     val bin: String,
     val label: String,
     val proto: String,
     val cwd: String,
+    val effort: String? = null,
 )
 
 interface AgentSessionHandle {
@@ -45,6 +48,8 @@ interface AgentSessionHandle {
     )
 
     fun sendCancel()
+
+    fun sendEffort(effort: String?): Boolean = false
 
     fun close()
 }
@@ -106,7 +111,37 @@ class AgentTab(
     var model by mutableStateOf<String?>(null)
         internal set
 
+    var effort by mutableStateOf<String?>(null)
+        internal set
+
+    var preferredEffort by mutableStateOf<String?>(null)
+        internal set
+
+    var effortOptions by mutableStateOf<List<String>>(emptyList())
+        internal set
+
+    internal var pendingEffortReconnect: Boolean = false
+    internal var effortExplicitlySet: Boolean = false
+
     var contextPercent by mutableStateOf<Int?>(null)
+        internal set
+
+    var contextUsedTokens by mutableStateOf<Long?>(null)
+        internal set
+
+    var contextWindowTokens by mutableStateOf<Long?>(null)
+        internal set
+
+    var sessionTitle by mutableStateOf<String?>(null)
+        internal set
+
+    var activeCwd by mutableStateOf(cwd)
+        internal set
+
+    var refreshingQuota by mutableStateOf(false)
+        internal set
+
+    var usageState by mutableStateOf<UsageQuotaState>(UsageQuotaState.Empty)
         internal set
 
     var turns by mutableIntStateOf(0)
@@ -129,7 +164,7 @@ class AgentTab(
     var notice by mutableStateOf<String?>(null)
         internal set
 
-    var sessionId: String? = null
+    var sessionId by mutableStateOf<String?>(null)
         internal set
 
     internal val always = HashSet<String>()
@@ -138,6 +173,7 @@ class AgentTab(
     internal var keptEarly: Boolean = false
     internal var handle: AgentSessionHandle? = null
     internal var generation: Long = 0L
+    internal var lastQuotaRefreshMs: Long = 0L
 
     val busy get() = turns > 0
 }
@@ -149,15 +185,32 @@ class AgentHub(
     private val postMain: (() -> Unit) -> Unit = { it() },
     private val storageDir: File? = null,
     private val stepFormatter: (Act) -> String = { act -> if (act.what.isEmpty()) act.verb.name else "${act.verb.name.lowercase()} ${act.what}" },
+    private val quotaReader: (bin: String, modelHint: String?, sessionId: String?) -> LinkEvent.Telemetry? = { _, _, _ -> null },
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
-    private val initialTabs = initialSpecs.map { spec -> AgentTab(spec.bin, spec.label, spec.proto, spec.cwd) }
+    private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
+    private val usage = AgentUsageTracker(storageDir?.let { File(it, "usage-daily.json") })
+    private val initialTabs =
+        initialSpecs.map { spec ->
+            AgentTab(spec.bin, spec.label, spec.proto, spec.cwd).also {
+                it.usageState = usage.snapshot(spec.bin)
+                loadPersisted(it)
+            }
+        }
+
+    var totalCostToday by mutableStateOf(usage.totalCostToday())
+        private set
+
+    var totalTokensToday by mutableStateOf(usage.totalTokensToday())
+        private set
 
     var tabs by mutableStateOf<List<AgentTab>>(initialTabs)
         private set
 
     var activeBin by mutableStateOf(initialTabs.firstOrNull()?.bin.orEmpty())
         private set
+
+    private var userPickedTab = false
 
     var approveAll by mutableStateOf(false)
 
@@ -173,7 +226,10 @@ class AgentHub(
         val byBin = tabs.associateBy { it.bin }
         val next =
             specs.map { spec ->
-                byBin[spec.bin] ?: AgentTab(spec.bin, spec.label, spec.proto, spec.cwd).also(::loadPersisted)
+                byBin[spec.bin] ?: AgentTab(spec.bin, spec.label, spec.proto, spec.cwd).also {
+                    it.usageState = usage.snapshot(spec.bin)
+                    loadPersisted(it)
+                }
             }
         val keepBins = specs.mapTo(HashSet()) { it.bin }
         for (old in tabs) {
@@ -182,15 +238,47 @@ class AgentHub(
         if (tabs.map { it.bin } != next.map { it.bin }) {
             tabs = next
         }
-        if (activeBin.isEmpty() || tabs.none { it.bin == activeBin }) {
+        if (activeBin.isEmpty() || tabs.none { it.bin == activeBin } || !userPickedTab) {
             activeBin = tabs.firstOrNull()?.bin.orEmpty()
         }
+        if (installed.isNotEmpty()) refreshAllQuotas(force = false)
     }
 
     fun selectTab(bin: String) {
         val target = tabs.firstOrNull { it.bin == bin } ?: return
+        userPickedTab = true
         activeBin = target.bin
         refreshBranch(target)
+        refreshQuota(target.bin, force = false)
+    }
+
+    fun refreshAllQuotas(force: Boolean = false) {
+        for (t in tabs) {
+            if (t.bin == "agy" || t.bin == "codex") refreshQuota(t.bin, force = force)
+        }
+    }
+
+    fun refreshQuota(
+        bin: String = activeBin,
+        force: Boolean = false,
+    ) {
+        val t = tab(bin) ?: return
+        if (t.refreshingQuota) return
+        val now = System.currentTimeMillis()
+        val hasQuota = t.usageState is UsageQuotaState.QuotaWindow
+        val minInterval = if (hasQuota) QUOTA_REFRESH_MIN_MS else QUOTA_RETRY_MIN_MS
+        if (!force && now - t.lastQuotaRefreshMs < minInterval) return
+        t.refreshingQuota = true
+        val modelHint = t.model
+        val sid = t.sessionId
+        quotaPool.execute {
+            val telemetry = runCatching { quotaReader(t.bin, modelHint, sid) }.getOrNull()
+            postMain {
+                t.refreshingQuota = false
+                t.lastQuotaRefreshMs = System.currentTimeMillis()
+                if (telemetry != null) applyTelemetry(t, telemetry)
+            }
+        }
     }
 
     fun ensureStarted(bin: String = activeBin): AgentTab? {
@@ -202,7 +290,7 @@ class AgentHub(
         t.gooseState = GooseState.Starting
         t.notice = null
         val gen = ++t.generation
-        val spec = AgentTabSpec(t.bin, t.label, t.proto, t.cwd)
+        val spec = AgentTabSpec(t.bin, t.label, t.proto, t.cwd, t.preferredEffort)
         val created =
             launcher(spec, t.sessionId) { evs ->
                 postMain {
@@ -247,9 +335,15 @@ class AgentHub(
         if (t.turns == 0) t.steps.clear()
         t.turns++
         t.totalTurns++
+        t.usageState = usage.recordTurn(t.bin)
+        syncUsageTotals()
+        saveUsage()
         for (entry in extraEntries) t.transcript += entry
         val shown = (displayText ?: trimmed).trim()
-        if (shown.isNotEmpty()) t.transcript += VoiceSession.Entry("you", shown)
+        if (shown.isNotEmpty()) {
+            t.transcript += VoiceSession.Entry("you", shown)
+            if (t.sessionTitle.isNullOrBlank()) t.sessionTitle = shown.take(52)
+        }
         val imgs = extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
         t.chat.onUserPrompt(shown, imgs)
         saveTranscript(t)
@@ -330,6 +424,39 @@ class AgentHub(
         saveSession(t, busy = false)
     }
 
+    fun setEffort(
+        effort: String?,
+        bin: String = activeBin,
+    ) {
+        val t = tab(bin) ?: return
+        val normalized = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
+        t.effortExplicitlySet = true
+        t.preferredEffort = normalized
+        t.effort = normalized
+        saveEffortPreference(t)
+        saveSession(t, busy = t.busy)
+        val handle = t.handle
+        if (handle != null) {
+            val appliedLive = handle.sendEffort(normalized)
+            if (!appliedLive) {
+                if (!t.busy) {
+                    t.pendingEffortReconnect = false
+                    t.generation++
+                    t.handle = null
+                    handle.close()
+                    t.phase = VoiceSession.Phase.Off
+                    t.gooseState = GooseState.Off
+                } else {
+                    t.pendingEffortReconnect = true
+                }
+            } else {
+                t.pendingEffortReconnect = false
+            }
+        } else {
+            t.pendingEffortReconnect = false
+        }
+    }
+
     fun newSession(bin: String = activeBin) {
         val t = tab(bin) ?: return
         closeTab(t)
@@ -340,6 +467,11 @@ class AgentHub(
         t.reply = ""
         t.notice = null
         t.sessionId = null
+        t.sessionTitle = null
+        t.contextPercent = null
+        t.contextUsedTokens = null
+        t.contextWindowTokens = null
+        t.activeCwd = t.cwd
         t.turns = 0
         t.totalTurns = 0
         t.lastAct = null
@@ -361,7 +493,7 @@ class AgentHub(
     }
 
     fun refreshBranch(tab: AgentTab) {
-        val cwd = tab.cwd
+        val cwd = tab.activeCwd
         files.execute {
             val branch = runCatching { branchReader(cwd) }.getOrNull()
             postMain { tab.gitBranch = branch }
@@ -470,13 +602,9 @@ class AgentHub(
                 LinkEvent.ResumeFailed -> {
                     t.gooseState = GooseState.Retrying
                 }
-                is LinkEvent.Telemetry -> {
-                    e.model?.let { t.model = it }
-                    e.contextPercent?.let { t.contextPercent = it }
-                }
+                is LinkEvent.Telemetry -> applyTelemetry(t, e)
                 is LinkEvent.Text -> {
-                    var d = e.text
-                    if (t.afterTool && t.reply.isNotEmpty() && !t.reply.last().isWhitespace()) d = " " + d.trimStart()
+                    val d = e.text
                     t.afterTool = false
                     t.reply += d
                     t.chat.onText(d)
@@ -494,6 +622,7 @@ class AgentHub(
                     }
                 }
                 LinkEvent.Working -> {
+                    if (t.reply.isNotBlank()) flushReply(t)
                     t.afterTool = true
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.phase = VoiceSession.Phase.Working
@@ -504,6 +633,7 @@ class AgentHub(
                     listener?.onHubWorking(t.bin, t.speakReplies)
                 }
                 is LinkEvent.Step -> {
+                    if (t.reply.isNotBlank()) flushReply(t)
                     t.lastAct = e.act
                     val label = stepFormatter(e.act)
                     t.statusDetail = e.act.what.ifEmpty { label }
@@ -516,6 +646,7 @@ class AgentHub(
                     for (img in e.images) listener?.onHubImage(t.bin, img)
                 }
                 is LinkEvent.Ask -> {
+                    if (t.reply.isNotBlank()) flushReply(t)
                     val label = stepFormatter(e.act)
                     val a = VoiceSession.Approval(e.id, e.act, label, label, e.detail.take(400), e.key)
                     if (approveAll || Steps.covered(e.key, t.always)) {
@@ -565,7 +696,17 @@ class AgentHub(
                         t.gooseState = GooseState.Done
                     }
                     if (t.turns == 0) {
-                        t.phase = if (t.approvals.isNotEmpty()) VoiceSession.Phase.Approval else VoiceSession.Phase.Idle
+                        if (t.pendingEffortReconnect) {
+                            t.pendingEffortReconnect = false
+                            val stale = t.handle
+                            t.generation++
+                            t.handle = null
+                            stale?.close()
+                            t.phase = VoiceSession.Phase.Off
+                        } else {
+                            t.phase = if (t.approvals.isNotEmpty()) VoiceSession.Phase.Approval else VoiceSession.Phase.Idle
+                        }
+                        if (t.bin == "agy" || t.bin == "codex") refreshQuota(t.bin, force = false)
                     }
                     listener?.onHubDone(t.bin, e.error, e.cancelled, had, said, t.speakReplies)
                 }
@@ -583,6 +724,72 @@ class AgentHub(
                 }
             }
         }
+    }
+
+    private fun applyTelemetry(
+        t: AgentTab,
+        e: LinkEvent.Telemetry,
+    ) {
+        var metaChanged = false
+        e.model?.takeIf { it.isNotBlank() }?.let {
+            if (t.model != it) {
+                t.model = it
+                metaChanged = true
+            }
+        }
+        e.effortOptions?.takeIf { it.isNotEmpty() }?.let {
+            if (t.effortOptions != it) t.effortOptions = it
+        }
+        e.effort?.takeIf { it.isNotBlank() }?.let {
+            if (t.preferredEffort == null && t.effort != it) {
+                t.effort = it
+                metaChanged = true
+            }
+        }
+        e.contextPercent?.let {
+            if (t.contextPercent != it) {
+                t.contextPercent = it
+                metaChanged = true
+            }
+        }
+        e.contextUsedTokens?.let {
+            if (t.contextUsedTokens != it) {
+                t.contextUsedTokens = it
+                metaChanged = true
+            }
+        }
+        e.contextWindowTokens?.let {
+            if (t.contextWindowTokens != it) {
+                t.contextWindowTokens = it
+                metaChanged = true
+            }
+        }
+        e.sessionTitle?.takeIf { it.isNotBlank() }?.let {
+            if (t.sessionTitle != it) {
+                t.sessionTitle = it
+                metaChanged = true
+            }
+        }
+        e.cwd?.takeIf { it.isNotBlank() }?.let {
+            if (t.activeCwd != it) {
+                t.activeCwd = it
+                metaChanged = true
+                refreshBranch(t)
+            }
+        }
+        if (
+            e.inputTokens != null ||
+            e.outputTokens != null ||
+            e.costUsd != null ||
+            e.primaryLimitPercent != null ||
+            e.weeklyRemainingPercent != null ||
+            e.fiveHourRemainingPercent != null
+        ) {
+            t.usageState = usage.recordTelemetry(t.bin, e)
+            syncUsageTotals()
+            saveUsage()
+        }
+        if (metaChanged) saveSession(t, busy = t.busy)
     }
 
     private fun settle(t: AgentTab) {
@@ -617,11 +824,33 @@ class AgentHub(
 
     private fun loadPersisted(t: AgentTab) {
         val dir = storageDir ?: return
+        if (!t.effortExplicitlySet) {
+            val pref = runCatching { File(dir, "effort-${t.bin}.txt").readText().trim().lowercase() }.getOrNull()?.takeIf { it.isNotEmpty() && it != "auto" }
+            if (pref != null) {
+                t.preferredEffort = pref
+                t.effort = pref
+            }
+        }
         val sFile = File(dir, "session-${t.bin}.json")
         val last = runCatching { JSONObject(sFile.readText()) }.getOrNull()
         val fresh = last != null && System.currentTimeMillis() - last.optLong("at") < VoiceSession.RESUME_MS
         if (fresh) {
-            t.sessionId = last!!.optString("id").ifEmpty { null }
+            t.sessionId = last.optString("id").ifEmpty { null }
+            last.optString("model").takeIf { it.isNotEmpty() }?.let { t.model = it }
+            if (t.preferredEffort == null) {
+                last.optString("effort").takeIf { it.isNotEmpty() }?.let { t.effort = it }
+            }
+            last.optString("title").takeIf { it.isNotEmpty() }?.let { t.sessionTitle = it }
+            last.optString("cwd").takeIf { it.isNotEmpty() }?.let { t.activeCwd = it }
+            if (last.has("contextPercent") && !last.isNull("contextPercent")) {
+                t.contextPercent = last.optInt("contextPercent").coerceIn(0, 100)
+            }
+            if (last.has("contextUsedTokens") && !last.isNull("contextUsedTokens")) {
+                t.contextUsedTokens = last.optLong("contextUsedTokens").takeIf { it >= 0L }
+            }
+            if (last.has("contextWindowTokens") && !last.isNull("contextWindowTokens")) {
+                t.contextWindowTokens = last.optLong("contextWindowTokens").takeIf { it > 0L }
+            }
             val lines =
                 runCatching {
                     JSONArray(File(dir, "transcript-${t.bin}.json").readText()).objects().map {
@@ -631,6 +860,9 @@ class AgentHub(
             t.transcript.clear()
             t.transcript.addAll(lines)
             t.chat.hydrateFromTranscript(lines)
+            if (t.sessionTitle.isNullOrBlank()) {
+                t.sessionTitle = lines.firstOrNull { it.who == "you" && it.text.isNotBlank() }?.text?.trim()?.take(52)
+            }
         }
     }
 
@@ -641,13 +873,42 @@ class AgentHub(
         files.execute { writeAtomic(target, payload) }
     }
 
+    private fun syncUsageTotals() {
+        totalCostToday = usage.totalCostToday()
+        totalTokensToday = usage.totalTokensToday()
+    }
+
+    private fun saveUsage() {
+        val dir = storageDir ?: return
+        val payload = usage.serializedPayload()
+        val target = File(dir, "usage-daily.json")
+        files.execute { writeAtomic(target, payload) }
+    }
+
+    private fun saveEffortPreference(t: AgentTab) {
+        val dir = storageDir ?: return
+        val target = File(dir, "effort-${t.bin}.txt")
+        val value = t.preferredEffort ?: "auto"
+        files.execute { writeAtomic(target, value) }
+    }
+
     private fun saveSession(
         t: AgentTab,
         busy: Boolean,
     ) {
         val dir = storageDir ?: return
         val id = t.sessionId ?: return
-        val payload = json("id" to id, "at" to System.currentTimeMillis(), "busy" to busy).toString()
+        val obj =
+            json("id" to id, "at" to System.currentTimeMillis(), "busy" to busy).apply {
+                t.model?.let { put("model", it) }
+                t.effort?.let { put("effort", it) }
+                t.sessionTitle?.let { put("title", it) }
+                t.activeCwd.takeIf { it.isNotBlank() }?.let { put("cwd", it) }
+                t.contextPercent?.let { put("contextPercent", it) }
+                t.contextUsedTokens?.let { put("contextUsedTokens", it) }
+                t.contextWindowTokens?.let { put("contextWindowTokens", it) }
+            }
+        val payload = obj.toString()
         val target = File(dir, "session-${t.bin}.json")
         files.execute { writeAtomic(target, payload) }
     }
@@ -666,6 +927,9 @@ class AgentHub(
 
     companion object {
         private const val TAG = "agent-hub"
+        private const val QUOTA_REFRESH_MIN_MS = 45_000L
+        private const val QUOTA_RETRY_MIN_MS = 5_000L
+        private const val CODEX_TAIL_BYTES = 65_536L
         val PREFERRED_BINS = listOf("agy", "codex", "opencode", "claude")
 
         fun protoFor(bin: String): String =
@@ -681,7 +945,12 @@ class AgentHub(
             val ordered =
                 PREFERRED_BINS.mapNotNull { b -> linked.firstOrNull { it.bin == b } } +
                     linked.filter { it.bin !in PREFERRED_BINS }
-            val source = if (ordered.isNotEmpty()) ordered else AGENTS.filter { it.bin in PREFERRED_BINS }
+            val source =
+                if (ordered.isNotEmpty()) {
+                    ordered
+                } else {
+                    PREFERRED_BINS.mapNotNull { b -> AGENTS.firstOrNull { it.bin == b } }
+                }
             return source.map { a ->
                 AgentTabSpec(
                     bin = a.bin,
@@ -723,11 +992,12 @@ class AgentHub(
                             prompt,
                         ) ?: return@AgentHub null
                     val started =
-                        runCatching { proot.process(link.command(resume)).redirectErrorStream(false).start() }
+                        runCatching { proot.process(link.command(resume, spec.effort)).redirectErrorStream(false).start() }
                             .onFailure { Log.w(TAG, "start failed for ${spec.bin}", it) }
                             .getOrNull() ?: return@AgentHub null
                     process = started
                     val opening = runCatching { link.open(resume) }.getOrDefault(emptyList())
+                    spec.effort?.let { runCatching { link.setEffort(it) } }
                     if (opening.isNotEmpty()) onEvents(opening)
                     Thread({
                         runCatching {
@@ -779,6 +1049,9 @@ class AgentHub(
                             runCatching { link.cancel() }.onFailure { Log.w(TAG, "cancel failed for ${spec.bin}", it) }
                         }
 
+                        override fun sendEffort(effort: String?): Boolean =
+                            runCatching { link.setEffort(effort) }.getOrDefault(false)
+
                         override fun close() {
                             val p = process
                             process = null
@@ -794,7 +1067,157 @@ class AgentHub(
                 },
                 storageDir = storage,
                 stepFormatter = { act -> VoiceSession.formatStep(context, act) },
+                quotaReader = { bin, modelHint, sessionId ->
+                    readGuestQuota(proot, bin, modelHint, sessionId)
+                },
             )
         }
+
+        private fun readGuestQuota(
+            proot: Proot,
+            bin: String,
+            modelHint: String?,
+            sessionId: String?,
+        ): LinkEvent.Telemetry? =
+            when (bin) {
+                "codex" -> readCodexDiskTelemetry(File(proot.home, ".codex"), sessionId)
+                "agy" -> readAgyTelemetry(proot, modelHint)
+                else -> null
+            }
+
+        private fun readCodexDiskTelemetry(
+            codexDir: File,
+            sessionId: String?,
+        ): LinkEvent.Telemetry? {
+            if (!codexDir.isDirectory) return null
+            val cfgFile = File(codexDir, "config.toml")
+            val (cfgModel, cfgEffort) =
+                if (cfgFile.isFile) {
+                    AgentUsageTracker.parseCodexConfigToml(runCatching { cfgFile.readText() }.getOrDefault(""))
+                } else {
+                    null to null
+                }
+            val indexFile = File(codexDir, "session_index.jsonl")
+            val title =
+                if (indexFile.isFile) {
+                    AgentUsageTracker.parseCodexSessionTitle(readTailLines(indexFile, 32_768L), sessionId)
+                } else {
+                    null
+                }
+            val latestSession = findLatestCodexSession(File(codexDir, "sessions"))
+            val tail = latestSession?.let { AgentUsageTracker.parseCodexSessionTail(readTailLines(it, CODEX_TAIL_BYTES)) }
+            val model = tail?.model ?: cfgModel
+            val effort = tail?.effort ?: cfgEffort
+            if (tail == null && model == null && effort == null && title == null) return null
+            return (tail ?: LinkEvent.Telemetry()).copy(
+                model = model,
+                effort = effort,
+                sessionTitle = tail?.sessionTitle ?: title,
+            )
+        }
+
+        private fun readAgyTelemetry(
+            proot: Proot,
+            modelHint: String?,
+        ): LinkEvent.Telemetry? {
+            val settingsFile = File(proot.home, ".gemini/antigravity-cli/settings.json")
+            val (cfgModel, cfgEffort) =
+                if (settingsFile.isFile) {
+                    AgentUsageTracker.parseAgySettingsJson(runCatching { settingsFile.readText() }.getOrDefault(""))
+                } else {
+                    null to null
+                }
+            var usageJson = runGuestCommand(proot, "agy usage --json", timeoutSec = 15L)
+            var parsed = usageJson?.let { AgentUsageTracker.parseAgyUsageJson(it, modelHint ?: cfgModel) }
+            if (parsed == null) {
+                runCatching { Thread.sleep(3_500L) }
+                usageJson = runGuestCommand(proot, "agy usage --json", timeoutSec = 15L)
+                parsed = usageJson?.let { AgentUsageTracker.parseAgyUsageJson(it, modelHint ?: cfgModel) }
+            }
+            if (parsed == null && cfgModel == null && cfgEffort == null) return null
+            return (parsed ?: LinkEvent.Telemetry()).copy(
+                model = parsed?.model ?: cfgModel,
+                effort = parsed?.effort ?: cfgEffort,
+            )
+        }
+
+        private fun runGuestCommand(
+            proot: Proot,
+            command: String,
+            timeoutSec: Long,
+        ): String? {
+            val proc =
+                runCatching { proot.process(command).start() }
+                    .getOrNull() ?: return null
+            return try {
+                val out = StringBuilder()
+                val reader =
+                    Thread({
+                        runCatching {
+                            proc.inputStream.bufferedReader().forEachLine { line ->
+                                if (out.length < 262_144) out.append(line).append('\n')
+                            }
+                        }
+                    }, "agent-quota-read").apply {
+                        isDaemon = true
+                        start()
+                    }
+                val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+                if (!finished) {
+                    killTree(proc)
+                    return null
+                }
+                reader.join(1_000L)
+                out.toString().takeIf { it.isNotBlank() }
+            } catch (_: Throwable) {
+                killTree(proc)
+                null
+            }
+        }
+
+        private fun findLatestCodexSession(sessionsDir: File): File? {
+            if (!sessionsDir.isDirectory) return null
+            var best: File? = null
+            var bestTime = Long.MIN_VALUE
+            fun scan(dir: File, depth: Int) {
+                val children = dir.listFiles() ?: return
+                if (depth >= 3) {
+                    for (f in children) {
+                        if (f.isFile && f.name.endsWith(".jsonl")) {
+                            val m = f.lastModified()
+                            if (m > bestTime) {
+                                bestTime = m
+                                best = f
+                            }
+                        }
+                    }
+                    return
+                }
+                val dirs = children.filter { it.isDirectory }.sortedByDescending { it.name }
+                for (sub in dirs.take(3)) {
+                    scan(sub, depth + 1)
+                    if (best != null && depth == 0) return
+                }
+            }
+            scan(sessionsDir, 0)
+            return best
+        }
+
+        private fun readTailLines(
+            file: File,
+            maxBytes: Long,
+        ): List<String> =
+            runCatching {
+                RandomAccessFile(file, "r").use { raf ->
+                    val len = raf.length()
+                    val start = (len - maxBytes).coerceAtLeast(0L)
+                    raf.seek(start)
+                    val buf = ByteArray((len - start).toInt())
+                    raf.readFully(buf)
+                    val text = String(buf, Charsets.UTF_8)
+                    val lines = text.lines()
+                    if (start > 0L && lines.size > 1) lines.drop(1) else lines
+                }
+            }.getOrDefault(emptyList())
     }
 }

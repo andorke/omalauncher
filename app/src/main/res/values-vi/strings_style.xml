@@ -168,6 +168,7 @@
     <string name="gestures_swipe_down">vuốt xuống</string>
     <!-- What a swipe opens when it opens no panel. -->
     <string name="gestures_nothing">không có gì</string>
+    <string name="gestures_notifications">thanh thông báo</string>
     <!-- %1$s is a panel's name. -->
     <string name="gestures_has_errors">%1$s (có lỗi)</string>
     <!-- %1$s is the file name of a panel that is gone. -->
@@ -199,6 +200,12 @@
     <string name="style_accent_source">màu nhấn</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">tím</string>
+    <string name="style_accent_sage">xanh xô thơm</string>
+    <string name="style_accent_sand">cát</string>
+    <string name="style_accent_red">đỏ</string>
+    <string name="style_accent_blue">xanh dương</string>
+    <string name="style_accent_rose">hồng</string>
     <string name="style_accent_theme">chủ đề</string>
     <string name="style_icon_look">kiểu biểu tượng</string>
     <string name="style_icon_auto">tự động</string>
@@ -209,4 +216,10 @@
     <string name="style_wallpaper_auto">tự động</string>
     <string name="style_wallpaper_dots">chấm</string>
     <string name="style_wallpaper_off">tắt</string>
+    <string name="style_icon_shape">hình dạng biểu tượng</string>
+    <string name="style_shape_circle">tròn</string>
+    <string name="style_shape_square">vuông</string>
+    <string name="style_shape_cookie4">bánh 4</string>
+    <string name="style_shape_cookie7">bánh 7</string>
+    <string name="style_shape_arch">vòm</string>
 </resources>

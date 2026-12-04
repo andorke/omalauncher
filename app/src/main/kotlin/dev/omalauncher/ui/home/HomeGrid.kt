@@ -6,6 +6,7 @@ import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.widgets.render.LocalHomeCovered
 import dev.omalauncher.widgets.render.LocalLongPressClaim
 import dev.omalauncher.widgets.render.LongPressClaim
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.foundation.pager.PagerState
@@ -60,12 +61,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -251,6 +256,15 @@ internal class Arrange {
     }
 }
 
+internal fun computeDeckHeightPx(
+    baseHeightPx: Int,
+    maxAboveKeyboardPx: Int?,
+    minDeckPx: Int,
+): Int {
+    val bounded = if (maxAboveKeyboardPx != null) minOf(baseHeightPx, maxAboveKeyboardPx) else baseHeightPx
+    return bounded.coerceAtLeast(minDeckPx)
+}
+
 @Composable
 internal fun HomeGrid(
     pager: PagerState,
@@ -280,9 +294,10 @@ internal fun HomeGrid(
     per: Int = 1,
     deckPage: Int? = null,
     deckMode: AgentDeckMode = AgentDeckMode.Split,
-    imeBottomPx: Int = 0,
+    imeBottomPx: () -> Int = { 0 },
     promptBarPx: Int = 0,
     deckSlot: (@Composable (Modifier) -> Unit)? = null,
+    folderLift: MutableFloatState? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -335,7 +350,7 @@ internal fun HomeGrid(
             }
         val splitFolderRows = 2
         val minDeckPx = with(density) { 210.dp.roundToPx() }
-        val splitFolderH = (splitFolderRows * (grid.cellW * 1.12f).roundToInt() + gap).coerceIn(1, ((height - pad.top - pad.bottom - minDeckPx).coerceAtLeast(1)))
+        val splitFolderH = (splitFolderRows * (grid.cellW * 1.02f).roundToInt() + gap).coerceIn(1, ((height - pad.top - pad.bottom - minDeckPx).coerceAtLeast(1)))
         val splitGridTop = (height - pad.bottom - splitFolderH).coerceAtLeast(pad.top + minDeckPx + gap)
         val deckGridPad =
             when (deckMode) {
@@ -350,25 +365,30 @@ internal fun HomeGrid(
                     Grid(width, height, gap, deckGridPad, cols, false, null, if (deckMode == AgentDeckMode.Split) splitFolderRows else 0, per)
                 }
             }
-        val imeDeckHeight =
-            if (imeBottomPx > 0) {
-                (height - imeBottomPx - promptBarPx - gap - pad.top).coerceAtLeast(with(density) { 180.dp.roundToPx() })
-            } else {
-                null
-            }
-        val targetDeckHeight =
+        val baseDeckHeight =
             when (deckMode) {
-                AgentDeckMode.Split -> imeDeckHeight ?: (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)
-                AgentDeckMode.Full -> imeDeckHeight ?: (height - pad.bottom - pad.top).coerceAtLeast(minDeckPx)
+                AgentDeckMode.Split -> (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)
+                AgentDeckMode.Full -> (height - pad.bottom - pad.top).coerceAtLeast(minDeckPx)
             }
-        val animatedDeckHeight by animateFloatAsState(targetDeckHeight.toFloat(), MotionSpecs.DeckSheetSpring, label = "deckHeight")
-        val deckRect =
+        val animatedBaseDeckHeight = animateFloatAsState(baseDeckHeight.toFloat(), MotionSpecs.DeckSheetSpring, label = "deckHeight")
+        val navBottomPx = (keepClear.bottom - promptBarPx).coerceAtLeast(0)
+        val deckHeightProvider: () -> Int = {
+            val ime = imeBottomPx()
+            val maxAboveKeyboardPx =
+                if (ime > 0) {
+                    (height - maxOf(navBottomPx, ime) - promptBarPx - gap - pad.top).coerceAtLeast(minDeckPx)
+                } else {
+                    null
+                }
+            computeDeckHeightPx(animatedBaseDeckHeight.value.roundToInt(), maxAboveKeyboardPx, minDeckPx)
+        }
+        val deckRectProvider: (() -> IntRect)? =
             if (deckPage != null && deckSlot != null && deckGrid != null) {
-                IntRect(pad.left, pad.top, (width - pad.right).coerceAtLeast(pad.left + 1), pad.top + animatedDeckHeight.roundToInt())
+                { IntRect(pad.left, pad.top, (width - pad.right).coerceAtLeast(pad.left + 1), pad.top + deckHeightProvider()) }
             } else {
                 null
             }
-        val latestDeck by rememberUpdatedState(Triple(deckPage, deckGrid, deckRect))
+        val latestDeck by rememberUpdatedState(Triple(deckPage, deckGrid, deckRectProvider))
         if (!turned) SideEffect { layout.setPortraitRows(windowSize, grid.rows) }
         SideEffect {
             layout.geometry = Triple(grid.cellW, grid.cellH, gap)
@@ -379,6 +399,10 @@ internal fun HomeGrid(
         val sideGrab = with(density) { 36.dp.roundToPx() }
         val edge = with(density) { 28.dp.roundToPx() }
         val current by rememberUpdatedState(Triple(slots, grid to wide, selected))
+        val latestSafe by rememberUpdatedState(keepClear.top to pad.bottom)
+        val badgeBounds = remember { HashMap<String, Rect>() }
+        val rootOriginRef = remember { arrayOf(Offset.Zero) }
+        val hiddenFolderKey = remember { mutableStateOf<String?>(null) }
         // The gesture below outlives recomposition.
         val lockedNow by rememberUpdatedState(locked)
 
@@ -411,6 +435,7 @@ internal fun HomeGrid(
         Box(
             Modifier
                 .fillMaxSize()
+                .onGloballyPositioned { rootOriginRef[0] = it.positionInRoot() }
                 .pointerInput(Unit) {
                     suspend fun AwaitPointerEventScope.moveDrag(
                         downId: PointerId,
@@ -568,7 +593,8 @@ internal fun HomeGrid(
                         val start = down.position
                         if (lockedNow) return@awaitEachGesture
                         val (slots, grids, sel) = current
-                        val (dPage, dGrid, dRect) = latestDeck
+                        val (dPage, dGrid, dRectProvider) = latestDeck
+                        val dRect = dRectProvider?.invoke()
                         val shown = pagesAt(pager.currentPage, slots)
                         val g = gridFor(shown, grids, dPage, dGrid)
                         val side = g.side(start)
@@ -576,13 +602,42 @@ internal fun HomeGrid(
                         val at = g.local(start, side)
                         val placed = if (side < shown.size) placedOn(page, g) else emptyList()
 
-                        val folderPage = shown.getOrNull(sideOf(arrange.folder, shown))
+                        val folderSide = sideOf(arrange.folder, shown)
+                        val folderPage = shown.getOrNull(folderSide)
                         val open = folderPage?.let { p -> itemsOn(p).firstOrNull { it.key == arrange.folder } as? Folder }
                         if (open == null) arrange.folder = null
                         if (open == null && sel == null && page == dPage && dRect != null && dRect.has(start)) return@awaitEachGesture
                         if (open != null && folderPage != null) {
                             val baseGrid = grids.first
-                            val fg = FolderGeometry(size.width, baseGrid.height, baseGrid.cellW, baseGrid.cellH, baseGrid.gap, open.apps.size, this)
+                            val sourceGrid = if (folderPage == dPage && dGrid != null) dGrid else baseGrid
+                            val folderOrigin =
+                                badgeBounds[open.key]?.translate(-rootOriginRef[0].x, -rootOriginRef[0].y)?.center
+                                    ?: layout.cell(open.key)?.let { cell ->
+                                        val r = sourceGrid.screen(sourceGrid.rect(open, sourceGrid.fit(cell, open)), folderSide.coerceAtLeast(0))
+                                        Offset((r.left + r.right) / 2f, (r.top + r.bottom) / 2f)
+                                    }
+                            val (safeTopNow, safeBottomNow) = latestSafe
+                            val fg =
+                                FolderGeometry(
+                                    width = size.width,
+                                    height = baseGrid.height,
+                                    cellW = baseGrid.cellW,
+                                    cellH = baseGrid.cellH,
+                                    gap = baseGrid.gap,
+                                    count = open.apps.size,
+                                    density = this,
+                                    anchor = folderOrigin,
+                                    safeTop = safeTopNow,
+                                    safeBottom = safeBottomNow,
+                                )
+                            if (arrange.naming) {
+                                if (fg.panel.has(start)) return@awaitEachGesture
+                                down.consume()
+                                arrange.naming = false
+                                trackUntilUp(down.id)
+                                return@awaitEachGesture
+                            }
+                            if (fg.header.has(start)) return@awaitEachGesture
                             val hit = open.apps.indices.firstOrNull { fg.app(it).has(start) }
                             if (open.apps.any { it.key == sel }) {
                                 if (arrange.bar?.has(start) == true) return@awaitEachGesture
@@ -605,7 +660,7 @@ internal fun HomeGrid(
                             if (hit == null) {
                                 down.consume()
                                 if (!fg.panel.has(start)) arrange.folder = null
-                                trackUntilUp(down.id)?.let { up -> arrange.naming = fg.header.has(start) && fg.header.has(up) }
+                                trackUntilUp(down.id)
                                 return@awaitEachGesture
                             }
                             if (!awaitLongPress(down.id, start)) return@awaitEachGesture
@@ -689,10 +744,27 @@ internal fun HomeGrid(
                     }
                 },
         ) {
-            CompositionLocalProvider(LocalLongPressClaim provides claims) {
+            CompositionLocalProvider(
+                LocalLongPressClaim provides claims,
+                LocalFolderBadgeBounds provides badgeBounds,
+                LocalHiddenFolderKey provides { hiddenFolderKey.value },
+            ) {
                 // Composing the page beyond, a face's shaders drawn with it, as a swipe started held up its first frames.
                 val homeCovered = LocalHomeCovered.current
-                HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 2, key = { slots.getOrNull(it)?.first() ?: -it }, userScrollEnabled = !locked) { slot ->
+                HorizontalPager(
+                    pager,
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val lift = folderLift?.floatValue?.coerceIn(0f, 1f) ?: 0f
+                            val s = 1f - 0.025f * lift
+                            scaleX = s
+                            scaleY = s
+                        },
+                    beyondViewportPageCount = 2,
+                    key = { slots.getOrNull(it)?.first() ?: -it },
+                    userScrollEnabled = !locked,
+                ) { slot ->
                     val shown = pagesAt(slot, slots)
                     val g = gridFor(shown, grid to wide)
                     val covered = remember(homeCovered, pager, slot) { { homeCovered() || pager.layoutInfo.visiblePagesInfo.none { it.index == slot } } }
@@ -706,11 +778,13 @@ internal fun HomeGrid(
                                         TiledPage(page, itemsOn(page), layout, g, arrange, selected, tile, actions, onNoRoom, feed, invite)
                                     }
                                     if (isDeckHere) {
+                                        val deckW = (width - pad.left - pad.right).coerceAtLeast(1)
                                         Box(
-                                            Modifier
-                                                .offset { IntOffset(pad.left, pad.top) }
-                                                .width(with(density) { (width - pad.left - pad.right).coerceAtLeast(1).toDp() })
-                                                .height(with(density) { animatedDeckHeight.roundToInt().coerceAtLeast(1).toDp() }),
+                                            Modifier.layout { measurable, _ ->
+                                                val h = deckHeightProvider().coerceAtLeast(1)
+                                                val placeable = measurable.measure(Constraints.fixed(deckW, h))
+                                                layout(deckW, h) { placeable.place(pad.left, pad.top) }
+                                            },
                                         ) {
                                             deckSlot(Modifier.fillMaxSize())
                                         }
@@ -722,55 +796,179 @@ internal fun HomeGrid(
                 }
             }
 
-            val openFolder = arrange.folder?.let { key -> pagesAt(pager.currentPage, slots).firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
-            if (openFolder != null) {
-                val shownOpen = pagesAt(pager.currentPage, slots)
-                val openSide = sideOf(openFolder.key, shownOpen).coerceAtLeast(0)
+            HomeFolderOverlay(
+                arrange = arrange,
+                pager = pager,
+                slots = slots,
+                itemsOn = itemsOn,
+                layout = layout,
+                width = width,
+                per = per,
+                grid = grid,
+                deckGrid = deckGrid,
+                deckPage = deckPage,
+                deckMode = deckMode,
+                gap = gap,
+                safeTop = keepClear.top,
+                safeBottom = pad.bottom,
+                badgeBounds = badgeBounds,
+                rootOrigin = { rootOriginRef[0] },
+                onHiddenFolderChange = { hiddenFolderKey.value = it },
+                folderLift = folderLift,
+                tile = tile,
+                selected = selected,
+                actions = actions,
+                onRenameFolder = onRenameFolder,
+            )
+
+            DragCarryOverlay(
+                arrange = arrange,
+                grid = grid,
+                tile = tile,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeFolderOverlay(
+    arrange: Arrange,
+    pager: PagerState,
+    slots: List<List<Int>>,
+    itemsOn: (Int) -> List<HomeItem>,
+    layout: WidgetLayout,
+    width: Int,
+    per: Int,
+    grid: Grid,
+    deckGrid: Grid?,
+    deckPage: Int?,
+    deckMode: AgentDeckMode,
+    gap: Int,
+    safeTop: Int,
+    safeBottom: Int,
+    badgeBounds: Map<String, Rect>,
+    rootOrigin: () -> Offset,
+    onHiddenFolderChange: (String?) -> Unit,
+    folderLift: MutableFloatState?,
+    tile: @Composable (HomeItem, Modifier, Boolean) -> Unit,
+    selected: String?,
+    actions: @Composable (HomeItem) -> Unit,
+    onRenameFolder: (Folder, String) -> Unit,
+) {
+    val density = LocalDensity.current
+    var folderOverlay by remember { mutableStateOf<FolderOverlayState>(FolderOverlayState.Closed) }
+    val shownOpen = slots.getOrElse(pager.currentPage) { listOf(1) }
+    val openFolder = arrange.folder?.let { key -> shownOpen.firstNotNullOfOrNull { p -> itemsOn(p).firstOrNull { it.key == key } as? Folder } }
+    val nextOverlayGeometry =
+        remember(openFolder?.key, openFolder?.apps?.size, openFolder?.name, width, per, grid.height, grid.cellW, grid.cellH, gap, safeTop, safeBottom, deckMode) {
+            openFolder?.let { f ->
+                val openSide = shownOpen.indexOfFirst { page -> itemsOn(page).any { it.key == f.key } }.coerceAtLeast(0)
                 val openPage = shownOpen.getOrNull(openSide)
                 val sourceGrid = if (openPage != null && openPage == deckPage && deckGrid != null) deckGrid else grid
-                val fg = FolderGeometry(width * per, grid.height, grid.cellW, grid.cellH, gap, openFolder.apps.size, density)
-                val folderOrigin =
-                    layout.cell(openFolder.key)?.let { cell ->
-                        val r = sourceGrid.screen(sourceGrid.rect(openFolder, sourceGrid.fit(cell, openFolder)), openSide)
-                        Offset((r.left + r.right) / 2f, (r.top + r.bottom) / 2f)
-                    }
-                FolderPanel(
-                    openFolder,
-                    fg,
-                    tile,
-                    arrange.carry?.item?.key,
-                    selected = selected.takeIf { !arrange.holding },
-                    actions = actions,
-                    onBar = { arrange.bar = it },
-                    naming = arrange.naming,
-                    onName = { onRenameFolder(openFolder, it) },
-                    onNamed = { arrange.naming = false },
-                    origin = folderOrigin,
-                )
-            }
-
-            arrange.carry?.let { carry ->
-                val r = grid.rect(carry.item, carry.cell)
-                androidx.compose.runtime.key(carry.item.key) {
-                    tile(
-                        carry.item,
-                        Modifier
-                            .offset {
-                                val at = arrange.finger - carry.grab
-                                IntOffset(at.x.roundToInt(), at.y.roundToInt())
-                            }
-                            .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
-                            .zIndex(5f)
-                            .graphicsLayer {
-                                scaleX = 0.96f
-                                scaleY = 0.96f
-                                alpha = 0.85f
-                            },
-                        true,
+                val originOffset = rootOrigin()
+                val fallbackBadgePx = with(density) { 48.dp.toPx() }
+                val anchorRect =
+                    badgeBounds[f.key]?.translate(-originOffset.x, -originOffset.y)
+                        ?: layout.cell(f.key)?.let { cell ->
+                            val r = sourceGrid.screen(sourceGrid.rect(f, sourceGrid.fit(cell, f)), openSide)
+                            val cx = (r.left + r.right) / 2f
+                            val cy = (r.top + r.bottom) / 2f
+                            val side = minOf(r.width.toFloat(), r.height.toFloat(), fallbackBadgePx).coerceAtLeast(24f)
+                            Rect(cx - side * 0.5f, cy - side * 0.5f, cx + side * 0.5f, cy + side * 0.5f)
+                        }
+                val fg =
+                    FolderGeometry(
+                        width = width * per,
+                        height = grid.height,
+                        cellW = grid.cellW,
+                        cellH = grid.cellH,
+                        gap = gap,
+                        count = f.apps.size,
+                        density = density,
+                        anchor = anchorRect?.center,
+                        safeTop = safeTop,
+                        safeBottom = safeBottom,
                     )
-                }
+                Triple(f, fg, anchorRect)
             }
         }
+    LaunchedEffect(openFolder?.key, openFolder?.apps?.size, openFolder?.name) {
+        val currentOverlay = folderOverlay
+        if (nextOverlayGeometry != null) {
+            val (f, fg, anchorRect) = nextOverlayGeometry
+            val nextPhase =
+                if (currentOverlay is FolderOverlayState.Active && currentOverlay.folder.key == f.key && currentOverlay.phase == FolderPhase.Open) {
+                    FolderPhase.Open
+                } else {
+                    FolderPhase.Opening
+                }
+            onHiddenFolderChange(f.key)
+            folderOverlay = FolderOverlayState.Active(f, fg, anchorRect, nextPhase)
+        } else if (currentOverlay is FolderOverlayState.Active && currentOverlay.phase != FolderPhase.Closing) {
+            folderOverlay = currentOverlay.copy(phase = FolderPhase.Closing)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { onHiddenFolderChange(null) }
+    }
+    val activeOverlay = folderOverlay as? FolderOverlayState.Active ?: return
+    FolderPanel(
+        activeOverlay.folder,
+        activeOverlay.geometry,
+        tile,
+        arrange.carry?.item?.key,
+        selected = selected.takeIf { !arrange.holding && activeOverlay.phase != FolderPhase.Closing },
+        actions = actions,
+        onBar = { arrange.bar = it },
+        naming = arrange.naming && activeOverlay.phase != FolderPhase.Closing,
+        onStartNaming = { arrange.naming = true },
+        onName = { onRenameFolder(activeOverlay.folder, it) },
+        onNamed = { arrange.naming = false },
+        anchorRect = activeOverlay.anchorRect,
+        phase = activeOverlay.phase,
+        liftProgress = folderLift,
+        onOpened = {
+            val cur = folderOverlay
+            if (cur is FolderOverlayState.Active && cur.folder.key == activeOverlay.folder.key && cur.phase == FolderPhase.Opening) {
+                folderOverlay = cur.copy(phase = FolderPhase.Open)
+            }
+        },
+        onClosed = {
+            val cur = folderOverlay
+            if (cur is FolderOverlayState.Active && cur.folder.key == activeOverlay.folder.key && cur.phase == FolderPhase.Closing) {
+                folderOverlay = FolderOverlayState.Closed
+                onHiddenFolderChange(null)
+            }
+        },
+    )
+}
+
+@Composable
+private fun DragCarryOverlay(
+    arrange: Arrange,
+    grid: Grid,
+    tile: @Composable (HomeItem, Modifier, Boolean) -> Unit,
+) {
+    val carry = arrange.carry ?: return
+    val density = LocalDensity.current
+    val r = grid.rect(carry.item, carry.cell)
+    androidx.compose.runtime.key(carry.item.key) {
+        tile(
+            carry.item,
+            Modifier
+                .offset {
+                    val at = arrange.finger - carry.grab
+                    IntOffset(at.x.roundToInt(), at.y.roundToInt())
+                }
+                .size(with(density) { r.width.toDp() }, with(density) { r.height.toDp() })
+                .zIndex(5f)
+                .graphicsLayer {
+                    scaleX = 0.96f
+                    scaleY = 0.96f
+                    alpha = 0.85f
+                },
+            true,
+        )
     }
 }
 

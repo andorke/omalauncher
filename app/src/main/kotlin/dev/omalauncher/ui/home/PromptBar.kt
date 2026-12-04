@@ -20,7 +20,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -56,10 +55,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusDirection
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -100,6 +102,8 @@ import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.agentInvocation
+import dev.omalauncher.theme.Style
+import dev.omalauncher.widgets.WidgetEngine
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.foundation.gestures.detectTapGestures
 import dev.omalauncher.system.hasPermission
@@ -122,6 +126,25 @@ import dev.omalauncher.ui.tile
 import dev.omalauncher.voice.Speech
 
 enum class PromptRequest { Type, Send, Listen, Release }
+
+internal enum class ComposerOrbMode { Voice, Send, Stop }
+
+internal fun resolveComposerOrbMode(
+    hasSend: Boolean,
+    listening: Boolean,
+    deckBusy: Boolean,
+): ComposerOrbMode =
+    when {
+        hasSend -> ComposerOrbMode.Send
+        deckBusy && !listening -> ComposerOrbMode.Stop
+        else -> ComposerOrbMode.Voice
+    }
+
+internal fun canDispatchLinuxPrompt(
+    linuxInstalled: Boolean,
+    rootfsReady: Boolean,
+    linuxStopped: Boolean,
+): Boolean = linuxInstalled || (rootfsReady && !linuxStopped)
 
 val PromptBarHeight = 52.dp
 
@@ -161,11 +184,12 @@ internal fun PromptBar(
         state.show(SettingsPage.Linux)
     }
 
-    fun send(prompt: String) {
-        val p = prompt.trim()
-        if (p.isEmpty()) return
-        if (!linux) return offerLinux()
-        if (deckDirect) {
+    fun dispatchReadyPrompt(
+        p: String,
+        preferDeck: Boolean,
+    ) {
+        val isDeckDirect = preferDeck || (state.agentDeckActive && state.drawer.value <= 0.01f)
+        if (isDeckDirect) {
             val activeTab = runtime.agentHub.activeTab
             if (activeTab == null || runtime.agents.installed.none { it.bin == activeTab.bin }) {
                 state.query = p
@@ -173,8 +197,14 @@ internal fun PromptBar(
                 return
             }
             dotField?.trigger(0.85f, 0.94f)
-            runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin)
-            state.query = ""
+            extractMascotRename(p)?.let { nextName ->
+                runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
+            }
+            if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin)) {
+                state.query = ""
+            } else {
+                state.query = p
+            }
             focusManager.clearFocus()
             keyboard?.hide()
             return
@@ -193,10 +223,50 @@ internal fun PromptBar(
         state.closeNow()
     }
 
-    fun drawer() = if (panelShown) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
+    fun send(
+        prompt: String,
+        preferDeck: Boolean = false,
+    ) {
+        val p = prompt.trim()
+        if (p.isEmpty()) return
+        val canSend = canDispatchLinuxPrompt(linux, runtime.bootstrap.rootfsReady, runtime.linuxStopped)
+        if (!canSend) {
+            if (runtime.bootstrap.rootfsReady && runtime.linuxStopped) {
+                focusManager.clearFocus()
+                keyboard?.hide()
+                runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck) }
+                return
+            }
+            return offerLinux()
+        }
+        if (runtime.bootstrap.rootfsReady && !linux) {
+            runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck) }
+            return
+        }
+        dispatchReadyPrompt(p, preferDeck)
+    }
+
+    fun drawer() = if (state.drawer.value > 0.01f) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
 
     fun submit() {
-        if (drawer()?.submit(text) == true) state.query = "" else send(text)
+        val current = state.query
+        val useOneSearch = panelShown && LauncherStyle.isNothing && LauncherStyle.style[Style.SWIPE_UP] == WidgetEngine.DRAWER
+        if (useOneSearch) {
+            val trimmed = current.trim()
+            if (trimmed.isEmpty()) return
+            val apps = rankSearchApps(trimmed, allApps(runtime), runtime.usage.recent)
+            val top = apps.firstOrNull()
+            if (top != null && evaluateSimpleMath(trimmed) == null) {
+                state.query = ""
+                state.closeNow()
+                top.open(runtime)
+                return
+            }
+            state.close()
+            send(trimmed, preferDeck = true)
+            return
+        }
+        if (drawer()?.submit(current) == true) state.query = "" else send(current)
     }
 
     fun drawerKey(key: String) = drawer()?.key(key) == true
@@ -211,7 +281,7 @@ internal fun PromptBar(
         focusManager.clearFocus()
         keyboard?.hide()
         sendWhenDone = hold
-        val typed = text
+        val typed = state.query
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         speech.start(hold) { heard ->
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
@@ -246,7 +316,7 @@ internal fun PromptBar(
                 focus.requestFocus()
                 keyboard?.show()
             }
-            PromptRequest.Send -> send(text)
+            PromptRequest.Send -> send(state.query)
             PromptRequest.Listen -> tapMic()
             PromptRequest.Release -> {
                 focusManager.clearFocus()
@@ -316,6 +386,14 @@ internal fun PromptBar(
         val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
         val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
         val hasSend = text.isNotBlank() && !listening && enter.isNotEmpty()
+        val activeDeckTab = if (deckDirect) runtime.agentHub.activeTab else null
+        val deckBusy = activeDeckTab?.let { it.busy && it.approvals.isEmpty() } == true
+        val orbMode = resolveComposerOrbMode(hasSend = hasSend, listening = listening, deckBusy = deckBusy)
+        val stopDeck: () -> Unit = {
+            activeDeckTab?.let { runtime.agentHub.cancel(it.bin) }
+        }
+        val latestSubmit by rememberUpdatedState(::submit)
+        val latestStopDeck by rememberUpdatedState(stopDeck)
         val shown = if (listening) speech.text else text
         val hint =
             when {
@@ -348,7 +426,7 @@ internal fun PromptBar(
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     val oneLine = '\n' !in text
                     when {
-                        e.key == Key.Enter && !e.isShiftPressed -> submit()
+                        e.key == Key.Enter && !e.isShiftPressed -> latestSubmit()
                         text.isEmpty() && panelShown && (e.key == Key.Tab || e.key == Key.DirectionUp) ->
                             focusManager.moveFocus(if (e.key == Key.Tab && e.isShiftPressed) FocusDirection.Previous else FocusDirection.Up)
                         text.isEmpty() && e.key == Key.DirectionRight -> focusManager.moveFocus(FocusDirection.Right)
@@ -364,11 +442,13 @@ internal fun PromptBar(
             if (nothing) {
                 val scheme = MaterialTheme.colorScheme
                 val pillShape = RoundedCornerShape(NothingTokens.ComposerRadius)
-                val pillBorder by animateColorAsState(
-                    targetValue = if (listening || focused) scheme.primary else scheme.outlineVariant,
-                    animationSpec = tween(180),
-                    label = "composerBorder",
-                )
+                val pillBorder =
+                    animateColorAsState(
+                        targetValue = if (listening || focused) scheme.primary else lerp(scheme.outlineVariant, scheme.primary, 0.32f),
+                        animationSpec = tween(180),
+                        label = "composerBorder",
+                    )
+                val pillFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.11f).copy(alpha = 0.98f)
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Bottom,
@@ -379,8 +459,20 @@ internal fun PromptBar(
                             .weight(1f)
                             .heightIn(min = PromptBarHeight)
                             .clip(pillShape)
-                            .background(scheme.surfaceContainerHigh.copy(alpha = 0.98f))
-                            .border(1.dp, pillBorder, pillShape)
+                            .background(pillFill)
+                            .drawWithContent {
+                                drawContent()
+                                val stroke = 1.15.dp.toPx()
+                                val half = stroke * 0.5f
+                                val r = NothingTokens.ComposerRadius.toPx()
+                                drawRoundRect(
+                                    color = pillBorder.value,
+                                    topLeft = Offset(half, half),
+                                    size = Size(size.width - stroke, size.height - stroke),
+                                    cornerRadius = CornerRadius(r, r),
+                                    style = Stroke(stroke),
+                                )
+                            }
                             .then(
                                 if (listening) {
                                     Modifier.drawBehind {
@@ -398,11 +490,11 @@ internal fun PromptBar(
                                 Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(scheme.surfaceContainerHighest)
+                                    .background(lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.22f))
                                     .tactilePress(onTap = { state.open() }, hapticOnTap = true),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AppsGridGlyph(scheme.onSurfaceVariant)
+                                AppsGridGlyph(scheme.primary.copy(alpha = 0.88f))
                             }
                         } else {
                             AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
@@ -418,7 +510,7 @@ internal fun PromptBar(
                             textStyle = Mono.copy(fontSize = 16.sp, lineHeight = 22.sp, color = if (listening) scheme.primary else scheme.onSurface),
                             cursorBrush = SolidColor(scheme.primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { submit() }),
+                            keyboardActions = KeyboardActions(onSend = { latestSubmit() }),
                             modifier = fieldModifier,
                             decorationBox = { inner ->
                                 Box(Modifier.padding(vertical = 14.dp, horizontal = 6.dp)) {
@@ -447,62 +539,20 @@ internal fun PromptBar(
                         }
                     }
 
-                    val orbBg by animateColorAsState(
-                        targetValue =
-                            when {
-                                listening -> scheme.error
-                                hasSend -> scheme.primary
-                                else -> scheme.primaryContainer
-                            },
-                        animationSpec = tween(180),
-                        label = "orbBg",
+                    ComposerOrb(
+                        orbMode = orbMode,
+                        listening = listening,
+                        opensVoice = opensVoice,
+                        onSubmit = { latestSubmit() },
+                        onStop = { latestStopDeck() },
+                        onTapMic = { if (speech.listening) speech.stop() else tapMic() },
+                        onHoldMic = { talk(hold = true) },
+                        onReleaseMic = { if (speech.listening) speech.stop() },
+                        onCancelMic = {
+                            speech.cancel()
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
                     )
-                    val orbCorner by animateDpAsState(
-                        targetValue = if (hasSend || listening) 18.dp else 26.dp,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
-                        label = "orbCorner",
-                    )
-                    val orbShape = RoundedCornerShape(orbCorner)
-                    Box(
-                        Modifier
-                            .size(PromptBarHeight)
-                            .clip(orbShape)
-                            .background(orbBg),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AnimatedContent(
-                            targetState = hasSend,
-                            transitionSpec = {
-                                (scaleIn(MotionSpecs.PressReboundSpring, initialScale = 0.62f) + fadeIn(tween(150))) togetherWith
-                                    (scaleOut(tween(110), targetScale = 0.62f) + fadeOut(tween(100)))
-                            },
-                            label = "sendOrMic",
-                        ) { sendMode ->
-                            if (sendMode) {
-                                Box(
-                                    Modifier
-                                        .size(PromptBarHeight)
-                                        .tactilePress(onTap = ::submit, hapticOnTap = true),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    SendArrowIcon(scheme.onPrimary)
-                                }
-                            } else {
-                                MicButton(
-                                    listening = listening,
-                                    voice = opensVoice,
-                                    standaloneOrb = true,
-                                    onTap = { if (speech.listening) speech.stop() else tapMic() },
-                                    onHold = { talk(hold = true) },
-                                    onRelease = { if (speech.listening) speech.stop() },
-                                    onCancel = {
-                                        speech.cancel()
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    },
-                                )
-                            }
-                        }
-                    }
                 }
             } else {
                 Row(
@@ -529,7 +579,7 @@ internal fun PromptBar(
                         textStyle = Mono.copy(fontSize = TextSize.Item, color = if (listening) activeAccent else Palette.foreground),
                         cursorBrush = SolidColor(activeAccent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { submit() }),
+                        keyboardActions = KeyboardActions(onSend = { latestSubmit() }),
                         modifier = fieldModifier,
                         decorationBox = { inner ->
                             Box(Modifier.padding(vertical = 12.dp)) {
@@ -542,21 +592,33 @@ internal fun PromptBar(
                     )
                     if (hasSend) {
                         Box(
-                            Modifier.clickable(onClick = ::submit).padding(horizontal = 10.dp, vertical = 12.dp),
+                            Modifier.clickable { latestSubmit() }.padding(horizontal = 10.dp, vertical = 12.dp),
                         ) { BasicText(enter, style = Mono.copy(color = Palette.accent)) }
                     }
-                    MicButton(
-                        listening = listening,
-                        voice = opensVoice,
-                        standaloneOrb = false,
-                        onTap = { if (speech.listening) speech.stop() else tapMic() },
-                        onHold = { talk(hold = true) },
-                        onRelease = { if (speech.listening) speech.stop() },
-                        onCancel = {
-                            speech.cancel()
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
-                    )
+                    if (orbMode == ComposerOrbMode.Stop) {
+                        Box(
+                            Modifier
+                                .size(PromptBarHeight)
+                                .background(Palette.red.copy(alpha = 0.16f))
+                                .tactilePress(onTap = stopDeck, hapticOnTap = true),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            StopSquareIcon(Palette.red)
+                        }
+                    } else {
+                        MicButton(
+                            listening = listening,
+                            voice = opensVoice,
+                            standaloneOrb = false,
+                            onTap = { if (speech.listening) speech.stop() else tapMic() },
+                            onHold = { talk(hold = true) },
+                            onRelease = { if (speech.listening) speech.stop() },
+                            onCancel = {
+                                speech.cancel()
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            },
+                        )
+                    }
                 }
             }
             if (agentsOpen) AgentsMenu(runtime, onDismiss = { agentsOpen = false }, onManage = ::manageAgents)
@@ -573,6 +635,86 @@ internal fun PromptBar(
 }
 
 private const val HOLD_MILLIS = 250L
+
+@Composable
+private fun ComposerOrb(
+    orbMode: ComposerOrbMode,
+    listening: Boolean,
+    opensVoice: Boolean,
+    onSubmit: () -> Unit,
+    onStop: () -> Unit,
+    onTapMic: () -> Unit,
+    onHoldMic: () -> Unit,
+    onReleaseMic: () -> Unit,
+    onCancelMic: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val orbBg =
+        animateColorAsState(
+            targetValue =
+                when {
+                    listening -> scheme.error
+                    orbMode == ComposerOrbMode.Stop -> scheme.primary
+                    orbMode == ComposerOrbMode.Send -> scheme.primary
+                    else -> scheme.primaryContainer
+                },
+            animationSpec = tween(180),
+            label = "orbBg",
+        )
+    val orbCorner by animateDpAsState(
+        targetValue = if (orbMode != ComposerOrbMode.Voice || listening) 16.dp else 26.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        label = "orbCorner",
+    )
+    val orbShape = RoundedCornerShape(orbCorner)
+    Box(
+        Modifier
+            .size(PromptBarHeight)
+            .clip(orbShape)
+            .drawBehind { drawRect(orbBg.value) },
+        contentAlignment = Alignment.Center,
+    ) {
+        AnimatedContent(
+            targetState = orbMode,
+            transitionSpec = {
+                (scaleIn(MotionSpecs.PressReboundSpring, initialScale = 0.62f) + fadeIn(tween(150))) togetherWith
+                    (scaleOut(tween(110), targetScale = 0.62f) + fadeOut(tween(100)))
+            },
+            label = "sendOrStopOrMic",
+        ) { mode ->
+            when (mode) {
+                ComposerOrbMode.Send ->
+                    Box(
+                        Modifier
+                            .size(PromptBarHeight)
+                            .tactilePress(onTap = onSubmit, hapticOnTap = true),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SendArrowIcon(scheme.onPrimary)
+                    }
+                ComposerOrbMode.Stop ->
+                    Box(
+                        Modifier
+                            .size(PromptBarHeight)
+                            .tactilePress(onTap = onStop, hapticOnTap = true),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        StopSquareIcon(scheme.onPrimary)
+                    }
+                ComposerOrbMode.Voice ->
+                    MicButton(
+                        listening = listening,
+                        voice = opensVoice,
+                        standaloneOrb = true,
+                        onTap = onTapMic,
+                        onHold = onHoldMic,
+                        onRelease = onReleaseMic,
+                        onCancel = onCancelMic,
+                    )
+            }
+        }
+    }
+}
 
 @Composable
 private fun MicButton(
@@ -666,6 +808,19 @@ private fun SendArrowIcon(color: Color) {
         drawLine(color, Offset(10f * u, 16f * u), Offset(10f * u, 4.2f * u), stroke, StrokeCap.Round)
         drawLine(color, Offset(5.2f * u, 9f * u), Offset(10f * u, 4.2f * u), stroke, StrokeCap.Round)
         drawLine(color, Offset(14.8f * u, 9f * u), Offset(10f * u, 4.2f * u), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun StopSquareIcon(color: Color) {
+    Canvas(Modifier.size(18.dp)) {
+        val u = size.width / 18f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(3f * u, 3f * u),
+            size = Size(12f * u, 12f * u),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.2f * u),
+        )
     }
 }
 

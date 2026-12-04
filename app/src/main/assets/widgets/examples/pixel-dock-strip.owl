@@ -63,7 +63,7 @@ strip "pixel-dock" {
       }
       Row {
         fill: width
-        height: 70
+        height: 54
         justify: spaceEvenly
         align: center
         padding: [4, 2]
@@ -73,47 +73,48 @@ strip "pixel-dock" {
           Box {
             weight: 1
             align: center
-            Column {
-              gap: 3
+            Box {
+              size: 48
               align: center
+              padding: 4
+              radius: 24 * corners
+              background: alpha(surface, 0.96)
+              border: 1
+              borderColor: isOpen ? signal : border
               onTap: {
                 openIndex = isOpen ? -1 : i
                 haptic("light")
               }
-              Box {
-                size: 52
-                align: center
-                padding: 8
-                radius: 26 * corners
-                background: alpha(surface, 0.96)
-                border: 1
-                borderColor: isOpen ? signal : border
-                if len(preview) == 1 {
-                  AppGlyph { appKey: preview[0].key; label: preview[0].label; glyphSize: 28 }
-                } else if len(preview) == 2 {
-                  Row {
-                    gap: 4
-                    align: center
-                    for item in preview {
-                      AppGlyph { appKey: item.key; label: item.label; glyphSize: 16 }
-                    }
-                  }
-                } else {
-                  Grid {
-                    columns: 2
-                    gap: 3
-                    for item in preview {
-                      AppGlyph { appKey: item.key; label: item.label; glyphSize: 15 }
-                    }
+              if len(preview) == 1 {
+                AppGlyph { appKey: preview[0].key; label: preview[0].label; glyphSize: 30 }
+              } else if len(preview) == 2 {
+                Row {
+                  gap: 2.5
+                  align: center
+                  for item in preview {
+                    AppGlyph { appKey: item.key; label: item.label; glyphSize: 19 }
                   }
                 }
-              }
-              Text {
-                text: folder.name ?? ""
-                fontSize: 11
-                color: isOpen ? signal : muted
-                align: center
-                maxLines: 1
+              } else if len(preview) == 3 {
+                Column {
+                  gap: 2
+                  align: center
+                  AppGlyph { appKey: preview[0].key; label: preview[0].label; glyphSize: 17 }
+                  Row {
+                    gap: 2.5
+                    align: center
+                    AppGlyph { appKey: preview[1].key; label: preview[1].label; glyphSize: 17 }
+                    AppGlyph { appKey: preview[2].key; label: preview[2].label; glyphSize: 17 }
+                  }
+                }
+              } else {
+                Grid {
+                  columns: 2
+                  gap: 2
+                  for item in preview {
+                    AppGlyph { appKey: item.key; label: item.label; glyphSize: 17 }
+                  }
+                }
               }
             }
             Popup {

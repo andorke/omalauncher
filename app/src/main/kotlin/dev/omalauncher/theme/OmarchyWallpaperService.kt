@@ -10,6 +10,8 @@ import android.os.Handler
 import android.os.Looper
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import dev.omalauncher.ui.decodeForScreen
 import dev.omalauncher.ui.wallpaperCrop
 import java.util.concurrent.Executors
@@ -32,6 +34,7 @@ class OmarchyWallpaperService : WallpaperService() {
         private var isNothing = false
         private var dotField = false
         private var forceDotField = false
+        private var accentSource = "system"
 
         private var xOffset = 0.5f
 
@@ -82,15 +85,17 @@ class OmarchyWallpaperService : WallpaperService() {
             decoder.execute {
                 val savedStyle = StyleStore.read(this@OmarchyWallpaperService)
                 val nothing = savedStyle[Style.APPEARANCE] == "nothing"
+                val nextAccent = savedStyle[Style.ACCENT_SOURCE]
                 val pattern = savedStyle[Style.WALLPAPER_PATTERN]
                 val nextForceDot = pattern == "dots"
                 val nextDot = nextForceDot || (pattern == "auto" && nothing)
                 val (themeColors, file) = ThemeStore.savedSelection(this@OmarchyWallpaperService) ?: (emptyMap<String, String>() to null)
                 val decoded = if (file?.path != loadedPath) file?.let { decodeForScreen(it, this@OmarchyWallpaperService) } else null
                 main.post {
-                    val colorsChanged = themeColors != colors || nothing != isNothing
+                    val colorsChanged = themeColors != colors || nothing != isNothing || nextAccent != accentSource
                     colors = themeColors
                     isNothing = nothing
+                    accentSource = nextAccent
                     dotField = nextDot
                     forceDotField = nextForceDot
                     if (file?.path != loadedPath) {
@@ -104,15 +109,36 @@ class OmarchyWallpaperService : WallpaperService() {
             }
         }
 
+        private fun resolvedAccentArgb(): Int {
+            val isLight = colors["mode"] == "light"
+            val themeSig = colors["signal"]?.let { runCatching { androidx.compose.ui.graphics.Color(Color.parseColor(it)) }.getOrNull() }
+            val themeAcc = androidx.compose.ui.graphics.Color(color("accent", Color.BLUE))
+            return SystemAccent.resolve(
+                isNothing = isNothing,
+                isLight = isLight,
+                source = accentSource,
+                liveWallpaperActive = true,
+                systemDark = null,
+                systemLight = null,
+                themeSignal = themeSig,
+                themeAccent = themeAcc,
+            ).signal.toArgb()
+        }
+
         private fun draw() {
             val holder = surfaceHolder
             val canvas = runCatching { holder.lockHardwareCanvas() }.getOrNull() ?: return
             try {
                 if (forceDotField || (dotField && bitmap == null)) {
+                    val rawBg = androidx.compose.ui.graphics.Color(color("background", Color.BLACK))
+                    val rawFg = androidx.compose.ui.graphics.Color(color("foreground", Color.WHITE))
+                    val sig = androidx.compose.ui.graphics.Color(resolvedAccentArgb())
+                    val bgArgb = if (isNothing) lerp(rawBg, sig, 0.03f).toArgb() else rawBg.toArgb()
+                    val fgArgb = if (isNothing) lerp(rawFg, sig, 0.16f).toArgb() else rawFg.toArgb()
                     DotFieldGeometry.drawOnAndroidCanvas(
                         canvas = canvas,
-                        bgArgb = color("background", Color.BLACK),
-                        fgArgb = color("foreground", Color.WHITE),
+                        bgArgb = bgArgb,
+                        fgArgb = fgArgb,
                         density = resources.displayMetrics.density,
                         xOffset = xOffset,
                     )
@@ -136,9 +162,8 @@ class OmarchyWallpaperService : WallpaperService() {
         /** The theme palette, accent first: Android seeds its system colors from the most prominent one. */
         override fun onComputeColors(): WallpaperColors? {
             if (colors.isEmpty()) return null
-            val primaryKey = if (isNothing) "signal" else "accent"
-            val primary = Color.valueOf(color(primaryKey, color("accent", Color.BLUE)))
-            val secondary = Color.valueOf(color("magenta", color(primaryKey, Color.BLUE)))
+            val primary = Color.valueOf(resolvedAccentArgb())
+            val secondary = Color.valueOf(color("magenta", resolvedAccentArgb()))
             val tertiary = Color.valueOf(color("background", Color.BLACK))
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return WallpaperColors(primary, secondary, tertiary)
             val hints =

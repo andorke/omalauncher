@@ -15,7 +15,6 @@ import dev.ai.elements.core.model.FilePart
 import dev.ai.elements.core.model.Message
 import dev.ai.elements.core.model.Role
 import dev.ai.elements.core.model.TextPart
-import dev.ai.elements.core.model.ToolCategory
 import dev.ai.elements.core.model.ToolKind
 import dev.ai.elements.core.model.ToolPart
 import dev.ai.elements.core.model.ToolState
@@ -121,6 +120,9 @@ class AgentChatProjection(
         now: Long = clock(),
     ) {
         if (chunk.isEmpty()) return
+        if (activeTextId == null && activeAssistantHasVisibleText()) {
+            detachActiveAssistant(now)
+        }
         ensureActiveAssistant(now)
         closeReasoning(now)
         completeRunningTool(now)
@@ -135,6 +137,9 @@ class AgentChatProjection(
         sub: Boolean,
         now: Long = clock(),
     ) {
+        if (activeAssistantHasVisibleText()) {
+            detachActiveAssistant(now)
+        }
         ensureActiveAssistant(now)
         closeReasoning(now)
         closeText(now)
@@ -153,7 +158,7 @@ class AgentChatProjection(
                 input = inputJson,
                 title = label,
                 kind = if (sub) ToolKind.Delegation(task = label) else ToolKind.Function,
-                category = toolCategory(act.verb),
+                category = null,
                 location = loc,
             ),
             now,
@@ -180,7 +185,7 @@ class AgentChatProjection(
                 name = approval.act.verb.name.lowercase(),
                 input = inputJson,
                 title = approval.label,
-                category = toolCategory(approval.act.verb),
+                category = null,
                 location = approval.act.what.takeIf { it.isNotEmpty() && isFileVerb(approval.act.verb) },
             ),
             now,
@@ -333,6 +338,19 @@ class AgentChatProjection(
 
     fun lastUserPrompt(): String? = state.messages.lastOrNull { it.role == Role.USER }?.text?.takeIf { it.isNotBlank() }
 
+    private fun activeAssistantHasVisibleText(): Boolean {
+        val id = activeAssistantId ?: return false
+        val msg = state.messages.lastOrNull { it.id == id } ?: return false
+        return msg.parts.any { (it is TextPart && it.text.isNotBlank()) || it is FilePart }
+    }
+
+    private fun detachActiveAssistant(now: Long) {
+        closeReasoning(now)
+        closeText(now)
+        completeRunningTool(now)
+        activeAssistantId = null
+    }
+
     private fun ensureActiveAssistant(now: Long) {
         if (activeAssistantId != null) return
         val id = nextId("a")
@@ -435,17 +453,5 @@ class AgentChatProjection(
 
         private fun isFileVerb(verb: Act.Verb): Boolean =
             verb == Act.Verb.Read || verb == Act.Verb.Write || verb == Act.Verb.Edit || verb == Act.Verb.Delete
-
-        private fun toolCategory(verb: Act.Verb): ToolCategory =
-            when (verb) {
-                Act.Verb.Run -> ToolCategory.EXECUTE
-                Act.Verb.Read -> ToolCategory.READ
-                Act.Verb.Write, Act.Verb.Edit -> ToolCategory.EDIT
-                Act.Verb.Delete -> ToolCategory.DELETE
-                Act.Verb.Search -> ToolCategory.SEARCH
-                Act.Verb.SearchWeb -> ToolCategory.FETCH
-                Act.Verb.Plan -> ToolCategory.THINK
-                Act.Verb.Subtask, Act.Verb.Tool -> ToolCategory.OTHER
-            }
     }
 }

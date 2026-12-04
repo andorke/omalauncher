@@ -40,4 +40,21 @@ class SystemAccentTest {
             SystemAccent.resolve(true, false, "theme", false, myDark, myLight, custom, omarchy).signal,
         )
     }
+
+    @Test fun presetsResolveInDarkAndLightAndDecodeInStyle() {
+        val omarchy = Color(0xFF7AA2F7)
+        for (preset in SystemAccent.PRESETS) {
+            assertEquals(
+                preset.dark.signal,
+                SystemAccent.resolve(true, false, preset.id, false, null, null, null, omarchy).signal,
+            )
+            assertEquals(
+                preset.light.signal,
+                SystemAccent.resolve(true, true, preset.id, false, null, null, null, omarchy).signal,
+            )
+            val decoded = StyleFile.decode(mapOf(Style.ACCENT_SOURCE.key to preset.id))
+            assertEquals(emptyList<String>(), decoded.problems)
+            assertEquals(preset.id, decoded.style[Style.ACCENT_SOURCE])
+        }
+    }
 }

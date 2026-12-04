@@ -134,7 +134,7 @@ class Runtime(
     val phoneFolders = PhoneFolders(context)
 
     /** `omalauncher` in the guest; `phone` is its old name. */
-    private val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope) }
+    private val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }) }
     val proxyBridge by lazy { ProxyBridge(context, proot, scope) }
 
     /** Computers linked through the Omarchy plugin, over SSH to the guest. */
@@ -151,6 +151,17 @@ class Runtime(
     val voice by voiceSession
 
     val glance by lazy { GlanceStore(context, calendar, location, widgets.services, scope) }
+
+    private val notificationShade by lazy {
+        dev.omalauncher.system.NotificationShadeOpener(
+            context,
+            dev.omalauncher.system.PhoneControlHost(context),
+            dev.omalauncher.system.ShizukuHost(context),
+            scope,
+        )
+    }
+
+    fun expandNotificationShade() = notificationShade.expand()
 
     init {
         agents.release = { agent ->
@@ -384,8 +395,11 @@ class Runtime(
             }
     }
 
-    fun startLinux() {
-        if (!linuxStopped) return
+    fun startLinux(onReady: (() -> Unit)? = null) {
+        if (!linuxStopped) {
+            if (onReady != null) runWhenLinuxReady(onReady)
+            return
+        }
         saveStopped(false)
         val before = linuxJob
         linuxJob =
@@ -393,7 +407,26 @@ class Runtime(
                 before?.join()
                 proot.stopped = false
                 withService { bootstrap.run() }
+                if (!linuxStopped && !proot.stopped) onReady?.invoke()
             }
+    }
+
+    fun runWhenLinuxReady(action: () -> Unit) {
+        if (linux || (bootstrap.rootfsReady && !linuxStopped && !proot.stopped)) {
+            action()
+            return
+        }
+        if (bootstrap.rootfsReady && linuxStopped) {
+            startLinux(action)
+            return
+        }
+        val activeJob = linuxJob
+        if (bootstrap.rootfsReady && !linuxStopped && activeJob != null) {
+            scope.launch {
+                activeJob.join()
+                if (!linuxStopped && !proot.stopped) action()
+            }
+        }
     }
 
     fun removeLinux() {
@@ -628,7 +661,7 @@ class Runtime(
         name: String,
         agent: Agent? = null,
     ) {
-        if (!linux) {
+        if (!linux && !(bootstrap.rootfsReady && !linuxStopped)) {
             openSettings(SettingsPage.Linux)
             return
         }
@@ -648,10 +681,17 @@ class Runtime(
 
     private val builtInTerminal get() = style.style[Style.TERMINAL_BUILT_IN] && TerminalLibrary.available
 
-    fun open(shortcut: Shortcut) {
+    fun open(
+        shortcut: Shortcut,
+        anchorView: android.view.View? = null,
+        sourceBounds: android.graphics.Rect? = null,
+    ) {
         shortcut.linux?.let { pinned -> launch(linuxApps.apps.firstOrNull { it.id == pinned.id } ?: pinned) }
-        shortcut.component?.let { c -> androidApps.pinned(c, shortcut.profile)?.let(androidApps::open) ?: androidApps.open(c, shortcut.profile) }
-        shortcut.androidShortcut?.let { androidApps.open(it, shortcut.profile) }
+        shortcut.component?.let { c ->
+            androidApps.pinned(c, shortcut.profile)?.let { androidApps.open(it, anchorView, sourceBounds) }
+                ?: androidApps.open(c, shortcut.profile, anchorView, sourceBounds)
+        }
+        shortcut.androidShortcut?.let { androidApps.open(it, shortcut.profile, anchorView, sourceBounds) }
         shortcut.owl?.let(::openOwlApp)
     }
 
@@ -737,7 +777,7 @@ class Runtime(
         keepChildren: Boolean,
         onExit: () -> Unit,
     ) {
-        if (!linux) {
+        if (!linux && !(bootstrap.rootfsReady && !linuxStopped)) {
             openSettings(SettingsPage.Linux)
             onExit()
             return

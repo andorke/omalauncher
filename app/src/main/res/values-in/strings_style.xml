@@ -138,6 +138,7 @@
     <string name="gestures_swipe_up">geser ke atas</string>
     <string name="gestures_swipe_down">geser ke bawah</string>
     <string name="gestures_nothing">tidak ada</string>
+    <string name="gestures_notifications">panel notifikasi</string>
     <string name="gestures_has_errors">%1$s (ada error)</string>
     <string name="gestures_missing">%1$s (hilang)</string>
     <string name="gestures_edit">edit</string>
@@ -162,6 +163,12 @@
     <string name="style_accent_source">aksen</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">ungu</string>
+    <string name="style_accent_sage">sage</string>
+    <string name="style_accent_sand">pasir</string>
+    <string name="style_accent_red">merah</string>
+    <string name="style_accent_blue">biru</string>
+    <string name="style_accent_rose">mawar</string>
     <string name="style_accent_theme">tema</string>
     <string name="style_icon_look">gaya ikon</string>
     <string name="style_icon_auto">otomatis</string>
@@ -172,4 +179,10 @@
     <string name="style_wallpaper_auto">otomatis</string>
     <string name="style_wallpaper_dots">titik</string>
     <string name="style_wallpaper_off">mati</string>
+    <string name="style_icon_shape">bentuk ikon</string>
+    <string name="style_shape_circle">lingkaran</string>
+    <string name="style_shape_square">persegi</string>
+    <string name="style_shape_cookie4">kue 4</string>
+    <string name="style_shape_cookie7">kue 7</string>
+    <string name="style_shape_arch">lengkung</string>
 </resources>

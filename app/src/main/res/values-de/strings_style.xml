@@ -140,6 +140,7 @@
     <string name="gestures_swipe_up">nach oben wischen</string>
     <string name="gestures_swipe_down">nach unten wischen</string>
     <string name="gestures_nothing">nichts</string>
+    <string name="gestures_notifications">benachrichtigungsleiste</string>
     <string name="gestures_has_errors">%1$s (hat fehler)</string>
     <string name="gestures_missing">%1$s (fehlt)</string>
     <string name="gestures_edit">bearbeiten</string>
@@ -164,6 +165,12 @@
     <string name="style_accent_source">akzent</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">violett</string>
+    <string name="style_accent_sage">salbei</string>
+    <string name="style_accent_sand">sand</string>
+    <string name="style_accent_red">rot</string>
+    <string name="style_accent_blue">blau</string>
+    <string name="style_accent_rose">rosé</string>
     <string name="style_accent_theme">theme</string>
     <string name="style_icon_look">symbolstil</string>
     <string name="style_icon_auto">auto</string>
@@ -174,4 +181,10 @@
     <string name="style_wallpaper_auto">auto</string>
     <string name="style_wallpaper_dots">punkte</string>
     <string name="style_wallpaper_off">aus</string>
+    <string name="style_icon_shape">symbolform</string>
+    <string name="style_shape_circle">kreis</string>
+    <string name="style_shape_square">quadrat</string>
+    <string name="style_shape_cookie4">keks 4</string>
+    <string name="style_shape_cookie7">keks 7</string>
+    <string name="style_shape_arch">bogen</string>
 </resources>

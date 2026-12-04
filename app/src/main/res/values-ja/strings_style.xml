@@ -138,6 +138,7 @@
     <string name="gestures_swipe_up">上にスワイプ</string>
     <string name="gestures_swipe_down">下にスワイプ</string>
     <string name="gestures_nothing">なし</string>
+    <string name="gestures_notifications">通知シェード</string>
     <string name="gestures_has_errors">%1$s（エラーあり）</string>
     <string name="gestures_missing">%1$s（ファイルなし）</string>
     <string name="gestures_edit">編集</string>
@@ -162,6 +163,12 @@
     <string name="style_accent_source">アクセント</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">バイオレット</string>
+    <string name="style_accent_sage">セージ</string>
+    <string name="style_accent_sand">サンド</string>
+    <string name="style_accent_red">レッド</string>
+    <string name="style_accent_blue">ブルー</string>
+    <string name="style_accent_rose">ローズ</string>
     <string name="style_accent_theme">テーマ</string>
     <string name="style_icon_look">アイコンスタイル</string>
     <string name="style_icon_auto">自動</string>
@@ -172,4 +179,10 @@
     <string name="style_wallpaper_auto">自動</string>
     <string name="style_wallpaper_dots">ドット</string>
     <string name="style_wallpaper_off">オフ</string>
+    <string name="style_icon_shape">アイコンの形</string>
+    <string name="style_shape_circle">丸</string>
+    <string name="style_shape_square">四角</string>
+    <string name="style_shape_cookie4">クッキー 4</string>
+    <string name="style_shape_cookie7">クッキー 7</string>
+    <string name="style_shape_arch">アーチ</string>
 </resources>

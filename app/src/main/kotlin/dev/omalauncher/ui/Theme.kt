@@ -174,6 +174,8 @@ object LauncherStyle {
 
     val iconLook get() = IconLook.of(style[Style.ICON_LOOK])
 
+    val iconShape get() = ExpressiveIconShape.of(style[Style.ICON_SHAPE])
+
     val resolvedIconLook
         get() =
             when (val l = iconLook) {
@@ -210,7 +212,7 @@ object LauncherStyle {
 
     val signalSoftColor get() = signalColors.signalSoft
 
-    val iconTint get() = if (resolvedIconLook == IconLook.Accent) Palette.accent else Palette.foreground
+    val iconTint get() = if (resolvedIconLook == IconLook.Accent) signalColor else Palette.foreground
 
     val displayFont get() = if (isNothing) dotFont else font
 
@@ -248,6 +250,10 @@ object LauncherStyle {
     val agentDeckMode get() = style[Style.AGENT_DECK_MODE]
 
     val agentDeckStatusTop get() = style[Style.AGENT_DECK_STATUS_POS] == "top"
+
+    val mascotName get() = style[Style.MASCOT_NAME]
+
+    val mascot3d get() = style[Style.MASCOT_3D]
 
     val tileBorder: Color get() = color(style[Style.TILE_BORDER], Palette.border)
 

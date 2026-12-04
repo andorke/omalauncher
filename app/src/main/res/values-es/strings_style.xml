@@ -142,6 +142,7 @@
     <string name="gestures_swipe_up">deslizar hacia arriba</string>
     <string name="gestures_swipe_down">deslizar hacia abajo</string>
     <string name="gestures_nothing">nada</string>
+    <string name="gestures_notifications">panel de notificaciones</string>
     <string name="gestures_has_errors">%1$s (tiene errores)</string>
     <string name="gestures_missing">%1$s (falta)</string>
     <string name="gestures_edit">editar</string>
@@ -166,6 +167,12 @@
     <string name="style_accent_source">acento</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">violeta</string>
+    <string name="style_accent_sage">salvia</string>
+    <string name="style_accent_sand">arena</string>
+    <string name="style_accent_red">rojo</string>
+    <string name="style_accent_blue">azul</string>
+    <string name="style_accent_rose">rosa</string>
     <string name="style_accent_theme">tema</string>
     <string name="style_icon_look">estilo de iconos</string>
     <string name="style_icon_auto">auto</string>
@@ -176,4 +183,10 @@
     <string name="style_wallpaper_auto">auto</string>
     <string name="style_wallpaper_dots">puntos</string>
     <string name="style_wallpaper_off">no</string>
+    <string name="style_icon_shape">forma de icono</string>
+    <string name="style_shape_circle">círculo</string>
+    <string name="style_shape_square">cuadrado</string>
+    <string name="style_shape_cookie4">galleta 4</string>
+    <string name="style_shape_cookie7">galleta 7</string>
+    <string name="style_shape_arch">arco</string>
 </resources>

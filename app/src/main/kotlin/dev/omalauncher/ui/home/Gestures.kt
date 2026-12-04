@@ -21,8 +21,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import dev.omalauncher.storage.LauncherData
@@ -74,15 +76,38 @@ class Gestures(
 
     companion object {
         const val NONE = "none"
+        const val NOTIFICATIONS = "notifications"
         private const val OLD_SWIPE_UP = "gesture_swipe_up"
         private const val MOVED = "gestures_in_style"
     }
 }
 
-internal fun Runtime.panelOf(choice: String) = choice.takeIf { it != Gestures.NONE }?.takeIf { widgets.panelInstance(it) != null }
+sealed interface SwipeDownTarget {
+    data object None : SwipeDownTarget
+
+    data object Notifications : SwipeDownTarget
+
+    data class Panel(
+        val fileName: String,
+    ) : SwipeDownTarget
+}
+
+internal fun Runtime.swipeDownTarget(): SwipeDownTarget =
+    when (val choice = gestures.swipeDown) {
+        Gestures.NONE -> SwipeDownTarget.None
+        Gestures.NOTIFICATIONS -> SwipeDownTarget.Notifications
+        else -> panelOf(choice)?.let(SwipeDownTarget::Panel) ?: SwipeDownTarget.None
+    }
+
+internal fun Runtime.panelOf(choice: String) =
+    choice.takeIf { it != Gestures.NONE && it != Gestures.NOTIFICATIONS }?.takeIf { widgets.panelInstance(it) != null }
 
 internal fun Runtime.gestureLabel(choice: String) =
-    if (choice == Gestures.NONE) gestures.context.getString(R.string.gestures_nothing) else widgets.panels().firstOrNull { it.file.name == choice }?.name ?: choice.removeSuffix(".owl")
+    when (choice) {
+        Gestures.NONE -> gestures.context.getString(R.string.gestures_nothing)
+        Gestures.NOTIFICATIONS -> gestures.context.getString(R.string.gestures_notifications)
+        else -> widgets.panels().firstOrNull { it.file.name == choice }?.name ?: choice.removeSuffix(".owl")
+    }
 
 internal fun Runtime.gestureProblems(): List<Pair<String, List<String>>> {
     val context = gestures.context
@@ -119,10 +144,25 @@ internal fun Modifier.drawerSwipe(
     )
 }
 
-private enum class HomeDrag { Undecided, Drawer, Pull, Ignored }
+private sealed interface HomeDragState {
+    data object Undecided : HomeDragState
+
+    data object Drawer : HomeDragState
+
+    data class PullPanel(
+        val name: String,
+    ) : HomeDragState
+
+    data class NotificationShade(
+        var distancePx: Float = 0f,
+        var triggered: Boolean = false,
+    ) : HomeDragState
+
+    data object Ignored : HomeDragState
+}
 
 private class DragTrack {
-    var kind = HomeDrag.Undecided
+    var state: HomeDragState = HomeDragState.Undecided
 }
 
 @Composable
@@ -132,10 +172,14 @@ internal fun Modifier.homeSwipe(
     enabled: Boolean = true,
 ): Modifier {
     val gestures = runtime.gestures
+    val haptics = LocalHapticFeedback.current
     val drawerShown by remember(state) { derivedStateOf { state.drawer.value > 0f } }
     // Box is inline in Compose: reading whether the drawer shows here would recompose all of home each time it opens or closes.
     val drags = gestures.swipeUp != Gestures.NONE || gestures.swipeDown != Gestures.NONE || drawerShown
-    val screenHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val density = LocalDensity.current
+    val screenHeight = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+    val shadeDistancePx = with(density) { 44.dp.toPx() }
+    val shadeFlingPx = with(density) { 850.dp.toPx() }
     val drag = remember { DragTrack() }
     // Compose drops a drag under way when its handler is replaced.
     return draggable(
@@ -143,32 +187,55 @@ internal fun Modifier.homeSwipe(
         enabled = enabled && drags,
         state =
             rememberDraggableState { dy ->
-                if (drag.kind == HomeDrag.Undecided && dy != 0f) {
-                    drag.kind =
+                if (drag.state == HomeDragState.Undecided && dy != 0f) {
+                    drag.state =
                         when {
-                            state.drawer.value > 0f -> HomeDrag.Drawer
-                            dy < 0f && gestures.swipeUp != Gestures.NONE -> HomeDrag.Drawer
-                            dy > 0f -> runtime.panelOf(gestures.swipeDown)?.let { name -> state.pulled = name; HomeDrag.Pull } ?: HomeDrag.Ignored
-                            else -> HomeDrag.Ignored
+                            state.drawer.value > 0f -> HomeDragState.Drawer
+                            dy < 0f && gestures.swipeUp != Gestures.NONE -> HomeDragState.Drawer
+                            dy > 0f ->
+                                when (val target = runtime.swipeDownTarget()) {
+                                    SwipeDownTarget.Notifications -> HomeDragState.NotificationShade()
+                                    is SwipeDownTarget.Panel -> {
+                                        state.pulled = target.fileName
+                                        HomeDragState.PullPanel(target.fileName)
+                                    }
+                                    SwipeDownTarget.None -> HomeDragState.Ignored
+                                }
+                            else -> HomeDragState.Ignored
                         }
                 }
-                when (drag.kind) {
-                    HomeDrag.Drawer -> state.dragBy(-dy / screenHeight)
-                    HomeDrag.Pull -> state.pullBy(dy / screenHeight)
-                    else -> {}
+                when (val current = drag.state) {
+                    HomeDragState.Drawer -> state.dragBy(-dy / screenHeight)
+                    is HomeDragState.PullPanel -> state.pullBy(dy / screenHeight)
+                    is HomeDragState.NotificationShade -> {
+                        current.distancePx = (current.distancePx + dy).coerceAtLeast(0f)
+                        if (!current.triggered && current.distancePx >= shadeDistancePx) {
+                            current.triggered = true
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            runtime.expandNotificationShade()
+                        }
+                    }
+                    HomeDragState.Undecided, HomeDragState.Ignored -> {}
                 }
             },
         onDragStarted = {
-            drag.kind = HomeDrag.Undecided
+            drag.state = HomeDragState.Undecided
             state.startPull()
         },
         onDragStopped = { velocity ->
-            when (drag.kind) {
-                HomeDrag.Drawer -> state.settle(velocity)
-                HomeDrag.Pull -> state.settlePull(velocity)
-                else -> {}
+            when (val current = drag.state) {
+                HomeDragState.Drawer -> state.settle(velocity)
+                is HomeDragState.PullPanel -> state.settlePull(velocity)
+                is HomeDragState.NotificationShade -> {
+                    if (!current.triggered && velocity >= shadeFlingPx) {
+                        current.triggered = true
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        runtime.expandNotificationShade()
+                    }
+                }
+                HomeDragState.Undecided, HomeDragState.Ignored -> {}
             }
-            drag.kind = HomeDrag.Undecided
+            drag.state = HomeDragState.Undecided
         },
     )
 }
@@ -223,11 +290,12 @@ fun GesturesScreen(
     val gestures = runtime.gestures
     val panels = runtime.widgets.panels().map { it.file.name to if (it.program == null) stringResource(R.string.gestures_has_errors, it.name) else it.name }
     val nothing = Gestures.NONE to stringResource(R.string.gestures_nothing)
+    val notifications = Gestures.NOTIFICATIONS to stringResource(R.string.gestures_notifications)
     OverlayPanel(stringResource(R.string.gestures_title), onDismiss, contentWidth = ReadingWidth) {
         GestureRow(stringResource(R.string.gestures_swipe_up), panels + listOf(nothing), gestures.swipeUp) { gestures.swipeUp = it }
         EditPanel(runtime, gestures.swipeUp, onAgent)
         Spacer(Modifier.height(8.dp))
-        GestureRow(stringResource(R.string.gestures_swipe_down), listOf(nothing) + panels, gestures.swipeDown) { gestures.swipeDown = it }
+        GestureRow(stringResource(R.string.gestures_swipe_down), listOf(notifications, nothing) + panels, gestures.swipeDown) { gestures.swipeDown = it }
         EditPanel(runtime, gestures.swipeDown, onAgent)
         BasicText(
             stringResource(R.string.gestures_hint),

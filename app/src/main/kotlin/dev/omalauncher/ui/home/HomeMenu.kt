@@ -28,7 +28,12 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.widgets.lang.OwlKind
 import dev.omalauncher.widgets.newOwlCommand
 import kotlinx.coroutines.launch
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.platform.LocalContext
+import dev.omalauncher.ui.AccentSwatchRow
 import dev.omalauncher.ui.BracketAction
+import dev.omalauncher.ui.IconShapePickerRow
+import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
@@ -96,8 +101,9 @@ fun HomeMenu(
                             Triple(R.string.home_create_app, "app") { newOwlCommand(it, OwlKind.App) },
                             Triple(R.string.home_create_panel, "panel") { newOwlCommand(it, OwlKind.Panel) },
                         )
+                    val actionColor = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.primary else Palette.accent
                     for ((title, label, command) in kinds) {
-                        BracketAction(stringResource(title), Palette.accent) {
+                        BracketAction(stringResource(title), actionColor) {
                             state.homeMenuOpen = false
                             if (linux) state.withAgent(runtime, "New $label", command) else state.show(SettingsPage.Linux)
                         }
@@ -112,6 +118,26 @@ fun HomeMenu(
         MenuItem(stringResource(R.string.home_browse_store)) {
             state.homeMenuOpen = false
             state.show(SettingsPage.Store)
+        }
+        val context = LocalContext.current
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            AccentSwatchRow(
+                styleStore = runtime.style,
+                compact = true,
+                showLabel = true,
+            )
+        }
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            IconShapePickerRow(
+                styleStore = runtime.style,
+                compact = true,
+            )
+        }
+        if (!runtime.themes.liveWallpaperActive) {
+            MenuItem(stringResource(R.string.home_sync_wallpaper)) {
+                state.homeMenuOpen = false
+                runCatching { context.startActivity(runtime.themes.liveWallpaperIntent()) }
+            }
         }
         Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             ThemeStrip(
@@ -132,6 +158,8 @@ private fun Menu(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
+    val nothing = LauncherStyle.isNothing
+    val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
             .fillMaxSize()
@@ -143,7 +171,12 @@ private fun Menu(
         Column(
             Modifier
                 .widthIn(min = 240.dp, max = 360.dp)
-                .frame(2.dp, Palette.accent, Palette.background, radius = 20.dp)
+                .frame(
+                    if (nothing) 1.dp else 2.dp,
+                    if (nothing) scheme.primary.copy(alpha = 0.55f) else Palette.accent,
+                    if (nothing) scheme.surfaceContainerHigh else Palette.background,
+                    radius = if (nothing) 24.dp else 20.dp,
+                )
                 .clickable(enabled = false) {}
                 .holdsKeys()
                 .padding(8.dp),

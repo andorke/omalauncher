@@ -1190,6 +1190,7 @@ class WidgetEngine(
             `omalauncher calls [limit|dial <number>]`, `omalauncher contacts [query]`,
             `omalauncher clipboard [get|set <text>]`, `omalauncher media [play|pause|toggle|next|prev]`,
             `omalauncher volume [stream level]`, `omalauncher modes [dnd on|off|torch on|off]`,
+            `omalauncher mascot [новое имя]` (имя маскота на главном экране, по умолчанию «Гусь Петя»; когда пользователь просит сменить имя маскота, вызови эту команду),
             `omalauncher alarm`, `omalauncher system`,
             `omalauncher ui <tree|tap|click|text|swipe|key|wait>` (в foss-сборке при включённом Accessibility),
             `omalauncher shell <cmd>` (в foss-сборке через Shizuku), `omalauncher proxy [status|restart]` (статус и перезапуск

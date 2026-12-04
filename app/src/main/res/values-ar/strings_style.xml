@@ -178,6 +178,7 @@
     <string name="gestures_swipe_down">السحب للأسفل</string>
     <!-- What a swipe opens when it opens no panel. -->
     <string name="gestures_nothing">لا شيء</string>
+    <string name="gestures_notifications">لوحة الإشعارات</string>
     <!-- %1$s is a panel's name. -->
     <string name="gestures_has_errors">⁨%1$s⁩ (توجد أخطاء)</string>
     <!-- %1$s is the file name of a panel that is gone. -->
@@ -209,6 +210,12 @@
     <string name="style_accent_source">اللون المميز</string>
     <string name="style_accent_system">material you</string>
     <string name="style_accent_aqua">aqua 2027</string>
+    <string name="style_accent_violet">بنفسجي</string>
+    <string name="style_accent_sage">أخضر هادئ</string>
+    <string name="style_accent_sand">رملي</string>
+    <string name="style_accent_red">أحمر</string>
+    <string name="style_accent_blue">أزرق</string>
+    <string name="style_accent_rose">وردي</string>
     <string name="style_accent_theme">السمة</string>
     <string name="style_icon_look">نمط الأيقونات</string>
     <string name="style_icon_auto">تلقائي</string>
@@ -219,4 +226,10 @@
     <string name="style_wallpaper_auto">تلقائي</string>
     <string name="style_wallpaper_dots">نقاط</string>
     <string name="style_wallpaper_off">إيقاف</string>
+    <string name="style_icon_shape">شكل الأيقونة</string>
+    <string name="style_shape_circle">دائرة</string>
+    <string name="style_shape_square">مربع</string>
+    <string name="style_shape_cookie4">بسكويت 4</string>
+    <string name="style_shape_cookie7">بسكويت 7</string>
+    <string name="style_shape_arch">قوس</string>
 </resources>

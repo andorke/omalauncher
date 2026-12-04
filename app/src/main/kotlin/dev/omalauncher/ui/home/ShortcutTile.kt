@@ -24,9 +24,16 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.remember
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -53,19 +60,30 @@ fun ShortcutTile(
     focused: Boolean,
     modifier: Modifier,
     onTap: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
+    onTapWithBounds: ((android.graphics.Rect?) -> Unit)? = null,
     paused: Boolean = false,
     clone: Boolean = false,
     dot: Boolean = false,
+    labelAlpha: (() -> Float)? = null,
 ) {
     val mono = LauncherStyle.monochromeIcons
     val bare = LauncherStyle.bareAppIcons
     val name = spokenLabel(label, shortcut.profile, clone)
     val spoken = if (dot) stringResource(R.string.home_app_has_notifications, name) else name
+    val view = LocalView.current
+    val iconBoundsRef = remember { arrayOfNulls<android.graphics.Rect>(1) }
     BoxWithConstraints(
         modifier
             .alpha(if (paused) PausedAlpha else 1f)
             .tileFrame(focused)
-            .tactilePress(onTap = onTap, hapticOnTap = true)
+            .tactilePress(
+                onTap = {
+                    if (onTapWithBounds != null) onTapWithBounds(iconBoundsRef[0]) else onTap()
+                },
+                onLongPress = onLongPress,
+                hapticOnTap = true,
+            )
             .padding(4.dp),
     ) {
         val showLabel = showsLabel()
@@ -78,7 +96,22 @@ fun ShortcutTile(
             val bmp = icon
             val tint = LauncherStyle.iconTint
             val initialsFont = if (LauncherStyle.isNothing) LauncherStyle.displayFont else LauncherStyle.bodyFont
-            Box(Modifier.notificationDot(dot)) {
+            Box(
+                Modifier
+                    .onGloballyPositioned { coords ->
+                        val b = coords.boundsInRoot()
+                        val loc = IntArray(2)
+                        view.getLocationOnScreen(loc)
+                        iconBoundsRef[0] =
+                            android.graphics.Rect(
+                                loc[0] + b.left.roundToInt(),
+                                loc[1] + b.top.roundToInt(),
+                                loc[0] + b.right.roundToInt(),
+                                loc[1] + b.bottom.roundToInt(),
+                            )
+                    }
+                    .notificationDot(dot),
+            ) {
                 when {
                     bare && (mono || bmp == null) ->
                         IconBadge(iconSize) {
@@ -96,7 +129,8 @@ fun ShortcutTile(
                         }
                 }
             }
-            if (showLabel) TileLabel(label)
+            val resolvedLabelAlpha = labelAlpha ?: LocalFolderLabelAlpha.current
+            if (showLabel) TileLabel(label, resolvedLabelAlpha)
         }
     }
 }
@@ -135,10 +169,18 @@ internal fun Modifier.tileFrame(focused: Boolean) =
     }
 
 @Composable
-internal fun TileLabel(text: String) {
+internal fun TileLabel(
+    text: String,
+    alphaProvider: () -> Float = { 1f },
+) {
     val lightPlain = LauncherStyle.bareAppIcons && Palette.isLight && LauncherStyle.dotFieldActive
     BasicText(
         text,
+        modifier =
+            Modifier.graphicsLayer {
+                alpha = alphaProvider().coerceIn(0f, 1f)
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            },
         style =
             when {
                 lightPlain -> Mono.copy(fontSize = TextSize.Small, textAlign = TextAlign.Center, color = Palette.foreground)
@@ -158,7 +200,7 @@ internal fun IconBadge(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val nothing = LauncherStyle.isNothing
-    val shape = LauncherStyle.shape(size / 2)
+    val shape = if (nothing) LauncherStyle.iconShape.toShape(size) else LauncherStyle.shape(size / 2)
     val rim = if (nothing) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape) else Modifier
     Box(Modifier.size(size).clip(shape).background(fill).then(rim), contentAlignment = Alignment.Center, content = content)
 }

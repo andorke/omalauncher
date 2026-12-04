@@ -107,7 +107,9 @@ import kotlin.math.floor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.omalauncher.ui.AccentSwatchRow
 import dev.omalauncher.ui.ActionsRow
+import dev.omalauncher.ui.IconShapePickerRow
 import dev.omalauncher.ui.Appearance
 import dev.omalauncher.ui.BelowAnchorStart
 import dev.omalauncher.ui.BracketAction
@@ -170,15 +172,13 @@ fun StyleScreen(
                 val target = if (i == 1) Appearance.Nothing else Appearance.Omarchy
                 scope.launch { AppearancePreset.switch(context, style, store, target) }
             }
-            ChoiceOption(
-                R.string.style_accent_source,
-                listOf(
-                    "system" to R.string.style_accent_system,
-                    "aqua" to R.string.style_accent_aqua,
-                    "theme" to R.string.style_accent_theme,
-                ),
-                Style.ACCENT_SOURCE,
-                style,
+            AccentSwatchRow(
+                styleStore = style,
+                modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+            )
+            IconShapePickerRow(
+                styleStore = style,
+                modifier = Modifier.padding(top = 6.dp, bottom = 10.dp),
             )
             ThemeSection(
                 store,

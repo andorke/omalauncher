@@ -58,7 +58,23 @@ sealed interface LinkEvent {
 
     data class Telemetry(
         val model: String? = null,
+        val effort: String? = null,
+        val effortOptions: List<String>? = null,
         val contextPercent: Int? = null,
+        val contextUsedTokens: Long? = null,
+        val contextWindowTokens: Long? = null,
+        val inputTokens: Long? = null,
+        val outputTokens: Long? = null,
+        val costUsd: Double? = null,
+        val primaryLimitPercent: Int? = null,
+        val secondaryLimitPercent: Int? = null,
+        val limitResetAtMs: Long? = null,
+        val weeklyRemainingPercent: Int? = null,
+        val weeklyResetAtMs: Long? = null,
+        val fiveHourRemainingPercent: Int? = null,
+        val fiveHourResetAtMs: Long? = null,
+        val sessionTitle: String? = null,
+        val cwd: String? = null,
     ) : LinkEvent
 }
 
@@ -67,7 +83,14 @@ abstract class AgentLink(
 ) {
     abstract fun command(resume: String?): String
 
+    open fun command(
+        resume: String?,
+        effort: String?,
+    ): String = command(resume)
+
     open fun open(resume: String?): List<LinkEvent> = emptyList()
+
+    open fun setEffort(effort: String?): Boolean = false
 
     abstract fun prompt(text: String)
 
@@ -191,10 +214,19 @@ class ClaudeLink(
     private var session: String? = null
     private val asked = HashMap<String, JSONObject>()
 
-    override fun command(resume: String?) =
-        "exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
+    override fun command(resume: String?) = command(resume, null)
+
+    override fun command(
+        resume: String?,
+        effort: String?,
+    ): String {
+        val cleanEffort = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
+        return "exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
             "--append-system-prompt ${shellQuote(voicePrompt)} --allowedTools Read,Glob,Grep,WebSearch,WebFetch " +
-            "--permission-prompt-tool stdio" + (resume?.let { " --resume ${shellQuote(it)}" } ?: "")
+            "--permission-prompt-tool stdio" +
+            (cleanEffort?.let { " --effort ${shellQuote(it)}" } ?: "") +
+            (resume?.let { " --resume ${shellQuote(it)}" } ?: "")
+    }
 
     override fun open(resume: String?): List<LinkEvent> {
         session = resume
@@ -268,16 +300,29 @@ class ClaudeLink(
                     out += LinkEvent.Step(Steps.label(name, input), images, sub)
                 }
             "result" -> {
-                ev.optJSONObject("usage")?.let { u ->
-                    val total =
+                val u = ev.optJSONObject("usage")
+                val inputTok =
+                    if (u != null) {
                         u.optLong("input_tokens") +
                             u.optLong("cache_read_input_tokens") +
-                            u.optLong("cache_creation_input_tokens") +
-                            u.optLong("output_tokens")
-                    if (total > 0L) {
-                        val window = claudeContextWindow(ev).coerceAtLeast(1L)
-                        out += LinkEvent.Telemetry(contextPercent = ((total * 100L) / window).toInt().coerceIn(0, 100))
+                            u.optLong("cache_creation_input_tokens")
+                    } else {
+                        0L
                     }
+                val outputTok = u?.optLong("output_tokens") ?: 0L
+                val total = inputTok + outputTok
+                val costUsd = ev.optDouble("total_cost_usd", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
+                if (total > 0L || costUsd != null) {
+                    val window = claudeContextWindow(ev).coerceAtLeast(1L)
+                    out +=
+                        LinkEvent.Telemetry(
+                            contextPercent = if (total > 0L) ((total * 100L) / window).toInt().coerceIn(0, 100) else null,
+                            contextUsedTokens = total.takeIf { it > 0L },
+                            contextWindowTokens = window.takeIf { total > 0L },
+                            inputTokens = inputTok.takeIf { it > 0L },
+                            outputTokens = outputTok.takeIf { it > 0L },
+                            costUsd = costUsd,
+                        )
                 }
                 out +=
                     if (ev.optBoolean("is_error")) {
@@ -398,6 +443,10 @@ class AcpLink(
     private var session: String? = null
     private var loading = false
     private var primed = false
+    private var effortConfigId: String? = null
+    private var effortOptions: List<String> = emptyList()
+    private var initialEffort: String? = null
+    private var pendingEffort: String? = null
     private val asked = HashMap<String, Pair<Any, JSONArray>>()
 
     /** Questions waiting for an answer: the request, the form's one field, and whether it takes a list. */
@@ -430,7 +479,9 @@ class AcpLink(
             val id = result?.optString("sessionId")?.takeIf { it.isNotEmpty() }
             if (id == null) return@call listOf(LinkEvent.Failed(error?.let(::reason).orEmpty()))
             session = id
-            val telemetry = acpModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+            captureEffortConfig(result)
+            applyPendingEffort()
+            val telemetry = acpSessionTelemetry(result)?.let(::listOf).orEmpty()
             listOf(LinkEvent.Session(id)) + becomeReady() + telemetry
         }
     }
@@ -441,13 +492,70 @@ class AcpLink(
     ): List<LinkEvent> {
         loading = false
         if (error == null) {
-            val telemetry = acpModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+            captureEffortConfig(result)
+            applyPendingEffort()
+            val telemetry = acpSessionTelemetry(result)?.let(::listOf).orEmpty()
             return becomeReady() + telemetry
         }
         session = null
         primed = false
         newSession()
         return listOf(LinkEvent.ResumeFailed)
+    }
+
+    private fun captureEffortConfig(obj: JSONObject?) {
+        val configs = obj?.optJSONArray("configOptions")?.objects().orEmpty()
+        for (cfg in configs) {
+            val rawId = cfg.optString("id").takeIf { it.isNotEmpty() } ?: continue
+            val id = rawId.lowercase()
+            val cat = cfg.optString("category").lowercase()
+            if ("effort" in id || "thought" in id || "reasoning" in id || "effort" in cat || "thought" in cat) {
+                effortConfigId = rawId
+                if (initialEffort == null) {
+                    initialEffort = cfg.optString("currentValue").takeIf { it.isNotEmpty() }
+                }
+                val opts = cfg.optJSONArray("options")?.objects().orEmpty().mapNotNull { it.optString("value").takeIf { v -> v.isNotEmpty() } }
+                if (opts.isNotEmpty()) effortOptions = opts
+            }
+        }
+    }
+
+    private fun resolveAcpEffortValue(effort: String): String? {
+        val clean = effort.trim().lowercase()
+        if (effortOptions.isEmpty()) return clean
+        effortOptions.firstOrNull { it.equals(clean, ignoreCase = true) }?.let { return it }
+        if (clean == "max") {
+            effortOptions.firstOrNull { it.equals("xhigh", ignoreCase = true) }?.let { return it }
+            effortOptions.firstOrNull { it.equals("high", ignoreCase = true) }?.let { return it }
+        }
+        return null
+    }
+
+    private fun sendEffortConfig(value: String): Boolean {
+        val sid = session ?: return false
+        val cid = effortConfigId ?: return false
+        call("session/set_config_option", json("sessionId" to sid, "configId" to cid, "value" to value)) { result, _ ->
+            captureEffortConfig(result)
+            acpSessionTelemetry(result)?.let(::listOf).orEmpty()
+        }
+        return true
+    }
+
+    private fun applyPendingEffort(): Boolean {
+        val want = pendingEffort?.trim()?.takeIf { it.isNotEmpty() && it != "auto" } ?: return false
+        val resolved = resolveAcpEffortValue(want) ?: return false
+        return sendEffortConfig(resolved)
+    }
+
+    override fun setEffort(effort: String?): Boolean {
+        val clean = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
+        pendingEffort = clean
+        if (clean == null) {
+            initialEffort?.let { sendEffortConfig(it) }
+        } else {
+            applyPendingEffort()
+        }
+        return true
     }
 
     override fun startTurn(text: String) {
@@ -500,6 +608,11 @@ class AcpLink(
             "tool_call" -> listOf(LinkEvent.Working, LinkEvent.Step(Steps.acpLabel(u), Steps.acpPaths(u).filter(::isImage)))
             "agent_thought_chunk" -> listOf(LinkEvent.Thinking)
             "usage_update" -> acpUsage(u)?.let { listOf(it) } ?: emptyList()
+            "session_info_update" -> acpSessionInfo(u)?.let { listOf(it) } ?: emptyList()
+            "config_option_update" -> {
+                captureEffortConfig(u)
+                acpSessionTelemetry(u)?.let { listOf(it) } ?: emptyList()
+            }
             else -> emptyList()
         }
 
@@ -524,7 +637,7 @@ class AcpLink(
         val name = fields?.keys()?.asSequence()?.singleOrNull()
         val field = name?.let { fields.optJSONObject(it) }
         val many = field?.optString("type") == "array"
-        val value = if (many) field?.optJSONObject("items") else field
+        val value = if (many) field.optJSONObject("items") else field
         if (params.optString("mode", "form") != "form" || name == null || value?.optString("type") != "string") {
             reply(rpcId, json("action" to "decline"))
             return emptyList()
@@ -575,6 +688,7 @@ class CodexLink(
 
     private var thread: String? = null
     private var turn: String? = null
+    private var preferredEffort: String? = null
     private val asked = HashMap<String, Any>()
 
     /** Codex's approval of a file change only names the item. */
@@ -592,7 +706,7 @@ class CodexLink(
             if (resume != null) {
                 call("thread/resume", threadParams().put("threadId", resume)) { result, e ->
                     if (e == null && started(result) != null) {
-                        val telemetry = codexModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+                        val telemetry = codexSessionTelemetry(result)?.let(::listOf).orEmpty()
                         return@call becomeReady() + telemetry
                     }
                     listOf(LinkEvent.ResumeFailed).also { startThread() }
@@ -610,17 +724,25 @@ class CodexLink(
     private fun startThread() {
         call("thread/start", threadParams()) { result, error ->
             val id = started(result) ?: return@call listOf(LinkEvent.Failed(error?.optString("message").orEmpty()))
-            val telemetry = codexModel(result)?.let { listOf(LinkEvent.Telemetry(model = it)) }.orEmpty()
+            val telemetry = codexSessionTelemetry(result)?.let(::listOf).orEmpty()
             listOf(LinkEvent.Session(id)) + becomeReady() + telemetry
         }
     }
 
     private fun started(result: JSONObject?) = result?.optJSONObject("thread")?.optString("id")?.takeIf { it.isNotEmpty() }?.also { thread = it }
 
+    override fun setEffort(effort: String?): Boolean {
+        val clean = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
+        preferredEffort = if (clean == "max") "xhigh" else clean
+        return true
+    }
+
     override fun startTurn(text: String) {
         message = null
         acts.clear()
-        call("turn/start", json("threadId" to thread, "input" to JSONArray().put(json("type" to "text", "text" to text)))) { result, error ->
+        val params = json("threadId" to thread, "input" to JSONArray().put(json("type" to "text", "text" to text)))
+        preferredEffort?.let { params.put("effort", it) }
+        call("turn/start", params) { result, error ->
             if (error != null) return@call ended(LinkEvent.Done(error = error.optString("message")))
             turn = result?.optJSONObject("turn")?.optString("id")
             emptyList()
@@ -693,6 +815,7 @@ class CodexLink(
             "item/fileChange/requestApproval" ->
                 ask("f", id) { LinkEvent.Ask(it, acts[params.optString("itemId")] ?: Act(Act.Verb.Edit), params.optString("reason"), "codex:fileChange") }
             "thread/tokenUsage/updated" -> codexUsage(params)?.let { listOf(it) } ?: emptyList()
+            "account/rateLimits/updated" -> codexRateLimits(params)?.let { listOf(it) } ?: emptyList()
             // Its other questions (user input, MCP forms, more permissions): not something to answer by voice.
             else -> null
         }
@@ -764,6 +887,8 @@ class PiLink(
     private var inFlight = false
     private val queue = ArrayDeque<String>()
     private var session: String? = null
+    private var pendingEffort: String? = null
+    private var hadExplicitEffort = false
 
     private var error: String? = null
 
@@ -784,10 +909,31 @@ class PiLink(
         return emptyList()
     }
 
+    private fun mapPiEffort(effort: String): String = if (effort == "max") "xhigh" else effort
+
     private fun becomeReady(): List<LinkEvent> {
         ready = true
+        pendingEffort?.let { level ->
+            hadExplicitEffort = true
+            call(json("type" to "set_thinking_level", "level" to mapPiEffort(level))) { emptyList() }
+        }
         next()
         return listOf(LinkEvent.Ready)
+    }
+
+    override fun setEffort(effort: String?): Boolean {
+        val clean = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
+        pendingEffort = clean
+        if (ready) {
+            if (clean != null) {
+                hadExplicitEffort = true
+                call(json("type" to "set_thinking_level", "level" to mapPiEffort(clean))) { emptyList() }
+            } else if (hadExplicitEffort) {
+                hadExplicitEffort = false
+                call(json("type" to "set_thinking_level", "level" to "medium")) { emptyList() }
+            }
+        }
+        return true
     }
 
     override fun prompt(text: String) {
@@ -996,31 +1142,212 @@ private fun claudeContextWindow(ev: JSONObject): Long {
     return 200_000L
 }
 
-private fun acpModel(result: JSONObject?): String? =
-    result?.optJSONObject("models")?.optString("currentModelId")?.takeIf { it.isNotEmpty() }
-        ?: result?.optString("model")?.takeIf { it.isNotEmpty() }
+private val EFFORT_PAREN = Regex("\\s*\\((low|medium|high|xhigh|max)\\)\\s*$", RegexOption.IGNORE_CASE)
+private val EFFORT_SLUG = Regex("-(low|medium|high|xhigh|max)$", RegexOption.IGNORE_CASE)
+
+internal fun parseModelAndEffort(
+    rawModel: String?,
+    explicitEffort: String? = null,
+): Pair<String?, String?> {
+    val cleanRaw = rawModel?.trim()?.takeIf { it.isNotEmpty() }
+    var effort = explicitEffort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "null" }
+    if (cleanRaw == null) return null to effort
+    val paren = EFFORT_PAREN.find(cleanRaw)
+    if (paren != null) {
+        if (effort == null) effort = paren.groupValues[1].lowercase()
+        val stripped = cleanRaw.substring(0, paren.range.first).trim()
+        return stripped.ifEmpty { cleanRaw } to effort
+    }
+    val slug = EFFORT_SLUG.find(cleanRaw)
+    if (slug != null && !cleanRaw.contains(' ')) {
+        if (effort == null) effort = slug.groupValues[1].lowercase()
+        return cleanRaw.substring(0, slug.range.first).ifEmpty { cleanRaw } to effort
+    }
+    return cleanRaw to effort
+}
+
+private fun acpSessionTelemetry(result: JSONObject?): LinkEvent.Telemetry? {
+    if (result == null) return null
+    val modelsObj = result.optJSONObject("models")
+    val currentId = modelsObj?.optString("currentModelId")?.takeIf { it.isNotEmpty() }
+    val displayFromList =
+        if (currentId != null) {
+            modelsObj.optJSONArray("availableModels")?.objects()
+                ?.firstOrNull { it.optString("modelId") == currentId }
+                ?.optString("name")?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    var configModelName: String? = null
+    var configEffort: String? = null
+    var effortOptions: List<String>? = null
+    val configs = result.optJSONArray("configOptions")?.objects().orEmpty()
+    for (cfg in configs) {
+        val id = cfg.optString("id").lowercase()
+        val cat = cfg.optString("category").lowercase()
+        val cur = cfg.optString("currentValue").takeIf { it.isNotEmpty() }
+        if (id == "model" || cat == "model") {
+            val optName =
+                cur?.let { v ->
+                    cfg.optJSONArray("options")?.objects()
+                        ?.firstOrNull { it.optString("value") == v }
+                        ?.optString("name")?.takeIf { it.isNotEmpty() }
+                }
+            configModelName = optName ?: cur
+        } else if ("effort" in id || "thought" in id || "reasoning" in id || "effort" in cat || "thought" in cat) {
+            if (cur != null) configEffort = cur
+            val opts = cfg.optJSONArray("options")?.objects().orEmpty().mapNotNull { it.optString("value").takeIf { v -> v.isNotEmpty() } }
+            if (opts.isNotEmpty()) effortOptions = opts
+        }
+    }
+    val rawModel = displayFromList ?: configModelName ?: currentId ?: result.optString("model").takeIf { it.isNotEmpty() }
+    val (parsedModel, parsedEffort) = parseModelAndEffort(rawModel, configEffort ?: result.optString("effort").takeIf { it.isNotEmpty() })
+    val fallbackEffort =
+        parsedEffort ?: currentId?.let { parseModelAndEffort(it).second }
+    if (parsedModel == null && fallbackEffort == null && effortOptions == null) return null
+    return LinkEvent.Telemetry(model = parsedModel, effort = fallbackEffort, effortOptions = effortOptions)
+}
+
+private fun acpSessionInfo(u: JSONObject): LinkEvent.Telemetry? {
+    val title = u.optString("title").trim().takeIf { it.isNotEmpty() }
+    val cwd = u.optString("cwd").trim().takeIf { it.isNotEmpty() }
+    if (title == null && cwd == null) return null
+    return LinkEvent.Telemetry(sessionTitle = title, cwd = cwd)
+}
 
 private fun acpUsage(u: JSONObject): LinkEvent.Telemetry? {
     val used = u.optLong("used", -1L)
     val size = u.optLong("size", 0L)
-    if (used >= 0L && size > 0L) {
-        return LinkEvent.Telemetry(contextPercent = ((used * 100L) / size).toInt().coerceIn(0, 100))
-    }
-    val pct = u.optInt("contextPercent", -1)
-    return if (pct in 0..100) LinkEvent.Telemetry(contextPercent = pct) else null
+    val costObj = u.optJSONObject("cost")
+    val costUsd =
+        costObj?.optDouble("amount", Double.NaN)?.takeIf { !it.isNaN() && it > 0.0 }
+            ?: u.optDouble("costUsd", Double.NaN).takeIf { !it.isNaN() && it > 0.0 }
+    val ctx =
+        when {
+            used >= 0L && size > 0L -> ((used * 100L) / size).toInt().coerceIn(0, 100)
+            u.optInt("contextPercent", -1) in 0..100 -> u.optInt("contextPercent")
+            else -> null
+        }
+    val inTok = u.optLong("inputTokens", 0L).takeIf { it > 0L }
+    val outTok = u.optLong("outputTokens", 0L).takeIf { it > 0L }
+    val ctxUsed = used.takeIf { it >= 0L && size > 0L }
+    val ctxWin = size.takeIf { it > 0L }
+    if (ctx == null && costUsd == null && inTok == null && outTok == null && ctxWin == null) return null
+    return LinkEvent.Telemetry(
+        contextPercent = ctx,
+        contextUsedTokens = ctxUsed,
+        contextWindowTokens = ctxWin,
+        inputTokens = inTok,
+        outputTokens = outTok,
+        costUsd = costUsd,
+    )
 }
 
-private fun codexModel(result: JSONObject?): String? =
-    result?.optString("model")?.takeIf { it.isNotEmpty() }
-        ?: result?.optJSONObject("thread")?.optString("model")?.takeIf { it.isNotEmpty() }
+private fun codexSessionTelemetry(result: JSONObject?): LinkEvent.Telemetry? {
+    if (result == null) return null
+    val thread = result.optJSONObject("thread")
+    val rawModel =
+        result.optString("model").takeIf { it.isNotEmpty() }
+            ?: thread?.optString("model")?.takeIf { it.isNotEmpty() }
+    val rawEffort =
+        result.optString("reasoningEffort").takeIf { it.isNotEmpty() }
+            ?: result.optString("reasoning_effort").takeIf { it.isNotEmpty() }
+            ?: thread?.optString("reasoningEffort")?.takeIf { it.isNotEmpty() }
+            ?: thread?.optString("reasoning_effort")?.takeIf { it.isNotEmpty() }
+    val (model, effort) = parseModelAndEffort(rawModel, rawEffort)
+    val title =
+        thread?.optString("name")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: thread?.optString("title")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: thread?.optString("preview")?.trim()?.takeIf { it.isNotEmpty() }?.take(64)
+    val cwd =
+        result.optString("cwd").trim().takeIf { it.isNotEmpty() }
+            ?: thread?.optString("cwd")?.trim()?.takeIf { it.isNotEmpty() }
+    if (model == null && effort == null && title == null && cwd == null) return null
+    return LinkEvent.Telemetry(model = model, effort = effort, sessionTitle = title, cwd = cwd)
+}
 
 private fun codexUsage(params: JSONObject): LinkEvent.Telemetry? {
     val usage = params.optJSONObject("tokenUsage") ?: params
-    val total =
-        usage.optJSONObject("total")?.optLong("totalTokens", 0L)?.takeIf { it > 0L }
-            ?: usage.optJSONObject("last")?.optLong("totalTokens", 0L)?.takeIf { it > 0L }
-            ?: usage.optLong("totalTokens", 0L)
-    if (total <= 0L) return null
-    val window = usage.optLong("modelContextWindow", 200_000L).coerceAtLeast(1L)
-    return LinkEvent.Telemetry(contextPercent = ((total * 100L) / window).toInt().coerceIn(0, 100))
+    val last = usage.optJSONObject("last") ?: usage.optJSONObject("last_token_usage")
+    val totalObj = usage.optJSONObject("total") ?: usage.optJSONObject("total_token_usage")
+    val inTok =
+        (last?.optLong("inputTokens", 0L)?.takeIf { it > 0L }
+            ?: last?.optLong("input_tokens", 0L)?.takeIf { it > 0L })
+    val outTok =
+        (last?.optLong("outputTokens", 0L)?.takeIf { it > 0L }
+            ?: last?.optLong("output_tokens", 0L)?.takeIf { it > 0L })
+    val ctxUsed =
+        last?.optLong("totalTokens", 0L)?.takeIf { it > 0L }
+            ?: last?.optLong("total_tokens", 0L)?.takeIf { it > 0L }
+            ?: totalObj?.optLong("totalTokens", 0L)?.takeIf { it > 0L }
+            ?: totalObj?.optLong("total_tokens", 0L)?.takeIf { it > 0L }
+            ?: usage.optLong("totalTokens", 0L).takeIf { it > 0L }
+            ?: usage.optLong("total_tokens", 0L).takeIf { it > 0L }
+    if (ctxUsed == null && inTok == null && outTok == null) return null
+    val window =
+        (usage.optLong("modelContextWindow", 0L).takeIf { it > 0L }
+            ?: usage.optLong("model_context_window", 0L).takeIf { it > 0L }
+            ?: 200_000L).coerceAtLeast(1L)
+    return LinkEvent.Telemetry(
+        contextPercent = ctxUsed?.let { ((it * 100L) / window).toInt().coerceIn(0, 100) },
+        contextUsedTokens = ctxUsed,
+        contextWindowTokens = if (ctxUsed != null) window else null,
+        inputTokens = inTok,
+        outputTokens = outTok,
+    )
+}
+
+internal fun parseCodexRateLimitBucket(bucket: JSONObject?): Triple<Int, Int, Long?>? {
+    if (bucket == null) return null
+    val used =
+        bucket.optDouble("usedPercent", Double.NaN).takeIf { !it.isNaN() }
+            ?: bucket.optDouble("used_percent", Double.NaN).takeIf { !it.isNaN() }
+            ?: return null
+    val winMins =
+        bucket.optInt("windowDurationMins", 0).takeIf { it > 0 }
+            ?: bucket.optInt("window_minutes", 0).takeIf { it > 0 }
+            ?: 0
+    val resetRaw =
+        bucket.optLong("resetsAt", 0L).takeIf { it > 0L }
+            ?: bucket.optLong("resets_at", 0L).takeIf { it > 0L }
+            ?: 0L
+    val resetMs =
+        when {
+            resetRaw <= 0L -> null
+            resetRaw < 10_000_000_000L -> resetRaw * 1000L
+            else -> resetRaw
+        }
+    return Triple(used.toInt().coerceIn(0, 100), winMins, resetMs)
+}
+
+internal fun codexRateLimits(params: JSONObject): LinkEvent.Telemetry? {
+    val limits = params.optJSONObject("rateLimits") ?: params.optJSONObject("rate_limits") ?: params
+    val primary = parseCodexRateLimitBucket(limits.optJSONObject("primary")) ?: return null
+    val secondary = parseCodexRateLimitBucket(limits.optJSONObject("secondary"))
+    var weeklyRem: Int? = null
+    var weeklyReset: Long? = null
+    var fiveHourRem: Int? = null
+    var fiveHourReset: Long? = null
+    for (b in listOfNotNull(primary, secondary)) {
+        val rem = (100 - b.first).coerceIn(0, 100)
+        when {
+            b.second >= 1440 -> {
+                weeklyRem = rem
+                weeklyReset = b.third
+            }
+            b.second in 1..1439 -> {
+                fiveHourRem = rem
+                fiveHourReset = b.third
+            }
+        }
+    }
+    return LinkEvent.Telemetry(
+        primaryLimitPercent = primary.first,
+        secondaryLimitPercent = secondary?.first,
+        limitResetAtMs = primary.third,
+        weeklyRemainingPercent = weeklyRem,
+        weeklyResetAtMs = weeklyReset,
+        fiveHourRemainingPercent = fiveHourRem,
+        fiveHourResetAtMs = fiveHourReset,
+    )
 }

@@ -179,7 +179,7 @@ class WidgetServices(
     val airpods = AirPods(context, scope)
     val calls = PhoneCalls(context, media)
     val sms = PhoneSms(context)
-    private val panels = SystemPanels(context)
+    val panels = SystemPanels(context)
 
     var launcherAction: ((String) -> Unit)? = null
 
