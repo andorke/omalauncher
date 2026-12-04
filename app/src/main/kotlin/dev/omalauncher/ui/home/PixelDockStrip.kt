@@ -26,7 +26,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,12 +38,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -70,6 +76,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToInt
 
 @Immutable
 internal data class DockApp(
@@ -214,20 +221,47 @@ internal data class DockFolderRequest(
     val anchorRect: Rect?,
     val phase: FolderPhase,
     val removedEmpty: Boolean = false,
+    val handover: Boolean = false,
 )
 
 @Stable
 internal class DockFolderHost {
     var active by mutableStateOf<DockFolderRequest?>(null)
+    var exiting by mutableStateOf<DockFolderRequest?>(null)
     var naming by mutableStateOf(false)
 
     fun open(
         folder: DockFolder,
         anchorRect: Rect?,
+        handover: Boolean = false,
     ) {
         naming = false
-        active = DockFolderRequest(folder = folder, anchorRect = anchorRect, phase = FolderPhase.Opening)
+        if (exiting?.folder?.key == folder.key) exiting = null
+        active = DockFolderRequest(folder = folder, anchorRect = anchorRect, phase = FolderPhase.Opening, handover = handover)
     }
+
+    fun switchTo(
+        folder: DockFolder,
+        anchorRect: Rect?,
+    ) {
+        naming = false
+        val prev = active
+        if (prev != null && prev.folder.key == folder.key && prev.phase != FolderPhase.Closing) {
+            return
+        }
+        if (prev != null && prev.folder.key != folder.key) {
+            exiting = prev.copy(phase = FolderPhase.Closing, handover = false)
+        } else if (exiting?.folder?.key == folder.key) {
+            exiting = null
+        }
+        active = DockFolderRequest(folder = folder, anchorRect = anchorRect, phase = FolderPhase.Opening, handover = prev != null)
+    }
+
+    fun hiddenFolderKeys(): Set<String> =
+        buildSet {
+            active?.takeUnless { it.removedEmpty }?.let { add(it.folder.key) }
+            exiting?.takeUnless { it.removedEmpty }?.let { add(it.folder.key) }
+        }
 
     fun startNaming() {
         if (active != null && active?.phase != FolderPhase.Closing) {
@@ -270,6 +304,11 @@ internal class DockFolderHost {
     }
 
     fun markClosed(key: String) {
+        val ex = exiting
+        if (ex != null && ex.folder.key == key) {
+            exiting = null
+            return
+        }
         val cur = active
         if (cur != null && cur.folder.key == key && cur.phase == FolderPhase.Closing) {
             naming = false
@@ -285,6 +324,23 @@ internal class DockFoldersState(
 ) {
     var folders by mutableStateOf<List<DockFolder>>(emptyList())
         internal set
+
+    val circleBounds = mutableStateMapOf<String, Rect>()
+
+    fun updateCircleBounds(
+        key: String,
+        rect: Rect,
+    ) {
+        circleBounds[key] = rect
+    }
+
+    fun findFolderAt(pos: Offset): Pair<DockFolder, Rect>? {
+        for (folder in folders) {
+            val rect = circleBounds[folder.key] ?: continue
+            if (rect.inflate(14f).contains(pos)) return folder to rect
+        }
+        return null
+    }
 
     @Volatile
     internal var lastStamp: Long = Long.MIN_VALUE
@@ -391,12 +447,24 @@ internal fun rememberDockFoldersState(filesDir: File): DockFoldersState {
     return state
 }
 
+internal fun dockSlotCentersPx(
+    widthPx: Int,
+    edgePx: Int,
+    gapPx: Int,
+    slots: Int,
+): List<Int> {
+    val cell = (widthPx - 2 * edgePx - (slots - 1) * gapPx).toFloat() / slots
+    return (0 until slots).map { i -> (edgePx + i * (cell + gapPx) + cell / 2f).roundToInt() }
+}
+
 @Composable
 internal fun PixelDockStrip(
     runtime: Runtime,
     folders: List<DockFolder>,
     onOpenFolder: (DockFolder, Rect?) -> Unit,
     hiddenFolderKey: () -> String? = { null },
+    hiddenFolderKeys: () -> Set<String> = { emptySet() },
+    onFolderBounds: (String, Rect) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -425,21 +493,48 @@ internal fun PixelDockStrip(
                 }
             }
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = EdgeGap)
-                .height(56.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            for (folder in visible) {
-                DockFolderCircle(
-                    runtime = runtime,
-                    folder = folder,
-                    hiddenFolderKey = hiddenFolderKey,
-                    onOpen = { bounds -> onOpenFolder(folder, bounds) },
-                )
+        val density = LocalDensity.current
+        val edgePx = with(density) { EdgeGap.roundToPx() }
+        val gapPx = with(density) { HomeGap.roundToPx() }
+        Layout(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
+            content = {
+                for (folder in visible) {
+                    key(folder.key) {
+                        DockFolderCircle(
+                            runtime = runtime,
+                            folder = folder,
+                            hiddenFolderKey = hiddenFolderKey,
+                            hiddenFolderKeys = hiddenFolderKeys,
+                            onBounds = { rect -> onFolderBounds(folder.key, rect) },
+                            onOpen = { bounds -> onOpenFolder(folder, bounds) },
+                        )
+                    }
+                }
+            },
+        ) { measurables, constraints ->
+            val placeables = measurables.map { it.measure(Constraints()) }
+            val width =
+                if (constraints.hasBoundedWidth) {
+                    constraints.maxWidth
+                } else {
+                    (2 * edgePx + placeables.sumOf { it.width } + (placeables.size - 1).coerceAtLeast(0) * gapPx)
+                        .coerceIn(constraints.minWidth, constraints.maxWidth)
+                }
+            val height =
+                if (constraints.hasBoundedHeight) {
+                    constraints.maxHeight
+                } else {
+                    (placeables.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
+                }
+            val centers = dockSlotCentersPx(width, edgePx, gapPx, placeables.size.coerceAtLeast(1))
+            layout(width, height) {
+                placeables.forEachIndexed { i, p ->
+                    p.placeRelative(centers[i] - p.width / 2, (height - p.height) / 2)
+                }
             }
         }
     }
@@ -450,6 +545,8 @@ private fun DockFolderCircle(
     runtime: Runtime,
     folder: DockFolder,
     hiddenFolderKey: () -> String?,
+    hiddenFolderKeys: () -> Set<String>,
+    onBounds: (Rect) -> Unit,
     onOpen: (Rect?) -> Unit,
 ) {
     val homeFolder = remember(folder) { folder.toHomeFolder() }
@@ -471,7 +568,7 @@ private fun DockFolderCircle(
         Modifier
             .size(54.dp)
             .graphicsLayer {
-                alpha = if (hiddenFolderKey() == folder.key) 0f else 1f
+                alpha = if (folder.key in hiddenFolderKeys() || hiddenFolderKey() == folder.key) 0f else 1f
             }
             .clearAndSetSemantics { contentDescription = spoken }
             .tactilePress(onTap = { onOpen(boundsRef[0]) }, hapticOnTap = true),
@@ -479,7 +576,11 @@ private fun DockFolderCircle(
     ) {
         Box(
             Modifier
-                .onGloballyPositioned { coords -> boundsRef[0] = coords.boundsInRoot() }
+                .onGloballyPositioned { coords ->
+                    val rect = coords.boundsInRoot()
+                    boundsRef[0] = rect
+                    onBounds(rect)
+                }
                 .notificationDot(dot),
         ) {
             IconBadge(badge) {
@@ -552,19 +653,21 @@ internal fun DockFolderOverlay(
     onRenameFolder: (Int, String) -> Unit,
     onRemoveApp: (Int, Int) -> Unit = { _, _ -> },
     onMoveApp: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onFindFolderAt: (Offset) -> Pair<DockFolder, Rect>? = { null },
     liftProgress: MutableFloatState? = null,
 ) {
-    val active = host.active ?: return
+    val active = host.active
+    val exiting = host.exiting
+    if (active == null && exiting == null) return
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val safeTop = WindowInsets.statusBars.getTop(density)
     val safeBottom = WindowInsets.navigationBars.getBottom(density) + with(density) { (PromptBarHeight + EdgeGap).roundToPx() }
-    var selectedKey by remember(active.folder.key) { mutableStateOf<String?>(null) }
-    var actionBarRect by remember(active.folder.key) { mutableStateOf<IntRect?>(null) }
-    BackHandler(enabled = active.phase != FolderPhase.Closing && !host.naming) {
+    var selectedKey by remember(active?.folder?.key) { mutableStateOf<String?>(null) }
+    var actionBarRect by remember(active?.folder?.key) { mutableStateOf<IntRect?>(null) }
+    BackHandler(enabled = active != null && active.phase != FolderPhase.Closing && !host.naming) {
         if (selectedKey != null) selectedKey = null else host.dismiss()
     }
-    val homeFolder = remember(active.folder) { active.folder.toHomeFolder() }
-    val localAnchor = active.anchorRect
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -578,155 +681,211 @@ internal fun DockFolderOverlay(
         val cellW = saved?.first?.takeIf { it > 0f } ?: ((width - defaultEdge * 2).coerceAtLeast(1) / 4f)
         val cellH = saved?.second?.takeIf { it > 0f } ?: (cellW * 1.12f)
         val gap = saved?.third ?: defaultGap
-        val geometry =
-            remember(homeFolder.key, homeFolder.apps.size, width, height, cellW, cellH, gap, localAnchor, safeTop, safeBottom) {
-                FolderGeometry(
-                    width = width,
-                    height = height,
-                    cellW = cellW,
-                    cellH = cellH,
-                    gap = gap,
-                    count = homeFolder.apps.size,
-                    density = density,
-                    anchor = localAnchor?.center,
-                    safeTop = safeTop,
-                    safeBottom = safeBottom,
-                )
+        val activeHomeFolder = remember(active?.folder) { active?.folder?.toHomeFolder() }
+        val activeGeometry =
+            remember(activeHomeFolder?.key, activeHomeFolder?.apps?.size, width, height, cellW, cellH, gap, active?.anchorRect, safeTop, safeBottom) {
+                activeHomeFolder?.let { hf ->
+                    FolderGeometry(
+                        width = width,
+                        height = height,
+                        cellW = cellW,
+                        cellH = cellH,
+                        gap = gap,
+                        count = hf.apps.size,
+                        density = density,
+                        anchor = active?.anchorRect?.center,
+                        safeTop = safeTop,
+                        safeBottom = safeBottom,
+                    )
+                }
             }
         val imeBottom = WindowInsets.ime.getBottom(density)
-        val panelLift = if (host.naming && imeBottom > 0) (geometry.panel.bottom + with(density) { 12.dp.roundToPx() } - (height - imeBottom)).coerceAtLeast(0) else 0
         val hitPanel =
-            IntRect(
-                geometry.panel.left,
-                geometry.panel.top - panelLift,
-                geometry.panel.right,
-                geometry.panel.bottom - panelLift,
-            )
+            activeGeometry?.let { g ->
+                val panelLift = if (host.naming && imeBottom > 0) (g.panel.bottom + with(density) { 12.dp.roundToPx() } - (height - imeBottom)).coerceAtLeast(0) else 0
+                IntRect(g.panel.left, g.panel.top - panelLift, g.panel.right, g.panel.bottom - panelLift)
+            }
+        val mono = LauncherStyle.monochromeIcons
+        val view = LocalView.current
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(homeFolder.key, hitPanel) {
+                .pointerInput(active?.folder?.key, hitPanel) {
                     detectTapGestures { pos ->
                         if (actionBarRect?.has(pos) == true) return@detectTapGestures
                         if (selectedKey != null) {
                             selectedKey = null
                             return@detectTapGestures
                         }
-                        if (!hitPanel.has(pos)) {
+                        if (!host.naming) {
+                            val tappedDock = onFindFolderAt(pos)
+                            if (tappedDock != null && active != null && tappedDock.first.key != active.folder.key) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                host.switchTo(tappedDock.first, tappedDock.second)
+                                return@detectTapGestures
+                            }
+                        }
+                        if (hitPanel != null && !hitPanel.has(pos)) {
                             if (host.naming) host.stopNaming() else host.dismiss()
                         }
                     }
                 },
         ) {
-            val view = LocalView.current
-            FolderPanel(
-                folder = homeFolder,
-                geometry = geometry,
-                render = { item, placed, focused ->
-                    val shortcut = item as Shortcut
-                    ShortcutTile(
-                        shortcut = shortcut,
-                        label = runtime.shortcutLabel(shortcut),
-                        icon = runtime.shortcutIcon(shortcut, LauncherStyle.monochromeIcons),
-                        focused = focused,
-                        modifier = placed,
-                        onTap = {
-                            if (selectedKey != null) {
-                                selectedKey = null
-                            } else {
-                                runtime.open(shortcut, anchorView = view)
-                            }
-                        },
-                        onLongPress = { selectedKey = shortcut.key },
-                        onTapWithBounds = { bounds ->
-                            if (selectedKey != null) {
-                                selectedKey = null
-                            } else {
-                                runtime.open(shortcut, anchorView = view, sourceBounds = bounds)
-                            }
-                        },
-                        paused = runtime.androidApps.paused(shortcut.profile),
-                        clone = runtime.androidApps.cloned(shortcut.profile),
-                        dot = runtime.hasDot(shortcut),
-                    )
-                },
-                selected = selectedKey.takeIf { active.phase != FolderPhase.Closing },
-                actions = { item ->
-                    val shortcut = item as? Shortcut
-                    val app = shortcut?.component?.let { runtime.androidApps.pinned(it, shortcut.profile) }
-                    val appIdx = homeFolder.apps.indexOfFirst { it.key == item.key }
-                    val (menu, offered) =
-                        offeredShortcuts(item.key) {
-                            app?.let { shortcutMenu(runtime, it, page = { 1 }, onOpen = { host.dismiss() }) }
-                        }
-                    if (offered != null) {
-                        LauncherDirection {
-                            Column {
-                                if (menu != null && offered.isNotEmpty()) {
-                                    MenuItems(emptyList(), { selectedKey = null }, minWidth = 160.dp, itemPadding = 12.dp) {
-                                        ShortcutRows(offered, menu, { selectedKey = null }, TextSize.Item, rule = false)
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                }
-                                EditBar {
-                                    if (appIdx > 0) {
-                                        EditAction(stringResource(R.string.editor_key_left)) {
-                                            val nextApps = active.folder.apps.toMutableList()
-                                            val moved = nextApps.removeAt(appIdx)
-                                            nextApps.add(appIdx - 1, moved)
-                                            onMoveApp(active.folder.index, appIdx, appIdx - 1)
-                                            host.updateActiveApps(nextApps)
-                                        }
-                                    }
-                                    if (appIdx in 0 until active.folder.apps.lastIndex) {
-                                        EditAction(stringResource(R.string.editor_key_right)) {
-                                            val nextApps = active.folder.apps.toMutableList()
-                                            val moved = nextApps.removeAt(appIdx)
-                                            nextApps.add(appIdx + 1, moved)
-                                            onMoveApp(active.folder.index, appIdx, appIdx + 1)
-                                            host.updateActiveApps(nextApps)
-                                        }
-                                    }
-                                    if (app != null) {
-                                        EditAction(stringResource(R.string.onesearch_action_info)) {
-                                            selectedKey = null
-                                            host.dismiss()
-                                            runtime.androidApps.openInfo(app)
-                                        }
-                                    }
-                                    if (appIdx >= 0) {
-                                        EditAction(stringResource(R.string.home_remove), Palette.red) {
-                                            selectedKey = null
-                                            val remaining = active.folder.apps.filterIndexed { i, _ -> i != appIdx }
-                                            onRemoveApp(active.folder.index, appIdx)
-                                            host.updateActiveApps(remaining)
-                                        }
-                                    }
-                                }
+            val panels =
+                buildList {
+                    if (exiting != null && exiting.folder.key != active?.folder?.key) add(exiting to false)
+                    if (active != null) add(active to true)
+                }
+            for ((req, isActive) in panels) {
+                key(req.folder.key) {
+                    val homeFolder = if (isActive && activeHomeFolder != null) activeHomeFolder else remember(req.folder) { req.folder.toHomeFolder() }
+                    val geometry =
+                        if (isActive && activeGeometry != null) {
+                            activeGeometry
+                        } else {
+                            remember(homeFolder.key, homeFolder.apps.size, width, height, cellW, cellH, gap, req.anchorRect, safeTop, safeBottom) {
+                                FolderGeometry(
+                                    width = width,
+                                    height = height,
+                                    cellW = cellW,
+                                    cellH = cellH,
+                                    gap = gap,
+                                    count = homeFolder.apps.size,
+                                    density = density,
+                                    anchor = req.anchorRect?.center,
+                                    safeTop = safeTop,
+                                    safeBottom = safeBottom,
+                                )
                             }
                         }
+                    Box(Modifier.fillMaxSize().zIndex(if (isActive) 2f else 1f)) {
+                        FolderPanel(
+                            folder = homeFolder,
+                            geometry = geometry,
+                            render = { item, placed, focused ->
+                                val shortcut = item as Shortcut
+                                val label = remember(shortcut.key, runtime.androidApps.labels) { runtime.shortcutLabel(shortcut) }
+                                val icon = runtime.shortcutIcon(shortcut, mono)
+                                ShortcutTile(
+                                    shortcut = shortcut,
+                                    label = label,
+                                    icon = icon,
+                                    focused = focused,
+                                    modifier = placed,
+                                    onTap = {
+                                        if (!isActive) return@ShortcutTile
+                                        if (selectedKey != null) {
+                                            selectedKey = null
+                                        } else {
+                                            runtime.open(shortcut, anchorView = view)
+                                        }
+                                    },
+                                    onLongPress = if (isActive) { { selectedKey = shortcut.key } } else null,
+                                    onTapWithBounds = { bounds ->
+                                        if (!isActive) return@ShortcutTile
+                                        if (selectedKey != null) {
+                                            selectedKey = null
+                                        } else {
+                                            runtime.open(shortcut, anchorView = view, sourceBounds = bounds)
+                                        }
+                                    },
+                                    paused = runtime.androidApps.paused(shortcut.profile),
+                                    clone = runtime.androidApps.cloned(shortcut.profile),
+                                    dot = runtime.hasDot(shortcut),
+                                )
+                            },
+                            selected = if (isActive) selectedKey.takeIf { req.phase != FolderPhase.Closing } else null,
+                            actions = { item ->
+                                if (!isActive) return@FolderPanel
+                                val shortcut = item as? Shortcut
+                                val app = shortcut?.component?.let { runtime.androidApps.pinned(it, shortcut.profile) }
+                                val appIdx = homeFolder.apps.indexOfFirst { it.key == item.key }
+                                val (menu, offered) =
+                                    offeredShortcuts(item.key) {
+                                        app?.let { shortcutMenu(runtime, it, page = { 1 }, onOpen = { host.dismiss() }) }
+                                    }
+                                if (offered != null) {
+                                    LauncherDirection {
+                                        Column {
+                                            if (menu != null && offered.isNotEmpty()) {
+                                                MenuItems(emptyList(), { selectedKey = null }, minWidth = 160.dp, itemPadding = 12.dp) {
+                                                    ShortcutRows(offered, menu, { selectedKey = null }, TextSize.Item, rule = false)
+                                                }
+                                                Spacer(Modifier.height(6.dp))
+                                            }
+                                            EditBar {
+                                                if (appIdx > 0) {
+                                                    EditAction(stringResource(R.string.editor_key_left)) {
+                                                        val nextApps = req.folder.apps.toMutableList()
+                                                        val moved = nextApps.removeAt(appIdx)
+                                                        nextApps.add(appIdx - 1, moved)
+                                                        onMoveApp(req.folder.index, appIdx, appIdx - 1)
+                                                        host.updateActiveApps(nextApps)
+                                                    }
+                                                }
+                                                if (appIdx in 0 until req.folder.apps.lastIndex) {
+                                                    EditAction(stringResource(R.string.editor_key_right)) {
+                                                        val nextApps = req.folder.apps.toMutableList()
+                                                        val moved = nextApps.removeAt(appIdx)
+                                                        nextApps.add(appIdx + 1, moved)
+                                                        onMoveApp(req.folder.index, appIdx, appIdx + 1)
+                                                        host.updateActiveApps(nextApps)
+                                                    }
+                                                }
+                                                if (app != null) {
+                                                    EditAction(stringResource(R.string.onesearch_action_info)) {
+                                                        selectedKey = null
+                                                        host.dismiss()
+                                                        runtime.androidApps.openInfo(app)
+                                                    }
+                                                }
+                                                if (appIdx >= 0) {
+                                                    EditAction(stringResource(R.string.home_remove), Palette.red) {
+                                                        selectedKey = null
+                                                        val remaining = req.folder.apps.filterIndexed { i, _ -> i != appIdx }
+                                                        onRemoveApp(req.folder.index, appIdx)
+                                                        host.updateActiveApps(remaining)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onBar = { if (isActive) actionBarRect = it },
+                            naming = isActive && host.naming && req.phase != FolderPhase.Closing,
+                            onStartNaming =
+                                if (isActive) {
+                                    {
+                                        selectedKey = null
+                                        host.startNaming()
+                                    }
+                                } else {
+                                    null
+                                },
+                            onName = { newName ->
+                                if (isActive) {
+                                    onRenameFolder(req.folder.index, newName)
+                                    host.updateActiveName(newName)
+                                }
+                            },
+                            onNamed = { if (isActive) host.stopNaming() },
+                            anchorRect = req.anchorRect,
+                            phase = req.phase,
+                            liftProgress = if (isActive) liftProgress else null,
+                            onOpened = { if (isActive) host.markOpened(homeFolder.key) },
+                            onClosed = {
+                                if (isActive) selectedKey = null
+                                host.markClosed(homeFolder.key)
+                            },
+                            drawScrim = isActive,
+                            holdLiftAtOne = isActive && req.handover,
+                            fastClose = !isActive,
+                            resetLiftOnDispose = isActive && host.exiting == null,
+                        )
                     }
-                },
-                onBar = { actionBarRect = it },
-                naming = host.naming && active.phase != FolderPhase.Closing,
-                onStartNaming = {
-                    selectedKey = null
-                    host.startNaming()
-                },
-                onName = { newName ->
-                    onRenameFolder(active.folder.index, newName)
-                    host.updateActiveName(newName)
-                },
-                onNamed = { host.stopNaming() },
-                anchorRect = localAnchor,
-                phase = active.phase,
-                liftProgress = liftProgress,
-                onOpened = { host.markOpened(homeFolder.key) },
-                onClosed = {
-                    selectedKey = null
-                    host.markClosed(homeFolder.key)
-                },
-            )
+                }
+            }
         }
     }
 }

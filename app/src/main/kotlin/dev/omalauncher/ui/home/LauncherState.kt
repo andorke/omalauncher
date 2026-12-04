@@ -82,6 +82,8 @@ class LauncherState {
 
     var closeHomeFolder: () -> Unit = {}
 
+    var closeHomeFolderHandover: () -> Unit = {}
+
     var closeDockFolder: () -> Unit = {}
 
     fun closeFolders() {

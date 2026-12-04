@@ -161,6 +161,12 @@ fun HomeScreen(
         terminals.editing = editing
         state.homeFolderOpen = arrange.folder != null
         state.closeHomeFolder = {
+            arrange.handoverClosing = false
+            arrange.naming = false
+            arrange.folder = null
+        }
+        state.closeHomeFolderHandover = {
+            arrange.handoverClosing = true
             arrange.naming = false
             arrange.folder = null
         }

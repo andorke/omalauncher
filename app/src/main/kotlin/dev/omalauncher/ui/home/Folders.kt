@@ -24,7 +24,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -60,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -308,6 +308,7 @@ internal sealed interface FolderOverlayState {
         val geometry: FolderGeometry,
         val anchorRect: Rect?,
         val phase: FolderPhase,
+        val handoverClose: Boolean = false,
     ) : FolderOverlayState
 }
 
@@ -424,40 +425,52 @@ internal fun FolderPanel(
     liftProgress: MutableFloatState? = null,
     onOpened: () -> Unit = {},
     onClosed: () -> Unit = {},
+    drawScrim: Boolean = true,
+    holdLiftAtOne: Boolean = false,
+    fastClose: Boolean = false,
+    resetLiftOnDispose: Boolean = true,
 ) {
     val density = LocalDensity.current
     val ime = WindowInsets.ime
     val p = geometry.panel
     val progress = remember(folder.key) { Animatable(0f) }
     val morphPath = remember { Path() }
+    val liftProgressNow by rememberUpdatedState(liftProgress)
+    val resetLiftOnDisposeNow by rememberUpdatedState(resetLiftOnDispose)
+    val holdLiftNow by rememberUpdatedState(holdLiftAtOne)
+    val fastCloseNow by rememberUpdatedState(fastClose)
     LaunchedEffect(folder.key, phase) {
         when (phase) {
             FolderPhase.Opening -> {
+                if (holdLiftNow) liftProgressNow?.floatValue = 1f
                 progress.animateTo(1f, MotionSpecs.FolderMorphSpring) {
-                    liftProgress?.floatValue = value.coerceIn(0f, 1f)
+                    liftProgressNow?.floatValue = if (holdLiftNow) 1f else value.coerceIn(0f, 1f)
                 }
-                liftProgress?.floatValue = 1f
+                liftProgressNow?.floatValue = 1f
                 onOpened()
             }
             FolderPhase.Open -> {
                 if (progress.value < 0.99f) {
                     progress.animateTo(1f, MotionSpecs.FolderMorphSpring) {
-                        liftProgress?.floatValue = value.coerceIn(0f, 1f)
+                        liftProgressNow?.floatValue = if (holdLiftNow) 1f else value.coerceIn(0f, 1f)
                     }
                 }
-                liftProgress?.floatValue = 1f
+                liftProgressNow?.floatValue = 1f
             }
             FolderPhase.Closing -> {
-                progress.animateTo(0f, MotionSpecs.FolderCloseSpring) {
-                    liftProgress?.floatValue = value.coerceIn(0f, 1f)
+                val spec = if (fastCloseNow) MotionSpecs.FolderSwitchOutSpec else MotionSpecs.FolderCloseSpec
+                progress.animateTo(0f, spec) {
+                    liftProgressNow?.floatValue = value.coerceIn(0f, 1f)
                 }
-                liftProgress?.floatValue = 0f
+                liftProgressNow?.floatValue = 0f
                 onClosed()
             }
         }
     }
     DisposableEffect(folder.key) {
-        onDispose { liftProgress?.floatValue = 0f }
+        onDispose {
+            if (resetLiftOnDisposeNow) liftProgressNow?.floatValue = 0f
+        }
     }
     BackHandler(enabled = naming) { onNamed() }
     val nothing = LauncherStyle.isNothing
@@ -490,8 +503,9 @@ internal fun FolderPanel(
                 val raw = progress.value.coerceAtLeast(0f)
                 val c = raw.coerceIn(0f, 1f)
                 val bounce = folderContainerBounceScale(raw)
-                val scrimA = scrimMaxAlpha * c
-                if (scrimA > 0.005f) drawRect(scrimColor.copy(alpha = scrimA))
+                val scrimFactor = if (holdLiftAtOne && !closing) 1f else c
+                val scrimA = scrimMaxAlpha * scrimFactor
+                if (drawScrim && scrimA > 0.005f) drawRect(scrimColor.copy(alpha = scrimA))
                 val imeBottom = if (naming) ime.getBottom(density) else 0
                 val imeLift =
                     if (imeBottom > 0) {
@@ -514,7 +528,7 @@ internal fun FolderPanel(
                 val h = halfH * 2f
                 val rad = lerpFloat(startRadiusPx, panelRadius.toPx(), c).coerceAtMost(minOf(w, h) * 0.5f)
                 val cr = CornerRadius(rad, rad)
-                if (c > 0.04f) {
+                if (c > 0.08f) {
                     val spreadOuter = 6.dp.toPx() * c
                     val dyOuter = 12.dp.toPx() * c
                     drawRoundRect(
@@ -549,7 +563,7 @@ internal fun FolderPanel(
                     )
                 }
             }
-            .then(if (!closing) Modifier.holdsKeys() else Modifier)
+            .holdsKeys()
     Box(modalMod) {
         CompositionLocalProvider(LocalFolderLabelAlpha provides labelAlphaProvider) {
             Box(
@@ -616,7 +630,6 @@ internal fun FolderPanel(
                             val ha = ((c - 0.18f) / 0.44f).coerceIn(0f, 1f)
                             alpha = ha
                             translationY = (1f - ha) * 8.dp.toPx()
-                            compositingStrategy = CompositingStrategy.ModulateAlpha
                         }
                         .padding(start = 14.dp, end = 14.dp, top = 10.dp),
                     contentAlignment = Alignment.Center,
@@ -706,8 +719,8 @@ internal fun FolderPanel(
                         Modifier
                             .clip(CircleShape)
                             .then(
-                                if (onStartNaming != null && !closing) {
-                                    Modifier.tactilePress(onTap = onStartNaming, hapticOnTap = true)
+                                if (onStartNaming != null) {
+                                    Modifier.tactilePress(onTap = { if (!closing) onStartNaming() }, hapticOnTap = true)
                                 } else {
                                     Modifier
                                 },
@@ -771,7 +784,6 @@ internal fun FolderPanel(
                                     translationX = lerpFloat((panelRect.center.x - (r.left + r.width * 0.5f)) * 0.28f, 0f, rv)
                                     translationY = lerpFloat((panelRect.center.y - (r.top + r.height * 0.5f)) * 0.28f, 0f, rv)
                                     alpha = ((rv - 0.12f) / 0.88f).coerceIn(0f, 1f)
-                                    compositingStrategy = CompositingStrategy.ModulateAlpha
                                 }
                             },
                         app.key == selected && !closing,

@@ -242,6 +242,8 @@ internal class Arrange {
 
     var folder by mutableStateOf<String?>(null)
 
+    var handoverClosing by mutableStateOf(false)
+
     var naming by mutableStateOf(false)
 
     var bar by mutableStateOf<IntRect?>(null)
@@ -895,6 +897,7 @@ private fun HomeFolderOverlay(
     LaunchedEffect(openFolder?.key, openFolder?.apps?.size, openFolder?.name) {
         val currentOverlay = folderOverlay
         if (nextOverlayGeometry != null) {
+            arrange.handoverClosing = false
             val (f, fg, anchorRect) = nextOverlayGeometry
             val nextPhase =
                 if (currentOverlay is FolderOverlayState.Active && currentOverlay.folder.key == f.key && currentOverlay.phase == FolderPhase.Open) {
@@ -903,15 +906,18 @@ private fun HomeFolderOverlay(
                     FolderPhase.Opening
                 }
             onHiddenFolderChange(f.key)
-            folderOverlay = FolderOverlayState.Active(f, fg, anchorRect, nextPhase)
+            folderOverlay = FolderOverlayState.Active(f, fg, anchorRect, nextPhase, handoverClose = false)
         } else if (currentOverlay is FolderOverlayState.Active && currentOverlay.phase != FolderPhase.Closing) {
-            folderOverlay = currentOverlay.copy(phase = FolderPhase.Closing)
+            val handover = arrange.handoverClosing
+            arrange.handoverClosing = false
+            folderOverlay = currentOverlay.copy(phase = FolderPhase.Closing, handoverClose = handover)
         }
     }
     DisposableEffect(Unit) {
         onDispose { onHiddenFolderChange(null) }
     }
     val activeOverlay = folderOverlay as? FolderOverlayState.Active ?: return
+    val suppressHandover = activeOverlay.handoverClose || arrange.handoverClosing
     FolderPanel(
         activeOverlay.folder,
         activeOverlay.geometry,
@@ -926,7 +932,7 @@ private fun HomeFolderOverlay(
         onNamed = { arrange.naming = false },
         anchorRect = activeOverlay.anchorRect,
         phase = activeOverlay.phase,
-        liftProgress = folderLift,
+        liftProgress = if (suppressHandover) null else folderLift,
         onOpened = {
             val cur = folderOverlay
             if (cur is FolderOverlayState.Active && cur.folder.key == activeOverlay.folder.key && cur.phase == FolderPhase.Opening) {
@@ -940,6 +946,9 @@ private fun HomeFolderOverlay(
                 onHiddenFolderChange(null)
             }
         },
+        drawScrim = !suppressHandover,
+        fastClose = suppressHandover,
+        resetLiftOnDispose = !suppressHandover,
     )
 }
 

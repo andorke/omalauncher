@@ -73,6 +73,8 @@ fun ShortcutTile(
     val spoken = if (dot) stringResource(R.string.home_app_has_notifications, name) else name
     val view = LocalView.current
     val iconBoundsRef = remember { arrayOfNulls<android.graphics.Rect>(1) }
+    val screenLoc = remember { IntArray(2) }
+    val reusableRect = remember { android.graphics.Rect() }
     BoxWithConstraints(
         modifier
             .alpha(if (paused) PausedAlpha else 1f)
@@ -100,15 +102,14 @@ fun ShortcutTile(
                 Modifier
                     .onGloballyPositioned { coords ->
                         val b = coords.boundsInRoot()
-                        val loc = IntArray(2)
-                        view.getLocationOnScreen(loc)
-                        iconBoundsRef[0] =
-                            android.graphics.Rect(
-                                loc[0] + b.left.roundToInt(),
-                                loc[1] + b.top.roundToInt(),
-                                loc[0] + b.right.roundToInt(),
-                                loc[1] + b.bottom.roundToInt(),
-                            )
+                        view.getLocationOnScreen(screenLoc)
+                        reusableRect.set(
+                            screenLoc[0] + b.left.roundToInt(),
+                            screenLoc[1] + b.top.roundToInt(),
+                            screenLoc[0] + b.right.roundToInt(),
+                            screenLoc[1] + b.bottom.roundToInt(),
+                        )
+                        iconBoundsRef[0] = reusableRect
                     }
                     .notificationDot(dot),
             ) {

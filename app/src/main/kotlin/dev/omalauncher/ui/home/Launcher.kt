@@ -288,10 +288,18 @@ private fun DesktopScreen(
                             runtime = runtime,
                             folders = dockState.folders,
                             onOpenFolder = { folder, anchorRect ->
-                                state.closeHomeFolder()
-                                dockHost.open(folder, anchorRect)
+                                val wasHomeOpen = state.homeFolderOpen
+                                if (wasHomeOpen) {
+                                    state.closeHomeFolderHandover()
+                                }
+                                if (dockHost.active != null) {
+                                    dockHost.switchTo(folder, anchorRect)
+                                } else {
+                                    dockHost.open(folder, anchorRect, handover = wasHomeOpen)
+                                }
                             },
-                            hiddenFolderKey = { dockHost.active?.takeUnless { it.removedEmpty }?.folder?.key },
+                            hiddenFolderKeys = { dockHost.hiddenFolderKeys() },
+                            onFolderBounds = dockState::updateCircleBounds,
                             modifier = stripMod,
                         )
                     } else {
@@ -377,6 +385,7 @@ private fun DesktopScreen(
         onRenameFolder = dockState::rename,
         onRemoveApp = dockState::removeApp,
         onMoveApp = dockState::moveApp,
+        onFindFolderAt = dockState::findFolderAt,
         liftProgress = folderLift,
     )
     HomeMenu(runtime, state)
