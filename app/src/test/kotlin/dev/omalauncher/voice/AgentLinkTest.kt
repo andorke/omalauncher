@@ -36,7 +36,13 @@ class AgentLinkTest {
                 LinkEvent.Ready,
                 LinkEvent.Text("Two plus"),
                 LinkEvent.Working,
-                LinkEvent.Step(Act(Act.Verb.Read, "a.owl.png"), listOf("/root/.config/omalauncher/widgets/.preview/a.owl.png")),
+                LinkEvent.Step(
+                    Act(Act.Verb.Read, "a.owl.png"),
+                    listOf("/root/.config/omalauncher/widgets/.preview/a.owl.png"),
+                    detail = "/root/.config/omalauncher/widgets/.preview/a.owl.png",
+                    inputJson = """{"file_path":"/root/.config/omalauncher/widgets/.preview/a.owl.png"}""",
+                    location = "/root/.config/omalauncher/widgets/.preview/a.owl.png",
+                ),
                 LinkEvent.Done(),
             ),
             events,
@@ -91,7 +97,16 @@ class AgentLinkTest {
             link.read("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"On it."}}}}"""),
         )
         assertEquals(
-            listOf(LinkEvent.Working, LinkEvent.Step(Act(Act.Verb.Read, "p.png"), listOf("/root/p.png"))),
+            listOf(
+                LinkEvent.Working,
+                LinkEvent.Step(
+                    Act(Act.Verb.Read, "p.png"),
+                    listOf("/root/p.png"),
+                    callId = "t1",
+                    detail = "Read p.png",
+                    location = "/root/p.png",
+                ),
+            ),
             link.read("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"g1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read p.png","kind":"read","locations":[{"path":"/root/p.png"}]}}}"""),
         )
         val ask =
@@ -220,9 +235,20 @@ class AgentLinkTest {
             listOf(
                 LinkEvent.Text("Looking."),
                 LinkEvent.Working,
-                LinkEvent.Step(Act(Act.Verb.Read, "notes.md")),
+                LinkEvent.Step(
+                    Act(Act.Verb.Read, "notes.md"),
+                    callId = "c1",
+                    detail = "cat notes.md",
+                    inputJson = """{"command":"cat notes.md"}""",
+                    location = "/root/notes.md",
+                ),
                 LinkEvent.Working,
-                LinkEvent.Step(Act(Act.Verb.Run, "rm -rf build && make")),
+                LinkEvent.Step(
+                    Act(Act.Verb.Run, "rm -rf build && make"),
+                    callId = "c2",
+                    detail = "rm -rf build && make",
+                    inputJson = """{"command":"rm -rf build && make"}""",
+                ),
                 LinkEvent.Ask("c0", Act(Act.Verb.Run, "rm -rf build && make"), "rm -rf build && make", Steps.commandKey("rm -rf build && make")),
                 LinkEvent.Text("\n\nDone."),
             ),
@@ -278,10 +304,15 @@ class AgentLinkTest {
         link.read("""{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}""")
         link.prompt("hi")
         val call = """{"kind":"execute","title":"${'$'} ls -la","rawInput":{"command":"ls -la","cwd":"/root"}}"""
-        assertEquals(
-            listOf(LinkEvent.Working, LinkEvent.Step(Act(Act.Verb.Run, "ls -la"))),
-            link.read("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call",${call.drop(1)}}}"""),
-        )
+        val evs = link.read("""{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call",${call.drop(1)}}}""")
+        assertEquals(2, evs.size)
+        assertEquals(LinkEvent.Working, evs[0])
+        val step = evs[1] as LinkEvent.Step
+        assertEquals(Act(Act.Verb.Run, "ls -la"), step.act)
+        assertEquals("ls -la", step.detail)
+        val raw = JSONObject(step.inputJson!!)
+        assertEquals("ls -la", raw.getString("command"))
+        assertEquals("/root", raw.getString("cwd"))
         assertEquals(
             listOf(LinkEvent.Done(error = "No model selected. Use /login, set an API key environment variable.")),
             link.read(
@@ -311,9 +342,21 @@ class AgentLinkTest {
         assertEquals(
             listOf(
                 LinkEvent.Working,
-                LinkEvent.Step(Act(Act.Verb.Run, "ls")),
+                LinkEvent.Step(
+                    Act(Act.Verb.Run, "ls"),
+                    callId = "c1",
+                    detail = "ls",
+                    inputJson = """{"command":"ls"}""",
+                ),
                 LinkEvent.Working,
-                LinkEvent.Step(Act(Act.Verb.Read, "a.png"), listOf("/root/w/a.png")),
+                LinkEvent.Step(
+                    Act(Act.Verb.Read, "a.png"),
+                    listOf("/root/w/a.png"),
+                    callId = "c2",
+                    detail = "w/a.png",
+                    inputJson = """{"path":"w/a.png"}""",
+                    location = "/root/w/a.png",
+                ),
                 LinkEvent.Text("One file."),
                 LinkEvent.Done(),
             ),
@@ -433,5 +476,57 @@ class AgentLinkTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun parsesPlanUpdatesFromAcpClaudeAndCodex() {
+        val acp = AcpLink(write = {}, serve = "agy acp")
+        val acpPlan =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"plan","entries":[{"content":"Scan files","status":"completed"},{"content":"Build APK","status":"in_progress"},{"content":"Install","status":"pending"}]}}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(3, acpPlan.steps.size)
+        assertEquals(PlanStepStatus.Completed, acpPlan.steps[0].status)
+        assertEquals(PlanStepStatus.InProgress, acpPlan.steps[1].status)
+        assertEquals(PlanStepStatus.Pending, acpPlan.steps[2].status)
+
+        val claude = ClaudeLink(write = {})
+        val claudePlan =
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-1","name":"TodoWrite","input":{"todos":[{"content":"Parse plan","status":"completed"},{"content":"Render stepper","status":"in_progress","activeForm":"Rendering stepper"}]}}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(2, claudePlan.steps.size)
+        assertEquals("Render stepper", claudePlan.steps[1].label)
+        assertEquals("Rendering stepper", claudePlan.steps[1].detail)
+
+        val codex = CodexLink(write = {})
+        val codexPlan =
+            codex.read(
+                """{"method":"turn/plan/updated","params":{"plan":[{"step":"Check logs","status":"completed"},{"step":"Patch bug","status":"inProgress"}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(2, codexPlan.steps.size)
+        assertEquals(PlanStepStatus.Completed, codexPlan.steps[0].status)
+        assertEquals(PlanStepStatus.InProgress, codexPlan.steps[1].status)
+    }
+
+    @Test fun codexSteersActiveTurnAndClaudeAcpDecline() {
+        val out = mutableListOf<String>()
+        val codex = CodexLink({ out += it })
+        codex.open(null)
+        codex.read("""{"id":1,"result":{}}""")
+        codex.read("""{"id":2,"result":{"thread":{"id":"t1"}}}""")
+        assertFalse(codex.steer("уточни"))
+        codex.prompt("сделай")
+        val startId = org.json.JSONObject(out.last()).getInt("id")
+        codex.read("""{"id":$startId,"result":{"turn":{"id":"tu-1"}}}""")
+        assertTrue(codex.steer("уточни"))
+        val steer = org.json.JSONObject(out.last())
+        assertEquals("turn/steer", steer.getString("method"))
+        assertEquals("tu-1", steer.getJSONObject("params").getString("expectedTurnId"))
+        assertEquals("t1", steer.getJSONObject("params").getString("threadId"))
+        val failed = codex.read("""{"id":${steer.getInt("id")},"error":{"message":"no"}}""")
+        assertEquals(listOf(LinkEvent.SteerFailed("уточни")), failed)
+
+        assertFalse(AcpLink(write = {}, serve = "agy acp").steer("x"))
+        assertFalse(ClaudeLink(write = {}).steer("x"))
     }
 }

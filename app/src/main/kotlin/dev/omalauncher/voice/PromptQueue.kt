@@ -1,0 +1,93 @@
+package dev.omalauncher.voice
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+data class QueuedPrompt(
+    val id: String,
+    val text: String,
+    val attachments: List<DeckAttachment> = emptyList(),
+    val displayText: String? = null,
+    val extraEntries: List<VoiceSession.Entry> = emptyList(),
+    val speakReplies: Boolean = false,
+    val queuedAtMs: Long,
+)
+
+enum class QueueDispatch { SendNow, Enqueue }
+
+internal fun resolveQueueDispatch(
+    busy: Boolean,
+    approvalsPending: Boolean,
+    queueNonEmpty: Boolean,
+): QueueDispatch = if (busy || approvalsPending || queueNonEmpty) QueueDispatch.Enqueue else QueueDispatch.SendNow
+
+internal fun encodeQueue(items: List<QueuedPrompt>): String {
+    val arr = JSONArray()
+    for (item in items) {
+        val atts = JSONArray()
+        for (att in item.attachments) {
+            val o = JSONObject().put("id", att.id).put("name", att.displayName).put("size", att.sizeBytes)
+            when (att) {
+                is DeckAttachment.Image ->
+                    o.put("kind", "image").put("host", att.hostFile.path).put("guest", att.guestPath).put("mime", att.mime).put("owned", att.ownedByStore)
+                is DeckAttachment.FileItem ->
+                    o.put("kind", "file").put("host", att.hostFile.path).put("guest", att.guestPath).put("mime", att.mime).put("owned", att.ownedByStore)
+                is DeckAttachment.PastedText -> o.put("kind", "text").put("text", att.text)
+            }
+            atts.put(o)
+        }
+        val entries = JSONArray()
+        for (e in item.extraEntries) entries.put(JSONObject().put("who", e.who).put("text", e.text))
+        val o =
+            JSONObject()
+                .put("id", item.id)
+                .put("text", item.text)
+                .put("at", item.queuedAtMs)
+                .put("speak", item.speakReplies)
+                .put("attachments", atts)
+                .put("entries", entries)
+        item.displayText?.let { o.put("display", it) }
+        arr.put(o)
+    }
+    return arr.toString()
+}
+
+internal fun decodeQueue(json: String): List<QueuedPrompt> {
+    val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+    val out = ArrayList<QueuedPrompt>(arr.length())
+    for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        val atts = ArrayList<DeckAttachment>()
+        val aArr = o.optJSONArray("attachments") ?: JSONArray()
+        for (j in 0 until aArr.length()) {
+            val a = aArr.optJSONObject(j) ?: continue
+            val id = a.optString("id")
+            val name = a.optString("name")
+            val size = a.optLong("size")
+            when (a.optString("kind")) {
+                "image" -> atts += DeckAttachment.Image(id, File(a.optString("host")), a.optString("guest"), name, a.optString("mime"), size, a.optBoolean("owned", true))
+                "file" -> atts += DeckAttachment.FileItem(id, File(a.optString("host")), a.optString("guest"), name, a.optString("mime"), size, a.optBoolean("owned", true))
+                "text" -> atts += DeckAttachment.PastedText(id, a.optString("text"), name, size)
+            }
+        }
+        val entries = ArrayList<VoiceSession.Entry>()
+        val eArr = o.optJSONArray("entries") ?: JSONArray()
+        for (j in 0 until eArr.length()) {
+            val e = eArr.optJSONObject(j) ?: continue
+            entries += VoiceSession.Entry(e.optString("who"), e.optString("text"))
+        }
+        val id = o.optString("id").ifEmpty { continue }
+        out +=
+            QueuedPrompt(
+                id = id,
+                text = o.optString("text"),
+                attachments = atts,
+                displayText = if (o.has("display")) o.optString("display") else null,
+                extraEntries = entries,
+                speakReplies = o.optBoolean("speak"),
+                queuedAtMs = o.optLong("at"),
+            )
+    }
+    return out
+}

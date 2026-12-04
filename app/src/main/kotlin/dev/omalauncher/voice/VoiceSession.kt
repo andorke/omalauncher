@@ -251,7 +251,7 @@ class VoiceSession(
         get() = activeTab?.turns ?: localTurns
     val busy get() = turns > 0
 
-    var approveAll by mutableStateOf(false)
+    var approveAll by mutableStateOf(true)
         private set
 
     var typing by mutableStateOf(false)
@@ -438,8 +438,7 @@ class VoiceSession(
                 agent = pick
                 hub.selectTab(pick.bin)
                 val settings = readJson(settingsFile)
-                approveAll = settings?.optBoolean("approveAll") == true
-                hub.approveAll = approveAll
+                approveAll = hub.approveAll
                 typing = settings?.optBoolean("typing") == true
                 canResume = previousSessionFile(pick.bin).isFile
                 if (anew) {
@@ -461,7 +460,7 @@ class VoiceSession(
         }
         if (agent == null) {
             val settings = readJson(settingsFile)
-            approveAll = settings?.optBoolean("approveAll") == true
+            approveAll = settings?.optBoolean("approveAll", true) ?: true
             typing = settings?.optBoolean("typing") == true
             val pick = wanted?.takeIf { it in voiceAgents } ?: voiceAgents.firstOrNull { it.bin == settings?.optString("agent") } ?: voiceAgents.firstOrNull { it.bin == agents.default?.bin } ?: voiceAgents.firstOrNull()
             wanted = null
@@ -1026,6 +1025,11 @@ class VoiceSession(
                     while (localSteps.size > 50) localSteps.removeAt(0)
                     for (path in e.images) keepImage(path)
                 }
+                is LinkEvent.StepUpdate -> {
+                    for (path in e.images) keepImage(path)
+                }
+                is LinkEvent.PlanUpdate -> Unit
+                is LinkEvent.SteerFailed -> Unit
                 is LinkEvent.Ask -> {
                     heardBack = true
                     val a = Approval(e.id, e.act, shown(e.act), said(e.act), e.detail.take(400), e.key)

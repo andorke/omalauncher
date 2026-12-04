@@ -176,6 +176,7 @@ import dev.omalauncher.ui.Icons
 import dev.omalauncher.ui.JobLog
 import androidx.compose.material3.MaterialTheme
 import dev.ai.elements.ui.chat.Conversation
+import dev.ai.elements.ui.markdown.MarkdownContent
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.NothingTokens
@@ -185,7 +186,11 @@ import dev.omalauncher.ui.card
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.AgentDeckStatusBar
 import dev.omalauncher.ui.home.GooseKingFrames
+import dev.omalauncher.ui.home.DeckContentSegment
+import dev.omalauncher.ui.home.DeckImageLightbox
+import dev.omalauncher.ui.home.DeckInlineImageCard
 import dev.omalauncher.ui.home.GooseKingMatrix
+import dev.omalauncher.ui.home.parseDeckMarkdownSegments
 import dev.omalauncher.ui.home.GooseState
 import dev.omalauncher.ui.home.MicIcon
 import dev.omalauncher.ui.home.VoiceIcon
@@ -1243,7 +1248,37 @@ private fun Message(
                 BasicText(name, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
             }
         }
-        else -> BasicText(e.text.ifBlank { "…" }, Modifier.fillMaxWidth(), style = Mono.copy(color = Palette.foreground, fontSize = TextSize.Item))
+        else -> {
+            val segments = remember(e.text) { parseDeckMarkdownSegments(e.text) }
+            var lightbox by remember { mutableStateOf<Pair<String, String>?>(null) }
+            if (segments.none { it is DeckContentSegment.Image }) {
+                MarkdownContent(markdown = e.text.ifBlank { "…" }, modifier = Modifier.fillMaxWidth())
+            } else {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (seg in segments) {
+                        when (seg) {
+                            is DeckContentSegment.Markdown -> MarkdownContent(markdown = seg.text, modifier = Modifier.fillMaxWidth())
+                            is DeckContentSegment.Image ->
+                                DeckInlineImageCard(
+                                    source = seg.source,
+                                    alt = seg.alt,
+                                    resolveLocalFile = { src -> java.io.File(src.removePrefix("file://")).takeIf { it.isFile } },
+                                    onExpand = { src, alt -> lightbox = src to alt },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                        }
+                    }
+                }
+            }
+            lightbox?.let { (src, alt) ->
+                DeckImageLightbox(
+                    source = src,
+                    alt = alt,
+                    resolveLocalFile = { s -> java.io.File(s.removePrefix("file://")).takeIf { it.isFile } },
+                    onDismiss = { lightbox = null },
+                )
+            }
+        }
     }
 }
 

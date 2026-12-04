@@ -49,7 +49,8 @@ class AgentDeckRoutingTest {
     @Test fun resolveComposerOrbModeReplacesVoiceWithStopWhileDeckBusy() {
         assertEquals(ComposerOrbMode.Voice, resolveComposerOrbMode(hasSend = false, listening = false, deckBusy = false))
         assertEquals(ComposerOrbMode.Stop, resolveComposerOrbMode(hasSend = false, listening = false, deckBusy = true))
-        assertEquals(ComposerOrbMode.Send, resolveComposerOrbMode(hasSend = true, listening = false, deckBusy = true))
+        assertEquals(ComposerOrbMode.Queue, resolveComposerOrbMode(hasSend = true, listening = false, deckBusy = true))
+        assertEquals(ComposerOrbMode.Send, resolveComposerOrbMode(hasSend = true, listening = false, deckBusy = false))
         assertEquals(ComposerOrbMode.Voice, resolveComposerOrbMode(hasSend = false, listening = true, deckBusy = true))
     }
 
@@ -524,5 +525,251 @@ class AgentDeckRoutingTest {
         val bag = GooseEasterEggBag()
         bag.markPlayed(GooseEasterEgg.FootKnock)
         assertNotEquals(GooseEasterEgg.FootKnock, bag.next())
+    }
+
+    @Test fun acpReprimesResumedSessionWhenPromptDigestChanges() {
+        assertTrue(dev.omalauncher.voice.VOICE_PROMPT.contains("Markdown"))
+        val d1 = dev.omalauncher.voice.promptDigest("rules-v1")
+        val d2 = dev.omalauncher.voice.promptDigest("rules-v2")
+        assertEquals(d1, dev.omalauncher.voice.promptDigest("rules-v1"))
+        assertNotEquals(d1, d2)
+
+        val out = ArrayList<String>()
+        val acp = AcpLink(write = { out += it }, serve = "agy acp", voicePrompt = "NEW_RULES_ONLY")
+        acp.open("sess-old")
+        acp.markPromptUpdated()
+        acp.read("""{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"loadSession":true}}}""")
+        acp.read("""{"jsonrpc":"2.0","id":2,"result":{}}""")
+        acp.prompt("сколько места?")
+        val firstPrompt = out.last()
+        assertTrue(firstPrompt.contains("NEW_RULES_ONLY"))
+        assertTrue(firstPrompt.contains("сколько места?"))
+        acp.read("""{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}""")
+        acp.prompt("а ещё?")
+        val secondPrompt = out.last()
+        assertFalse(secondPrompt.contains("NEW_RULES_ONLY"))
+        assertTrue(secondPrompt.contains("а ещё?"))
+
+        val seenChanged = ArrayList<Boolean>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root")),
+                launcher = { spec, _, _ ->
+                    seenChanged += spec.promptChanged
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) = Unit
+
+                        override fun sendAnswer(
+                            id: String,
+                            allow: Boolean,
+                            always: Boolean,
+                            instead: String?,
+                        ) = false
+
+                        override fun sendQuestionAnswer(
+                            id: String,
+                            answer: String?,
+                        ) = Unit
+
+                        override fun sendCancel() = Unit
+
+                        override fun close() = Unit
+                    }
+                },
+                postMain = { it() },
+                promptHashProvider = { d2 },
+            )
+        val tab = hub.tab("agy")!!
+        tab.sessionId = "sess-old"
+        tab.promptHash = d1
+        hub.sendPrompt("test", bin = "agy")
+        assertEquals(listOf(true), seenChanged)
+        assertEquals(d2, tab.promptHash)
+    }
+
+    @Test fun dockFolderHostSwitchesFoldersSmoothlyWithoutDroppingActive() {
+        val host = DockFolderHost()
+        val f1 = DockFolder(0, "dock:0", "Work", listOf(DockApp("a/.A", "A")))
+        val f2 = DockFolder(1, "dock:1", "Media", listOf(DockApp("b/.B", "B")))
+        val r1 = Rect(0f, 100f, 50f, 150f)
+        val r2 = Rect(60f, 100f, 110f, 150f)
+
+        host.open(f1, r1)
+        host.markOpened("dock:0")
+        assertEquals(setOf("dock:0"), host.hiddenFolderKeys())
+
+        host.switchTo(f2, r2)
+        assertEquals("dock:1", host.active?.folder?.key)
+        assertEquals(FolderPhase.Opening, host.active?.phase)
+        assertTrue(host.active?.handover == true)
+        assertEquals("dock:0", host.exiting?.folder?.key)
+        assertEquals(FolderPhase.Closing, host.exiting?.phase)
+        assertEquals(setOf("dock:0", "dock:1"), host.hiddenFolderKeys())
+
+        host.markClosed("dock:0")
+        assertNull(host.exiting)
+        assertEquals("dock:1", host.active?.folder?.key)
+        assertEquals(setOf("dock:1"), host.hiddenFolderKeys())
+    }
+
+    @Test fun goosePetrPersonaToolDetailsAndInlineMarkdownImages() {
+        assertTrue(dev.omalauncher.voice.VOICE_PROMPT.contains("Гусь Пётр"))
+        val renamed = dev.omalauncher.voice.composeVoicePrompt(dev.omalauncher.voice.VOICE_PROMPT, null, mascotName = "Супер Гусь")
+        assertTrue(renamed.contains("Супер Гусь"))
+
+        val out = ArrayList<String>()
+        val acp = AcpLink(write = { out += it }, serve = "agy acp")
+        val callEvents =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-9","title":"Run df","kind":"execute","rawInput":{"command":"df -h /data"}}}}""",
+            )
+        val step = callEvents.filterIsInstance<dev.omalauncher.voice.LinkEvent.Step>().single()
+        assertEquals("tc-9", step.callId)
+        assertEquals("df -h /data", step.detail)
+        assertTrue(step.inputJson?.contains("df -h /data") == true)
+
+        val updateEvents =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-9","status":"completed","rawOutput":"14G free","locations":[{"path":"/root/out.png"}]}}}""",
+            )
+        val upd = updateEvents.filterIsInstance<dev.omalauncher.voice.LinkEvent.StepUpdate>().single()
+        assertEquals("tc-9", upd.callId)
+        assertEquals("14G free", upd.output)
+        assertTrue(upd.done)
+        assertEquals(listOf("/root/out.png"), upd.images)
+
+        val parsed =
+            parseDeckMarkdownSegments(
+                "Вот график:\n![Котик](https://example.com/cat.png)\n```md\n![code](https://ignored.test/x.png)\n```\n![Превью](/root/p.png)\nГотово!",
+            )
+        assertEquals(5, parsed.size)
+        assertEquals(DeckContentSegment.Markdown("Вот график:"), parsed[0])
+        assertEquals(DeckContentSegment.Image("https://example.com/cat.png", "Котик"), parsed[1])
+        assertTrue((parsed[2] as DeckContentSegment.Markdown).text.contains("![code](https://ignored.test/x.png)"))
+        assertEquals(DeckContentSegment.Image("/root/p.png", "Превью"), parsed[3])
+        assertEquals(DeckContentSegment.Markdown("Готово!"), parsed[4])
+
+        val detailLines = formatToolInputLines("""{"command":"ls -la /sdcard","cwd":"/root"}""")
+        assertTrue(detailLines.any { it.second.contains("ls -la /sdcard") })
+        assertEquals("ls -la /sdcard", firstToolInputPreview("""{"cwd":"/root","command":"ls -la /sdcard"}"""))
+        assertEquals("plain line", firstToolInputPreview("plain line\nsecond line"))
+
+        assertEquals(Goose3DWorkScene.DoneConfetti, resolveGoose3DWorkScene(GooseState.Done, MascotActivityKind.Done, timeSec = 0.5f))
+        assertEquals(Goose3DWorkScene.Idle, resolveGoose3DWorkScene(GooseState.Done, MascotActivityKind.Done, timeSec = 3.2f))
+        assertEquals(Goose3DWorkScene.Idle, resolveGoose3DWorkScene(GooseState.Failed, MascotActivityKind.Failed, timeSec = 3.0f))
+
+        assertEquals("2.4с", formatWorkDuration(2_400L, "с", "м"))
+        assertEquals("14с", formatWorkDuration(14_200L, "с", "м"))
+        assertEquals("1м 15с", formatWorkDuration(75_000L, "с", "м"))
+    }
+
+    @Test
+    fun turnHeaderModeUnifiesProgressStepsAndDoneWithoutConflicts() {
+        assertEquals(
+            DeckTurnHeaderMode.Thinking,
+            resolveTurnHeaderMode(toolsCount = 0, isRunningTurn = true, hasRunningTools = false, durationMs = null, hasBubbleContent = false),
+        )
+        assertEquals(
+            DeckTurnHeaderMode.WorkingTools(3),
+            resolveTurnHeaderMode(toolsCount = 3, isRunningTurn = true, hasRunningTools = true, durationMs = null, hasBubbleContent = false),
+        )
+        assertEquals(
+            DeckTurnHeaderMode.Done(durationMs = 2_400L, toolsCount = 0),
+            resolveTurnHeaderMode(toolsCount = 0, isRunningTurn = false, hasRunningTools = false, durationMs = 2_400L, hasBubbleContent = true),
+        )
+        assertEquals(
+            DeckTurnHeaderMode.Done(durationMs = 38_000L, toolsCount = 4),
+            resolveTurnHeaderMode(toolsCount = 4, isRunningTurn = false, hasRunningTools = false, durationMs = 38_000L, hasBubbleContent = true),
+        )
+        assertEquals(
+            DeckTurnHeaderMode.None,
+            resolveTurnHeaderMode(toolsCount = 0, isRunningTurn = false, hasRunningTools = false, durationMs = null, hasBubbleContent = true),
+        )
+        assertEquals(222f, computeImeViewportDeltaPx(1252, 1030), 0.01f)
+        assertEquals(-222f, computeImeViewportDeltaPx(1030, 1252), 0.01f)
+        assertEquals(0f, computeImeViewportDeltaPx(0, 1252), 0.01f)
+    }
+
+    @Test
+    fun imageCarouselGroupingAndGalleryHelpersWork() {
+        val fileImgs =
+            listOf(
+                DeckImageItem("file:///a.png", "A"),
+                DeckImageItem("file:///b.png", "B"),
+                DeckImageItem("file:///a.png", "Dup"),
+            )
+        val segs =
+            parseDeckMarkdownSegments(
+                "![C](https://img.test/c.png)\nТекст посередине\n![D](/root/d.png)\n![E](/root/e.png)",
+            )
+        val blocks = groupDeckRenderBlocks(fileImgs, segs)
+        assertEquals(3, blocks.size)
+        val firstImgs = (blocks[0] as DeckRenderBlock.Images).items
+        assertEquals(listOf("file:///a.png", "file:///b.png", "https://img.test/c.png"), firstImgs.map { it.source })
+        assertEquals(DeckRenderBlock.Markdown("Текст посередине"), blocks[1])
+        val secondImgs = (blocks[2] as DeckRenderBlock.Images).items
+        assertEquals(listOf("/root/d.png", "/root/e.png"), secondImgs.map { it.source })
+
+        assertEquals(0, clampGalleryIndex(-2, 4))
+        assertEquals(3, clampGalleryIndex(9, 4))
+        assertEquals(0, clampGalleryIndex(2, 0))
+        assertTrue(canLightboxSwipePage(1f))
+        assertTrue(canLightboxSwipePage(1.04f))
+        assertFalse(canLightboxSwipePage(1.25f))
+    }
+
+    @Test
+    fun workflowStepperProgressAndDefaultExpandBehaveCleanly() {
+        val activeSteps =
+            listOf(
+                dev.omalauncher.voice.PlanStep("1", "Capture", dev.omalauncher.voice.PlanStepStatus.Completed),
+                dev.omalauncher.voice.PlanStep("2", "Render", dev.omalauncher.voice.PlanStepStatus.InProgress),
+                dev.omalauncher.voice.PlanStep("3", "Share", dev.omalauncher.voice.PlanStepStatus.Pending),
+            )
+        assertEquals(1 to 3, summarizePlanProgress(activeSteps))
+        assertTrue(defaultPlanExpanded(running = true, steps = activeSteps))
+
+        val doneSteps = activeSteps.map { it.copy(status = dev.omalauncher.voice.PlanStepStatus.Completed) }
+        assertEquals(3 to 3, summarizePlanProgress(doneSteps))
+        assertFalse(defaultPlanExpanded(running = false, steps = doneSteps))
+
+        assertTrue(resolvePromptCanSend("", attachmentCount = 1, listening = false, enterHint = "Send"))
+        assertFalse(resolvePromptCanSend("", attachmentCount = 0, listening = false, enterHint = "Send"))
+        assertFalse(resolvePromptCanSend("hello", attachmentCount = 1, listening = true, enterHint = "Send"))
+    }
+
+    @Test
+    fun classifiesDeckLinksIntoWebAndLocalTargets() {
+        assertEquals(DeckLinkTarget.Local("/sdcard/DCIM/a.jpg", null), classifyDeckLink("/sdcard/DCIM/a.jpg"))
+        assertEquals(DeckLinkTarget.Local("/root/x/USER_PROMPT.md", 12), classifyDeckLink("/root/x/USER_PROMPT.md:12"))
+        assertEquals(DeckLinkTarget.Local("/root/x/main.kt", 40), classifyDeckLink("/root/x/main.kt:40:7"))
+        assertEquals(DeckLinkTarget.Local("/root/a b.png", null), classifyDeckLink("file:///root/a%20b.png"))
+        assertEquals(DeckLinkTarget.Local("~/notes.md", 5), classifyDeckLink("~/notes.md#L5"))
+        assertEquals(DeckLinkTarget.Local("/root/notes.md", null), classifyDeckLink(" </root/notes.md> "))
+        assertEquals(DeckLinkTarget.Web("https://ya.ru/q?a=1"), classifyDeckLink("https://ya.ru/q?a=1"))
+        assertEquals(DeckLinkTarget.Web("mailto:a@b.c"), classifyDeckLink("mailto:a@b.c"))
+        assertEquals(DeckLinkTarget.Other("#section"), classifyDeckLink("#section"))
+    }
+
+    @Test
+    fun dockSlotsLineUpWithGridColumns() {
+        assertEquals(listOf(114, 327, 540, 753, 966), dockSlotCentersPx(widthPx = 1080, edgePx = 16, gapPx = 16, slots = 5))
+    }
+
+    @Test
+    fun cleanConversationDoesNotDispatchScrollInsideMeasureCallback() {
+        val candidates =
+            listOf(
+                java.io.File("src/main/kotlin/dev/omalauncher/ui/home/AgentDeckView.kt"),
+                java.io.File("app/src/main/kotlin/dev/omalauncher/ui/home/AgentDeckView.kt"),
+            )
+        val source = candidates.first { it.isFile }.readText()
+        assertFalse(
+            "scroll mutation must never be called inside onSizeChanged (causes performMeasureAndLayout crash)",
+            Regex("""\.onSizeChanged\s*\{[^}]*(?:dispatchRawDelta|scrollBy)""", RegexOption.DOT_MATCHES_ALL).containsMatchIn(source),
+        )
+        assertEquals(0f, computeImeViewportDeltaPx(1030, 1252, canScrollForward = false), 0.01f)
+        assertEquals(-222f, computeImeViewportDeltaPx(1030, 1252, canScrollForward = true), 0.01f)
+        assertEquals(222f, computeImeViewportDeltaPx(1252, 1030, canScrollForward = false), 0.01f)
     }
 }

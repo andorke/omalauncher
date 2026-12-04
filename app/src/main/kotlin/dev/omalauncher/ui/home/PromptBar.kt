@@ -3,8 +3,12 @@ package dev.omalauncher.ui.home
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import android.Manifest
+import android.content.ClipboardManager
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -51,6 +55,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -88,6 +93,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,13 +104,18 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.PopupPositionProvider
+import androidx.core.content.FileProvider
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.agentInvocation
 import dev.omalauncher.theme.Style
+import dev.omalauncher.voice.AttachmentErrorKind
 import dev.omalauncher.widgets.WidgetEngine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import java.io.File
 import androidx.compose.foundation.gestures.detectTapGestures
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.theme.LocalDotField
@@ -127,7 +138,7 @@ import dev.omalauncher.voice.Speech
 
 enum class PromptRequest { Type, Send, Listen, Release }
 
-internal enum class ComposerOrbMode { Voice, Send, Stop }
+internal enum class ComposerOrbMode { Voice, Send, Stop, Queue }
 
 internal fun resolveComposerOrbMode(
     hasSend: Boolean,
@@ -135,10 +146,18 @@ internal fun resolveComposerOrbMode(
     deckBusy: Boolean,
 ): ComposerOrbMode =
     when {
+        hasSend && deckBusy -> ComposerOrbMode.Queue
         hasSend -> ComposerOrbMode.Send
         deckBusy && !listening -> ComposerOrbMode.Stop
         else -> ComposerOrbMode.Voice
     }
+
+internal fun resolvePromptCanSend(
+    text: String,
+    attachmentCount: Int,
+    listening: Boolean,
+    enterHint: String,
+): Boolean = (text.isNotBlank() || attachmentCount > 0) && !listening && enterHint.isNotEmpty()
 
 internal fun canDispatchLinuxPrompt(
     linuxInstalled: Boolean,
@@ -162,6 +181,41 @@ internal fun PromptBar(
     val keyboard = LocalSoftwareKeyboardController.current
     val haptics = LocalHapticFeedback.current
     val dotField = LocalDotField.current
+    val hostView = LocalView.current
+    val attachScope = rememberCoroutineScope()
+    val attachStore = runtime.deckAttachments
+    var attachSheetOpen by remember { mutableStateOf(false) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    val galleryPicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            attachScope.launch {
+                for (uri in uris) attachStore.importUri(uri)
+            }
+        }
+    val filePicker =
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            attachScope.launch {
+                for (uri in uris) attachStore.importUri(uri)
+            }
+        }
+    val cameraLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+            val file = pendingCameraFile
+            pendingCameraFile = null
+            if (saved && file != null) {
+                attachScope.launch { attachStore.importCameraFile(file) }
+            } else {
+                file?.delete()
+            }
+        }
+    LaunchedEffect(attachStore.lastError) {
+        if (attachStore.lastError != null) {
+            delay(2_600L)
+            attachStore.lastError = null
+        }
+    }
     val text = state.query
     var focused by remember { mutableStateOf(false) }
     val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
@@ -196,17 +250,21 @@ internal fun PromptBar(
                 state.show(SettingsPage.Agents)
                 return
             }
+            val stagedAttachments = attachStore.items.toList()
+            val willQueue = activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.isNotEmpty() && !activeTab.queuePaused)
             dotField?.trigger(0.85f, 0.94f)
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
             }
-            if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin)) {
+            if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin, attachments = stagedAttachments)) {
                 state.query = ""
+                attachStore.clear(deleteOwned = false)
             } else {
                 state.query = p
             }
-            focusManager.clearFocus()
+            if (willQueue) return
             keyboard?.hide()
+            focusManager.clearFocus()
             return
         }
         val target = runtime.agents.default
@@ -228,7 +286,8 @@ internal fun PromptBar(
         preferDeck: Boolean = false,
     ) {
         val p = prompt.trim()
-        if (p.isEmpty()) return
+        val hasAttachments = (preferDeck || deckDirect) && attachStore.items.isNotEmpty()
+        if (p.isEmpty() && !hasAttachments) return
         val canSend = canDispatchLinuxPrompt(linux, runtime.bootstrap.rootfsReady, runtime.linuxStopped)
         if (!canSend) {
             if (runtime.bootstrap.rootfsReady && runtime.linuxStopped) {
@@ -244,6 +303,71 @@ internal fun PromptBar(
             return
         }
         dispatchReadyPrompt(p, preferDeck)
+    }
+
+    fun launchCamera() {
+        val f = attachStore.createCameraCaptureFile()
+        pendingCameraFile = f
+        val uri = runCatching { FileProvider.getUriForFile(context, context.packageName + ".files", f) }.getOrNull()
+        if (uri == null) {
+            f.delete()
+            pendingCameraFile = null
+            attachStore.lastError = AttachmentErrorKind.Failed
+            return
+        }
+        runCatching { cameraLauncher.launch(uri) }.onFailure {
+            f.delete()
+            pendingCameraFile = null
+            attachStore.lastError = AttachmentErrorKind.Failed
+        }
+    }
+
+    fun captureCurrentScreen() {
+        attachSheetOpen = false
+        attachScope.launch {
+            delay(220L)
+            val root = hostView.rootView
+            val w = root.width
+            val h = root.height
+            if (w <= 0 || h <= 0) {
+                attachStore.lastError = AttachmentErrorKind.Failed
+                return@launch
+            }
+            val bmp =
+                runCatching {
+                    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    val c = AndroidCanvas(out)
+                    root.draw(c)
+                    out
+                }.getOrNull()
+            if (bmp != null) {
+                attachStore.importBitmap(bmp, "screen")
+                bmp.recycle()
+            } else {
+                attachStore.lastError = AttachmentErrorKind.Failed
+            }
+        }
+    }
+
+    fun pasteFromClipboard() {
+        val cm = context.getSystemService(ClipboardManager::class.java)
+        val clip = cm?.primaryClip
+        if (clip == null || clip.itemCount == 0) {
+            attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
+            return
+        }
+        val item = clip.getItemAt(0)
+        val uri = item.uri
+        if (uri != null) {
+            attachScope.launch { attachStore.importUri(uri) }
+            return
+        }
+        val pasted = item.coerceToText(context)?.toString()?.trim().orEmpty()
+        if (pasted.isNotEmpty()) {
+            attachStore.attachPastedText(pasted)
+        } else {
+            attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
+        }
     }
 
     fun drawer() = if (state.drawer.value > 0.01f) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
@@ -385,10 +509,39 @@ internal fun PromptBar(
         val nothing = LauncherStyle.isNothing
         val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
         val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
-        val hasSend = text.isNotBlank() && !listening && enter.isNotEmpty()
+        val attachCount = if (deckDirect) attachStore.items.size else 0
+        val hasSend = resolvePromptCanSend(text, attachCount, listening, enter)
+        val queueTab = if (deckDirect) runtime.agentHub.activeTab else null
+        if (queueTab != null) {
+            PromptQueueStrip(
+                items = queueTab.queue.toList(),
+                paused = queueTab.queuePaused,
+                onRemove = { runtime.agentHub.removeQueued(it, queueTab.bin) },
+                onEdit = { id ->
+                    runtime.agentHub.takeQueuedForEdit(id, queueTab.bin)?.let { item ->
+                        state.query = item.text
+                        attachStore.items.addAll(item.attachments)
+                        focus.requestFocus()
+                        keyboard?.show()
+                    }
+                },
+                onSendNow = { runtime.agentHub.sendQueuedNow(it, queueTab.bin) },
+                onResume = { runtime.agentHub.resumeQueue(queueTab.bin) },
+            )
+        }
+        if (deckDirect) {
+            ComposerAttachmentTray(
+                items = attachStore.items.toList(),
+                loadingCount = attachStore.loadingCount,
+                error = attachStore.lastError,
+                onDismissError = { attachStore.lastError = null },
+                onRemove = { attachStore.remove(it) },
+            )
+        }
         val activeDeckTab = if (deckDirect) runtime.agentHub.activeTab else null
         val deckBusy = activeDeckTab?.let { it.busy && it.approvals.isEmpty() } == true
-        val orbMode = resolveComposerOrbMode(hasSend = hasSend, listening = listening, deckBusy = deckBusy)
+        val deckQueues = activeDeckTab?.let { it.busy || it.approvals.isNotEmpty() || (it.queue.isNotEmpty() && !it.queuePaused) } == true
+        val orbMode = resolveComposerOrbMode(hasSend = hasSend, listening = listening, deckBusy = if (hasSend) deckQueues else deckBusy)
         val stopDeck: () -> Unit = {
             activeDeckTab?.let { runtime.agentHub.cancel(it.bin) }
         }
@@ -537,6 +690,27 @@ internal fun PromptBar(
                                 Symbol(Glyph.Close, scheme.onSurfaceVariant, fontSize = 14.sp)
                             }
                         }
+                        if (deckDirect && !listening) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .tactilePress(
+                                        onTap = {
+                                            keyboard?.hide()
+                                            focusManager.clearFocus()
+                                            attachSheetOpen = !attachSheetOpen
+                                        },
+                                        hapticOnTap = true,
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AttachClipGlyph(
+                                    color = if (attachSheetOpen || attachCount > 0) scheme.primary else scheme.onSurfaceVariant,
+                                    rotated = attachSheetOpen,
+                                    count = attachCount,
+                                )
+                            }
+                        }
                     }
 
                     ComposerOrb(
@@ -622,6 +796,37 @@ internal fun PromptBar(
                 }
             }
             if (agentsOpen) AgentsMenu(runtime, onDismiss = { agentsOpen = false }, onManage = ::manageAgents)
+            if (attachSheetOpen && deckDirect) {
+                PromptAttachSheet(
+                    store = attachStore,
+                    prootHome = runtime.proot.home,
+                    initialCaption = state.query,
+                    onCaptionChange = { state.query = it },
+                    onPickGallery = {
+                        attachSheetOpen = false
+                        runCatching {
+                            galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }.onFailure { attachStore.lastError = AttachmentErrorKind.Failed }
+                    },
+                    onTakePhoto = {
+                        attachSheetOpen = false
+                        launchCamera()
+                    },
+                    onPickFiles = {
+                        attachSheetOpen = false
+                        runCatching {
+                            filePicker.launch(arrayOf("*/*"))
+                        }.onFailure { attachStore.lastError = AttachmentErrorKind.Failed }
+                    },
+                    onCaptureScreen = ::captureCurrentScreen,
+                    onPasteClipboard = ::pasteFromClipboard,
+                    onSendNow = {
+                        attachSheetOpen = false
+                        send(state.query, preferDeck = true)
+                    },
+                    onDismiss = { attachSheetOpen = false },
+                )
+            }
             if (listening && !nothing) {
                 Box(
                     Modifier.matchParentSize().drawBehind {
@@ -656,6 +861,7 @@ private fun ComposerOrb(
                     listening -> scheme.error
                     orbMode == ComposerOrbMode.Stop -> scheme.primary
                     orbMode == ComposerOrbMode.Send -> scheme.primary
+                    orbMode == ComposerOrbMode.Queue -> scheme.primary
                     else -> scheme.primaryContainer
                 },
             animationSpec = tween(180),
@@ -691,6 +897,15 @@ private fun ComposerOrb(
                         contentAlignment = Alignment.Center,
                     ) {
                         SendArrowIcon(scheme.onPrimary)
+                    }
+                ComposerOrbMode.Queue ->
+                    Box(
+                        Modifier
+                            .size(PromptBarHeight)
+                            .tactilePress(onTap = onSubmit, hapticOnTap = true),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QueueSendIcon(scheme.onPrimary)
                     }
                 ComposerOrbMode.Stop ->
                     Box(

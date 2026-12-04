@@ -1,6 +1,7 @@
 package dev.omalauncher.voice
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.ai.elements.core.chat.ChatEvent
@@ -13,6 +14,7 @@ import dev.ai.elements.core.model.ApprovalAnswers
 import dev.ai.elements.core.model.ChatStatus
 import dev.ai.elements.core.model.FilePart
 import dev.ai.elements.core.model.Message
+import dev.ai.elements.core.model.Part
 import dev.ai.elements.core.model.Role
 import dev.ai.elements.core.model.TextPart
 import dev.ai.elements.core.model.ToolKind
@@ -32,11 +34,16 @@ class AgentChatProjection(
     var state by mutableStateOf(ChatState())
         private set
 
+    val messageDurationsMs = mutableStateMapOf<String, Long>()
+    val messagePlans = mutableStateMapOf<String, List<PlanStep>>()
+
     private var seq = 0
     private var activeAssistantId: String? = null
     private var activeTextId: String? = null
     private var activeReasoningId: String? = null
     private var activeToolId: String? = null
+    private val toolIdsByCallId = HashMap<String, String>()
+    private val messageStartedAtMs = HashMap<String, Long>()
 
     fun hydrateFromTranscript(entries: List<VoiceSession.Entry>) {
         if (entries.isEmpty()) {
@@ -44,49 +51,114 @@ class AgentChatProjection(
             return
         }
         val built = ArrayList<Message>(entries.size)
+        val pendingTools = ArrayList<Part>()
         var t = clock() - entries.size * 1000L
+        fun flushPendingTools(at: Long) {
+            if (pendingTools.isEmpty()) return
+            built += Message(nextId("a"), Role.ASSISTANT, pendingTools.toList(), createdAt = at)
+            pendingTools.clear()
+        }
         for (e in entries) {
             t += 1000L
             when (e.who) {
                 "you" -> {
+                    flushPendingTools(t - 1L)
                     built += Message(nextId("u"), Role.USER, listOf(TextPart(nextId("p"), e.text)), createdAt = t)
                 }
                 "you-image" -> {
+                    flushPendingTools(t - 1L)
                     val file = e.text.substringBefore('|')
                     built += Message(nextId("u"), Role.USER, listOf(FilePart(nextId("f"), "image/png", "file://$file", file.substringAfterLast('/'))), createdAt = t)
+                }
+                "you-file" -> {
+                    flushPendingTools(t - 1L)
+                    val segs = e.text.split('|')
+                    val host = segs.getOrNull(0).orEmpty()
+                    val mime = segs.getOrNull(2).orEmpty().ifBlank { "application/octet-stream" }
+                    val name = segs.getOrNull(3).orEmpty().ifBlank { host.substringAfterLast('/') }
+                    if (host.isNotEmpty()) {
+                        built += Message(nextId("u"), Role.USER, listOf(FilePart(nextId("f"), mime, "file://$host", name)), createdAt = t)
+                    }
                 }
                 "image" -> {
                     val file = e.text.substringBefore('|')
                     val name = e.text.substringAfterLast('|').substringAfterLast('/')
-                    built += Message(nextId("a"), Role.ASSISTANT, listOf(FilePart(nextId("f"), "image/png", "file://$file", name)), createdAt = t)
+                    val parts = pendingTools.toList() + FilePart(nextId("f"), "image/png", "file://$file", name)
+                    pendingTools.clear()
+                    built += Message(nextId("a"), Role.ASSISTANT, parts, createdAt = t)
                 }
                 "note" -> {
-                    built += Message(nextId("a"), Role.ASSISTANT, listOf(TextPart(nextId("p"), "> ${e.text}")), createdAt = t)
+                    val trimmed = e.text.trim()
+                    if (trimmed.startsWith("✓ ") || trimmed.startsWith("✗ ")) {
+                        val failed = trimmed.startsWith("✗ ")
+                        val label = trimmed.substring(2).trim().ifEmpty { trimmed }
+                        val id = nextId("tool")
+                        val tmp =
+                            Message(id, Role.ASSISTANT, emptyList(), createdAt = t)
+                                .reduce(
+                                    ChatEvent.ToolInputAvailable(
+                                        id = id,
+                                        name = "run",
+                                        input = buildJsonObject { put("target", label) }.toString(),
+                                        title = label,
+                                    ),
+                                    t,
+                                )
+                                .reduce(if (failed) ChatEvent.ToolError(id, label) else ChatEvent.ToolOutput(id, ""), t)
+                        pendingTools += tmp.parts
+                    } else {
+                        flushPendingTools(t - 1L)
+                        built += Message(nextId("a"), Role.ASSISTANT, listOf(TextPart(nextId("p"), "> ${e.text}")), createdAt = t)
+                    }
                 }
                 else -> {
                     if (e.text.isNotBlank()) {
-                        built += Message(nextId("a"), Role.ASSISTANT, listOf(TextPart(nextId("p"), e.text)), createdAt = t)
+                        val parts = pendingTools.toList() + TextPart(nextId("p"), e.text)
+                        pendingTools.clear()
+                        built += Message(nextId("a"), Role.ASSISTANT, parts, createdAt = t)
                     }
                 }
             }
         }
+        flushPendingTools(t)
         activeAssistantId = null
         activeTextId = null
         activeReasoningId = null
         activeToolId = null
+        toolIdsByCallId.clear()
+        messageStartedAtMs.clear()
+        messageDurationsMs.clear()
+        messagePlans.clear()
         state = ChatState(messages = built, status = ChatStatus.READY)
     }
 
     fun onUserPrompt(
         text: String,
         imagePaths: List<String> = emptyList(),
+        attachments: List<DeckAttachment> = emptyList(),
         now: Long = clock(),
     ) {
         if (activeAssistantId != null) finishActive(now, error = null, markRunningAsError = false)
+        val seenUrls = HashSet<String>()
         val parts =
             buildList {
+                for (att in attachments) {
+                    when (att) {
+                        is DeckAttachment.Image -> {
+                            val url = "file://${att.hostFile.absolutePath}"
+                            if (seenUrls.add(url)) add(FilePart(nextId("f"), att.mime, url, att.displayName))
+                        }
+                        is DeckAttachment.FileItem -> {
+                            val url = "file://${att.hostFile.absolutePath}"
+                            if (seenUrls.add(url)) add(FilePart(nextId("f"), att.mime, url, att.displayName))
+                        }
+                        is DeckAttachment.PastedText ->
+                            if (att.text.isNotBlank()) add(TextPart(nextId("p"), att.text))
+                    }
+                }
                 for (path in imagePaths) {
-                    add(FilePart(nextId("f"), "image/png", "file://$path", path.substringAfterLast('/')))
+                    val url = "file://$path"
+                    if (seenUrls.add(url)) add(FilePart(nextId("f"), "image/png", url, path.substringAfterLast('/')))
                 }
                 if (text.isNotBlank()) add(TextPart(nextId("p"), text))
             }
@@ -97,6 +169,8 @@ class AgentChatProjection(
         activeTextId = null
         activeReasoningId = null
         activeToolId = null
+        toolIdsByCallId.clear()
+        messageStartedAtMs[assistantId] = now
         state =
             state.copy(
                 messages = state.messages + userMsg + assistantMsg,
@@ -112,6 +186,17 @@ class AgentChatProjection(
             activeReasoningId = id
             reduceActive(ChatEvent.ReasoningDelta(id, ""), now)
         }
+        state = state.copy(status = ChatStatus.STREAMING)
+    }
+
+    fun onPlanUpdate(
+        steps: List<PlanStep>,
+        now: Long = clock(),
+    ) {
+        if (steps.isEmpty()) return
+        ensureActiveAssistant(now)
+        val aid = activeAssistantId ?: return
+        messagePlans[aid] = steps.toList()
         state = state.copy(status = ChatStatus.STREAMING)
     }
 
@@ -135,6 +220,10 @@ class AgentChatProjection(
         act: Act,
         label: String,
         sub: Boolean,
+        callId: String? = null,
+        detail: String = "",
+        inputJson: String? = null,
+        location: String? = null,
         now: Long = clock(),
     ) {
         if (activeAssistantHasVisibleText()) {
@@ -146,17 +235,25 @@ class AgentChatProjection(
         completeRunningTool(now)
         val id = nextId("tool")
         activeToolId = id
-        val inputJson =
-            buildJsonObject {
-                if (act.what.isNotEmpty()) put("target", act.what)
-            }.toString()
-        val loc = act.what.takeIf { it.isNotEmpty() && isFileVerb(act.verb) }
+        if (!callId.isNullOrBlank()) toolIdsByCallId[callId] = id
+        val normalizedInput =
+            inputJson?.takeIf { it.isNotBlank() }
+                ?: buildJsonObject {
+                    val primary = detail.trim().ifEmpty { act.what.trim() }
+                    if (primary.isNotEmpty()) {
+                        val field = if (act.verb == Act.Verb.Run) "command" else "target"
+                        put(field, primary)
+                    }
+                    if (!location.isNullOrBlank() && location != primary) put("path", location)
+                }.toString()
+        val loc = location?.takeIf { it.isNotBlank() } ?: act.what.takeIf { it.isNotEmpty() && isFileVerb(act.verb) }
+        val richTitle = detail.trim().takeIf { it.isNotEmpty() && it.length > label.length } ?: label
         reduceActive(
             ChatEvent.ToolInputAvailable(
                 id = id,
                 name = act.verb.name.lowercase(),
-                input = inputJson,
-                title = label,
+                input = normalizedInput,
+                title = richTitle,
                 kind = if (sub) ToolKind.Delegation(task = label) else ToolKind.Function,
                 category = null,
                 location = loc,
@@ -164,6 +261,68 @@ class AgentChatProjection(
             now,
         )
         state = state.copy(status = ChatStatus.STREAMING)
+    }
+
+    fun onStepUpdate(
+        callId: String? = null,
+        title: String? = null,
+        detail: String? = null,
+        inputJson: String? = null,
+        output: String? = null,
+        error: String? = null,
+        done: Boolean = false,
+        now: Long = clock(),
+    ) {
+        val targetId = callId?.let { toolIdsByCallId[it] } ?: activeToolId ?: return
+        val msgs = state.messages.toMutableList()
+        val msgIdx = msgs.indexOfLast { m -> m.parts.any { it.id == targetId } }
+        if (msgIdx < 0) return
+        val msg = msgs[msgIdx]
+        val updatedParts =
+            msg.parts.map { part ->
+                if (part is ToolPart && part.id == targetId) {
+                    val nextInput =
+                        inputJson?.takeIf { it.isNotBlank() }
+                            ?: detail?.takeIf { it.isNotBlank() }?.let { d ->
+                                buildJsonObject { put("command", d) }.toString()
+                            }
+                            ?: part.input
+                    val nextTitle = title?.takeIf { it.isNotBlank() } ?: part.title
+                    val nextState =
+                        when {
+                            error != null -> ToolState.OUTPUT_ERROR
+                            done || output != null -> ToolState.OUTPUT_AVAILABLE
+                            else -> part.state
+                        }
+                    part.copy(
+                        title = nextTitle,
+                        input = nextInput,
+                        state = nextState,
+                        output = output ?: if (nextState == ToolState.OUTPUT_AVAILABLE) (part.output ?: "") else part.output,
+                        errorText = error ?: part.errorText,
+                    )
+                } else {
+                    part
+                }
+            }
+        msgs[msgIdx] = msg.copy(parts = updatedParts)
+        if (done && targetId == activeToolId) activeToolId = null
+        state = state.copy(messages = msgs)
+    }
+
+    fun onAutoApproved(
+        act: Act,
+        label: String,
+        detail: String,
+        now: Long = clock(),
+    ) {
+        val trimmed = detail.trim()
+        val existingId = activeToolId
+        if (existingId != null && trimmed.isNotEmpty()) {
+            onStepUpdate(callId = null, detail = trimmed, now = now)
+            return
+        }
+        onStep(act = act, label = label, sub = false, detail = trimmed, now = now)
     }
 
     fun onAsk(
@@ -333,6 +492,10 @@ class AgentChatProjection(
         activeTextId = null
         activeReasoningId = null
         activeToolId = null
+        toolIdsByCallId.clear()
+        messageStartedAtMs.clear()
+        messageDurationsMs.clear()
+        messagePlans.clear()
         state = ChatState()
     }
 
@@ -345,9 +508,11 @@ class AgentChatProjection(
     }
 
     private fun detachActiveAssistant(now: Long) {
+        val prevId = activeAssistantId
         closeReasoning(now)
         closeText(now)
         completeRunningTool(now)
+        if (prevId != null) recordMessageDuration(prevId, now)
         activeAssistantId = null
     }
 
@@ -355,7 +520,17 @@ class AgentChatProjection(
         if (activeAssistantId != null) return
         val id = nextId("a")
         activeAssistantId = id
+        messageStartedAtMs[id] = now
         state = state.copy(messages = state.messages + Message(id, Role.ASSISTANT, emptyList(), createdAt = now))
+    }
+
+    private fun recordMessageDuration(
+        messageId: String,
+        now: Long,
+    ) {
+        val started = messageStartedAtMs.remove(messageId) ?: return
+        val elapsed = (now - started).coerceAtLeast(100L)
+        messageDurationsMs[messageId] = elapsed
     }
 
     private fun closeReasoning(now: Long) {
@@ -409,10 +584,19 @@ class AgentChatProjection(
                                 }
                             },
                     )
-                if (finished.parts.isEmpty() && error == null) {
+                val existingPlan = messagePlans[aid]
+                if (existingPlan != null && markRunningAsError) {
+                    messagePlans[aid] =
+                        existingPlan.map { step ->
+                            if (step.status == PlanStepStatus.InProgress) step.copy(status = PlanStepStatus.Failed) else step
+                        }
+                }
+                if (finished.parts.isEmpty() && existingPlan.isNullOrEmpty() && error == null) {
                     msgs.removeAt(idx)
+                    messageStartedAtMs.remove(aid)
                 } else {
                     msgs[idx] = finished
+                    recordMessageDuration(aid, now)
                 }
             }
         }
@@ -420,6 +604,7 @@ class AgentChatProjection(
         activeTextId = null
         activeReasoningId = null
         activeToolId = null
+        toolIdsByCallId.clear()
         state =
             state.copy(
                 messages = msgs,

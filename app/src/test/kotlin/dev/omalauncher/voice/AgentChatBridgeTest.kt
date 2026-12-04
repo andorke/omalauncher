@@ -131,6 +131,22 @@ class AgentChatBridgeTest {
         assertEquals("hi", proj.state.messages[0].text)
         assertEquals("hello **king**", proj.state.messages[1].text)
         assertEquals("hi", proj.lastUserPrompt())
+
+        proj.hydrateFromTranscript(
+            listOf(
+                VoiceSession.Entry("you", "disk?"),
+                VoiceSession.Entry("note", "✓ df -h"),
+                VoiceSession.Entry("note", "✗ bad cmd"),
+                VoiceSession.Entry("agent", "**14 GB** free"),
+            ),
+        )
+        assertEquals(2, proj.state.messages.size)
+        val assistant = proj.state.messages[1]
+        val tools = assistant.parts.filterIsInstance<dev.ai.elements.core.model.ToolPart>()
+        assertEquals(2, tools.size)
+        assertEquals(ToolState.OUTPUT_AVAILABLE, tools[0].state)
+        assertEquals(ToolState.OUTPUT_ERROR, tools[1].state)
+        assertEquals("**14 GB** free", assistant.text)
     }
 
     @Test
@@ -139,5 +155,94 @@ class AgentChatBridgeTest {
         assertEquals(AgentDeckMode.Split, AgentDeckMode.fromId("split"))
         assertEquals(AgentDeckMode.Split, AgentDeckMode.fromId(null))
         assertEquals(AgentDeckMode.Full, AgentDeckMode.fromId("full"))
+    }
+
+    @Test
+    fun tracksToolCallDetailsAndStepUpdates() {
+        val proj = AgentChatProjection { 4000L }
+        proj.onUserPrompt("check status")
+        proj.onStep(
+            act = Act(Act.Verb.Run, "git status"),
+            label = "run git status",
+            sub = false,
+            callId = "call-1",
+            detail = "git status -sb",
+            inputJson = """{"command":"git status -sb","cwd":"/root"}""",
+            location = "/root",
+            now = 4100L,
+        )
+        proj.onStepUpdate(
+            callId = "call-1",
+            output = "## main\n M app/build.gradle.kts",
+            done = true,
+            now = 4200L,
+        )
+        val assistant = proj.state.messages.last()
+        val tool = assistant.parts.filterIsInstance<ToolPart>().single()
+        assertEquals(ToolState.OUTPUT_AVAILABLE, tool.state)
+        assertTrue(tool.input?.contains("git status -sb") == true)
+        assertEquals("## main\n M app/build.gradle.kts", tool.output)
+
+        proj.onDone(error = null, cancelled = false, now = 6400L)
+        assertEquals(2400L, proj.messageDurationsMs[assistant.id])
+    }
+
+    @Test
+    fun tracksWorkflowPlanUpdatesAndMarksInProgressFailedOnError() {
+        val proj = AgentChatProjection { 5000L }
+        proj.onUserPrompt("deploy release")
+        val assistantId = proj.state.messages.last().id
+        proj.onPlanUpdate(
+            listOf(
+                PlanStep("1", "Build", PlanStepStatus.InProgress),
+                PlanStep("2", "Verify", PlanStepStatus.Pending),
+            ),
+            now = 5100L,
+        )
+        assertEquals(2, proj.messagePlans[assistantId]?.size)
+        proj.onPlanUpdate(
+            listOf(
+                PlanStep("1", "Build", PlanStepStatus.Completed),
+                PlanStep("2", "Verify", PlanStepStatus.InProgress),
+            ),
+            now = 5300L,
+        )
+        assertEquals(PlanStepStatus.Completed, proj.messagePlans[assistantId]?.get(0)?.status)
+        proj.onDone(error = "build failed", cancelled = false, now = 5600L)
+        assertEquals(PlanStepStatus.Completed, proj.messagePlans[assistantId]?.get(0)?.status)
+        assertEquals(PlanStepStatus.Failed, proj.messagePlans[assistantId]?.get(1)?.status)
+    }
+
+    @Test
+    fun hydratesYouFileAndAcceptsAttachmentOnlyUserPrompt() {
+        val proj = AgentChatProjection { 7000L }
+        proj.hydrateFromTranscript(
+            listOf(
+                VoiceSession.Entry("you-file", "/tmp/report.pdf|/root/report.pdf|application/pdf|report.pdf|42000"),
+                VoiceSession.Entry("agent", "Прочитал отчёт."),
+            ),
+        )
+        val user = proj.state.messages.first()
+        val fp = user.parts.filterIsInstance<dev.ai.elements.core.model.FilePart>().single()
+        assertEquals("application/pdf", fp.mediaType)
+        assertEquals("report.pdf", fp.filename)
+
+        proj.onUserPrompt(
+            text = "",
+            attachments =
+                listOf(
+                    DeckAttachment.FileItem(
+                        id = "d1",
+                        hostFile = java.io.File("/tmp/spec.txt"),
+                        guestPath = "/root/spec.txt",
+                        displayName = "spec.txt",
+                        mime = "text/plain",
+                        sizeBytes = 120L,
+                    ),
+                ),
+            now = 7100L,
+        )
+        val lastUser = proj.state.messages[proj.state.messages.size - 2]
+        assertEquals(1, lastUser.parts.filterIsInstance<dev.ai.elements.core.model.FilePart>().size)
     }
 }

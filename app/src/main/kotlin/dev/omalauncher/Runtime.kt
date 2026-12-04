@@ -144,8 +144,10 @@ class Runtime(
 
     val speaker = Speaker(context)
 
-    private val agentHubLazy = lazy { AgentHub.create(context, proot, agents) }
+    private val agentHubLazy = lazy { AgentHub.create(context, proot, agents) { style.style[Style.MASCOT_NAME] } }
     val agentHub by agentHubLazy
+
+    val deckAttachments by lazy { dev.omalauncher.voice.DeckAttachmentStore(context, proot) }
 
     private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker, agentHub) { style.style[Style.AGENT_DECK] == "on" } }
     val voice by voiceSession

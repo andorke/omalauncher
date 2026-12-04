@@ -1,23 +1,23 @@
 package dev.omalauncher.ui.home
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -31,6 +31,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,7 +51,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,12 +66,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +95,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -103,6 +108,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -155,11 +162,17 @@ import dev.omalauncher.voice.AgentChatProjection
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.AgentUsageTracker
+import dev.omalauncher.voice.ApprovalMode
+import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.UsageQuotaState
 import dev.omalauncher.voice.VoiceSession
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -226,14 +239,34 @@ internal fun formatElapsedMmSs(elapsedMs: Long): String {
     return "%02d:%02d".format(Locale.US, min, sec)
 }
 
-private enum class BannerTone { Active, Success, Error, Attention, Poke }
+internal fun formatWorkDuration(
+    elapsedMs: Long,
+    secUnit: String,
+    minUnit: String,
+): String {
+    val ms = elapsedMs.coerceAtLeast(100L)
+    if (ms < 10_000L) {
+        val tenths = ((ms + 50L) / 100L).coerceAtLeast(1L)
+        return "${tenths / 10}.${tenths % 10}$secUnit"
+    }
+    val totalSec = (ms + 500L) / 1000L
+    if (totalSec < 60L) return "$totalSec$secUnit"
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return if (sec == 0L) "$min$minUnit" else "$min$minUnit $sec$secUnit"
+}
+
+private class DeckGazeState {
+    val x = mutableFloatStateOf(0f)
+    val y = mutableFloatStateOf(0f)
+    val seq = mutableIntStateOf(0)
+}
 
 private sealed interface MascotBannerState {
     data object Hidden : MascotBannerState
 
     data class Visible(
         val text: String,
-        val tone: BannerTone,
     ) : MascotBannerState
 }
 
@@ -251,6 +284,46 @@ private val QUICK_PROMPTS =
         R.string.deck_quick_2,
         R.string.deck_quick_3,
     )
+
+internal sealed interface DeckTurnHeaderMode {
+    data object None : DeckTurnHeaderMode
+
+    data object Thinking : DeckTurnHeaderMode
+
+    data class WorkingTools(
+        val count: Int,
+    ) : DeckTurnHeaderMode
+
+    data class Done(
+        val durationMs: Long?,
+        val toolsCount: Int,
+    ) : DeckTurnHeaderMode
+}
+
+internal fun resolveTurnHeaderMode(
+    toolsCount: Int,
+    isRunningTurn: Boolean,
+    hasRunningTools: Boolean,
+    durationMs: Long?,
+    hasBubbleContent: Boolean,
+): DeckTurnHeaderMode =
+    when {
+        isRunningTurn && (toolsCount > 0 || hasRunningTools) -> DeckTurnHeaderMode.WorkingTools(toolsCount.coerceAtLeast(1))
+        isRunningTurn -> DeckTurnHeaderMode.Thinking
+        toolsCount > 0 -> DeckTurnHeaderMode.Done(durationMs = durationMs, toolsCount = toolsCount)
+        durationMs != null && hasBubbleContent -> DeckTurnHeaderMode.Done(durationMs = durationMs, toolsCount = 0)
+        else -> DeckTurnHeaderMode.None
+    }
+
+internal fun computeImeViewportDeltaPx(
+    prevHeightPx: Int,
+    newHeightPx: Int,
+    canScrollForward: Boolean = true,
+): Float {
+    if (prevHeightPx <= 0 || newHeightPx <= 0 || prevHeightPx == newHeightPx) return 0f
+    val delta = (prevHeightPx - newHeightPx).toFloat()
+    return if (delta < 0f && !canScrollForward) 0f else delta
+}
 
 internal enum class AssistantSlotKind { Hidden, Typing, Content }
 
@@ -358,6 +431,7 @@ fun AgentDeckView(
 
             var popover by remember { mutableStateOf<DeckPopover>(DeckPopover.None) }
             var contextMessage by remember { mutableStateOf<Message?>(null) }
+            var lightboxGallery by remember { mutableStateOf<DeckGallerySession?>(null) }
             var copiedToast by remember { mutableStateOf(false) }
             var poked by remember { mutableStateOf(false) }
             var pokeCombo by remember { mutableIntStateOf(0) }
@@ -374,10 +448,10 @@ fun AgentDeckView(
             var deckSize by remember { mutableStateOf(IntSize.Zero) }
             var deckCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var gooseSquareBounds by remember { mutableStateOf(Rect.Zero) }
-            var gazeX by remember { mutableFloatStateOf(0f) }
-            var gazeY by remember { mutableFloatStateOf(0f) }
-            var gazeSeq by remember { mutableIntStateOf(0) }
-            val is3d = LauncherStyle.mascot3d
+            val gaze = remember { DeckGazeState() }
+            val gazeProvider = remember(gaze) { { Offset(gaze.x.floatValue, gaze.y.floatValue) } }
+            var snapHold2d by remember { mutableStateOf(false) }
+            val is3d = LauncherStyle.mascot3d && !snapHold2d
             val uiScope = rememberCoroutineScope()
             val speech = rememberSpeechOutputState()
             val clipboard = LocalClipboardManager.current
@@ -422,21 +496,26 @@ fun AgentDeckView(
                         snapWordVisible = false
                     }
                     if (elapsed >= THANOS_SNAP_DURATION_SEC) {
+                        runtime.style.update { it.with(Style.MASCOT_3D, false) }
                         snapActive = false
                         snapElapsedState.floatValue = 0f
                         snapQuoteVisible = false
                         snapWordVisible = false
                         snapAssemblyPlan = emptyList()
-                        runtime.style.update { it.with(Style.MASCOT_3D, false) }
                         break
                     }
                 }
             }
-            LaunchedEffect(gazeSeq) {
-                if (gazeSeq > 0) {
-                    delay(2_400L)
-                    gazeX = 0f
-                    gazeY = 0f
+            LaunchedEffect(LauncherStyle.mascot3d, snapActive) {
+                if (!snapActive && !LauncherStyle.mascot3d) snapHold2d = false
+            }
+            LaunchedEffect(gaze) {
+                snapshotFlow { gaze.seq.intValue }.collectLatest { seq ->
+                    if (seq > 0) {
+                        delay(2_400L)
+                        gaze.x.floatValue = 0f
+                        gaze.y.floatValue = 0f
+                    }
                 }
             }
             LaunchedEffect(copiedToast) {
@@ -454,7 +533,7 @@ fun AgentDeckView(
             val startThanosSnap: () -> Unit = {
                 if (!snapActive) {
                     val compactPx = with(density) { 78.dp.toPx() }
-                    val topPadPx = with(density) { 10.dp.toPx() }
+                    val topPadPx = with(density) { 2.dp.toPx() }
                     snapSquareBounds =
                         if (activeEgg == null && gooseSquareBounds.width in (compactPx * 0.7f)..(compactPx * 1.25f)) {
                             gooseSquareBounds
@@ -467,12 +546,13 @@ fun AgentDeckView(
                     popover = DeckPopover.None
                     activeEgg = null
                     poked = false
-                    gazeX = 0f
-                    gazeY = 0f
+                    gaze.x.floatValue = 0f
+                    gaze.y.floatValue = 0f
                     snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(active.gooseState, timeSec = 0.2f))
                     snapElapsedState.floatValue = 0f
                     snapQuoteVisible = false
                     snapWordVisible = false
+                    snapHold2d = true
                     snapActive = true
                 }
             }
@@ -484,13 +564,6 @@ fun AgentDeckView(
                     eggBag.markPlayed(GooseEasterEgg.FootKnock)
                     activeEgg = GooseEasterEgg.FootKnock
                     eggSeq++
-                }
-            }
-            val toggle3d: () -> Unit = {
-                if (LauncherStyle.mascot3d) {
-                    startThanosSnap()
-                } else {
-                    enter3dWithKnock()
                 }
             }
             val openTerminal = {
@@ -509,14 +582,15 @@ fun AgentDeckView(
             val direction = if (currentIndex >= prevIndex) 1 else -1
             LaunchedEffect(currentIndex) { prevIndex = currentIndex }
 
-            val listState = rememberLazyListState()
+            val tabListStates = remember { mutableMapOf<String, LazyListState>() }
+            val activeListState = remember(active.bin) { tabListStates.getOrPut(active.bin) { LazyListState() } }
             var mascotShrunk by remember(active.bin) { mutableStateOf(false) }
-            LaunchedEffect(listState, active.bin) {
+            LaunchedEffect(activeListState, active.bin) {
                 snapshotFlow {
                     Triple(
-                        listState.isScrollInProgress,
-                        listState.firstVisibleItemIndex,
-                        listState.firstVisibleItemScrollOffset,
+                        activeListState.isScrollInProgress,
+                        activeListState.firstVisibleItemIndex,
+                        activeListState.firstVisibleItemScrollOffset,
                     )
                 }.collectLatest { (scrolling, firstIdx, firstOffset) ->
                     val awayFromTop = firstIdx > 0 || firstOffset > 28
@@ -531,7 +605,45 @@ fun AgentDeckView(
                 }
             }
 
-            val gooseCenterYPx = with(density) { 48.dp.toPx() }
+            val resolveImage = remember(runtime) { { src: String -> resolveDeckImageFile(runtime, src) } }
+            val handleExpandGallery = remember { { items: List<DeckImageItem>, idx: Int -> lightboxGallery = DeckGallerySession(items, idx) } }
+            val baseUriHandler = LocalUriHandler.current
+            val linkContext = LocalContext.current
+            var linkMissingToast by remember { mutableStateOf(false) }
+            LaunchedEffect(linkMissingToast) {
+                if (linkMissingToast) {
+                    delay(1600L)
+                    linkMissingToast = false
+                }
+            }
+            val deckUriHandler =
+                remember(runtime, baseUriHandler, linkContext) {
+                    DeckLinkHandler(
+                        context = linkContext,
+                        runtime = runtime,
+                        fallback = baseUriHandler,
+                        onImage = { src -> lightboxGallery = DeckGallerySession(listOf(DeckImageItem(src, src.substringAfterLast('/'))), 0) },
+                        onMissing = { linkMissingToast = true },
+                    )
+                }
+            val handleCopyText =
+                remember(clipboard, haptics) {
+                    { txt: String ->
+                        clipboard.setText(AnnotatedString(txt))
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        copiedToast = true
+                    }
+                }
+            val handleMessageLongPress =
+                remember(haptics) {
+                    { msg: Message ->
+                        popover = DeckPopover.None
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        contextMessage = msg
+                    }
+                }
+
+            val gooseCenterYPx = with(density) { 41.dp.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -545,9 +657,9 @@ fun AgentDeckView(
                             val cx = w * 0.5f
                             val gx = ((down.position.x - cx) / (w * 0.36f)).coerceIn(-1f, 1f)
                             val gy = ((down.position.y - gooseCenterYPx) / (h * 0.45f)).coerceIn(-1f, 1f)
-                            gazeX = gx
-                            gazeY = gy
-                            gazeSeq++
+                            gaze.x.floatValue = gx
+                            gaze.y.floatValue = gy
+                            gaze.seq.intValue++
                         }
                     },
             ) {
@@ -561,26 +673,28 @@ fun AgentDeckView(
                     label = "agentTabFeed",
                 ) { bin ->
                     val tab = hub.tab(bin) ?: active
-                    AgentTabFeed(
-                        tab = tab,
-                        hub = hub,
-                        listState = listState,
-                        onOpenAgents = onOpenAgents,
-                        hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
-                        onSwipeDownShade = onSwipeDownShade,
-                        onMessageLongPress = { msg ->
-                            popover = DeckPopover.None
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            contextMessage = msg
-                        },
-                    )
+                    val tabListState = remember(bin) { tabListStates.getOrPut(bin) { LazyListState() } }
+                    CompositionLocalProvider(LocalUriHandler provides deckUriHandler) {
+                        AgentTabFeed(
+                            tab = tab,
+                            hub = hub,
+                            listState = tabListState,
+                            onOpenAgents = onOpenAgents,
+                            hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
+                            onSwipeDownShade = onSwipeDownShade,
+                            resolveImageFile = resolveImage,
+                            onExpandGallery = handleExpandGallery,
+                            onCopyText = handleCopyText,
+                            onMessageLongPress = handleMessageLongPress,
+                        )
+                    }
                 }
 
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(126.dp)
+                        .height(116.dp)
                         .background(
                             Brush.verticalGradient(
                                 0f to topGlow.copy(alpha = 0.98f),
@@ -613,8 +727,7 @@ fun AgentDeckView(
                     snapQuoteVisible = snapQuoteVisible,
                     snapElapsedProvider = { snapElapsedState.floatValue },
                     snapAssemblyPlan = snapAssemblyPlan,
-                    gazeX = gazeX,
-                    gazeY = gazeY,
+                    gazeProvider = gazeProvider,
                     onGooseBoundsChanged = { coords ->
                         val root = deckCoords
                         if (root != null && root.isAttached && coords.isAttached) {
@@ -641,8 +754,8 @@ fun AgentDeckView(
                         }
                         if (active.gooseState == GooseState.Ask || active.gooseState == GooseState.Question) {
                             uiScope.launch {
-                                val lastIdx = listState.layoutInfo.totalItemsCount - 1
-                                if (lastIdx >= 0) listState.animateScrollToItem(lastIdx)
+                                val lastIdx = activeListState.layoutInfo.totalItemsCount - 1
+                                if (lastIdx >= 0) activeListState.animateScrollToItem(lastIdx)
                             }
                         }
                     },
@@ -654,7 +767,6 @@ fun AgentDeckView(
                             enter3dWithKnock()
                         }
                     },
-                    onToggle3d = toggle3d,
                     onToggleAgentPicker = {
                         popover = if (popover == DeckPopover.AgentPicker) DeckPopover.None else DeckPopover.AgentPicker
                     },
@@ -670,7 +782,12 @@ fun AgentDeckView(
                     modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
                 )
 
-                if (snapActive) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = snapActive,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(240)),
+                    modifier = Modifier.fillMaxSize().zIndex(5.5f),
+                ) {
                     val snapAccent = if (LauncherStyle.isNothing) scheme.primary else LauncherStyle.signalColor
                     val badgeHalfW = with(density) { 46.dp.toPx() }
                     val badgeH = with(density) { 26.dp.toPx() }
@@ -678,7 +795,6 @@ fun AgentDeckView(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .zIndex(5.5f)
                             .pointerInput(Unit) {
                                 awaitPointerEventScope {
                                     while (true) {
@@ -697,25 +813,30 @@ fun AgentDeckView(
                                 pool = snapSpherePool,
                             )
                         }
-                        if (snapWordVisible) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = snapWordVisible,
+                            enter = scaleIn(spring(dampingRatio = 0.56f, stiffness = 520f), initialScale = 0.45f) + fadeIn(tween(110)),
+                            exit = scaleOut(tween(180), targetScale = 0.82f) + fadeOut(tween(180)),
+                            modifier =
+                                Modifier.offset {
+                                    val elapsed = snapElapsedState.floatValue
+                                    val wp = ((elapsed - THANOS_SNAP_MOMENT_SEC) / 0.95f).coerceIn(0f, 1f)
+                                    val tip =
+                                        computeThanosTipPosition(
+                                            deckWidth = deckSize.width.toFloat().coerceAtLeast(1f),
+                                            deckHeight = deckSize.height.toFloat().coerceAtLeast(1f),
+                                            squareBounds = snapSquareBounds,
+                                            density = density.density,
+                                            elapsedSec = elapsed,
+                                        )
+                                    IntOffset(
+                                        x = (tip.x - badgeHalfW).roundToInt().coerceIn(8, (deckSize.width - 120).coerceAtLeast(8)),
+                                        y = (tip.y - badgeH - riseMaxPx * wp).roundToInt().coerceAtLeast(8),
+                                    )
+                                },
+                        ) {
                             Box(
                                 Modifier
-                                    .offset {
-                                        val elapsed = snapElapsedState.floatValue
-                                        val wp = ((elapsed - THANOS_SNAP_MOMENT_SEC) / 0.95f).coerceIn(0f, 1f)
-                                        val tip =
-                                            computeThanosTipPosition(
-                                                deckWidth = deckSize.width.toFloat().coerceAtLeast(1f),
-                                                deckHeight = deckSize.height.toFloat().coerceAtLeast(1f),
-                                                squareBounds = snapSquareBounds,
-                                                density = density.density,
-                                                elapsedSec = elapsed,
-                                            )
-                                        IntOffset(
-                                            x = (tip.x - badgeHalfW).roundToInt().coerceIn(8, (deckSize.width - 120).coerceAtLeast(8)),
-                                            y = (tip.y - badgeH - riseMaxPx * wp).roundToInt().coerceAtLeast(8),
-                                        )
-                                    }
                                     .clip(CircleShape)
                                     .background(Color(0xEE18140C))
                                     .border(1.2.dp, Color(0xFFFDE047), CircleShape)
@@ -737,11 +858,16 @@ fun AgentDeckView(
                     }
                 }
 
-                if (popover != DeckPopover.None) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = popover != DeckPopover.None,
+                    enter = fadeIn(tween(160)),
+                    exit = fadeOut(tween(130)),
+                    modifier = Modifier.fillMaxSize().zIndex(4f),
+                ) {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .zIndex(4f)
+                            .background(Color.Black.copy(alpha = 0.24f))
                             .pointerInput(Unit) { detectTapGestures { popover = DeckPopover.None } },
                     )
                 }
@@ -758,6 +884,8 @@ fun AgentDeckView(
                         activeBin = active.bin,
                         styleStore = runtime.style,
                         is3d = is3d,
+                        approvalMode = hub.approvalMode,
+                        onSetApprovalMode = hub::setApprovalMode,
                         onSetEffort = { level -> hub.setEffort(level, active.bin) },
                         onSet3d = { want3d ->
                             if (want3d == LauncherStyle.mascot3d) {
@@ -789,6 +917,8 @@ fun AgentDeckView(
                     SessionInspectPopover(
                         active = active,
                         tabs = hub.tabs,
+                        approvalMode = hub.approvalMode,
+                        onSetApprovalMode = hub::setApprovalMode,
                         onSetEffort = { level -> hub.setEffort(level, active.bin) },
                         onCopySessionId = { id ->
                             clipboard.setText(AnnotatedString(id))
@@ -796,6 +926,26 @@ fun AgentDeckView(
                             copiedToast = true
                         },
                     )
+                }
+
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = linkMissingToast,
+                    enter = scaleIn(spring(dampingRatio = 0.8f, stiffness = 500f), initialScale = 0.86f) + fadeIn(tween(140)),
+                    exit = fadeOut(tween(140)),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).zIndex(6f),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.inverseSurface,
+                        contentColor = scheme.inverseOnSurface,
+                        shadowElevation = 6.dp,
+                    ) {
+                        BasicText(
+                            stringResource(R.string.deck_link_missing),
+                            Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            style = Mono.copy(color = scheme.inverseOnSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                        )
+                    }
                 }
 
                 androidx.compose.animation.AnimatedVisibility(
@@ -854,15 +1004,28 @@ fun AgentDeckView(
                         },
                     )
                 }
+
+                lightboxGallery?.let { session ->
+                    DeckImageGalleryLightbox(
+                        session = session,
+                        resolveLocalFile = resolveImage,
+                        onDismiss = { lightboxGallery = null },
+                    )
+                }
             }
         }
         }
 
-        if (smartspaceOpen) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = smartspaceOpen,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(130)),
+            modifier = Modifier.fillMaxSize().zIndex(7f),
+        ) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .zIndex(7f)
+                    .background(Color.Black.copy(alpha = 0.24f))
                     .pointerInput(Unit) { detectTapGestures { smartspaceOpen = false } },
             )
         }
@@ -1192,12 +1355,10 @@ private fun FloatingDeckOverlay(
     snapQuoteVisible: Boolean,
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
-    gazeX: Float,
-    gazeY: Float,
+    gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
     onLongPressMascot: () -> Unit,
-    onToggle3d: () -> Unit,
     onToggleAgentPicker: () -> Unit,
     onToggleLimits: () -> Unit,
     onToggleFull: () -> Unit,
@@ -1215,11 +1376,12 @@ private fun FloatingDeckOverlay(
     Box(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp),
     ) {
         Row(
             Modifier
                 .align(Alignment.TopStart)
+                .padding(top = 6.dp)
                 .height(28.dp)
                 .clip(CircleShape)
                 .background(if (popover == DeckPopover.AgentPicker) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.34f))
@@ -1258,17 +1420,17 @@ private fun FloatingDeckOverlay(
             snapQuoteVisible = snapQuoteVisible,
             snapElapsedProvider = snapElapsedProvider,
             snapAssemblyPlan = snapAssemblyPlan,
-            gazeX = gazeX,
-            gazeY = gazeY,
+            gazeProvider = gazeProvider,
             onGooseBoundsChanged = onGooseBoundsChanged,
             onPoke = onPoke,
             onLongPress = onLongPressMascot,
-            onToggle3d = onToggle3d,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
         Row(
-            Modifier.align(Alignment.TopEnd),
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -1345,12 +1507,10 @@ private fun CenterGooseCluster(
     snapQuoteVisible: Boolean,
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
-    gazeX: Float,
-    gazeY: Float,
+    gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
     onLongPress: () -> Unit,
-    onToggle3d: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1362,34 +1522,41 @@ private fun CenterGooseCluster(
                 activeEgg != null -> 156.dp
                 poked && !is3d -> 108.dp
                 scrolledUnder -> 60.dp
-                tab.busy || tab.approvals.isNotEmpty() -> 82.dp
                 else -> 78.dp
             },
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
+        animationSpec = if (snapActive) spring(dampingRatio = 1f, stiffness = 520f) else spring(dampingRatio = 0.72f, stiffness = 360f),
         label = "floatingGooseSize",
     )
-    var transientBannerVisible by remember(tab.bin) { mutableStateOf(false) }
-    LaunchedEffect(tab.bin, tab.gooseState, tab.totalTurns) {
-        if (tab.gooseState == GooseState.Done || tab.gooseState == GooseState.Cancelled) {
-            transientBannerVisible = true
-            delay(2_400L)
-            transientBannerVisible = false
-        } else {
-            transientBannerVisible = false
-        }
-    }
-    val banner = resolveMascotBanner(tab, poked, pokeCombo, activeEgg, snapQuoteVisible, showTransient = transientBannerVisible)
+    val banner = resolveMascotBanner(tab, poked, pokeCombo, activeEgg, snapQuoteVisible)
     val mascotLabel = LauncherStyle.mascotName
     val bubbles = remember(eggSeq, activeEgg) { mutableStateListOf(0, 1, 2, 3, 4) }
     val activity = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
+    val nameAlpha =
+        animateFloatAsState(
+            targetValue = if (snapActive) 0f else 1f,
+            animationSpec = tween(if (snapActive) 220 else 340, easing = FastOutSlowInEasing),
+            label = "gooseNameAlpha",
+        )
+    val nameScale =
+        animateFloatAsState(
+            targetValue = if (snapActive) 0.72f else 1f,
+            animationSpec = if (snapActive) tween(220) else spring(dampingRatio = 0.56f, stiffness = 360f),
+            label = "gooseNameScale",
+        )
+    val nameLiftY =
+        animateDpAsState(
+            targetValue = if (snapActive) 10.dp else 0.dp,
+            animationSpec = if (snapActive) tween(220) else spring(dampingRatio = 0.62f, stiffness = 380f),
+            label = "gooseNameLift",
+        )
 
     Column(
         modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
-            modifier = Modifier.padding(top = 4.dp, bottom = 6.dp),
+            modifier = Modifier.padding(top = 2.dp, bottom = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             GooseKingMatrix(
@@ -1402,8 +1569,7 @@ private fun CenterGooseCluster(
                 snapActive = snapActive,
                 snapElapsedProvider = snapElapsedProvider,
                 snapAssemblyPlan = snapAssemblyPlan,
-                gazeX = gazeX,
-                gazeY = gazeY,
+                gazeProvider = gazeProvider,
                 pokeCombo = pokeCombo,
                 onPoke = onPoke,
                 onLongPress = onLongPress,
@@ -1438,45 +1604,23 @@ private fun CenterGooseCluster(
                 }
             }
 
-            if (is3d && !scrolledUnder && !snapActive) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 9.dp, y = (-6).dp)
-                        .clip(CircleShape)
-                        .background(scheme.primary)
-                        .border(1.dp, Color(0xFF0B0C10), CircleShape)
-                        .tactilePress(onTap = onToggle3d, hapticOnTap = true)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(
-                        stringResource(R.string.deck_mascot_3d),
-                        style =
-                            MonoCode.copy(
-                                color = scheme.onPrimary,
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                        maxLines = 1,
-                    )
-                }
-            }
-
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .offset(y = 9.dp)
-                    .alpha(if (snapActive) 0.22f else 1f)
+                    .offset(y = 6.dp)
+                    .graphicsLayer {
+                        alpha = nameAlpha.value
+                        scaleX = nameScale.value
+                        scaleY = nameScale.value
+                        translationY = nameLiftY.value.toPx()
+                    }
                     .widthIn(max = 152.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF0B0C10))
                     .border(1.2.dp, scheme.primary.copy(alpha = 0.62f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .padding(horizontal = 9.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(Modifier.size(4.5.dp).clip(CircleShape).background(scheme.primary))
                 BasicText(
                     mascotLabel.uppercase(),
                     style =
@@ -1503,42 +1647,18 @@ private fun CenterGooseCluster(
                 MascotBannerState.Hidden -> Spacer(Modifier.height(1.dp))
 
                 is MascotBannerState.Visible -> {
-                    val bubbleBg =
-                        when (currentBanner.tone) {
-                            BannerTone.Active -> Color(0xEE101218)
-                            BannerTone.Success -> Color(0xEE101417)
-                            BannerTone.Error -> scheme.errorContainer.copy(alpha = 0.96f)
-                            BannerTone.Attention -> scheme.primaryContainer.copy(alpha = 0.96f)
-                            BannerTone.Poke -> Color(0xEE14151D)
-                        }
-                    val bubbleFg =
-                        when (currentBanner.tone) {
-                            BannerTone.Active -> Color(0xFFF5F6FA)
-                            BannerTone.Success -> scheme.tertiary
-                            BannerTone.Error -> scheme.onErrorContainer
-                            BannerTone.Attention -> scheme.onPrimaryContainer
-                            BannerTone.Poke -> Color(0xFFF5F6FA)
-                        }
-                    val bubbleBorder =
-                        when (currentBanner.tone) {
-                            BannerTone.Active -> scheme.primary.copy(alpha = 0.48f)
-                            BannerTone.Attention -> scheme.primary.copy(alpha = 0.60f)
-                            BannerTone.Error -> scheme.error.copy(alpha = 0.55f)
-                            else -> scheme.primary.copy(alpha = 0.40f)
-                        }
+                    val bubbleBg = Color(0xEE14151D)
+                    val bubbleFg = Color(0xFFF5F6FA)
+                    val bubbleBorder = scheme.primary.copy(alpha = 0.40f)
                     Row(
                         Modifier
                             .widthIn(max = 224.dp)
                             .clip(CircleShape)
                             .background(bubbleBg)
                             .border(1.dp, bubbleBorder, CircleShape)
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        if (currentBanner.tone == BannerTone.Active) {
-                            BlinkingAccentDot(scheme.primary, dotSize = 5.5.dp)
-                        }
                         BasicText(
                             currentBanner.text,
                             style =
@@ -1585,55 +1705,11 @@ private fun resolveMascotBanner(
     pokeCombo: Int,
     activeEgg: GooseEasterEgg?,
     snapQuoteVisible: Boolean,
-    showTransient: Boolean,
 ): MascotBannerState {
-    if (snapQuoteVisible) {
-        return MascotBannerState.Visible(
-            stringResource(R.string.goose_snap_quote),
-            BannerTone.Poke,
-        )
-    }
-    if (activeEgg != null) {
-        return MascotBannerState.Visible(
-            "${activeEgg.emoji} ${stringResource(activeEgg.quoteRes)}",
-            BannerTone.Poke,
-        )
-    }
-    if (poked) {
-        return MascotBannerState.Visible(
-            stringResource(resolveGoosePokeQuoteRes(tab.gooseState, pokeCombo)),
-            BannerTone.Poke,
-        )
-    }
-    return when (tab.gooseState) {
-        GooseState.Off, GooseState.Ready -> MascotBannerState.Hidden
-        GooseState.Failed -> {
-            val act = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
-            MascotBannerState.Visible("${act.emoji} ${stringResource(act.labelRes)}", BannerTone.Error)
-        }
-        GooseState.Done ->
-            if (showTransient) {
-                val act = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
-                MascotBannerState.Visible("${act.emoji} ${stringResource(act.labelRes)}", BannerTone.Success)
-            } else {
-                MascotBannerState.Hidden
-            }
-        GooseState.Cancelled ->
-            if (showTransient) {
-                val act = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
-                MascotBannerState.Visible("${act.emoji} ${stringResource(act.labelRes)}", BannerTone.Poke)
-            } else {
-                MascotBannerState.Hidden
-            }
-        GooseState.Ask, GooseState.Question -> {
-            val act = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
-            MascotBannerState.Visible("${act.emoji} ${stringResource(act.labelRes)}", BannerTone.Attention)
-        }
-        else -> {
-            val act = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
-            MascotBannerState.Visible("${act.emoji} ${stringResource(act.labelRes)}", BannerTone.Active)
-        }
-    }
+    if (snapQuoteVisible) return MascotBannerState.Visible(stringResource(R.string.goose_snap_quote))
+    if (activeEgg != null) return MascotBannerState.Visible(stringResource(activeEgg.quoteRes))
+    if (poked) return MascotBannerState.Visible(stringResource(resolveGoosePokeQuoteRes(tab.gooseState, pokeCombo)))
+    return MascotBannerState.Hidden
 }
 
 @Composable
@@ -1643,6 +1719,8 @@ private fun AgentPickerPopover(
     activeBin: String,
     styleStore: StyleStore,
     is3d: Boolean,
+    approvalMode: ApprovalMode,
+    onSetApprovalMode: (ApprovalMode) -> Unit,
     onSetEffort: (String?) -> Unit,
     onSet3d: (Boolean) -> Unit,
     onSelect: (String) -> Unit,
@@ -1651,14 +1729,14 @@ private fun AgentPickerPopover(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        modifier = Modifier.width(256.dp),
+        modifier = Modifier.width(276.dp),
         shape = RoundedCornerShape(16.dp),
         color = scheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.34f)),
         shadowElevation = 10.dp,
     ) {
         Column(
-            Modifier.padding(8.dp),
+            Modifier.verticalScroll(rememberScrollState()).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             for (t in tabs) {
@@ -1738,6 +1816,11 @@ private fun AgentPickerPopover(
             EffortPickerRow(
                 active = active,
                 onPick = onSetEffort,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+            ApprovalModePickerRow(
+                mode = approvalMode,
+                onPick = onSetApprovalMode,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
             )
             Row(
@@ -1886,9 +1969,85 @@ private fun EffortPickerRow(
 }
 
 @Composable
+private fun ApprovalModePickerRow(
+    mode: ApprovalMode,
+    onPick: (ApprovalMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val options =
+        listOf(
+            ApprovalMode.Auto to R.string.deck_approval_auto,
+            ApprovalMode.Safe to R.string.deck_approval_safe,
+            ApprovalMode.Ask to R.string.deck_approval_ask,
+        )
+    val hintRes =
+        when (mode) {
+            ApprovalMode.Auto -> R.string.deck_approval_hint_auto
+            ApprovalMode.Safe -> R.string.deck_approval_hint_safe
+            ApprovalMode.Ask -> R.string.deck_approval_hint_ask
+        }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        BasicText(
+            stringResource(R.string.deck_approval_mode),
+            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerLowest)
+                .border(1.dp, scheme.outlineVariant, CircleShape)
+                .padding(2.dp),
+        ) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for ((opt, labelRes) in options) {
+                    val isSelected = opt == mode
+                    val bg by animateColorAsState(
+                        targetValue = if (isSelected) scheme.primary else Color.Transparent,
+                        animationSpec = tween(160),
+                        label = "approvalPillBg",
+                    )
+                    val fg by animateColorAsState(
+                        targetValue = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
+                        animationSpec = tween(160),
+                        label = "approvalPillFg",
+                    )
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(bg)
+                            .tactilePress(onTap = { onPick(opt) }, hapticOnTap = true)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(
+                            stringResource(labelRes),
+                            style = MonoCode.copy(color = fg, fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+        }
+        BasicText(
+            stringResource(hintRes),
+            style = Mono.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.85f), fontSize = 10.sp, lineHeight = 13.5.sp),
+        )
+    }
+}
+
+@Composable
 private fun SessionInspectPopover(
     active: AgentTab,
     tabs: List<AgentTab>,
+    approvalMode: ApprovalMode,
+    onSetApprovalMode: (ApprovalMode) -> Unit,
     onSetEffort: (String?) -> Unit,
     onCopySessionId: (String) -> Unit,
 ) {
@@ -1903,7 +2062,7 @@ private fun SessionInspectPopover(
         shadowElevation = 10.dp,
     ) {
         Column(
-            Modifier.padding(14.dp),
+            Modifier.verticalScroll(rememberScrollState()).padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -1966,6 +2125,12 @@ private fun SessionInspectPopover(
             EffortPickerRow(
                 active = active,
                 onPick = onSetEffort,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            ApprovalModePickerRow(
+                mode = approvalMode,
+                onPick = onSetApprovalMode,
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -2291,6 +2456,9 @@ private fun AgentTabFeed(
     onOpenAgents: () -> Unit,
     hasInstalledAgent: Boolean,
     onSwipeDownShade: (() -> Unit)?,
+    resolveImageFile: (String) -> File?,
+    onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
+    onCopyText: (String) -> Unit,
     onMessageLongPress: (Message) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -2346,6 +2514,43 @@ private fun AgentTabFeed(
             }
         }
 
+    val durationForMsg = remember(tab.chat) { { id: String -> tab.chat.messageDurationsMs[id] } }
+    val planForMsg = remember(tab.chat) { { id: String -> tab.chat.messagePlans[id] } }
+    val handleRegenerate =
+        remember(tab, hub) {
+            {
+                tab.chat.lastUserPrompt()?.let { prompt ->
+                    hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
+                }
+                Unit
+            }
+        }
+    val handleDismissError = remember(tab.chat) { { tab.chat.onDismissError() } }
+    val handleToolApproval =
+        remember(hub, tab.bin) {
+            { toolCallId: String, approved: Boolean ->
+                hub.approve(toolCallId, allow = approved, always = false, bin = tab.bin)
+            }
+        }
+    val handleToolDecision =
+        remember(hub, tab.bin) {
+            { toolCallId: String, decision: ToolDecision ->
+                hub.approve(
+                    id = toolCallId,
+                    allow = decision.approved,
+                    always = decision.remember,
+                    instead = decision.reason,
+                    bin = tab.bin,
+                )
+            }
+        }
+    val handleInputResponse =
+        remember(hub, tab.bin) {
+            { requestId: String, response: InputResponse ->
+                hub.answerQuestion(requestId, AgentChatProjection.extractAnswer(response), bin = tab.bin)
+            }
+        }
+
     Box(Modifier.fillMaxSize().nestedScroll(shadeConnection)) {
         when (surfaceState) {
             DeckSurfaceState.NoAgents ->
@@ -2371,7 +2576,7 @@ private fun AgentTabFeed(
                     Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 122.dp, bottom = 14.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 112.dp, bottom = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CleanEmptyStage(
@@ -2387,33 +2592,23 @@ private fun AgentTabFeed(
             DeckSurfaceState.AwaitingInput,
             ->
                 CleanConversation(
+                    tabBin = tab.bin,
                     state = chatState,
                     listState = listState,
                     tabBusy = tab.busy,
                     hasPendingApprovalOrInput = tab.approvals.isNotEmpty() || chatState.inputRequests.isNotEmpty(),
+                    durationForMessage = durationForMsg,
+                    planForMessage = planForMsg,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 122.dp, bottom = 14.dp),
-                    onRegenerate = {
-                        tab.chat.lastUserPrompt()?.let { prompt ->
-                            hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
-                        }
-                    },
-                    onDismissError = { tab.chat.onDismissError() },
-                    onToolApproval = { toolCallId, approved ->
-                        hub.approve(toolCallId, allow = approved, always = false, bin = tab.bin)
-                    },
-                    onToolDecision = { toolCallId, decision ->
-                        hub.approve(
-                            id = toolCallId,
-                            allow = decision.approved,
-                            always = decision.remember,
-                            instead = decision.reason,
-                            bin = tab.bin,
-                        )
-                    },
-                    onInputResponse = { requestId, response ->
-                        hub.answerQuestion(requestId, AgentChatProjection.extractAnswer(response), bin = tab.bin)
-                    },
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 112.dp, bottom = 14.dp),
+                    onRegenerate = handleRegenerate,
+                    onDismissError = handleDismissError,
+                    onToolApproval = handleToolApproval,
+                    onToolDecision = handleToolDecision,
+                    onInputResponse = handleInputResponse,
+                    resolveImageFile = resolveImageFile,
+                    onExpandGallery = onExpandGallery,
+                    onCopyText = onCopyText,
                     onMessageLongPress = onMessageLongPress,
                 )
         }
@@ -2487,16 +2682,22 @@ private fun EmptyDeckNotice(onOpenAgents: () -> Unit) {
 
 @Composable
 private fun CleanConversation(
+    tabBin: String,
     state: ChatState,
     listState: LazyListState,
     tabBusy: Boolean,
     hasPendingApprovalOrInput: Boolean,
+    durationForMessage: (String) -> Long?,
+    planForMessage: (String) -> List<PlanStep>?,
     contentPadding: PaddingValues,
     onRegenerate: () -> Unit,
     onDismissError: () -> Unit,
     onToolApproval: (String, Boolean) -> Unit,
     onToolDecision: (String, ToolDecision) -> Unit,
     onInputResponse: (String, InputResponse) -> Unit,
+    resolveImageFile: (String) -> File?,
+    onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
+    onCopyText: (String) -> Unit,
     onMessageLongPress: (Message) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2509,25 +2710,66 @@ private fun CleanConversation(
             !hasPendingApprovalOrInput &&
             lastMessage?.role != Role.ASSISTANT
     val tailKey = (lastMessage?.id.orEmpty() to (lastMessage?.text?.length ?: 0)) to (state.messages.size to needsTrailingTyping)
+    var prevMsgCount by remember(tabBin) { mutableIntStateOf(state.messages.size) }
     LaunchedEffect(tailKey, state.inputRequests.size, state.error, contentPadding) {
+        val grew = state.messages.size > prevMsgCount
+        prevMsgCount = state.messages.size
         if (stick.following) {
             val lastIdx = listState.layoutInfo.totalItemsCount - 1
-            if (lastIdx >= 0) listState.scrollToItem(lastIdx)
+            if (lastIdx >= 0) {
+                if (grew) {
+                    listState.animateScrollToItem(lastIdx)
+                } else {
+                    listState.scrollToItem(lastIdx, Int.MAX_VALUE / 2)
+                }
+            }
+        }
+    }
+
+    val expandedToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
+    val showAllToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
+    val expandedToolCards = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
+    val planExpandedOverrides = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
+    val itemPlacementSpec = remember { spring<IntOffset>(dampingRatio = 0.86f, stiffness = 460f) }
+    var viewportHeight by remember(tabBin) { mutableIntStateOf(0) }
+    LaunchedEffect(tabBin) {
+        var prevHeight = 0
+        snapshotFlow { viewportHeight }.collect { nextHeight ->
+            val delta = computeImeViewportDeltaPx(prevHeight, nextHeight, listState.canScrollForward)
+            prevHeight = nextHeight
+            if (delta != 0f) {
+                try {
+                    listState.scrollBy(delta)
+                } catch (_: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+            }
         }
     }
 
     LazyColumn(
         state = listState,
-        modifier = modifier.nestedScroll(stick.connection),
+        modifier =
+            modifier
+                .onSizeChanged { viewportHeight = it.height }
+                .nestedScroll(stick.connection),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
     ) {
         for (msg in state.messages) {
             if (msg.role == Role.USER) {
                 item(key = "u-${msg.id}", contentType = "user") {
                     DeckUserBubble(
                         message = msg,
+                        resolveImageFile = resolveImageFile,
+                        onExpandGallery = onExpandGallery,
                         onLongPress = { onMessageLongPress(msg) },
+                        modifier =
+                            Modifier.animateItem(
+                                fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                placementSpec = itemPlacementSpec,
+                                fadeOutSpec = tween(110),
+                            ),
                     )
                 }
             } else {
@@ -2538,34 +2780,163 @@ private fun CleanConversation(
                         tabBusy = tabBusy,
                         hasPendingApprovalOrInput = hasPendingApprovalOrInput,
                     )
-                if (slot != AssistantSlotKind.Hidden) {
-                    item(key = "a-${msg.id}", contentType = "assistant") {
-                        DeckAssistantBubble(
-                            message = msg,
-                            typingOnly = slot == AssistantSlotKind.Typing,
-                            showTypingWhenEmpty = tabBusy && msg.id == lastAssistantId && !hasPendingApprovalOrInput,
-                            onToolApproval = onToolApproval,
-                            onToolDecision = onToolDecision,
-                            onLongPress = {
-                                if (msg.text.isNotBlank()) onMessageLongPress(msg)
-                            },
+                val msgPlan = planForMessage(msg.id).orEmpty()
+                if (slot != AssistantSlotKind.Hidden || msgPlan.isNotEmpty()) {
+                    val hiddenTools =
+                        msg.parts.filterIsInstance<ToolPart>().filter { it.state != ToolState.APPROVAL_REQUESTED }
+                    val isRunningTurn = tabBusy && msg.id == lastAssistantId && !hasPendingApprovalOrInput
+                    val hasRealBubbleContent =
+                        msg.parts.any { p ->
+                            (p is TextPart && p.text.isNotBlank()) ||
+                                p is FilePart ||
+                                (p is ToolPart && p.state == ToolState.APPROVAL_REQUESTED)
+                        }
+                    val hasRunningTools =
+                        isRunningTurn &&
+                            hiddenTools.any {
+                                it.state == ToolState.INPUT_AVAILABLE || it.state == ToolState.INPUT_STREAMING
+                            }
+                    val msgDurationMs = durationForMessage(msg.id)
+                    val headerMode =
+                        resolveTurnHeaderMode(
+                            toolsCount = hiddenTools.size,
+                            isRunningTurn = isRunningTurn,
+                            hasRunningTools = hasRunningTools,
+                            durationMs = msgDurationMs,
+                            hasBubbleContent = hasRealBubbleContent,
                         )
+                    if (headerMode != DeckTurnHeaderMode.None) {
+                        val isGroupOpen = hiddenTools.isNotEmpty() && expandedToolGroups[msg.id] == true
+                        item(key = "tools-hdr-${msg.id}", contentType = "tool-header") {
+                            DeckTurnHeaderPill(
+                                mode = headerMode,
+                                expanded = isGroupOpen,
+                                onToggle =
+                                    if (hiddenTools.isNotEmpty()) {
+                                        { expandedToolGroups[msg.id] = !isGroupOpen }
+                                    } else {
+                                        null
+                                    },
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = tween(170, easing = FastOutSlowInEasing),
+                                        placementSpec = itemPlacementSpec,
+                                        fadeOutSpec = tween(110),
+                                    ),
+                            )
+                        }
+                        if (isGroupOpen) {
+                            val showAll = showAllToolGroups[msg.id] == true
+                            val shown = if (showAll || hiddenTools.size <= 8) hiddenTools else hiddenTools.take(8)
+                            val hiddenCount = hiddenTools.size - shown.size
+                            val singleTool = hiddenTools.size == 1
+                            itemsIndexed(
+                                items = shown,
+                                key = { idx, tool -> "tool-${msg.id}-${tool.id}-$idx" },
+                                contentType = { _, _ -> "tool-step" },
+                            ) { idx, tool ->
+                                val cardKey = "${msg.id}:${tool.id}:$idx"
+                                val isOpen = expandedToolCards[cardKey] ?: singleTool
+                                ToolStepCard(
+                                    tool = tool,
+                                    open = isOpen,
+                                    onToggle = { expandedToolCards[cardKey] = !isOpen },
+                                    onCopyText = onCopyText,
+                                    modifier =
+                                        Modifier
+                                            .widthIn(max = 324.dp)
+                                            .padding(start = 2.dp)
+                                            .animateItem(
+                                                fadeInSpec = tween(130),
+                                                placementSpec = itemPlacementSpec,
+                                                fadeOutSpec = tween(90),
+                                            ),
+                                )
+                            }
+                            if (hiddenCount > 0) {
+                                item(key = "tools-more-${msg.id}", contentType = "tool-more") {
+                                    Box(
+                                        Modifier
+                                            .padding(start = 2.dp)
+                                            .animateItem(
+                                                fadeInSpec = tween(110),
+                                                placementSpec = itemPlacementSpec,
+                                                fadeOutSpec = tween(80),
+                                            )
+                                            .clip(CircleShape)
+                                            .background(scheme.surfaceContainerHigh)
+                                            .border(1.dp, scheme.outlineVariant, CircleShape)
+                                            .clickable { showAllToolGroups[msg.id] = true }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        BasicText(
+                                            stringResource(R.string.deck_tools_more, hiddenCount),
+                                            style =
+                                                MonoCode.copy(
+                                                    color = scheme.primary,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                ),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (msgPlan.isNotEmpty()) {
+                        val planExpanded = planExpandedOverrides[msg.id] ?: defaultPlanExpanded(isRunningTurn, msgPlan)
+                        item(key = "plan-${msg.id}", contentType = "workflow-plan") {
+                            DeckWorkflowStepperCard(
+                                steps = msgPlan,
+                                running = isRunningTurn,
+                                expanded = planExpanded,
+                                onToggle = { planExpandedOverrides[msg.id] = !planExpanded },
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = tween(170, easing = FastOutSlowInEasing),
+                                        placementSpec = itemPlacementSpec,
+                                        fadeOutSpec = tween(110),
+                                    ),
+                            )
+                        }
+                    }
+                    if (hasRealBubbleContent) {
+                        item(key = "a-${msg.id}", contentType = "assistant") {
+                            DeckAssistantBubble(
+                                message = msg,
+                                onToolApproval = onToolApproval,
+                                onToolDecision = onToolDecision,
+                                resolveImageFile = resolveImageFile,
+                                onExpandGallery = onExpandGallery,
+                                onLongPress = {
+                                    if (msg.text.isNotBlank()) onMessageLongPress(msg)
+                                },
+                                modifier =
+                                    Modifier.animateItem(
+                                        fadeInSpec = tween(180, easing = FastOutSlowInEasing),
+                                        placementSpec = itemPlacementSpec,
+                                        fadeOutSpec = tween(110),
+                                    ),
+                            )
+                        }
                     }
                 }
             }
         }
 
         if (needsTrailingTyping) {
-            item(key = "a-typing-pending", contentType = "assistant") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                    Surface(
-                        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 5.dp),
-                        color = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f),
-                        border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.34f)),
-                    ) {
-                        AgentTypingMatrix(Modifier.padding(horizontal = 11.dp, vertical = 9.dp))
-                    }
-                }
+            item(key = "tools-hdr-pending", contentType = "tool-header") {
+                DeckTurnHeaderPill(
+                    mode = DeckTurnHeaderMode.Thinking,
+                    expanded = false,
+                    onToggle = null,
+                    modifier =
+                        Modifier.animateItem(
+                            fadeInSpec = tween(170, easing = FastOutSlowInEasing),
+                            placementSpec = itemPlacementSpec,
+                            fadeOutSpec = tween(110),
+                        ),
+                )
             }
         }
 
@@ -2671,18 +3042,31 @@ private fun TelegramMessageMenu(
                             border = BorderStroke(1.dp, if (isUser) scheme.primary.copy(alpha = 0.48f) else lerp(scheme.outlineVariant, scheme.primary, 0.36f)),
                             shadowElevation = 14.dp,
                         ) {
-                            BasicText(
-                                preview,
-                                Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
-                                style =
-                                    Mono.copy(
-                                        color = if (isUser) userFg else scheme.onSurface,
-                                        fontSize = 14.sp,
-                                        lineHeight = 20.sp,
-                                    ),
-                                maxLines = 6,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (isUser) {
+                                BasicText(
+                                    preview,
+                                    Modifier.padding(horizontal = 15.dp, vertical = 11.dp),
+                                    style =
+                                        Mono.copy(
+                                            color = userFg,
+                                            fontSize = 14.sp,
+                                            lineHeight = 20.sp,
+                                        ),
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
+                                DisableSelection {
+                                    Box(
+                                        Modifier
+                                            .heightIn(max = 220.dp)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 15.dp, vertical = 11.dp),
+                                    ) {
+                                        MarkdownContent(markdown = preview)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -2871,15 +3255,28 @@ private fun Modifier.bubbleLongPress(
 @Composable
 private fun DeckUserBubble(
     message: Message,
+    resolveImageFile: (String) -> File?,
+    onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val fill = lerp(scheme.primaryContainer, scheme.primary, 0.22f)
     val contentColor = if (fill.luminance() > 0.45f) Color(0xFF111216) else Color(0xFFF6F7FA)
     val files = remember(message.parts) { message.parts.filterIsInstance<FilePart>() }
+    val imageItems =
+        remember(files) {
+            files
+                .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
+                .map { DeckImageItem(it.url, it.filename.orEmpty()) }
+        }
+    val docFiles =
+        remember(files) {
+            files.filterNot { isImageFilePart(it.mediaType, it.url, it.filename) }
+        }
     val text = message.text.trim()
     Row(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
     ) {
         Column(
@@ -2887,8 +3284,28 @@ private fun DeckUserBubble(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            for (file in files) {
-                FileAttachment(file)
+            if (imageItems.size >= 2) {
+                DeckImagePeekCarousel(
+                    items = imageItems,
+                    resolveLocalFile = resolveImageFile,
+                    onOpenGallery = onExpandGallery,
+                    modifier = Modifier.widthIn(max = 290.dp),
+                )
+            } else if (imageItems.size == 1) {
+                val img = imageItems[0]
+                DeckInlineImageCard(
+                    source = img.source,
+                    alt = img.alt,
+                    resolveLocalFile = resolveImageFile,
+                    onExpand = { _, _ -> onExpandGallery(imageItems, 0) },
+                    modifier = Modifier.widthIn(max = 260.dp),
+                )
+            }
+            for (file in docFiles) {
+                DeckFileAttachmentCard(
+                    file = file,
+                    resolveLocalFile = resolveImageFile,
+                )
             }
             if (text.isNotEmpty()) {
                 Surface(
@@ -2912,11 +3329,12 @@ private fun DeckUserBubble(
 @Composable
 private fun DeckAssistantBubble(
     message: Message,
-    typingOnly: Boolean,
-    showTypingWhenEmpty: Boolean = false,
     onToolApproval: (String, Boolean) -> Unit,
     onToolDecision: (String, ToolDecision) -> Unit,
+    resolveImageFile: (String) -> File?,
+    onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onLongPress: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sources = remember(message.parts) { message.parts.filterIsInstance<SourcePart>() }
@@ -2925,71 +3343,96 @@ private fun DeckAssistantBubble(
             message.parts.filterIsInstance<TextPart>().filter { it.text.isNotBlank() }
         }
     val fileParts = remember(message.parts) { message.parts.filterIsInstance<FilePart>() }
-    val allTools = remember(message.parts) { message.parts.filterIsInstance<ToolPart>() }
-    val approvalParts =
-        remember(allTools) {
-            allTools.filter { it.state == ToolState.APPROVAL_REQUESTED }
+    val imageFileItems =
+        remember(fileParts) {
+            fileParts
+                .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
+                .map { DeckImageItem(it.url, it.filename.orEmpty()) }
         }
-    val hiddenTools =
-        remember(allTools) {
-            allTools.filter { it.state != ToolState.APPROVAL_REQUESTED }
+    val docFiles =
+        remember(fileParts) {
+            fileParts.filterNot { isImageFilePart(it.mediaType, it.url, it.filename) }
+        }
+    val approvalParts =
+        remember(message.parts) {
+            message.parts.filterIsInstance<ToolPart>().filter { it.state == ToolState.APPROVAL_REQUESTED }
         }
     val bubbleFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
     val bubbleBorder = lerp(scheme.outlineVariant, scheme.primary, 0.34f)
     val bubbleShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 5.dp)
-    val showTyping = (typingOnly || showTypingWhenEmpty) && textParts.isEmpty() && fileParts.isEmpty()
+
+    val combinedSegments =
+        remember(textParts) {
+            textParts.flatMap { parseDeckMarkdownSegments(it.text) }
+        }
+    val renderBlocks =
+        remember(imageFileItems, combinedSegments) {
+            groupDeckRenderBlocks(imageFileItems, combinedSegments)
+        }
+    val isStreamingAny = textParts.any { it.isStreaming }
 
     Column(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        if (hiddenTools.isNotEmpty()) {
-            ToolActivityDisclosure(
-                messageId = message.id,
-                tools = hiddenTools,
-                running = showTypingWhenEmpty && hiddenTools.any { it.state == ToolState.INPUT_AVAILABLE || it.state == ToolState.INPUT_STREAMING },
+        for (file in docFiles) {
+            DeckFileAttachmentCard(
+                file = file,
+                resolveLocalFile = resolveImageFile,
             )
         }
-        if (showTyping) {
-            Surface(
-                modifier =
-                    Modifier
-                        .widthIn(max = 324.dp)
-                        .animateContentSize(animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f)),
-                shape = bubbleShape,
-                color = bubbleFill,
-                contentColor = scheme.onSurface,
-                border = BorderStroke(1.dp, bubbleBorder),
-            ) {
-                AgentTypingMatrix(Modifier.padding(horizontal = 11.dp, vertical = 9.dp))
-            }
-        } else {
-            for (file in fileParts) {
-                FileAttachment(file)
-            }
-            for (part in textParts) {
-                Surface(
-                    modifier =
-                        Modifier
-                            .widthIn(max = 324.dp)
-                            .animateContentSize(animationSpec = spring(dampingRatio = 0.80f, stiffness = 420f))
-                            .bubbleLongPress("${message.id}-${part.id}", onLongPress),
-                    shape = bubbleShape,
-                    color = bubbleFill,
-                    contentColor = scheme.onSurface,
-                    border = BorderStroke(1.dp, bubbleBorder),
-                ) {
-                    DisableSelection {
-                        Box(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
-                            MarkdownContent(
-                                markdown = part.text,
-                                citations = sources,
-                                streaming = part.isStreaming,
-                            )
+        val lastMdIndex = renderBlocks.indexOfLast { it is DeckRenderBlock.Markdown }
+        for ((idx, block) in renderBlocks.withIndex()) {
+            when (block) {
+                is DeckRenderBlock.Markdown -> {
+                    val streamingThis = isStreamingAny && idx == lastMdIndex
+                    val streamingAnim =
+                        if (streamingThis) {
+                            Modifier.animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f))
+                        } else {
+                            Modifier
+                        }
+                    Surface(
+                        modifier =
+                            Modifier
+                                .widthIn(max = 324.dp)
+                                .then(streamingAnim)
+                                .bubbleLongPress("${message.id}-md-$idx", onLongPress),
+                        shape = bubbleShape,
+                        color = bubbleFill,
+                        contentColor = scheme.onSurface,
+                        border = BorderStroke(1.dp, bubbleBorder),
+                    ) {
+                        DisableSelection {
+                            Box(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
+                                MarkdownContent(
+                                    markdown = block.text,
+                                    citations = sources,
+                                    streaming = streamingThis,
+                                )
+                            }
                         }
                     }
                 }
+                is DeckRenderBlock.Images ->
+                    if (block.items.size >= 2) {
+                        DeckImagePeekCarousel(
+                            items = block.items,
+                            resolveLocalFile = resolveImageFile,
+                            onOpenGallery = onExpandGallery,
+                            modifier = Modifier.widthIn(max = 324.dp),
+                        )
+                    } else if (block.items.size == 1) {
+                        val img = block.items[0]
+                        DeckInlineImageCard(
+                            source = img.source,
+                            alt = img.alt,
+                            resolveLocalFile = resolveImageFile,
+                            onExpand = { _, _ -> onExpandGallery(block.items, 0) },
+                            modifier = Modifier.widthIn(max = 324.dp),
+                        )
+                    }
             }
         }
         for (part in approvalParts) {
@@ -3003,117 +3446,397 @@ private fun DeckAssistantBubble(
 }
 
 @Composable
-private fun ToolActivityDisclosure(
-    messageId: String,
-    tools: List<ToolPart>,
-    running: Boolean,
+private fun DeckTurnHeaderPill(
+    mode: DeckTurnHeaderMode,
+    expanded: Boolean,
+    onToggle: (() -> Unit)?,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    var expanded by remember(messageId) { mutableStateOf(false) }
-    var showAll by remember(messageId) { mutableStateOf(false) }
-    val countLabel =
-        if (tools.size == 1) {
-            stringResource(R.string.deck_tools_step_one, 1)
-        } else {
-            stringResource(R.string.deck_tools_steps, tools.size)
-        }
-    val headerText =
-        if (running) {
-            "${stringResource(R.string.deck_tools_working)} · $countLabel"
-        } else {
-            "${stringResource(R.string.mascot_act_done)} · $countLabel"
-        }
+    val isActive = mode is DeckTurnHeaderMode.Thinking || mode is DeckTurnHeaderMode.WorkingTools
+    val bg by animateColorAsState(
+        targetValue = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, if (isActive) 0.22f else 0.10f),
+        animationSpec = tween(200),
+        label = "turnHeaderBg",
+    )
+    val borderCol by animateColorAsState(
+        targetValue = lerp(scheme.outlineVariant, scheme.primary, if (isActive) 0.50f else 0.28f),
+        animationSpec = tween(200),
+        label = "turnHeaderBorder",
+    )
+    val secUnit = stringResource(R.string.deck_dur_s)
+    val minUnit = stringResource(R.string.deck_dur_m)
 
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(
-            Modifier
-                .clip(CircleShape)
-                .background(lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, if (running) 0.22f else 0.10f))
-                .border(1.dp, lerp(scheme.outlineVariant, scheme.primary, if (running) 0.50f else 0.28f), CircleShape)
-                .clickable { expanded = !expanded }
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (running) {
-                BlinkingAccentDot(scheme.primary, dotSize = 5.5.dp)
-            } else {
-                Box(Modifier.size(5.dp).clip(CircleShape).background(scheme.primary.copy(alpha = 0.8f)))
-            }
-            BasicText(
-                headerText,
-                style =
-                    Mono.copy(
-                        color = if (running) scheme.onSurface else scheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                maxLines = 1,
-            )
-            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
-        }
-
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(spring(dampingRatio = 0.84f, stiffness = 420f)) + fadeIn(tween(150)),
-            exit = shrinkVertically(tween(140)) + fadeOut(tween(110)),
-        ) {
-            val shown = if (showAll || tools.size <= 4) tools else tools.take(4)
-            val hiddenCount = tools.size - shown.size
+    Box(
+        modifier
+            .height(28.dp)
+            .widthIn(max = 324.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, borderCol, CircleShape)
+            .then(if (onToggle != null) Modifier.clickable(onClick = onToggle) else Modifier)
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f))
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        AnimatedContent(
+            targetState = mode,
+            transitionSpec = {
+                fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(110))
+            },
+            label = "turnHeaderContent",
+        ) { current ->
             Row(
-                Modifier.padding(start = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Box(
-                    Modifier
-                        .width(1.5.dp)
-                        .height((shown.size * 24 + if (hiddenCount > 0) 22 else 0).dp)
-                        .background(scheme.primary.copy(alpha = 0.35f)),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    for (tool in shown) {
-                        val icon = toolEmojiFor(tool.name)
-                        val title = tool.title?.takeIf { it.isNotBlank() } ?: tool.name
-                        val loc = tool.location?.substringAfterLast('/')
-                        val line = if (!loc.isNullOrBlank() && !title.contains(loc)) "$icon $title · $loc" else "$icon $title"
+                when (current) {
+                    DeckTurnHeaderMode.Thinking -> {
+                        AgentTypingMatrix()
                         BasicText(
-                            line,
+                            stringResource(R.string.mascot_act_thinking),
                             style =
                                 Mono.copy(
-                                    color = if (tool.state == ToolState.OUTPUT_ERROR) scheme.error else scheme.onSurfaceVariant,
+                                    color = scheme.onSurface,
                                     fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                 ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (hiddenCount > 0) {
+                    is DeckTurnHeaderMode.WorkingTools -> {
+                        val countLabel =
+                            if (current.count == 1) {
+                                stringResource(R.string.deck_tools_step_one, 1)
+                            } else {
+                                stringResource(R.string.deck_tools_steps, current.count)
+                            }
+                        BlinkingAccentDot(scheme.primary, dotSize = 5.5.dp)
                         BasicText(
-                            stringResource(R.string.deck_tools_more, hiddenCount),
-                            Modifier.clickable { showAll = true },
+                            "${stringResource(R.string.deck_tools_working)} · $countLabel",
+                            Modifier.weight(1f, fill = false),
                             style =
-                                MonoCode.copy(
-                                    color = scheme.primary,
-                                    fontSize = 10.5.sp,
+                                Mono.copy(
+                                    color = scheme.onSurface,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (onToggle != null) {
+                            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
+                        }
                     }
+                    is DeckTurnHeaderMode.Done -> {
+                        val durationText =
+                            remember(current.durationMs, secUnit, minUnit) {
+                                current.durationMs?.let { formatWorkDuration(it, secUnit, minUnit) }
+                            }
+                        val countLabel =
+                            if (current.toolsCount == 1) {
+                                stringResource(R.string.deck_tools_step_one, 1)
+                            } else {
+                                stringResource(R.string.deck_tools_steps, current.toolsCount)
+                            }
+                        val label =
+                            if (durationText != null) {
+                                val base = "${stringResource(R.string.mascot_act_done)}. $durationText"
+                                if (current.toolsCount > 1) "$base · $countLabel" else base
+                            } else {
+                                "${stringResource(R.string.mascot_act_done)} · $countLabel"
+                            }
+                        BasicText(
+                            label,
+                            Modifier.weight(1f, fill = false),
+                            style =
+                                Mono.copy(
+                                    color = scheme.onSurfaceVariant,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (onToggle != null) {
+                            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
+                        }
+                    }
+                    DeckTurnHeaderMode.None -> Spacer(Modifier.size(1.dp))
                 }
             }
         }
     }
 }
 
-private fun toolEmojiFor(name: String): String =
+@Composable
+private fun ToolStepCard(
+    tool: ToolPart,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onCopyText: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isRunning = tool.state == ToolState.INPUT_AVAILABLE || tool.state == ToolState.INPUT_STREAMING
+    val isError = tool.state == ToolState.OUTPUT_ERROR
+    val verbLabel = stringResource(toolVerbRes(tool.name))
+    val summary =
+        remember(tool.title, tool.location, tool.input, tool.name) {
+            tool.title?.takeIf { it.isNotBlank() }
+                ?: tool.location?.takeIf { it.isNotBlank() }
+                ?: firstToolInputPreview(tool.input)
+                ?: tool.name
+        }
+    val statusRes =
+        when {
+            isError -> R.string.deck_tool_failed
+            isRunning -> R.string.deck_tool_running
+            else -> R.string.deck_tool_done
+        }
+    val statusColor =
+        when {
+            isError -> scheme.error
+            isRunning -> scheme.primary
+            else -> scheme.tertiary
+        }
+    val borderCol =
+        when {
+            isError -> scheme.error.copy(alpha = 0.50f)
+            open -> scheme.primary.copy(alpha = 0.45f)
+            else -> scheme.outlineVariant
+        }
+    val cardShape = RoundedCornerShape(14.dp)
+    val cardBg = lerp(scheme.surfaceContainerLow, scheme.surfaceContainerHigh, if (open) 0.50f else 0.22f)
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(cardBg)
+            .border(1.dp, borderCol, cardShape),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(statusColor),
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    BasicText(
+                        verbLabel,
+                        style = MonoCode.copy(color = scheme.primary, fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                    )
+                    Box(
+                        Modifier
+                            .clip(CircleShape)
+                            .background(statusColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    ) {
+                        BasicText(
+                            stringResource(statusRes),
+                            style = MonoCode.copy(color = statusColor, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                BasicText(
+                    summary,
+                    style = Mono.copy(color = scheme.onSurface, fontSize = 11.5.sp, lineHeight = 15.sp),
+                    maxLines = if (open) 6 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = open)
+        }
+
+        if (open) {
+            val detailReveal = remember(tool.id) { Animatable(0f) }
+            LaunchedEffect(tool.id) {
+                detailReveal.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
+            }
+            val inputLines = remember(tool.input) { formatToolInputLines(tool.input) }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        val p = detailReveal.value
+                        alpha = p
+                        translationY = (1f - p) * -4.dp.toPx()
+                    }
+                    .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(scheme.outlineVariant.copy(alpha = 0.7f)))
+                val copyPayload =
+                    remember(inputLines, tool.location, tool.output, tool.errorText) {
+                        buildString {
+                            inputLines.forEach { (k, v) ->
+                                if (isNotEmpty()) append('\n')
+                                if (k.isNotEmpty()) append("$k: ")
+                                append(v)
+                            }
+                            tool.output?.takeIf { it.isNotBlank() }?.let {
+                                if (isNotEmpty()) append("\n\n")
+                                append(it)
+                            }
+                            tool.errorText?.takeIf { it.isNotBlank() }?.let {
+                                if (isNotEmpty()) append("\n\n")
+                                append(it)
+                            }
+                        }
+                    }
+                val hasPath = !tool.location.isNullOrBlank() && inputLines.none { it.second == tool.location }
+                val outputPreview =
+                    remember(tool.output) {
+                        tool.output?.trim()?.takeIf { it.isNotEmpty() }?.let { txt ->
+                            if (txt.length > 1_200) txt.take(1_200) + "…" else txt
+                        }
+                    }
+                val errPreview =
+                    remember(tool.errorText) {
+                        tool.errorText?.trim()?.takeIf { it.isNotEmpty() }?.let { txt ->
+                            if (txt.length > 800) txt.take(800) + "…" else txt
+                        }
+                    }
+                if (inputLines.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            BasicText(
+                                stringResource(R.string.deck_tool_input),
+                                style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                            )
+                            if (copyPayload.isNotEmpty()) {
+                                BasicText(
+                                    stringResource(R.string.deck_action_copy),
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onCopyText(copyPayload) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MonoCode.copy(color = scheme.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                )
+                            }
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(scheme.surfaceContainerLowest)
+                                .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            for ((k, v) in inputLines) {
+                                val rendered = if (k.isNotEmpty() && inputLines.size > 1) "$k: $v" else v
+                                BasicText(
+                                    rendered,
+                                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.sp, lineHeight = 15.5.sp),
+                                    maxLines = 12,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (hasPath) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        BasicText(
+                            stringResource(R.string.deck_tool_path),
+                            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        )
+                        BasicText(
+                            tool.location.orEmpty(),
+                            style = MonoCode.copy(color = scheme.onSurface, fontSize = 10.5.sp),
+                        )
+                    }
+                }
+                if (outputPreview != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BasicText(
+                            stringResource(R.string.deck_tool_output),
+                            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(scheme.surfaceContainerLowest)
+                                .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.8f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                        ) {
+                            BasicText(
+                                outputPreview,
+                                style = MonoCode.copy(color = scheme.onSurface.copy(alpha = 0.90f), fontSize = 10.5.sp, lineHeight = 15.sp),
+                                maxLines = 18,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (errPreview != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BasicText(
+                            stringResource(R.string.deck_tool_error),
+                            style = Mono.copy(color = scheme.error, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        )
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(scheme.errorContainer.copy(alpha = 0.35f))
+                                .border(0.5.dp, scheme.error.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                        ) {
+                            BasicText(
+                                errPreview,
+                                style = MonoCode.copy(color = scheme.error, fontSize = 10.5.sp, lineHeight = 15.sp),
+                                maxLines = 14,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (inputLines.isEmpty() && !hasPath && outputPreview == null && errPreview == null) {
+                    BasicText(
+                        stringResource(R.string.deck_tool_empty),
+                        style = Mono.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.78f), fontSize = 10.5.sp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun toolVerbRes(name: String): Int =
     when (name.lowercase(Locale.ROOT)) {
-        "searchweb", "web" -> "🌐"
-        "read", "search" -> "🔎"
-        "edit", "write" -> "💻"
-        "run" -> "⚡"
-        "plan" -> "🗺️"
-        "subtask" -> "🤖"
-        else -> "🔧"
+        "run" -> R.string.deck_tool_verb_run
+        "read" -> R.string.deck_tool_verb_read
+        "write" -> R.string.deck_tool_verb_write
+        "edit" -> R.string.deck_tool_verb_edit
+        "delete" -> R.string.deck_tool_verb_delete
+        "search" -> R.string.deck_tool_verb_search
+        "searchweb", "web" -> R.string.deck_tool_verb_web
+        "plan" -> R.string.deck_tool_verb_plan
+        "subtask" -> R.string.deck_tool_verb_subtask
+        else -> R.string.deck_tool_verb_tool
     }
 
 @Composable

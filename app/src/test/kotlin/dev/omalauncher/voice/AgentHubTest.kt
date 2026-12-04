@@ -43,6 +43,14 @@ class AgentHubTest {
             cancelled++
         }
 
+        val steered = mutableListOf<String>()
+        var steerAccepts = false
+
+        override fun sendSteer(text: String): Boolean {
+            if (steerAccepts) steered += text
+            return steerAccepts
+        }
+
         override fun close() {
             closed = true
         }
@@ -77,6 +85,8 @@ class AgentHubTest {
         val agyTab = hub.tab("agy")!!
         assertEquals(listOf("check tests"), agySession.prompts)
         assertEquals(GooseState.Thinking, agyTab.gooseState)
+        val deadline = System.nanoTime() + 500_000_000L
+        while (agyTab.gitBranch == null && System.nanoTime() < deadline) Thread.sleep(10L)
         assertEquals("custom-design", agyTab.gitBranch)
 
         agySession.emit(listOf(LinkEvent.Telemetry(model = "gemini-2.5-pro", contextPercent = 42)))
@@ -96,6 +106,7 @@ class AgentHubTest {
         val codexTab = hub.tab("codex")!!
         assertNotNull(codexSession)
 
+        hub.setApprovalMode(ApprovalMode.Ask)
         agySession.emit(listOf(LinkEvent.Ask("r1", Act(Act.Verb.Run, "rm build"), "rm -rf build", "Bash:rm")))
         assertEquals(GooseState.Ask, agyTab.gooseState)
         assertEquals(1, agyTab.approvals.size)
@@ -176,5 +187,324 @@ class AgentHubTest {
         hub.selectTab("codex")
         hub.syncInstalled(installed)
         assertEquals("codex", hub.activeBin)
+    }
+
+    @Test fun approvalModeDefaultsToAutoPersistsAndSweepsPendingApprovals() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = LinkedHashMap<String, FakeSession>()
+            val hub =
+                AgentHub(
+                    initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+                    launcher = { spec, _, onEvents ->
+                        FakeSession(spec.bin).also {
+                            it.emit = onEvents
+                            sessions[spec.bin] = it
+                            onEvents(listOf(LinkEvent.Ready))
+                        }
+                    },
+                    postMain = { it() },
+                    storageDir = dir,
+                )
+            assertEquals(ApprovalMode.Auto, hub.approvalMode)
+            assertTrue(hub.approveAll)
+
+            hub.sendPrompt("check disk", speakReplies = false)
+            val s = sessions["agy"]!!
+            val tab = hub.tab("agy")!!
+            s.emit(listOf(LinkEvent.Ask("a1", Act(Act.Verb.Run, "df -h"), "df -h", "Bash:df")))
+            assertTrue(tab.approvals.isEmpty())
+            assertEquals(listOf(Triple("a1", true, false)), s.answers)
+
+            hub.setApprovalMode(ApprovalMode.Safe)
+            s.emit(listOf(LinkEvent.Ask("a2", Act(Act.Verb.Read, "notes.md"), "/root/notes.md", "Read")))
+            assertTrue(tab.approvals.isEmpty())
+            assertEquals(2, s.answers.size)
+
+            s.emit(listOf(LinkEvent.Ask("a3", Act(Act.Verb.Run, "rm tmp"), "rm -rf tmp", "Bash:rm")))
+            assertEquals(1, tab.approvals.size)
+
+            hub.setApprovalMode(ApprovalMode.Auto)
+            assertTrue(tab.approvals.isEmpty())
+            assertEquals(Triple("a3", true, false), s.answers.last())
+
+            hub.setApprovalMode(ApprovalMode.Ask)
+            Thread.sleep(100L)
+            val hub2 =
+                AgentHub(
+                    initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+                    launcher = { _, _, _ -> null },
+                    postMain = { it() },
+                    storageDir = dir,
+                )
+            assertEquals(ApprovalMode.Ask, hub2.approvalMode)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun guestImagesFromToolStepsAttachDirectlyWithoutVoiceListener() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        val guestImg = java.io.File(dir, "preview.png").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        try {
+            val sessions = LinkedHashMap<String, FakeSession>()
+            val hub =
+                AgentHub(
+                    initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+                    launcher = { spec, _, onEvents ->
+                        FakeSession(spec.bin).also {
+                            it.emit = onEvents
+                            sessions[spec.bin] = it
+                            onEvents(listOf(LinkEvent.Ready))
+                        }
+                    },
+                    postMain = { it() },
+                    storageDir = java.io.File(dir, "voice"),
+                    guestFileResolver = { path -> if (path == "/root/preview.png") guestImg else null },
+                )
+            hub.sendPrompt("render preview", speakReplies = false)
+            sessions["agy"]!!.emit(
+                listOf(
+                    LinkEvent.Step(
+                        act = Act(Act.Verb.Read, "preview.png"),
+                        images = listOf("/root/preview.png"),
+                    ),
+                ),
+            )
+            Thread.sleep(150L)
+            val tab = hub.tab("agy")!!
+            assertTrue(tab.transcript.any { it.who == "image" && it.text.endsWith("|/root/preview.png") })
+            assertTrue(tab.chat.state.messages.any { m -> m.parts.any { it is dev.ai.elements.core.model.FilePart } })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun sendsPromptWithAttachmentsEvenWhenTextIsBlank() {
+        val dir = kotlin.io.path.createTempDirectory("hub-attach-test").toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub =
+                AgentHub(
+                    initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+                    launcher = { spec, _, onEvents ->
+                        FakeSession(spec.bin).also {
+                            it.emit = onEvents
+                            sessions[spec.bin] = it
+                            onEvents(listOf(LinkEvent.Ready))
+                        }
+                    },
+                    postMain = { it() },
+                    storageDir = java.io.File(dir, "voice"),
+                )
+            val att =
+                DeckAttachment.Image(
+                    id = "img-1",
+                    hostFile = java.io.File(dir, "shot.png"),
+                    guestPath = "/root/.cache/omalauncher/attachments/shot.png",
+                    displayName = "shot.png",
+                    mime = "image/png",
+                    sizeBytes = 2048L,
+                )
+            assertTrue(hub.sendPrompt("", speakReplies = false, attachments = listOf(att)))
+            val sent = sessions["agy"]!!.prompts.single()
+            assertTrue(sent.contains(att.guestPath))
+            val tab = hub.tab("agy")!!
+            assertTrue(tab.transcript.any { it.who == "you-image" && it.text.contains(att.guestPath) })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun queueHub(
+        dir: java.io.File,
+        sessions: MutableMap<String, FakeSession>,
+    ) = AgentHub(
+        initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+        launcher = { spec, _, onEvents ->
+            FakeSession(spec.bin).also {
+                it.emit = onEvents
+                sessions[spec.bin] = it
+                onEvents(listOf(LinkEvent.Ready))
+            }
+        },
+        postMain = { it() },
+        storageDir = dir,
+    )
+
+    @Test fun queuesPromptWhileBusyAndDrainsOnDone() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            assertTrue(hub.sendPrompt("A"))
+            assertTrue(hub.sendPrompt("B"))
+            val s = sessions["agy"]!!
+            val tab = hub.tab("agy")!!
+            assertEquals(listOf("A"), s.prompts)
+            assertEquals(listOf("B"), tab.queue.map { it.text })
+            assertFalse(tab.chat.state.messages.any { m -> m.text == "B" })
+            s.emit(listOf(LinkEvent.Text("ответ на A"), LinkEvent.Done()))
+            assertEquals(listOf("A", "B"), s.prompts)
+            assertTrue(tab.queue.isEmpty())
+            val texts = tab.chat.state.messages.map { it.text }
+            assertTrue(texts.indexOf("ответ на A") < texts.indexOf("B"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun cancelKeepsQueueAndStartsNextAfterDone() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.sendPrompt("A")
+            hub.sendPrompt("B")
+            hub.sendPrompt("C")
+            val s = sessions["agy"]!!
+            val tab = hub.tab("agy")!!
+            hub.cancel()
+            assertEquals(1, s.cancelled)
+            s.emit(listOf(LinkEvent.Done(cancelled = true)))
+            assertEquals(listOf("A", "B"), s.prompts)
+            assertEquals(listOf("C"), tab.queue.map { it.text })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun errorPausesQueueUntilResume() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.sendPrompt("A")
+            hub.sendPrompt("B")
+            val s = sessions["agy"]!!
+            val tab = hub.tab("agy")!!
+            s.emit(listOf(LinkEvent.Done(error = "quota")))
+            assertTrue(tab.queuePaused)
+            assertEquals(1, s.prompts.size)
+            hub.resumeQueue()
+            assertFalse(tab.queuePaused)
+            assertEquals(listOf("A", "B"), s.prompts)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun pendingApprovalBlocksDrain() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.setApprovalMode(ApprovalMode.Ask)
+            hub.sendPrompt("A")
+            val s = sessions["agy"]!!
+            val tab = hub.tab("agy")!!
+            s.emit(listOf(LinkEvent.Ask("p1", Act(Act.Verb.Run, "rm x"), "rm x", "Bash:rm")))
+            hub.sendPrompt("B")
+            s.emit(listOf(LinkEvent.Done()))
+            assertEquals(listOf("A"), s.prompts)
+            assertEquals(listOf("B"), tab.queue.map { it.text })
+            hub.approve("p1", allow = true)
+            assertEquals(listOf("A", "B"), s.prompts)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun queueSurvivesRestartPausedAndNewSessionClearsIt() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.sendPrompt("A")
+            hub.sendPrompt("B")
+            hub.sendPrompt("C")
+            Thread.sleep(150L)
+            val sessions2 = mutableMapOf<String, FakeSession>()
+            val hub2 = queueHub(dir, sessions2)
+            hub2.ensureStarted("agy")
+            val tab2 = hub2.tab("agy")!!
+            assertEquals(listOf("B", "C"), tab2.queue.map { it.text })
+            assertTrue(tab2.queuePaused)
+            hub2.newSession("agy")
+            assertTrue(tab2.queue.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun sendNowSteersWhenSupportedOtherwiseCancelsAndJumpsQueue() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.sendPrompt("A")
+            hub.sendPrompt("B")
+            hub.sendPrompt("C")
+            val s = sessions["agy"]!!
+            val tab = hub.tab("agy")!!
+            val cId = tab.queue.first { it.text == "C" }.id
+            hub.sendQueuedNow(cId)
+            assertEquals(1, s.cancelled)
+            assertEquals(listOf("C", "B"), tab.queue.map { it.text })
+            s.emit(listOf(LinkEvent.Done(cancelled = true)))
+            assertEquals(listOf("A", "C"), s.prompts)
+
+            s.steerAccepts = true
+            val bId = tab.queue.first { it.text == "B" }.id
+            hub.sendQueuedNow(bId)
+            assertEquals(listOf("B"), s.steered)
+            assertTrue(tab.queue.isEmpty())
+            assertEquals(1, tab.turns)
+            assertTrue(tab.chat.state.messages.any { it.text == "B" })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun removeAndEditQueuedPrompts() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.sendPrompt("A")
+            hub.sendPrompt("B")
+            hub.sendPrompt("C")
+            val tab = hub.tab("agy")!!
+            hub.removeQueued(tab.queue.first { it.text == "B" }.id)
+            assertEquals(listOf("C"), tab.queue.map { it.text })
+            val edited = hub.takeQueuedForEdit(tab.queue.first().id)
+            assertEquals("C", edited?.text)
+            assertTrue(tab.queue.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun steerFailedAfterIdleDrainsInsteadOfDeadlocking() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.sendPrompt("A")
+            hub.sendPrompt("B")
+            val s = sessions["agy"]!!
+            val tab = hub.tab("agy")!!
+            s.steerAccepts = true
+            hub.sendQueuedNow(tab.queue.first().id)
+            assertTrue(tab.queue.isEmpty())
+            s.emit(listOf(LinkEvent.Done()))
+            assertFalse(tab.busy)
+            s.emit(listOf(LinkEvent.SteerFailed("B")))
+            assertEquals(listOf("A", "B"), s.prompts)
+            assertTrue(tab.queue.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

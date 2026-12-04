@@ -24,12 +24,38 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+enum class ApprovalMode(val id: String) {
+    Auto("auto"),
+    Safe("safe"),
+    Ask("ask"),
+    ;
+
+    fun allowsAutomatically(act: Act): Boolean =
+        when (this) {
+            Auto -> true
+            Safe -> act.verb in SAFE_VERBS
+            Ask -> false
+        }
+
+    companion object {
+        private val SAFE_VERBS = setOf(Act.Verb.Read, Act.Verb.Search, Act.Verb.SearchWeb, Act.Verb.Plan)
+
+        fun fromId(id: String?): ApprovalMode =
+            when (id?.trim()?.lowercase()) {
+                "safe", "read_only", "readonly" -> Safe
+                "ask", "manual" -> Ask
+                else -> Auto
+            }
+    }
+}
+
 data class AgentTabSpec(
     val bin: String,
     val label: String,
     val proto: String,
     val cwd: String,
     val effort: String? = null,
+    val promptChanged: Boolean = false,
 )
 
 interface AgentSessionHandle {
@@ -50,6 +76,8 @@ interface AgentSessionHandle {
     fun sendCancel()
 
     fun sendEffort(effort: String?): Boolean = false
+
+    fun sendSteer(text: String): Boolean = false
 
     fun close()
 }
@@ -161,6 +189,11 @@ class AgentTab(
 
     val approvals = mutableStateListOf<VoiceSession.Approval>()
 
+    val queue = mutableStateListOf<QueuedPrompt>()
+
+    var queuePaused by mutableStateOf(false)
+        internal set
+
     var notice by mutableStateOf<String?>(null)
         internal set
 
@@ -172,8 +205,13 @@ class AgentTab(
     internal var afterTool: Boolean = false
     internal var keptEarly: Boolean = false
     internal var handle: AgentSessionHandle? = null
+    var lastTurnDurationMs by mutableStateOf<Long?>(null)
+        internal set
+
+    internal var turnStartedAtMs: Long? = null
     internal var generation: Long = 0L
     internal var lastQuotaRefreshMs: Long = 0L
+    internal var promptHash: String? = null
 
     val busy get() = turns > 0
 }
@@ -186,6 +224,8 @@ class AgentHub(
     private val storageDir: File? = null,
     private val stepFormatter: (Act) -> String = { act -> if (act.what.isEmpty()) act.verb.name else "${act.verb.name.lowercase()} ${act.what}" },
     private val quotaReader: (bin: String, modelHint: String?, sessionId: String?) -> LinkEvent.Telemetry? = { _, _, _ -> null },
+    private val promptHashProvider: () -> String? = { null },
+    private val guestFileResolver: (String) -> File? = { null },
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -212,7 +252,30 @@ class AgentHub(
 
     private var userPickedTab = false
 
-    var approveAll by mutableStateOf(false)
+    private var approvalModeState by mutableStateOf(loadApprovalMode())
+
+    val approvalMode: ApprovalMode
+        get() = approvalModeState
+
+    var approveAll: Boolean
+        get() = approvalModeState == ApprovalMode.Auto
+        set(value) {
+            setApprovalMode(if (value) ApprovalMode.Auto else ApprovalMode.Ask)
+        }
+
+    fun setApprovalMode(mode: ApprovalMode) {
+        if (approvalModeState != mode) {
+            approvalModeState = mode
+            saveApprovalMode(mode)
+        }
+        for (t in tabs) {
+            for (pending in t.approvals.toList()) {
+                if (pending.choices == null && (mode.allowsAutomatically(pending.act) || Steps.covered(pending.key, t.always))) {
+                    approve(pending.id, allow = true, always = false, bin = t.bin)
+                }
+            }
+        }
+    }
 
     var listener: AgentHubListener? = null
 
@@ -290,7 +353,9 @@ class AgentHub(
         t.gooseState = GooseState.Starting
         t.notice = null
         val gen = ++t.generation
-        val spec = AgentTabSpec(t.bin, t.label, t.proto, t.cwd, t.preferredEffort)
+        val currentHash = promptHashProvider()
+        val promptChanged = t.sessionId != null && currentHash != null && t.promptHash != currentHash
+        val spec = AgentTabSpec(t.bin, t.label, t.proto, t.cwd, t.preferredEffort, promptChanged = promptChanged)
         val created =
             launcher(spec, t.sessionId) { evs ->
                 postMain {
@@ -306,6 +371,10 @@ class AgentHub(
         }
         if (t.generation == gen) {
             t.handle = created
+            if (currentHash != null && t.promptHash != currentHash) {
+                t.promptHash = currentHash
+                if (t.sessionId != null) saveSession(t, busy = t.busy)
+            }
         } else {
             created.close()
             return null
@@ -319,9 +388,35 @@ class AgentHub(
         bin: String = activeBin,
         displayText: String? = null,
         extraEntries: List<VoiceSession.Entry> = emptyList(),
+        attachments: List<DeckAttachment> = emptyList(),
+        fromQueue: Boolean = false,
     ): Boolean {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return false
+        val effectivePrompt =
+            if (attachments.isNotEmpty()) {
+                formatPromptWithAttachments(text, attachments)
+            } else {
+                text.trim()
+            }
+        if (effectivePrompt.isEmpty()) return false
+        if (!fromQueue) {
+            val existing = tab(bin)
+            if (existing != null &&
+                resolveQueueDispatch(existing.busy, existing.approvals.isNotEmpty(), existing.queue.isNotEmpty() && !existing.queuePaused) == QueueDispatch.Enqueue
+            ) {
+                existing.queue +=
+                    QueuedPrompt(
+                        id = "q${System.nanoTime()}",
+                        text = text,
+                        attachments = attachments,
+                        displayText = displayText,
+                        extraEntries = extraEntries,
+                        speakReplies = speakReplies,
+                        queuedAtMs = System.currentTimeMillis(),
+                    )
+                saveQueue(existing)
+                return true
+            }
+        }
         val t = ensureStarted(bin) ?: return false
         val h = t.handle ?: return false
         refreshBranch(t)
@@ -332,26 +427,33 @@ class AgentHub(
             t.reply = ""
             if (t.turns > 0) t.keptEarly = true
         }
-        if (t.turns == 0) t.steps.clear()
+        if (t.turns == 0) {
+            t.steps.clear()
+            t.turnStartedAtMs = System.currentTimeMillis()
+            t.lastTurnDurationMs = null
+        }
         t.turns++
         t.totalTurns++
         t.usageState = usage.recordTurn(t.bin)
         syncUsageTotals()
         saveUsage()
-        for (entry in extraEntries) t.transcript += entry
-        val shown = (displayText ?: trimmed).trim()
+        val allEntries = extraEntries + toTranscriptEntries(attachments)
+        for (entry in allEntries) t.transcript += entry
+        val shown = (displayText ?: text).trim()
         if (shown.isNotEmpty()) {
             t.transcript += VoiceSession.Entry("you", shown)
             if (t.sessionTitle.isNullOrBlank()) t.sessionTitle = shown.take(52)
+        } else if (t.sessionTitle.isNullOrBlank() && attachments.isNotEmpty()) {
+            t.sessionTitle = attachments.first().displayName.take(52)
         }
         val imgs = extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
-        t.chat.onUserPrompt(shown, imgs)
+        t.chat.onUserPrompt(shown, imgs, attachments)
         saveTranscript(t)
         saveSession(t, busy = true)
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
-        t.statusDetail = shown.take(64)
-        h.sendPrompt(trimmed)
+        t.statusDetail = shown.ifEmpty { attachments.firstOrNull()?.displayName.orEmpty() }.take(64)
+        h.sendPrompt(effectivePrompt)
         return true
     }
 
@@ -380,12 +482,13 @@ class AgentHub(
             t.handle?.sendPrompt(instead)
         }
         for (other in t.approvals.toList()) {
-            if (other.choices == null && (approveAll || Steps.covered(other.key, t.always))) {
+            if (other.choices == null && (approvalMode.allowsAutomatically(other.act) || Steps.covered(other.key, t.always))) {
                 approve(other.id, allow = true, always = false, bin = t.bin)
             }
         }
         settle(t)
         t.approvals.firstOrNull()?.let { next -> listener?.onHubApproval(t.bin, next, t.speakReplies) }
+        drainNext(t)
     }
 
     fun answerQuestion(
@@ -408,6 +511,110 @@ class AgentHub(
         t.handle?.sendQuestionAnswer(id, answer)
         settle(t)
         t.approvals.firstOrNull()?.let { next -> listener?.onHubApproval(t.bin, next, t.speakReplies) }
+        drainNext(t)
+    }
+
+    fun removeQueued(
+        id: String,
+        bin: String = activeBin,
+    ) {
+        val t = tab(bin) ?: return
+        val idx = t.queue.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val removed = t.queue.removeAt(idx)
+        saveQueue(t)
+        val owned =
+            removed.attachments.mapNotNull { att ->
+                when (att) {
+                    is DeckAttachment.Image -> att.hostFile.takeIf { att.ownedByStore }
+                    is DeckAttachment.FileItem -> att.hostFile.takeIf { att.ownedByStore }
+                    is DeckAttachment.PastedText -> null
+                }
+            }
+        if (owned.isNotEmpty()) files.execute { owned.forEach { it.delete() } }
+    }
+
+    fun takeQueuedForEdit(
+        id: String,
+        bin: String = activeBin,
+    ): QueuedPrompt? {
+        val t = tab(bin) ?: return null
+        val idx = t.queue.indexOfFirst { it.id == id }
+        if (idx < 0) return null
+        val item = t.queue.removeAt(idx)
+        saveQueue(t)
+        return item
+    }
+
+    fun resumeQueue(bin: String = activeBin) {
+        val t = tab(bin) ?: return
+        t.queuePaused = false
+        drainNext(t)
+    }
+
+    fun sendQueuedNow(
+        id: String,
+        bin: String = activeBin,
+    ) {
+        val t = tab(bin) ?: return
+        val idx = t.queue.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val item = t.queue[idx]
+        t.queuePaused = false
+        if (!t.busy && t.approvals.isEmpty()) {
+            t.queue.removeAt(idx)
+            t.queue.add(0, item)
+            drainNext(t)
+            return
+        }
+        val steerText = if (item.attachments.isNotEmpty()) formatPromptWithAttachments(item.text, item.attachments) else item.text.trim()
+        if (t.approvals.isEmpty() && steerText.isNotEmpty() && t.handle?.sendSteer(steerText) == true) {
+            t.queue.removeAt(idx)
+            saveQueue(t)
+            if (t.reply.isNotBlank()) {
+                flushReply(t)
+                t.keptEarly = true
+            }
+            for (entry in item.extraEntries + toTranscriptEntries(item.attachments)) t.transcript += entry
+            val shown = (item.displayText ?: item.text).trim()
+            if (shown.isNotEmpty()) t.transcript += VoiceSession.Entry("you", shown)
+            val imgs = item.extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
+            t.chat.onUserPrompt(shown, imgs, item.attachments)
+            saveTranscript(t)
+            return
+        }
+        t.queue.removeAt(idx)
+        t.queue.add(0, item)
+        saveQueue(t)
+        cancel(bin)
+    }
+
+    private fun drainNext(t: AgentTab) {
+        if (t.queuePaused || t.busy || t.approvals.isNotEmpty() || t.queue.isEmpty()) return
+        val next = t.queue.removeAt(0)
+        saveQueue(t)
+        val sent =
+            sendPrompt(
+                text = next.text,
+                speakReplies = next.speakReplies,
+                bin = t.bin,
+                displayText = next.displayText,
+                extraEntries = next.extraEntries,
+                attachments = next.attachments,
+                fromQueue = true,
+            )
+        if (!sent) {
+            t.queue.add(0, next)
+            t.queuePaused = true
+            saveQueue(t)
+        }
+    }
+
+    private fun saveQueue(t: AgentTab) {
+        val dir = storageDir ?: return
+        val payload = encodeQueue(t.queue.toList())
+        val target = File(dir, "queue-${t.bin}.json")
+        files.execute { writeAtomic(target, payload) }
     }
 
     fun cancel(bin: String = activeBin) {
@@ -476,7 +683,12 @@ class AgentHub(
         t.totalTurns = 0
         t.lastAct = null
         t.statusDetail = ""
+        t.lastTurnDurationMs = null
+        t.turnStartedAtMs = null
         t.always.clear()
+        t.queue.clear()
+        t.queuePaused = false
+        saveQueue(t)
         saveTranscript(t)
         storageDir?.let { dir -> files.execute { File(dir, "session-${t.bin}.json").delete() } }
     }
@@ -636,21 +848,48 @@ class AgentHub(
                     if (t.reply.isNotBlank()) flushReply(t)
                     t.lastAct = e.act
                     val label = stepFormatter(e.act)
-                    t.statusDetail = e.act.what.ifEmpty { label }
+                    t.statusDetail = e.detail.ifEmpty { e.act.what.ifEmpty { label } }
                     t.steps += (if (e.sub) "  " else "") + label
-                    t.chat.onStep(e.act, label, e.sub)
+                    t.chat.onStep(
+                        act = e.act,
+                        label = label,
+                        sub = e.sub,
+                        callId = e.callId,
+                        detail = e.detail,
+                        inputJson = e.inputJson,
+                        location = e.location,
+                    )
                     while (t.steps.size > 50) t.steps.removeAt(0)
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.gooseState = if (e.sub) GooseState.Subtask else GooseState.fromVerb(e.act.verb)
                     }
-                    for (img in e.images) listener?.onHubImage(t.bin, img)
+                    for (img in e.images) captureGuestImage(t.bin, img)
+                }
+                is LinkEvent.StepUpdate -> {
+                    t.chat.onStepUpdate(
+                        callId = e.callId,
+                        title = e.title,
+                        detail = e.detail,
+                        inputJson = e.inputJson,
+                        output = e.output,
+                        error = e.error,
+                        done = e.done,
+                    )
+                    for (img in e.images) captureGuestImage(t.bin, img)
+                }
+                is LinkEvent.PlanUpdate -> {
+                    t.chat.onPlanUpdate(e.steps)
+                    if (t.phase != VoiceSession.Phase.Approval) {
+                        t.gooseState = GooseState.Plan
+                    }
                 }
                 is LinkEvent.Ask -> {
                     if (t.reply.isNotBlank()) flushReply(t)
                     val label = stepFormatter(e.act)
                     val a = VoiceSession.Approval(e.id, e.act, label, label, e.detail.take(400), e.key)
-                    if (approveAll || Steps.covered(e.key, t.always)) {
+                    if (approvalMode.allowsAutomatically(e.act) || Steps.covered(e.key, t.always)) {
                         t.handle?.sendAnswer(e.id, true, false, null)
+                        t.chat.onAutoApproved(e.act, label, e.detail)
                     } else {
                         t.approvals += a
                         t.chat.onAsk(a)
@@ -693,6 +932,11 @@ class AgentHub(
                     } else if (e.cancelled) {
                         t.gooseState = GooseState.Cancelled
                     } else if (prompted) {
+                        val started = t.turnStartedAtMs
+                        if (started != null) {
+                            t.lastTurnDurationMs = (System.currentTimeMillis() - started).coerceAtLeast(100L)
+                            t.turnStartedAtMs = null
+                        }
                         t.gooseState = GooseState.Done
                     }
                     if (t.turns == 0) {
@@ -709,12 +953,23 @@ class AgentHub(
                         if (t.bin == "agy" || t.bin == "codex") refreshQuota(t.bin, force = false)
                     }
                     listener?.onHubDone(t.bin, e.error, e.cancelled, had, said, t.speakReplies)
+                    if (t.turns == 0 && t.queue.isNotEmpty()) {
+                        if (e.error != null) t.queuePaused = true else drainNext(t)
+                    }
+                }
+                is LinkEvent.SteerFailed -> {
+                    t.queue.add(0, QueuedPrompt(id = "q${System.nanoTime()}", text = e.text, queuedAtMs = System.currentTimeMillis()))
+                    saveQueue(t)
+                    if (!t.busy && t.approvals.isEmpty() && !t.queuePaused) {
+                        drainNext(t)
+                    }
                 }
                 is LinkEvent.Retrying -> {
                     t.notice = e.error
                     t.gooseState = GooseState.Retrying
                 }
                 is LinkEvent.Failed -> {
+                    if (t.queue.isNotEmpty()) t.queuePaused = true
                     closeTab(t)
                     val msg = e.message.ifEmpty { "failed" }
                     t.notice = msg
@@ -824,6 +1079,13 @@ class AgentHub(
 
     private fun loadPersisted(t: AgentTab) {
         val dir = storageDir ?: return
+        if (t.queue.isEmpty()) {
+            val restored = runCatching { decodeQueue(File(dir, "queue-${t.bin}.json").readText()) }.getOrNull().orEmpty()
+            if (restored.isNotEmpty()) {
+                t.queue.addAll(restored)
+                t.queuePaused = true
+            }
+        }
         if (!t.effortExplicitlySet) {
             val pref = runCatching { File(dir, "effort-${t.bin}.txt").readText().trim().lowercase() }.getOrNull()?.takeIf { it.isNotEmpty() && it != "auto" }
             if (pref != null) {
@@ -836,6 +1098,7 @@ class AgentHub(
         val fresh = last != null && System.currentTimeMillis() - last.optLong("at") < VoiceSession.RESUME_MS
         if (fresh) {
             t.sessionId = last.optString("id").ifEmpty { null }
+            t.promptHash = last.optString("promptHash").ifEmpty { null }
             last.optString("model").takeIf { it.isNotEmpty() }?.let { t.model = it }
             if (t.preferredEffort == null) {
                 last.optString("effort").takeIf { it.isNotEmpty() }?.let { t.effort = it }
@@ -885,6 +1148,42 @@ class AgentHub(
         files.execute { writeAtomic(target, payload) }
     }
 
+    private fun captureGuestImage(
+        bin: String,
+        guestPath: String,
+    ) {
+        val dir = storageDir
+        if (dir == null) {
+            listener?.onHubImage(bin, guestPath)
+            return
+        }
+        val source = guestFileResolver(guestPath)?.takeIf { it.isFile }
+        if (source == null) {
+            listener?.onHubImage(bin, guestPath)
+            return
+        }
+        files.execute {
+            val imagesDir = File(dir, "images").apply { mkdirs() }
+            imagesDir.listFiles()?.sortedBy { it.name }?.dropLast(39)?.forEach { it.delete() }
+            val ext = source.extension.lowercase().ifEmpty { "png" }
+            val copy = File(imagesDir, "${System.nanoTime()}.$ext")
+            val ok = runCatching { source.copyTo(copy, overwrite = true) }.isSuccess
+            if (ok) postMain { appendImage(bin, copy.path, guestPath) }
+        }
+    }
+
+    private fun loadApprovalMode(): ApprovalMode {
+        val dir = storageDir ?: return ApprovalMode.Auto
+        val saved = runCatching { File(dir, "approval-mode.txt").readText().trim() }.getOrNull()
+        return ApprovalMode.fromId(saved)
+    }
+
+    private fun saveApprovalMode(mode: ApprovalMode) {
+        val dir = storageDir ?: return
+        val target = File(dir, "approval-mode.txt")
+        files.execute { writeAtomic(target, mode.id) }
+    }
+
     private fun saveEffortPreference(t: AgentTab) {
         val dir = storageDir ?: return
         val target = File(dir, "effort-${t.bin}.txt")
@@ -900,6 +1199,7 @@ class AgentHub(
         val id = t.sessionId ?: return
         val obj =
             json("id" to id, "at" to System.currentTimeMillis(), "busy" to busy).apply {
+                t.promptHash?.let { put("promptHash", it) }
                 t.model?.let { put("model", it) }
                 t.effort?.let { put("effort", it) }
                 t.sessionTitle?.let { put("title", it) }
@@ -965,6 +1265,7 @@ class AgentHub(
             context: Context,
             proot: Proot,
             agents: AgentStore,
+            mascotNameProvider: () -> String? = { null },
         ): AgentHub {
             val main = Handler(Looper.getMainLooper())
             val writer = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-write").apply { isDaemon = true } }
@@ -974,7 +1275,7 @@ class AgentHub(
             return AgentHub(
                 initialSpecs = specsFor(agents.installed),
                 launcher = { spec, resume, onEvents ->
-                    val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home))
+                    val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider())
                     var process: Process? = null
                     val link =
                         voiceLink(
@@ -997,6 +1298,9 @@ class AgentHub(
                             .getOrNull() ?: return@AgentHub null
                     process = started
                     val opening = runCatching { link.open(resume) }.getOrDefault(emptyList())
+                    if (resume != null && spec.promptChanged) {
+                        runCatching { link.markPromptUpdated() }
+                    }
                     spec.effort?.let { runCatching { link.setEffort(it) } }
                     if (opening.isNotEmpty()) onEvents(opening)
                     Thread({
@@ -1052,6 +1356,9 @@ class AgentHub(
                         override fun sendEffort(effort: String?): Boolean =
                             runCatching { link.setEffort(effort) }.getOrDefault(false)
 
+                        override fun sendSteer(text: String): Boolean =
+                            runCatching { link.steer(text) }.getOrDefault(false)
+
                         override fun close() {
                             val p = process
                             process = null
@@ -1070,6 +1377,10 @@ class AgentHub(
                 quotaReader = { bin, modelHint, sessionId ->
                     readGuestQuota(proot, bin, modelHint, sessionId)
                 },
+                promptHashProvider = {
+                    promptDigest(composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider()))
+                },
+                guestFileResolver = { path -> proot.guestFile(path) },
             )
         }
 
