@@ -148,4 +148,21 @@ class ProxyBridgeTest {
         assertEquals(false, ok)
         assertTrue(killed)
     }
+
+    @Test
+    fun keepsTheConnectFailureInRouteDiagnostics() = runBlocking {
+        val spec = ProxyTunnelSpec(
+            "test", listOf(8888), "127.0.0.1", 8888, "https://example.com/",
+            listOf(ProxyRoute("mobile", "/cfg", "mobile")),
+        )
+        var killed = false
+        val (status, handle) = ProxyTunnelRunner.selectRoute(
+            spec,
+            startRoute = { FakeHandle { killed = true } },
+            probeRoute = { _, _ -> error("CONNECT timed out") },
+        )
+        assertEquals(null, handle)
+        assertTrue(killed)
+        assertTrue(status.lastError.orEmpty().contains("CONNECT timed out"))
+    }
 }
