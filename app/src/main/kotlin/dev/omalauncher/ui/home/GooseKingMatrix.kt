@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,11 +46,14 @@ import androidx.compose.ui.unit.dp
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.widgets.render.LocalHomeCovered
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
-private const val ACTIVE_STEP_NS = 33_333_333L
+private const val ACTIVE_STEP_MS = 32L
 private const val CALM_STEP_MS = 95L
 
 @Composable
@@ -67,6 +71,7 @@ fun GooseKingMatrix(
     snapAssemblyPlan: List<ThanosAssemblyPixel> = emptyList(),
     gazeX: Float = 0f,
     gazeY: Float = 0f,
+    gazeProvider: (() -> Offset)? = null,
     pokeCombo: Int = 1,
     onPoke: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
@@ -82,26 +87,37 @@ fun GooseKingMatrix(
     val eggElapsed = remember { mutableFloatStateOf(0f) }
     val jolt = remember { Animatable(0f) }
 
-    val smoothGazeX by animateFloatAsState(
-        targetValue = gazeX.coerceIn(-1f, 1f),
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "gooseGazeX",
-    )
-    val smoothGazeY by animateFloatAsState(
-        targetValue = gazeY.coerceIn(-1f, 1f),
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
-        label = "gooseGazeY",
-    )
-    val morph3d by animateFloatAsState(
-        targetValue = if (!mini && is3d && !snapActive) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = 300f),
-        label = "gooseMorph3d",
-    )
-    val expandProgress by animateFloatAsState(
-        targetValue = if (!mini && activeEgg != null) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.74f, stiffness = 340f),
-        label = "gooseExpandProgress",
-    )
+    val smoothGazeX = remember { Animatable(0f) }
+    val smoothGazeY = remember { Animatable(0f) }
+    LaunchedEffect(gazeProvider, gazeX, gazeY) {
+        if (mini) {
+            smoothGazeX.snapTo(0f)
+            smoothGazeY.snapTo(0f)
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            gazeProvider?.invoke() ?: Offset(gazeX, gazeY)
+        }.collectLatest { target ->
+            val tx = target.x.coerceIn(-1f, 1f)
+            val ty = target.y.coerceIn(-1f, 1f)
+            coroutineScope {
+                launch { smoothGazeX.animateTo(tx, spring(dampingRatio = 0.78f, stiffness = 420f)) }
+                launch { smoothGazeY.animateTo(ty, spring(dampingRatio = 0.78f, stiffness = 420f)) }
+            }
+        }
+    }
+    val morph3dState =
+        animateFloatAsState(
+            targetValue = if (!mini && is3d && !snapActive) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.76f, stiffness = 300f),
+            label = "gooseMorph3d",
+        )
+    val expandProgressState =
+        animateFloatAsState(
+            targetValue = if (!mini && activeEgg != null) 1f else 0f,
+            animationSpec = spring(dampingRatio = 0.74f, stiffness = 340f),
+            label = "gooseExpandProgress",
+        )
 
     LaunchedEffect(activeEgg, eggSeq) {
         if (activeEgg == null) {
@@ -140,24 +156,25 @@ fun GooseKingMatrix(
                 continue
             }
             val ps = pokeStartNanos
+            val morph = morph3dState.value
+            val gazeMoving = smoothGazeX.isRunning || smoothGazeY.isRunning
             val hasActiveMotion =
                 ps != null ||
                     activeEgg != null ||
-                    morph3d > 0.02f ||
-                    abs(smoothGazeX) > 0.05f ||
-                    abs(smoothGazeY) > 0.05f
-            val calm = !hasActiveMotion && GooseKingFrames.isCalmPhase(state, timeSec.floatValue)
-            if (calm) {
+                    morph in 0.02f..0.98f ||
+                    gazeMoving
+            val calm2d = !hasActiveMotion && morph <= 0.02f && GooseKingFrames.isCalmPhase(state, timeSec.floatValue)
+            if (calm2d) {
                 delay(CALM_STEP_MS)
                 val now = System.nanoTime()
                 val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.25f)
                 lastNanos = now
                 if (!covered()) timeSec.floatValue += dt
             } else {
+                delay(ACTIVE_STEP_MS)
                 withFrameNanos {
                     val now = System.nanoTime()
                     val dtNanos = now - lastNanos
-                    if (dtNanos < ACTIVE_STEP_NS) return@withFrameNanos
                     lastNanos = now
                     if (covered()) return@withFrameNanos
                     timeSec.floatValue += (dtNanos / 1_000_000_000f).coerceIn(0f, 0.1f)
@@ -256,6 +273,10 @@ fun GooseKingMatrix(
             val dotD = cell * if (mini) 0.86f else 0.84f
             val padD = cell * 0.36f
 
+            val morph3d = morph3dState.value
+            val expandProgress = expandProgressState.value
+            val gx = smoothGazeX.value
+            val gy = smoothGazeY.value
             if (!mini && snapActive) {
                 val snapElapsed = snapElapsedProvider()
                 val center = Offset(this.size.width * 0.5f, this.size.height * 0.5f)
@@ -332,8 +353,8 @@ fun GooseKingMatrix(
                     timeSec = timeSec.floatValue,
                     morph3d = morph3d,
                     expandProgress = expandProgress,
-                    gazeX = smoothGazeX,
-                    gazeY = smoothGazeY,
+                    gazeX = gx,
+                    gazeY = gy,
                     pokeElapsedSec = pokeElapsed.value,
                     activeEgg = activeEgg,
                     eggElapsedSec = eggElapsed.floatValue,
@@ -341,7 +362,7 @@ fun GooseKingMatrix(
                     pool = spherePool,
                     activity = activity,
                     audioLevel = audioLevel,
-                    hasRecentGaze = abs(smoothGazeX) > 0.08f || abs(smoothGazeY) > 0.08f,
+                    hasRecentGaze = abs(gx) > 0.08f || abs(gy) > 0.08f,
                 )
             } else {
                 val frame =
@@ -351,8 +372,8 @@ fun GooseKingMatrix(
                         pokeElapsedSec = pokeElapsed.value,
                         audioLevel = audioLevel,
                         pokeCombo = pokeCombo,
-                        gazeX = if (mini) 0f else smoothGazeX,
-                        gazeY = if (mini) 0f else smoothGazeY,
+                        gazeX = if (mini) 0f else gx,
+                        gazeY = if (mini) 0f else gy,
                     )
                 padPts.clear()
                 fgPts.clear()

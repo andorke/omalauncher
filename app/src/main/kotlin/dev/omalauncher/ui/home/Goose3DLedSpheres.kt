@@ -179,15 +179,19 @@ private val RIM_STROKE_CACHE = Array(24) { idx -> Stroke(width = 0.8f + idx * 0.
 internal fun resolveGoose3DWorkScene(
     state: GooseState,
     activity: MascotActivityKind?,
+    timeSec: Float = 0f,
 ): Goose3DWorkScene {
     if (state == GooseState.Delete) return Goose3DWorkScene.DeleteShred
     if (state == GooseState.Subtask || activity == MascotActivityKind.Subagent) return Goose3DWorkScene.SubtaskMiniGoose
     if (state == GooseState.Off) return Goose3DWorkScene.SleepZzz
     if (state == GooseState.Ready || state == GooseState.Starting) return Goose3DWorkScene.Idle
     if (state == GooseState.Failed || state == GooseState.Cancelled || activity == MascotActivityKind.Failed || activity == MascotActivityKind.Stopped) {
-        return Goose3DWorkScene.ErrorSmoke
+        val burst = if (state == GooseState.Cancelled || activity == MascotActivityKind.Stopped) GooseKingFrames.CANCELLED_BURST_SEC else GooseKingFrames.FAILED_BURST_SEC
+        return if (timeSec >= burst) Goose3DWorkScene.Idle else Goose3DWorkScene.ErrorSmoke
     }
-    if (state == GooseState.Done || activity == MascotActivityKind.Done) return Goose3DWorkScene.DoneConfetti
+    if (state == GooseState.Done || activity == MascotActivityKind.Done) {
+        return if (timeSec >= GooseKingFrames.DONE_BURST_SEC) Goose3DWorkScene.Idle else Goose3DWorkScene.DoneConfetti
+    }
     if (state == GooseState.Ask || state == GooseState.Question || activity == MascotActivityKind.Approval || activity == MascotActivityKind.Question) {
         return Goose3DWorkScene.AskQuestion
     }
@@ -619,7 +623,7 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     val ox2d = (w - cell2d * GooseKingFrames.SIZE) * 0.5f
     val oy2d = (h - cell2d * GooseKingFrames.SIZE) * 0.5f
     val egg = if (expandProgress > 0.25f) activeEgg else null
-    val scene = if (egg == null) resolveGoose3DWorkScene(state, activity) else Goose3DWorkScene.Idle
+    val scene = if (egg == null) resolveGoose3DWorkScene(state, activity, timeSec) else Goose3DWorkScene.Idle
     val isGold = egg == GooseEasterEgg.GoldenLegend
 
     if (morph3d > 0.05f) {
@@ -720,10 +724,10 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     val isDone = scene == Goose3DWorkScene.DoneConfetti
     val isError = scene == Goose3DWorkScene.ErrorSmoke
 
-    var rotY = gazeX * 0.50f + sin(timeSec * 1.45f) * 0.14f
+    var rotY = gazeX * 0.50f + sin(timeSec * 0.85f) * 0.08f
     var rotX = -gazeY * 0.34f - knock.thrustZ * 0.14f
     var rotZ = 0f
-    var bodyBob = sin(timeSec * 2.4f) * 2.0f
+    var bodyBob = sin(timeSec * 1.55f) * 1.25f
     var bodyXShift = 0f
     var bodyZShift = 0f
 
@@ -1141,23 +1145,54 @@ internal fun DrawScope.drawGoose3DLedSpheres(
             }
         }
         else -> {
-            val dart = if (isSearch || isCal || isChat) sin(timeSec * 5.2f) * 4.6f else 0f
-            val eyeR = if (isAsk) 8.4f else 7.2f
-            for (exOff in EYE_PAIR_13) {
-                emitProjected(
-                    px = exOff + gazeX * 5.8f + dart,
-                    py = -29f + gazeY * 4.8f + pokeBounce + raveJump + bodyBob + (if (isThink) -2.5f else 0f),
-                    pz = 45f,
-                    r = eyeR * easeM,
-                    col = Color(0xFF0A0C12),
-                    hi = Color.White,
-                    rim = null,
-                    alpha = 1f,
-                    zBias = 7f,
-                    isEye = true,
-                    isThinkEye = isThink,
-                    isAskEye = isAsk,
-                )
+            val isIdle = scene == Goose3DWorkScene.Idle && egg == null
+            val idleBlink = isIdle && !isPoked && ((timeSec % 4.2f) > 4.03f)
+            val idleLookX =
+                if (isIdle && !hasRecentGaze) {
+                    val cyc = timeSec % 9.5f
+                    when {
+                        cyc in 2.6f..4.2f -> 2.8f
+                        cyc in 6.4f..7.6f -> -2.4f
+                        else -> 0f
+                    }
+                } else {
+                    0f
+                }
+            if (idleBlink) {
+                for (exOff in EYE_PAIR_13) {
+                    for (k in SLEEP_LID_DXS.indices) {
+                        emitProjected(
+                            px = exOff + SLEEP_LID_DXS[k],
+                            py = -28f + bodyBob,
+                            pz = 45f,
+                            r = 3.2f * easeM,
+                            col = Color(0xFF0A0C12),
+                            hi = Color(0xFF334155),
+                            rim = null,
+                            alpha = 1f,
+                            zBias = 7f,
+                        )
+                    }
+                }
+            } else {
+                val dart = if (isSearch || isCal || isChat) sin(timeSec * 5.2f) * 4.6f else 0f
+                val eyeR = if (isAsk) 8.4f else 7.2f
+                for (exOff in EYE_PAIR_13) {
+                    emitProjected(
+                        px = exOff + gazeX * 5.8f + dart + idleLookX,
+                        py = -29f + gazeY * 4.8f + pokeBounce + raveJump + bodyBob + (if (isThink) -2.5f else 0f),
+                        pz = 45f,
+                        r = eyeR * easeM,
+                        col = Color(0xFF0A0C12),
+                        hi = Color.White,
+                        rim = null,
+                        alpha = 1f,
+                        zBias = 7f,
+                        isEye = true,
+                        isThinkEye = isThink,
+                        isAskEye = isAsk,
+                    )
+                }
             }
         }
     }
