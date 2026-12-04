@@ -1,6 +1,8 @@
 package dev.omalauncher.ui.home
 
 import android.util.SparseIntArray
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -9,6 +11,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 internal class GooseGrid(width: Float, height: Float, private val colors: Array<Color>) {
     val cell = minOf(width, height) / GooseKingFrames.SIZE
     val dot = cell * 0.84f
+    val center = Offset(width * 0.5f, height * 0.5f)
     private val left = (width - cell * GooseKingFrames.SIZE) * 0.5f
     private val top = (height - cell * GooseKingFrames.SIZE) * 0.5f
     val points = List(GooseKingFrames.SIZE * GooseKingFrames.SIZE) { i ->
@@ -18,6 +21,18 @@ internal class GooseGrid(width: Float, height: Float, private val colors: Array<
     fun color(code: Byte) = colors[code.toInt()]
 
     fun radius(code: Byte) = dot * if (code == GooseKingFrames.DIM) 0.45f else 0.5f
+
+    fun flightPoint(index: Int, flight: GooseFlatFlight?): Offset {
+        val point = points[index]
+        if (flight == null) return point
+        val delta = (point - center) / cell
+        return center + flight.project(delta.x, delta.y) * cell
+    }
+
+    fun flightRadius(index: Int, code: Byte, flight: GooseFlatFlight?): Float {
+        val column = (points[index].x - center.x) / cell
+        return radius(code) * (flight?.dotScale(column) ?: 1f)
+    }
 }
 
 internal class GooseSnapSeed(val points: List<ProjectedSphere>) {
@@ -34,6 +49,8 @@ internal class GooseSnapSeed(val points: List<ProjectedSphere>) {
 }
 
 internal class GooseProjection {
+    val stageDim = mutableFloatStateOf(0f)
+    val stageActive = mutableStateOf(false)
     val pool = ArrayList<ProjectedSphere>()
     private val source = ArrayList<ProjectedSphere>()
     private val byKey = SparseIntArray()
@@ -46,12 +63,19 @@ internal class GooseProjection {
     private val sourceAlpha = FloatArray(claimed.size)
     private var hasLooseDots = false
     private var hadLooseDots = false
+    private var looseFlight: GooseFlatFlight? = null
+    private var sourceFlight: GooseFlatFlight? = null
     private var count = 0
     private var previousGrid: GooseGrid? = null
     private var originGrid: GooseGrid? = null
     private var lastDrawNanos = 0L
     private var key: Any? = null
     private var sourceCount = 0
+    private var lastFlatNanos = 0L
+    var flatFlight: GooseFlatFlight? = null
+        private set
+    var flatVelocity = Offset.Zero
+        private set
 
     private var impact = Offset.Unspecified
     private var glow: Brush? = null
@@ -84,6 +108,8 @@ internal class GooseProjection {
         if (count == 0) null else GooseSnapSeed(List(count) { i -> ProjectedSphere().apply { copyFrom(pool[i]) } })
 
     fun clear() {
+        flatFlight = null
+        flatVelocity = Offset.Zero
         if (count == 0 && pool.isEmpty()) return
         pool.clear()
         source.clear()
@@ -97,7 +123,25 @@ internal class GooseProjection {
         sourceCount = 0
         hasLooseDots = false
         hadLooseDots = false
+        looseFlight = null
+        sourceFlight = null
         key = null
+    }
+
+    fun recordFlat(flight: GooseFlatFlight) {
+        val now = System.nanoTime()
+        val interval = (now - lastFlatNanos) / 1_000_000f
+        val previous = flatFlight
+        flatVelocity = if (previous != null && interval in 1f..90f) {
+            Offset(
+                ((flight.x - previous.x) / interval).coerceIn(-0.15f, 0.15f),
+                ((flight.y - previous.y) / interval).coerceIn(-0.15f, 0.15f),
+            )
+        } else Offset.Zero
+        lastFlatNanos = now
+        flatFlight = flight
+        count = 0
+        hasLooseDots = false
     }
 
     fun begin(next: Any?) {
@@ -109,6 +153,7 @@ internal class GooseProjection {
         byKey.clear()
         sourceCount = if (next != null) count else 0
         hadLooseDots = sourceCount != 0 && hasLooseDots
+        sourceFlight = looseFlight.takeIf { hadLooseDots }
         if (hadLooseDots) {
             looseDots.copyInto(sourceDots)
             looseAlpha.copyInto(sourceAlpha)
@@ -148,7 +193,7 @@ internal class GooseProjection {
             }
             val from = source[previousIndex]
             val t = if (lift) progress else gooseEase(progress, p.stagger, 1f)
-            val momentum = if (lift) 0f else progress * (1f - progress) * (1f - progress) * 3f
+            val momentum = progress * (1f - progress) * (1f - progress) * 3f
             p.x = blend(from.x * scale, p.x, t) + from.vx * momentum
             p.y = blend(from.y * scale, p.y, t) + from.vy * momentum
             p.z = blend(from.z, p.z, t)
@@ -178,7 +223,7 @@ internal class GooseProjection {
         return end
     }
 
-    fun lift(used: Int, formation: Float, grid: GooseGrid, frame: ByteArray): Int {
+    fun lift(used: Int, formation: Float, grid: GooseGrid, frame: ByteArray, flight: GooseFlatFlight?): Int {
         if (sourceCount != 0) return blendScene(used, formation, grid, lift = true)
         if (formation >= 1f) return used
         for (i in 0 until used) {
@@ -189,32 +234,35 @@ internal class GooseProjection {
                 p.alpha *= t
                 p.r *= 0.5f + t * 0.5f
             } else {
-                bind(p, frame[index], grid, index, 1f - t)
+                bind(p, frame[index], grid, index, 1f - t, flight)
             }
         }
         return used
     }
 
-    fun fold(volume: Float, grid: GooseGrid, frame: ByteArray): Int {
+    fun fold(volume: Float, grid: GooseGrid, frame: ByteArray, flight: GooseFlatFlight): Int {
         val scale = grid.cell / (originGrid?.cell ?: grid.cell)
+        val momentum = (1f - volume) * volume * volume * 3f
         for (i in 0 until sourceCount) {
             val p = pool[i]
             p.copyFrom(source[i])
-            p.x *= scale
-            p.y *= scale
+            p.x = p.x * scale + p.vx * momentum
+            p.y = p.y * scale + p.vy * momentum
             p.r *= scale
             val index = seat(p, frame)
             if (index < 0) {
                 p.alpha *= volume
                 p.r *= 0.6f + volume * 0.4f
             } else {
-                bind(p, frame[index], grid, index, 1f - volume)
+                bind(p, frame[index], grid, index, 1f - volume, flight)
             }
         }
         return sourceCount
     }
 
     fun record(used: Int, grid: GooseGrid) {
+        flatFlight = null
+        flatVelocity = Offset.Zero
         val now = System.nanoTime()
         val limit = grid.cell * 0.9f
         for (i in 0 until used) {
@@ -240,10 +288,18 @@ internal class GooseProjection {
 
     fun noLooseDots() {
         hasLooseDots = false
+        looseFlight = null
     }
 
-    fun DrawScope.drawUnpairedDots(grid: GooseGrid, frame: ByteArray, alpha: Float, lifting: Boolean = false) {
+    fun DrawScope.drawUnpairedDots(
+        grid: GooseGrid,
+        frame: ByteArray,
+        alpha: Float,
+        flight: GooseFlatFlight?,
+        lifting: Boolean = false,
+    ) {
         hasLooseDots = false
+        looseFlight = if (lifting && hadLooseDots) sourceFlight else flight
         if (lifting && alpha <= 0.01f) return
         val newScale = if (lifting && sourceCount != 0) 0f else alpha
         val oldScale = if (!hadLooseDots) 0f else if (lifting) alpha else 1f - alpha
@@ -257,7 +313,13 @@ internal class GooseProjection {
             val code = if (before > now) sourceDots[index] else current
             looseDots[index] = code
             hasLooseDots = true
-            drawCircle(grid.color(code).copy(alpha = opacity), grid.radius(code) * (0.6f + opacity * 0.4f), grid.points[index])
+            val point = grid.flightPoint(index, flight)
+            val position = if (before == 0f) point else {
+                val origin = grid.flightPoint(index, sourceFlight)
+                origin + (point - origin) * (now / (now + before))
+            }
+            val radius = grid.flightRadius(index, code, looseFlight) * (0.6f + opacity * 0.4f)
+            drawCircle(grid.color(code).copy(alpha = opacity), radius, position)
         }
     }
 
@@ -285,12 +347,12 @@ internal class GooseProjection {
         return index
     }
 
-    private fun bind(p: ProjectedSphere, code: Byte, grid: GooseGrid, index: Int, flat: Float) {
-        val point = grid.points[index]
+    private fun bind(p: ProjectedSphere, code: Byte, grid: GooseGrid, index: Int, flat: Float, flight: GooseFlatFlight?) {
+        val point = grid.flightPoint(index, flight)
         p.x = blend(p.x, point.x, flat)
         p.y = blend(p.y, point.y, flat)
         p.z *= 1f - flat
-        p.r = blend(p.r, grid.radius(code), flat)
+        p.r = blend(p.r, grid.flightRadius(index, code, flight), flat)
         p.col = blendGooseColor(p.col, grid.color(code), flat)
         p.plush *= 1f - flat
         p.flat = blend(p.flat, 1f, flat)

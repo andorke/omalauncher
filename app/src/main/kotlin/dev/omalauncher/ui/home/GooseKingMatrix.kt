@@ -1,6 +1,12 @@
 package dev.omalauncher.ui.home
 
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.os.Build
 import android.os.Trace
 import android.view.HapticFeedbackConstants
@@ -33,6 +39,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
@@ -59,7 +66,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 
 private class GooseCue(val action: GooseAction) {
@@ -70,7 +79,6 @@ private class GooseCue(val action: GooseAction) {
 private data class GooseScene(
     val state: GooseState,
     val activity: MascotActivityKind?,
-    val model: GooseModel,
     val egg: GooseEasterEgg?,
     val eggSeq: Int,
     val cue: GooseCue?,
@@ -87,13 +95,81 @@ private class GooseModeMotion(
     val scene: GooseScene,
     val sceneMs: Float,
     val flat: ByteArray,
+    val startMs: Float,
+    val flatFrom: GooseFlatFlight?,
+    val flatVelocity: Offset,
+    viewport: GooseChatViewport?,
+    private val layerFrom: GooseChatLayer?,
 ) {
-    val duration = if (to3d) GOOSE_LIFT_MS else GOOSE_FOLD_MS
+    var viewport: GooseChatViewport? = viewport
+        private set
+    private var correction: GooseChatLayer? = null
+    private var correctedAt = 0f
+    val liftFlatMs = if (viewport == null) GOOSE_LIFT_FLAT_MS else GOOSE_CHAT_LIFT_FLAT_MS
+    val contactMs = if (viewport == null) GOOSE_KICK_CONTACT_MS else GOOSE_CHAT_KICK_CONTACT_MS
+    val endMs = when {
+        viewport != null && to3d -> GOOSE_CHAT_LIFT_MS
+        viewport != null && layerFrom != null -> GOOSE_CHAT_REDIRECT_MS
+        viewport != null -> GOOSE_CHAT_FOLD_MS
+        to3d -> GOOSE_LIFT_MS.toFloat()
+        flatFrom != null -> GOOSE_FLAT_RETURN_MS
+        else -> GOOSE_FOLD_MS.toFloat()
+    }
+
+    fun chatLayer(elapsed: Float): GooseChatLayer? {
+        val stage = viewport ?: return null
+        val base = gooseChatLayer(stage, elapsed, to3d, layerFrom, startMs)
+        val delta = correction ?: return base
+        val fade = 1f - gooseEase(elapsed, correctedAt, minOf(correctedAt + 365f, endMs))
+        return GooseChatLayer(base.offset + delta.offset * fade, base.scale + delta.scale * fade)
+    }
+
+    fun retarget(next: GooseChatViewport, elapsed: Float) {
+        val previous = viewport ?: return
+        if (previous == next) return
+        val from = gooseRebaseLayer(checkNotNull(chatLayer(elapsed)), previous, next)
+        viewport = next
+        val base = gooseChatLayer(next, elapsed, to3d, layerFrom, startMs)
+        correction = GooseChatLayer(from.offset - base.offset, from.scale - base.scale)
+        correctedAt = elapsed
+    }
 }
 
+private data class GooseMotionPolicy(val visible: Boolean, val reduced: Boolean)
+
 @Composable
-internal fun agentMotionVisible(): Boolean {
+private fun agentMotionPolicy(): GooseMotionPolicy {
     val view = LocalView.current
+    val context = view.context
+    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    val keyguard = remember(context) { context.getSystemService(KeyguardManager::class.java) }
+    var interactive by remember(power) { mutableStateOf(power?.isInteractive != false) }
+    var locked by remember(keyguard) { mutableStateOf(keyguard?.isKeyguardLocked == true) }
+    var saving by remember(power) { mutableStateOf(power?.isPowerSaveMode == true) }
+    var thermal by remember(power) { mutableIntStateOf(power?.currentThermalStatus ?: 0) }
+    DisposableEffect(context, power) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                interactive = power?.isInteractive != false
+                locked = keyguard?.isKeyguardLocked == true
+                saving = power?.isPowerSaveMode == true
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(receiver, filter)
+        val listener = PowerManager.OnThermalStatusChangedListener { thermal = it }
+        power?.addThermalStatusListener(listener)
+        onDispose {
+            context.unregisterReceiver(receiver)
+            power?.removeThermalStatusListener(listener)
+        }
+    }
     val lifecycle = view.findViewTreeLifecycleOwner()?.lifecycle
     var started by remember(lifecycle) {
         mutableStateOf(lifecycle == null || lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -101,14 +177,19 @@ internal fun agentMotionVisible(): Boolean {
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { owner, _ ->
             started = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            interactive = power?.isInteractive != false
+            locked = keyguard?.isKeyguardLocked == true
         }
         lifecycle?.addObserver(observer)
         onDispose { lifecycle?.removeObserver(observer) }
     }
     val covered = LocalHomeCovered.current
     val obscured by remember(covered) { derivedStateOf { covered() } }
-    return started && !obscured
+    return GooseMotionPolicy(started && !obscured && interactive && !locked, saving || thermal >= PowerManager.THERMAL_STATUS_MODERATE)
 }
+
+@Composable
+internal fun agentMotionVisible(): Boolean = agentMotionPolicy().visible
 
 @Composable
 internal fun GooseKingMatrix(
@@ -125,23 +206,34 @@ internal fun GooseKingMatrix(
     snapElapsedProvider: () -> Float = { 0f },
     snapAssemblyPlan: List<ThanosAssemblyPixel> = emptyList(),
     sharedProjection: GooseProjection? = null,
+    chatViewport: (() -> GooseChatViewport?)? = null,
     gazeProvider: (() -> Offset)? = null,
     pokeCombo: Int = 1,
     onPoke: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
+    exposed: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
-    val visible = agentMotionVisible()
+    val policy = agentMotionPolicy()
+    val visible = policy.visible && exposed
     val animate = ValueAnimator.areAnimatorsEnabled()
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
-    val model = GooseModel.fromKey(LauncherStyle.mascotModel)
     val wantsVolume = is3d && !mini && !snapActive
     val volume = remember { mutableStateOf(wantsVolume) }
     val dimension = remember { mutableStateOf<GooseModeMotion?>(null) }
     val dimensionMs = remember { mutableFloatStateOf(0f) }
     val sceneMs = remember { mutableFloatStateOf(0f) }
+    val breath = remember { mutableFloatStateOf(0f) }
+    val idleEvent = remember { mutableStateOf<GooseIdleEvent?>(null) }
+    val idleMs = remember { mutableFloatStateOf(0f) }
     val projection = remember(sharedProjection) { sharedProjection ?: GooseProjection() }
+    DisposableEffect(projection) {
+        onDispose {
+            projection.stageDim.floatValue = 0f
+            projection.stageActive.value = false
+        }
+    }
     val snapWasVisible = remember { mutableStateOf(false) }
     val kick = remember { GooseKickPose() }
     val frame = remember { ByteArray(GooseKingFrames.SIZE * GooseKingFrames.SIZE) }
@@ -164,10 +256,9 @@ internal fun GooseKingMatrix(
         }
     }
 
-    val sceneModel = if (wantsVolume) model else GooseModel.LedSpheres
     val sceneActivity = activity.takeIf { wantsVolume }
-    val requested = remember(state, sceneActivity, sceneModel, activeEgg, eggSeq, cue) {
-        GooseScene(state, sceneActivity, sceneModel, activeEgg, eggSeq, cue)
+    val requested = remember(state, sceneActivity, activeEgg, eggSeq, cue) {
+        GooseScene(state, sceneActivity, activeEgg, eggSeq, cue)
     }
     val latestScene by rememberUpdatedState(requested)
     val track = remember { mutableStateOf(GooseSceneMotion(requested)) }
@@ -192,19 +283,42 @@ internal fun GooseKingMatrix(
             }
             snapWasVisible.value = snapActive
             dimension.value = null
+            projection.stageDim.floatValue = 0f
+            projection.stageActive.value = false
             volume.value = wantsVolume
             return@LaunchedEffect
         }
         if (volume.value == wantsVolume && dimension.value == null) return@LaunchedEffect
 
-        val pose = latestScene.copy(egg = null, cue = null)
-        val time = if (wantsVolume) sceneMs.floatValue + track.value.poseOffsetMs else 0f
-        val flat = if (wantsVolume && !projection.hasVolume) frame.copyOf() else {
-            GooseKingFrames.render(pose.state, 0f)
+        val interrupted = dimension.value
+        val fromVolume = projection.hasVolume
+        val flatFrom = projection.flatFlight
+        if (!wantsVolume && interrupted?.to3d == true && !fromVolume && flatFrom == null) {
+            volume.value = false
+            dimension.value = null
+            projection.stageDim.floatValue = 0f
+            projection.stageActive.value = false
+            return@LaunchedEffect
         }
-        val run = GooseModeMotion(wantsVolume, pose, time, flat)
-        dimensionMs.floatValue = 0f
+        val pose = latestScene.copy(egg = null, cue = null)
+        val time = if (wantsVolume && fromVolume) sceneMs.floatValue + track.value.poseOffsetMs else 0f
+        val flat = when {
+            interrupted != null && (!fromVolume || interrupted.scene.state == pose.state) -> interrupted.flat
+            wantsVolume && !fromVolume && frame.any { it != GooseKingFrames.OFF } -> frame.copyOf()
+            else -> GooseKingFrames.render(pose.state, 0f)
+        }
+        val viewport = interrupted?.viewport ?: chatViewport?.invoke()
+        val layerFrom = interrupted?.chatLayer(dimensionMs.floatValue)
+        val startMs = if (wantsVolume && fromVolume) {
+            if (viewport == null) GOOSE_LIFT_FLAT_MS else GOOSE_CHAT_LIFT_FLAT_MS
+        } else 0f
+        val run = GooseModeMotion(
+            wantsVolume, pose, time, flat, startMs, flatFrom, projection.flatVelocity, viewport, layerFrom,
+        )
+        dimensionMs.floatValue = startMs
         dimension.value = run
+        projection.stageActive.value = true
+        val dimFrom = projection.stageDim.floatValue
         val section = if (run.to3d) "Goose lift" else "Goose fold"
         val id = System.identityHashCode(run)
         Trace.beginAsyncSection(section, id)
@@ -212,9 +326,14 @@ internal fun GooseKingMatrix(
             val start = withFrameNanos { it }
             var contacted = false
             while (true) {
-                val elapsed = withFrameNanos { (it - start) / 1_000_000f }
+                val elapsed = withFrameNanos { startMs + (it - start) / 1_000_000f }.coerceAtMost(run.endMs)
+                if (run.viewport != null) {
+                    val next = chatViewport?.invoke() ?: break
+                    run.retarget(next, dimensionMs.floatValue)
+                }
                 dimensionMs.floatValue = elapsed
-                if (run.to3d && !contacted && elapsed >= GOOSE_KICK_CONTACT_MS) {
+                projection.stageDim.floatValue = gooseFlightDim(elapsed - startMs, run.endMs - startMs, dimFrom)
+                if (run.to3d && !contacted && elapsed >= run.contactMs) {
                     contacted = true
                     Trace.beginSection("Goose kick contact")
                     try {
@@ -223,7 +342,7 @@ internal fun GooseKingMatrix(
                         Trace.endSection()
                     }
                 }
-                if (elapsed >= run.duration) break
+                if (elapsed >= run.endMs) break
             }
         } finally {
             Trace.endAsyncSection(section, id)
@@ -232,12 +351,14 @@ internal fun GooseKingMatrix(
         sceneMs.floatValue = run.sceneMs
         volume.value = run.to3d
         dimension.value = null
+        projection.stageDim.floatValue = 0f
+        projection.stageActive.value = false
     }
 
     val changingMode = dimension.value != null
     val atVolume = volume.value
-    LaunchedEffect(requested, visible, animate, changingMode, atVolume, snapActive) {
-        if (!visible || changingMode || snapActive) return@LaunchedEffect
+    LaunchedEffect(requested, visible, animate, changingMode, atVolume, wantsVolume, snapActive, policy.reduced) {
+        if (!visible || changingMode || atVolume != wantsVolume || snapActive) return@LaunchedEffect
         val earlier = track.value
         val changed = earlier.scene != requested
         if (!changed && earlier.poseOffsetMs > 0f) {
@@ -246,7 +367,7 @@ internal fun GooseKingMatrix(
         }
 
         val blend = if (animate && atVolume && changed) {
-            gooseSceneBlendMs(requested.state, earlier.scene.state, requested.model != earlier.scene.model)
+            gooseSceneBlendMs(requested.state, earlier.scene.state)
         } else 0L
         val offsetMs = if (changed) 0f else sceneMs.floatValue
         sceneMs.floatValue = offsetMs
@@ -256,32 +377,66 @@ internal fun GooseKingMatrix(
         val settleAt = if (atVolume && requested.egg == null && requested.cue == null) {
             gooseSettleMs(requested.state, requested.activity)
         } else null
+        val continuous = requested.egg == null && requested.cue == null &&
+            if (atVolume) gooseHasContinuousPose(requested.state, requested.activity) else gooseMatrixHasContinuousPose(requested.state)
         val cueEnd = requested.cue?.let { (offsetMs + it.action.durationMs - it.elapsedMs()).toLong() }
-        val motionMs = requested.egg?.durationMs ?: cueEnd ?: settleAt ?: gooseActivityMs(requested.state)
+        val motionMs = requested.egg?.durationMs ?: cueEnd ?: settleAt ?:
+            if (atVolume) 0L else gooseMatrixActivityMs(requested.state)
         val budget = maxOf(blend, motionMs)
-        if (offsetMs >= budget) return@LaunchedEffect
+        if (!continuous && offsetMs >= budget) return@LaunchedEffect
 
         val start = withFrameNanos { it }
         var elapsed = offsetMs
         val poseEnd = budget.toFloat() - if (settleAt == null) 0f else 1f
-        while (elapsed < poseEnd) {
-            elapsed = if (elapsed < blend) {
-                withFrameNanos { (it - start) / 1_000_000f + offsetMs }
-            } else {
-                delay(if (atVolume) 32L else 62L)
-                (System.nanoTime() - start) / 1_000_000f + offsetMs
-            }
-            sceneMs.floatValue = elapsed.coerceAtMost(poseEnd)
+        while (continuous || elapsed < poseEnd) {
+            if (elapsed >= blend) delay(if (atVolume) { if (policy.reduced) 44L else 28L } else { if (policy.reduced) 92L else 56L })
+            elapsed = withFrameNanos { (it - start) / 1_000_000f + offsetMs }
+            sceneMs.floatValue = if (continuous) elapsed else elapsed.coerceAtMost(poseEnd)
         }
 
         if (settleAt != null) {
-            val settleMs = gooseSceneBlendMs(GooseState.Ready, requested.state, changedModel = false)
+            val settleMs = gooseSceneBlendMs(GooseState.Ready, requested.state)
             track.value = GooseSceneMotion(requested, settleMs, settleAt.toFloat())
             sceneMs.floatValue = 0f
             val startRest = withFrameNanos { it }
             while (sceneMs.floatValue < settleMs) {
                 sceneMs.floatValue = withFrameNanos { (it - startRest) / 1_000_000f }.coerceAtMost(settleMs.toFloat())
             }
+        }
+    }
+
+    val settled = atVolume && !gooseHasContinuousPose(requested.state, requested.activity) &&
+        (gooseSettleMs(requested.state, requested.activity) == null || track.value.poseOffsetMs > 0f)
+    val resting = !mini && !changingMode && !snapActive && requested.egg == null && requested.cue == null &&
+        (requested.state == GooseState.Ready || requested.state == GooseState.Off || settled)
+    LaunchedEffect(resting, requested.state, visible, animate, snapActive, policy.reduced) {
+        breath.floatValue = 0f
+        idleEvent.value = null
+        idleMs.floatValue = 0f
+        if (!resting || !visible || !animate) return@LaunchedEffect
+        val schedule = GooseIdleSchedule(System.nanoTime().toInt(), breathingOnly = requested.state != GooseState.Ready)
+        try {
+            while (true) {
+                val event = schedule.next()
+                delay(event.waitMs * if (policy.reduced) 2L else 1L)
+                if (event.gesture != GooseIdleGesture.Breathe) idleEvent.value = event
+                val start = withFrameNanos { it }
+                var elapsed = 0f
+                while (elapsed < event.durationMs) {
+                    delay(if (policy.reduced) 56L else 40L)
+                    elapsed = withFrameNanos { (it - start) / 1_000_000f }.coerceAtMost(event.durationMs.toFloat())
+                    if (event.gesture == GooseIdleGesture.Breathe) {
+                        breath.floatValue = sampleGooseIdle(event, elapsed).breath
+                    } else idleMs.floatValue = elapsed
+                }
+                breath.floatValue = 0f
+                idleEvent.value = null
+                idleMs.floatValue = 0f
+            }
+        } finally {
+            breath.floatValue = 0f
+            idleEvent.value = null
+            idleMs.floatValue = 0f
         }
     }
 
@@ -376,10 +531,25 @@ internal fun GooseKingMatrix(
             .then(gestures)
             .padding(if (mini) 2.dp else 3.dp),
     ) {
+        if (!mini) {
+            Box(Modifier.matchParentSize().drawWithCache {
+                val grid = GooseGrid(this.size.width, this.size.height, colors)
+                onDrawBehind {
+                    drawPoints(grid.points, PointMode.Points, colors[0], grid.cell * 0.36f, cap = StrokeCap.Round)
+                }
+            })
+        }
         Box(
             Modifier
                 .matchParentSize()
-                .graphicsLayer()
+                .graphicsLayer {
+                    val amount = breath.floatValue
+                    val placement = dimension.value?.chatLayer(dimensionMs.floatValue)
+                    translationX = placement?.offset?.x ?: 0f
+                    translationY = placement?.offset?.y ?: (-0.85.dp.toPx() * amount)
+                    scaleX = placement?.scale ?: 1f
+                    scaleY = placement?.scale ?: (1f + 0.013f * amount)
+                }
                 .drawWithCache {
                     val grid = GooseGrid(this.size.width, this.size.height, colors)
                     val groups = Array(7) { ArrayList<Offset>() }
@@ -390,6 +560,7 @@ internal fun GooseKingMatrix(
                         val billboard = track.value
                         val clockMs = if (billboard.scene == requested) sceneMs.floatValue else 0f
                         val look = gaze.value
+                        val idle = idleEvent.value?.let { sampleGooseIdle(it, idleMs.floatValue) } ?: GooseIdlePose.Rest
                         when {
                             snapActive -> {
                                 projection.clear()
@@ -397,33 +568,41 @@ internal fun GooseKingMatrix(
                             }
                             mode != null && !mode.to3d -> {
                                 projection.begin(mode)
-                                val progress = gooseFoldVolume(dimensionMs.floatValue)
+                                val elapsed = dimensionMs.floatValue
+                                val flight = gooseFlatFlight(false, elapsed, mode.flatFrom, mode.flatVelocity, mode.viewport != null)
+                                val progress = if (mode.viewport == null) gooseFoldVolume(elapsed) else gooseChatFoldVolume(elapsed, mode.endMs)
+                                drawGooseFlightTrail(grid, flight, signal)
                                 if (projection.hasVolume && progress > 0f) {
-                                    drawPoints(grid.points, PointMode.Points, colors[0], grid.cell * 0.36f, cap = StrokeCap.Round)
-                                    val count = projection.fold(progress, grid, mode.flat)
-                                    with(projection) { drawUnpairedDots(grid, mode.flat, 1f - progress) }
+                                    val count = projection.fold(progress, grid, mode.flat, flight)
+                                    with(projection) { drawUnpairedDots(grid, mode.flat, 1f - progress, flight) }
                                     drawSortedSpheres(projection.pool, count, 0f, 0f, grid.cell * GooseKingFrames.SIZE / 236f)
                                     projection.record(count, grid)
                                 } else {
-                                    drawMatrix(grid, mode.flat, groups, mini)
+                                    drawFlatGoose(grid, mode.flat, groups, flight)
+                                    projection.recordFlat(flight)
                                 }
                             }
                             mode?.to3d == true || volume.value || snapWasVisible.value && wantsVolume -> {
-                                val elapsed = dimensionMs.floatValue
+                                val elapsed = if (mode == null) 0f else dimensionMs.floatValue
                                 val pose = mode?.scene ?: if (snapWasVisible.value) requested else billboard.scene
                                 val motionMs = sceneMs.floatValue
                                 val poseMs = mode?.sceneMs ?: (motionMs + billboard.poseOffsetMs)
                                 val blending = billboard.blendMs > 0L && motionMs < billboard.blendMs
                                 val progress = if (blending) motionMs / billboard.blendMs else 1f
-                                if (mode != null && elapsed <= 24f && !projection.hasVolume) {
-                                    drawMatrix(grid, mode.flat, groups, mini)
+                                val flight = mode?.takeIf { it.startMs == 0f }?.let {
+                                    gooseFlatFlight(true, elapsed, it.flatFrom, it.flatVelocity, it.viewport != null)
+                                }
+                                if (mode != null && flight != null && elapsed <= mode.liftFlatMs) {
+                                    drawGooseFlightTrail(grid, flight, signal)
+                                    drawFlatGoose(grid, mode.flat, groups, flight)
+                                    projection.recordFlat(flight)
                                     return@onDrawBehind
                                 }
                                 projection.begin(mode ?: billboard.takeIf { blending })
-                                drawPoints(grid.points, PointMode.Points, colors[0], grid.cell * 0.36f, cap = StrokeCap.Round)
-                                if (mode != null) kick.at(elapsed)
+                                if (mode != null) kick.at(elapsed, mode.viewport != null)
+                                if (flight != null) drawGooseFlightTrail(grid, flight, signal)
                                 val drawGoose: DrawScope.() -> Unit = {
-                                    drawGoose3DLedSpheres(
+                                    drawGoose3D(
                                         state = pose.state,
                                         timeSec = poseMs / 1_000f,
                                         expandProgress = if (pose.egg != null) gooseEase(poseMs, 0f, 190f) else 0f,
@@ -435,16 +614,17 @@ internal fun GooseKingMatrix(
                                         accent = signal,
                                         projection = projection,
                                         grid = grid,
-                                        model = pose.model,
                                         sceneBlend = progress,
                                         kick = kick.takeIf { mode != null },
                                         kickMs = elapsed,
                                         flatFrame = mode?.flat,
+                                        flight = flight,
                                         action = pose.cue?.action,
                                         actionMs = pose.cue?.elapsedMs() ?: 0f,
                                         activity = pose.activity,
                                         audioLevel = audioLevel,
                                         hasRecentGaze = abs(look.x) > 0.08f || abs(look.y) > 0.08f,
+                                        idlePose = idle,
                                     )
                                 }
                                 if (mode == null) {
@@ -452,10 +632,10 @@ internal fun GooseKingMatrix(
                                 } else {
                                     drawGoose()
                                     val impact = 1f - gooseEase(elapsed, GOOSE_KICK_CONTACT_MS, 730f)
-                                    if (elapsed >= GOOSE_KICK_CONTACT_MS && impact > 0f) {
+                                    if (mode.viewport == null && elapsed >= GOOSE_KICK_CONTACT_MS && impact > 0f) {
                                         drawRoundRect(
                                             Color(0xFFFFD49D).copy(alpha = impact * 0.74f),
-                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(grid.cell * 4f),
+                                            cornerRadius = CornerRadius(grid.cell * 4f),
                                             style = impactStroke,
                                         )
                                     }
@@ -472,9 +652,10 @@ internal fun GooseKingMatrix(
                                     gazeX = look.x,
                                     gazeY = look.y,
                                     reuse = frame,
+                                    idlePose = idle,
                                 )
                                 requested.cue?.let { paintGooseAction(frame, it.action, it.elapsedMs()) }
-                                drawMatrix(grid, frame, groups, mini)
+                                drawFlatGoose(grid, frame, groups, signals = !mini)
                             }
                         }
                     }
@@ -483,28 +664,42 @@ internal fun GooseKingMatrix(
     }
 }
 
-private fun DrawScope.drawMatrix(grid: GooseGrid, frame: ByteArray, groups: Array<ArrayList<Offset>>, mini: Boolean) {
+private fun DrawScope.drawFlatGoose(
+    grid: GooseGrid,
+    frame: ByteArray,
+    groups: Array<ArrayList<Offset>>,
+    flight: GooseFlatFlight? = null,
+    signals: Boolean = true,
+) {
     for (points in groups) points.clear()
     for (i in frame.indices) {
         val code = frame[i].toInt()
-        if (code != 0 || !mini) groups[code].add(grid.points[i])
+        if (code != 0) groups[code].add(grid.flightPoint(i, flight))
     }
-    for (i in groups.indices) {
+    for (i in 1 until groups.size) {
         val points = groups[i]
         if (points.isEmpty()) continue
         val code = i.toByte()
         val color = grid.color(code)
-        if (!mini && i >= GooseKingFrames.SIGNAL) {
+        if (signals && i >= GooseKingFrames.SIGNAL) {
             drawPoints(points, PointMode.Points, color.copy(alpha = 0.27f), grid.dot * 1.42f, cap = StrokeCap.Round)
         }
-        val stroke = if (i == 0) grid.cell * 0.36f else grid.radius(code) * 2f
-        drawPoints(points, PointMode.Points, color, stroke, cap = StrokeCap.Round)
+        drawPoints(points, PointMode.Points, color, grid.radius(code) * 2f, cap = StrokeCap.Round)
+    }
+}
+
+private fun DrawScope.drawGooseFlightTrail(grid: GooseGrid, flight: GooseFlatFlight, accent: Color) {
+    val travel = (abs(flight.x) / 10.2f).coerceIn(0f, 1f)
+    if (travel < 0.12f) return
+    for (i in 0..2) {
+        val origin = grid.center + Offset(flight.x - 6f - i, flight.y + 2.2f + i * 2.4f) * grid.cell
+        val tail = Offset(2.6f - 0.6f * i, -1.6f + 0.34f * i) * grid.cell
+        drawLine(accent.copy(alpha = travel * (0.32f - i * 0.08f)), origin - tail, origin, grid.cell * 0.3f, StrokeCap.Round)
     }
 }
 
 private fun DrawScope.drawSnapAssembly(grid: GooseGrid, plan: List<ThanosAssemblyPixel>, elapsed: Float) {
     val gold = Color(0xFFFDE047)
-    drawPoints(grid.points, PointMode.Points, grid.color(0), grid.cell * 0.36f, cap = StrokeCap.Round)
     for (pixel in plan) {
         if (!pixel.isLanded(elapsed)) continue
         val center = grid.points[pixel.gy * GooseKingFrames.SIZE + pixel.gx]

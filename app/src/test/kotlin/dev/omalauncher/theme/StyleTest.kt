@@ -127,7 +127,7 @@ class StyleTest {
         assertEquals(6, Style()[Style.COLUMNS])
         val five = Toml.parse("[home]\ncolumns = 5\n")
         assertEquals(5, StyleFile.decode(five).style[Style.COLUMNS])
-        assertEquals("version = 1\n\n[home]\ncolumns = 5\n", Toml.write(StyleFile.encode(five, Style().with(Style.COLUMNS, 5)), ""))
+        assertEquals("version = ${StyleFile.VERSION}\n\n[home]\ncolumns = 5\n", Toml.write(StyleFile.encode(five, Style().with(Style.COLUMNS, 5)), ""))
         for (bad in listOf(5.5, 3.0, 10.0)) {
             val decoded = StyleFile.decode(mapOf("home.columns" to bad), Style().with(Style.COLUMNS, 5))
             assertEquals(5, decoded.style[Style.COLUMNS])
@@ -145,7 +145,7 @@ class StyleTest {
         assertEquals(true, decoded.style[Style.TILE_FROST])
         assertEquals(emptyList<String>(), decoded.problems)
         assertEquals(1.0, StyleFile.decode(Toml.parse("[widgets]\nopacity = 1\n")).style[Style.TILE_OPACITY], 0.0)
-        assertEquals("version = 1\n\n[widgets]\nopacity = 0.6\nfrost = true\n", Toml.write(StyleFile.encode(t, decoded.style), ""))
+        assertEquals("version = ${StyleFile.VERSION}\n\n[widgets]\nopacity = 0.6\nfrost = true\n", Toml.write(StyleFile.encode(t, decoded.style), ""))
         val previous = Style().with(Style.TILE_OPACITY, 0.7)
         val bad = StyleFile.decode(mapOf("widgets.opacity" to 1.5, "widgets.frost" to "yes"), previous)
         assertEquals(0.7, bad.style[Style.TILE_OPACITY], 0.0)
@@ -192,6 +192,23 @@ class StyleTest {
 
     @Test fun aMigrationPerVersion() {
         assertEquals(StyleFile.VERSION - 1, StyleFile.MIGRATIONS.size)
+    }
+
+    @Test fun retiresBothMascotSelectionsAndKeepsTheDimensionalMode() {
+        for (model in listOf("led-spheres", "plush-agy")) {
+            for (version in listOf("", "version = 1\n")) {
+                val table = Toml.parse("${version}theme = \"nord\"\n[agent]\nmascot-3d = true\nmascot-model = \"$model\"\n")
+                StyleFile.migrate(table)
+                val decoded = StyleFile.decode(table)
+                assertEquals(emptyList<String>(), decoded.problems)
+                assertTrue(decoded.style[Style.MASCOT_3D])
+                assertEquals("nord", decoded.style[Style.THEME])
+                assertEquals(
+                    mapOf("version" to StyleFile.VERSION.toDouble(), "theme" to "nord", "agent.mascot-3d" to true),
+                    StyleFile.encode(table, decoded.style),
+                )
+            }
+        }
     }
 
     @Test fun nothingStyleKeysRoundTripAndDefaultsHaveUniqueSections() {

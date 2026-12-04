@@ -2,18 +2,11 @@ package dev.omalauncher.ui.home
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
-import android.util.LruCache
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -34,11 +27,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,16 +62,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -96,19 +90,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 internal data class DeckImageItem(
     val source: String,
     val alt: String = "",
-)
+    val partId: String? = null,
+) {
+    val pageKey: String get() = if (partId != null) "part:$partId" else "source:$source"
+}
 
 internal data class DeckGallerySession(
     val items: List<DeckImageItem>,
@@ -302,9 +296,12 @@ internal fun formatToolInputLines(inputJson: String?): List<Pair<String, String>
 internal fun resolveDeckImageFile(
     runtime: Runtime,
     source: String,
+    cwd: String,
 ): File? {
     val clean = source.trim().removeSurrounding("<", ">")
     if (clean.isEmpty()) return null
+    val link = classifyDeckLink(clean) as? DeckLinkTarget.Local
+    if (link != null && isDeckHtmlFile(link.path)) return link.resolveFile(runtime, cwd, File::isFile)?.second
     if (clean.startsWith("file://")) {
         val path = runCatching { Uri.parse(clean).path }.getOrNull() ?: clean.removePrefix("file://")
         return File(path).takeIf { it.isFile } ?: runtime.proot.guestFile(path)?.takeIf { it.isFile }
@@ -324,150 +321,161 @@ internal fun isImageFilePart(
     mediaType: String,
     url: String,
     filename: String?,
-): Boolean = mediaType.startsWith("image/", ignoreCase = true) || isImage(filename) || isImage(url.substringBefore('?'))
+): Boolean =
+    !isDeckHtmlFile(filename, mediaType) && !isDeckHtmlFile(url.substringBefore('?').substringBefore('#')) &&
+        (mediaType.startsWith("image/", ignoreCase = true) || isImage(filename) || isImage(url.substringBefore('?')))
+
+internal fun deckImageFrameAspect(size: IntSize?): Float =
+    if (size != null && size.width > 0 && size.height > 0) size.width.toFloat() / size.height else 16f / 10.5f
+
+internal fun deckImageFrameHeight(width: Int, aspect: Float, min: Int, max: Int): Int =
+    (width / aspect).roundToInt().coerceIn(min, max)
+
+private fun Modifier.deckImageFrame(aspect: Float): Modifier =
+    fillMaxWidth().layout { measurable, constraints ->
+        val height = constraints.constrainHeight(deckImageFrameHeight(constraints.maxWidth, aspect, 120.dp.roundToPx(), 300.dp.roundToPx()))
+        val child = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+        layout(child.width, height) { child.placeRelative(0, 0) }
+    }
 
 private sealed interface DeckImageLoadState {
     data object Loading : DeckImageLoadState
 
-    data class Ready(
-        val bitmap: ImageBitmap,
-    ) : DeckImageLoadState
+    data class Ready(val bitmap: ImageBitmap, val cached: Boolean = false) : DeckImageLoadState
 
     data object Failed : DeckImageLoadState
 }
 
-internal object DeckImageCache {
-    private const val MAX_DIM = 1440
-    private const val MAX_BYTES = 12 * 1024 * 1024
-    private const val TIMEOUT_MS = 15_000
-
-    private val memory = LruCache<String, ImageBitmap>(32)
-
-    suspend fun load(
-        context: Context,
-        source: String,
-        resolveLocalFile: (String) -> File?,
-    ): ImageBitmap? {
-        val key = source.trim()
-        if (key.isEmpty()) return null
-        memory.get(key)?.let { return it }
-        val decoded =
-            withContext(Dispatchers.IO) {
-                when {
-                    key.startsWith("http://", ignoreCase = true) || key.startsWith("https://", ignoreCase = true) ->
-                        loadNetwork(context, key)
-                    key.startsWith("content://", ignoreCase = true) ->
-                        loadContentUri(context, key)
-                    else ->
-                        resolveLocalFile(key)?.let(::decodeFileSampled)
+@Composable
+private fun DeckImageFrame(
+    item: DeckImageItem,
+    resolveLocalFile: (String) -> File?,
+    onExpand: () -> Unit,
+    modifier: Modifier,
+    pageLabel: String? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var retryTick by remember(item.source) { mutableIntStateOf(0) }
+    val loadState = remember(item.source, retryTick) {
+        val cached = DeckImageCache.peek(item.source)
+        mutableStateOf<DeckImageLoadState>(if (cached != null) DeckImageLoadState.Ready(cached, cached = true) else DeckImageLoadState.Loading)
+    }
+    LaunchedEffect(loadState) {
+        if (loadState.value == DeckImageLoadState.Loading) {
+            val bitmap = DeckImageCache.load(context, item.source, resolveLocalFile)
+            loadState.value = if (bitmap != null) DeckImageLoadState.Ready(bitmap) else DeckImageLoadState.Failed
+        }
+    }
+    val state = loadState.value
+    val card = if (state is DeckImageLoadState.Ready) modifier.clickable(onClick = onExpand) else modifier
+    Surface(
+        modifier = card,
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.32f)),
+        shadowElevation = 4.dp,
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            when (state) {
+                DeckImageLoadState.Loading ->
+                    Box(
+                        Modifier.fillMaxSize().background(lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BasicText(
+                            stringResource(R.string.deck_image_loading),
+                            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.5.sp),
+                        )
+                    }
+                is DeckImageLoadState.Ready -> {
+                    val reveal = remember(state.bitmap) { Animatable(if (state.cached) 1f else 0f) }
+                    LaunchedEffect(reveal) {
+                        if (reveal.value < 1f) reveal.animateTo(1f, tween(180))
+                    }
+                    Image(
+                        bitmap = state.bitmap,
+                        contentDescription = item.alt.ifBlank { null },
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = reveal.value },
+                        contentScale = ContentScale.Fit,
+                    )
+                    if (pageLabel == null) {
+                        DeckImageZoomBadge(Modifier.align(Alignment.TopEnd).padding(8.dp))
+                        if (item.alt.isNotBlank()) {
+                            BasicText(
+                                item.alt,
+                                Modifier.align(Alignment.BottomStart).padding(8.dp)
+                                    .clip(CircleShape).background(Color(0xBB0C0D12)).padding(horizontal = 9.dp, vertical = 3.dp),
+                                style = Mono.copy(color = Color(0xFFF3F4F8), fontSize = 10.5.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                DeckImageLoadState.Failed ->
+                    Row(
+                        Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            BasicText(
+                                stringResource(R.string.deck_image_failed),
+                                style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                            )
+                            BasicText(
+                                item.alt.ifBlank { item.source.substringAfterLast('/') },
+                                style = MonoCode.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.72f), fontSize = 10.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        BasicText(
+                            stringResource(R.string.deck_image_retry),
+                            Modifier.clip(CircleShape).background(scheme.primaryContainer)
+                                .clickable { retryTick++ }.padding(horizontal = 10.dp, vertical = 5.dp),
+                            style = Mono.copy(color = scheme.onPrimaryContainer, fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+            }
+            if (pageLabel != null) {
+                BasicText(
+                    pageLabel,
+                    Modifier.align(Alignment.TopEnd).padding(8.dp).clip(CircleShape)
+                        .background(Color(0xB80B0E12)).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MonoCode.copy(color = Color(0xFFF3F6FA), fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                )
+                Row(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color(0xCC090B0E)))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    BasicText(
+                        item.alt.ifBlank { item.source.substringAfterLast('/') },
+                        Modifier.weight(1f, fill = false),
+                        style = Mono.copy(color = Color(0xFFF3F6FA), fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (state is DeckImageLoadState.Ready) DeckImageZoomBadge(Modifier.padding(start = 8.dp))
                 }
             }
-        if (decoded != null) memory.put(key, decoded)
-        return decoded
-    }
-
-    private fun loadNetwork(
-        context: Context,
-        urlStr: String,
-    ): ImageBitmap? {
-        val cacheDir = File(context.cacheDir, "deck-images").apply { mkdirs() }
-        val digest =
-            MessageDigest
-                .getInstance("SHA-256")
-                .digest(urlStr.toByteArray(Charsets.UTF_8))
-                .take(12)
-                .joinToString("") { "%02x".format(it) }
-        val cached = File(cacheDir, digest)
-        if (cached.isFile && cached.length() > 0L) {
-            decodeFileSampled(cached)?.let { return it }
-            cached.delete()
-        }
-        val bytes = fetchBytes(urlStr) ?: return null
-        val bmp = decodeBytesSampled(bytes) ?: return null
-        runCatching {
-            val tmp = File(cached.path + ".tmp")
-            tmp.writeBytes(bytes)
-            tmp.renameTo(cached)
-        }
-        return bmp
-    }
-
-    private fun fetchBytes(
-        urlStr: String,
-        depth: Int = 0,
-    ): ByteArray? {
-        if (depth > 4) return null
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = TIMEOUT_MS
-                readTimeout = TIMEOUT_MS
-                setRequestProperty("User-Agent", "Omalauncher/1.0")
-                setRequestProperty("Accept", "image/*,*/*;q=0.8")
-            }
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val next = conn.getHeaderField("Location") ?: return null
-                val resolved = URL(URL(urlStr), next).toString()
-                conn.disconnect()
-                return fetchBytes(resolved, depth + 1)
-            }
-            if (code !in 200..299) return null
-            conn.inputStream.use(::readBoundedBytes)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            conn?.disconnect()
         }
     }
+}
 
-    private fun readBoundedBytes(input: InputStream): ByteArray? {
-        val out = ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        var total = 0
-        while (true) {
-            val n = input.read(buf)
-            if (n <= 0) break
-            total += n
-            if (total > MAX_BYTES) return null
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
-    }
-
-    private fun loadContentUri(
-        context: Context,
-        uriStr: String,
-    ): ImageBitmap? =
-        runCatching {
-            context.contentResolver.openInputStream(Uri.parse(uriStr))?.use(::readBoundedBytes)
-        }.getOrNull()?.let(::decodeBytesSampled)
-
-    private fun decodeFileSampled(file: File): ImageBitmap? =
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.path, bounds)
-            val opts = BitmapFactory.Options().apply { inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight) }
-            BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
-        }.getOrNull()
-
-    private fun decodeBytesSampled(bytes: ByteArray): ImageBitmap? =
-        runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            val opts = BitmapFactory.Options().apply { inSampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight) }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
-        }.getOrNull()
-
-    private fun computeSampleSize(
-        w: Int,
-        h: Int,
-    ): Int {
-        if (w <= 0 || h <= 0) return 1
-        var sample = 1
-        while (w / sample > MAX_DIM || h / sample > MAX_DIM) sample *= 2
-        return sample
+@Composable
+private fun DeckImageZoomBadge(modifier: Modifier) {
+    Box(
+        modifier.size(26.dp).clip(CircleShape).background(Color(0xAA0C0D12))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        ZoomIconGlyph(Color.White)
     }
 }
 
@@ -479,167 +487,13 @@ internal fun DeckInlineImageCard(
     onExpand: (String, String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    var retryTick by remember(source) { mutableIntStateOf(0) }
-    val state by produceState<DeckImageLoadState>(DeckImageLoadState.Loading, source, retryTick) {
-        value = DeckImageLoadState.Loading
-        val bmp = DeckImageCache.load(context, source, resolveLocalFile)
-        value = if (bmp != null) DeckImageLoadState.Ready(bmp) else DeckImageLoadState.Failed
-    }
-    val shape = RoundedCornerShape(16.dp)
-    val cardBorder = lerp(scheme.outlineVariant, scheme.primary, 0.30f)
-
-    when (val s = state) {
-        DeckImageLoadState.Loading -> {
-            val shimmer = rememberInfiniteTransition(label = "deckImgShimmer")
-            val shift by shimmer.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
-                label = "deckImgShimmerShift",
-            )
-            Surface(
-                modifier = modifier.fillMaxWidth().height(164.dp),
-                shape = shape,
-                color = scheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, cardBorder),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors =
-                                    listOf(
-                                        scheme.surfaceContainerLow,
-                                        lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.22f + 0.14f * shift),
-                                        scheme.surfaceContainerLow,
-                                    ),
-                            ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(scheme.surfaceContainerHigh.copy(alpha = 0.85f))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        BasicText(
-                            stringResource(R.string.deck_image_loading),
-                            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.5.sp),
-                        )
-                    }
-                }
-            }
-        }
-        is DeckImageLoadState.Ready -> {
-            var shown by remember(source) { mutableStateOf(false) }
-            LaunchedEffect(s.bitmap) { shown = true }
-            val reveal by animateFloatAsState(
-                targetValue = if (shown) 1f else 0f,
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-                label = "deckImgReveal",
-            )
-            Surface(
-                modifier =
-                    modifier
-                        .fillMaxWidth()
-                        .graphicsLayer {
-                            val sc = 0.96f + 0.04f * reveal
-                            scaleX = sc
-                            scaleY = sc
-                            alpha = reveal
-                        }
-                        .clip(shape)
-                        .clickable { onExpand(source, alt) },
-                shape = shape,
-                color = scheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, cardBorder),
-                shadowElevation = 4.dp,
-            ) {
-                Box(Modifier.fillMaxWidth()) {
-                    Image(
-                        bitmap = s.bitmap,
-                        contentDescription = alt.ifBlank { null },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 300.dp),
-                        contentScale = ContentScale.Fit,
-                    )
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xAA0C0D12))
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ZoomIconGlyph(Color.White)
-                    }
-                    if (alt.isNotBlank()) {
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(8.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xBB0C0D12))
-                                .padding(horizontal = 9.dp, vertical = 3.dp),
-                        ) {
-                            BasicText(
-                                alt,
-                                style = Mono.copy(color = Color(0xFFF3F4F8), fontSize = 10.5.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        DeckImageLoadState.Failed -> {
-            Surface(
-                modifier = modifier.fillMaxWidth(),
-                shape = shape,
-                color = scheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BasicText(
-                            stringResource(R.string.deck_image_failed),
-                            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-                        )
-                        BasicText(
-                            alt.ifBlank { source.substringAfterLast('/') },
-                            style = MonoCode.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.72f), fontSize = 10.sp),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(scheme.primaryContainer)
-                            .clickable { retryTick++ }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        BasicText(
-                            stringResource(R.string.deck_image_retry),
-                            style = Mono.copy(color = scheme.onPrimaryContainer, fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                        )
-                    }
-                }
-            }
-        }
-    }
+    val aspect = rememberSaveable(source) { deckImageFrameAspect(DeckImageCache.dimensions(source)) }
+    DeckImageFrame(
+        item = DeckImageItem(source, alt),
+        resolveLocalFile = resolveLocalFile,
+        onExpand = { onExpand(source, alt) },
+        modifier = modifier.deckImageFrame(aspect),
+    )
 }
 
 @Composable
@@ -649,24 +503,12 @@ internal fun DeckImagePeekCarousel(
     onOpenGallery: (List<DeckImageItem>, Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (items.isEmpty()) return
-    if (items.size == 1) {
-        val single = items[0]
-        DeckInlineImageCard(
-            source = single.source,
-            alt = single.alt,
-            resolveLocalFile = resolveLocalFile,
-            onExpand = { _, _ -> onOpenGallery(items, 0) },
-            modifier = modifier,
-        )
-        return
-    }
+    val first = items.firstOrNull() ?: return
+    val aspect = rememberSaveable { deckImageFrameAspect(DeckImageCache.dimensions(first.source)) }
     val scheme = MaterialTheme.colorScheme
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { items.size })
+    val pagerState = rememberPagerState(pageCount = { items.size })
     val scope = rememberCoroutineScope()
-    val cardBorder = lerp(scheme.outlineVariant, scheme.primary, 0.36f)
-    val cardShape = RoundedCornerShape(16.dp)
-
+    val multiple = items.size > 1
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -676,146 +518,47 @@ internal fun DeckImagePeekCarousel(
             contentPadding = PaddingValues(end = 44.dp),
             pageSpacing = 8.dp,
             beyondViewportPageCount = 1,
+            key = { items[it].pageKey },
+            userScrollEnabled = multiple,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
             val item = items.getOrNull(page) ?: return@HorizontalPager
-            val offsetFraction = abs(pagerState.getOffsetDistanceInPages(page)).coerceIn(0f, 1f)
-            val context = LocalContext.current
-            var retryTick by remember(item.source) { mutableIntStateOf(0) }
-            val loadState by produceState<DeckImageLoadState>(DeckImageLoadState.Loading, item.source, retryTick) {
-                value = DeckImageLoadState.Loading
-                val bmp = DeckImageCache.load(context, item.source, resolveLocalFile)
-                value = if (bmp != null) DeckImageLoadState.Ready(bmp) else DeckImageLoadState.Failed
-            }
-
-            Surface(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 10.5f)
-                        .graphicsLayer {
-                            val s = 1f - 0.055f * offsetFraction
-                            scaleX = s
-                            scaleY = s
-                            alpha = 1f - 0.22f * offsetFraction
-                        }
-                        .clip(cardShape)
-                        .clickable { onOpenGallery(items, page) },
-                shape = cardShape,
-                color = scheme.surfaceContainerLowest,
-                border = BorderStroke(1.dp, cardBorder),
-                shadowElevation = 4.dp,
-            ) {
-                Box(Modifier.fillMaxSize()) {
-                    when (val st = loadState) {
-                        DeckImageLoadState.Loading ->
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.16f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BasicText(
-                                    stringResource(R.string.deck_image_loading),
-                                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp),
-                                )
-                            }
-                        is DeckImageLoadState.Ready ->
-                            Image(
-                                bitmap = st.bitmap,
-                                contentDescription = item.alt.ifBlank { null },
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                            )
-                        DeckImageLoadState.Failed ->
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clickable { retryTick++ },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                BasicText(
-                                    stringResource(R.string.deck_image_retry),
-                                    style = Mono.copy(color = scheme.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                                )
-                            }
-                    }
-
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xB80B0E12))
-                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        BasicText(
-                            "${page + 1} / ${items.size}",
-                            style = MonoCode.copy(color = Color(0xFFF3F6FA), fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                        )
-                    }
-
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    1f to Color(0xCC090B0E),
-                                ),
-                            )
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            BasicText(
-                                item.alt.ifBlank { item.source.substringAfterLast('/') },
-                                Modifier.weight(1f, fill = false),
-                                style = Mono.copy(color = Color(0xFFF3F6FA), fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Box(
-                                Modifier
-                                    .padding(start = 8.dp)
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0x9912161E)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                ZoomIconGlyph(Color.White)
-                            }
-                        }
-                    }
-                }
-            }
+            DeckImageFrame(
+                item = item,
+                resolveLocalFile = resolveLocalFile,
+                onExpand = { onOpenGallery(items, page) },
+                modifier = Modifier.deckImageFrame(aspect).graphicsLayer {
+                    val distance = abs(pagerState.getOffsetDistanceInPages(page)).coerceIn(0f, 1f)
+                    val scale = 1f - 0.055f * distance
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = 1f - 0.22f * distance
+                },
+                pageLabel = if (multiple) "${page + 1} / ${items.size}" else null,
+            )
         }
-
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier.fillMaxWidth().height(5.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (i in items.indices) {
-                val selected = pagerState.currentPage == i
-                val dotW by animateDpAsState(
-                    targetValue = if (selected) 16.dp else 5.dp,
-                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
-                    label = "carouselDotW",
-                )
-                Box(
-                    Modifier
-                        .height(5.dp)
-                        .width(dotW)
-                        .clip(CircleShape)
-                        .background(if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.72f))
-                        .clickable { scope.launch { pagerState.animateScrollToPage(i) } },
-                )
+            if (multiple) {
+                for (i in items.indices) {
+                    val selected = pagerState.currentPage == i
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (selected) 16.dp else 5.dp,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
+                        label = "carouselDotW",
+                    )
+                    Box(
+                        Modifier
+                            .height(5.dp)
+                            .width(dotWidth)
+                            .clip(CircleShape)
+                            .background(if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.72f))
+                            .clickable { scope.launch { pagerState.animateScrollToPage(i) } },
+                    )
+                }
             }
         }
     }
@@ -1135,7 +878,7 @@ internal fun DeckFileAttachmentCard(
             .background(lerp(scheme.surfaceContainerLow, scheme.surfaceContainerHigh, 0.45f))
             .border(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.30f), cardShape)
             .clickable {
-                scope.launch { openDeckFileAttachment(context, file.url, file.mediaType, resolveLocalFile) }
+                scope.launch { openDeckFileAttachment(context, file, resolveLocalFile) }
             }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1181,30 +924,26 @@ internal fun DeckFileAttachmentCard(
 
 private suspend fun openDeckFileAttachment(
     context: Context,
-    source: String,
-    mime: String,
+    file: FilePart,
     resolveLocalFile: (String) -> File?,
 ) {
-    val target =
+    val (target, mime) =
         withContext(Dispatchers.IO) {
-            val local = resolveLocalFile(source) ?: return@withContext null
+            val local = resolveLocalFile(file.url) ?: return@withContext null
+            val mime =
+                if (isDeckHtmlFile(file.filename, file.mediaType) || isDeckHtmlFile(local.name)) DECK_HTML_MIME else file.mediaType.ifBlank { "*/*" }
             runCatching {
-                runCatching { FileProvider.getUriForFile(context, context.packageName + ".files", local) }.getOrElse {
-                    val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
-                    val copied = File(shareDir, local.name)
-                    local.copyTo(copied, overwrite = true)
-                    FileProvider.getUriForFile(context, context.packageName + ".files", copied)
-                }
+                val uri =
+                    runCatching { FileProvider.getUriForFile(context, context.packageName + ".files", local) }.getOrElse {
+                        val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
+                        val copied = File(shareDir, local.name)
+                        local.copyTo(copied, overwrite = true)
+                        FileProvider.getUriForFile(context, context.packageName + ".files", copied)
+                    }
+                uri to mime
             }.getOrNull()
         } ?: return
-    runCatching {
-        val intent =
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(target, mime.ifBlank { "*/*" })
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        context.startActivity(intent)
-    }
+    openDeckFileInAndroid(context, target, mime)
 }
 
 @Composable

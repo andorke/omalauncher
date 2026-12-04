@@ -1633,6 +1633,7 @@ private fun NothingVoiceHero(
     modifier: Modifier = Modifier,
 ) {
     val activeAudio = speech.listening || speaker.speaking
+    val exposed = LocalWindowInfo.current.isWindowFocused
     val gooseState =
         when {
             speech.listening -> GooseState.Listening
@@ -1650,7 +1651,7 @@ private fun NothingVoiceHero(
         label = "voicePress",
     )
     var phase by remember { mutableFloatStateOf(0f) }
-    val visible = agentMotionVisible()
+    val visible = agentMotionVisible() && exposed
     LaunchedEffect(activeAudio, visible) {
         if (!activeAudio || !visible) return@LaunchedEffect
         var last = 0L
@@ -1721,6 +1722,7 @@ private fun NothingVoiceHero(
                     audioLevel = level,
                     is3d = LauncherStyle.mascot3d,
                     actions = session.activeTab?.gooseActions,
+                    exposed = exposed,
                 )
             }
             if (!compact) {

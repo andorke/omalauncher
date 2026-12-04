@@ -444,21 +444,7 @@ private val plushCheek = Color(0xFFF9A8B5)
 private const val FACE_KEY = 256
 
 internal object Goose3DModel {
-    private val led = build()
-    private val plush by lazy {
-        led.map { voxel ->
-            when (voxel.part) {
-                Goose3DPart.Body -> voxel.copy(x3 = voxel.x3 * 0.96f, r3 = voxel.r3 * 1.03f)
-                Goose3DPart.Head -> voxel.copy(x3 = voxel.x3 * 1.04f, r3 = voxel.r3 * 1.07f)
-                Goose3DPart.WingL, Goose3DPart.WingR -> voxel.copy(r3 = voxel.r3 * 1.10f)
-                else -> voxel
-            }
-        }
-    }
-
-    val voxels get() = led
-
-    fun voxels(model: GooseModel) = if (model == GooseModel.PlushAgy) plush else led
+    val voxels by lazy { build() }
 
     private fun build(): List<Goose3DVoxel> {
         val out = ArrayList<Goose3DVoxel>(240)
@@ -476,6 +462,17 @@ internal object Goose3DModel {
             hgx: Float,
             hgy: Float,
         ) {
+            val width = when (part) {
+                Goose3DPart.Body -> 0.96f
+                Goose3DPart.Head -> 1.04f
+                else -> 1f
+            }
+            val radius = when (part) {
+                Goose3DPart.Body -> 1.03f
+                Goose3DPart.Head -> 1.07f
+                Goose3DPart.WingL, Goose3DPart.WingR -> 1.10f
+                else -> 1f
+            }
             var y = -ry
             while (y <= ry + 0.01f) {
                 var x = -rx
@@ -486,10 +483,10 @@ internal object Goose3DModel {
                         out +=
                             Goose3DVoxel(
                                 part = part,
-                                x3 = cx + x,
+                                x3 = (cx + x) * width,
                                 y3 = cy + y,
                                 z3 = cz + sz,
-                                r3 = step * 0.56f,
+                                r3 = step * 0.56f * radius,
                                 role = role,
                                 gx = (hgx + x / 10f).coerceIn(2f, 21f),
                                 gy = (hgy + y / 10f).coerceIn(2f, 21f),
@@ -498,10 +495,10 @@ internal object Goose3DModel {
                             out +=
                                 Goose3DVoxel(
                                     part = part,
-                                    x3 = cx + x,
+                                    x3 = (cx + x) * width,
                                     y3 = cy + y,
                                     z3 = cz - sz * 0.5f,
-                                    r3 = step * 0.54f,
+                                    r3 = step * 0.54f * radius,
                                     role = role,
                                     gx = (hgx + x / 10f).coerceIn(2f, 21f),
                                     gy = (hgy + y / 10f).coerceIn(2f, 21f),
@@ -645,7 +642,7 @@ internal fun sampleFootKnock(
     return FootKnockSample(side, lift, thrust, printAge, printSide)
 }
 
-internal fun DrawScope.drawGoose3DLedSpheres(
+internal fun DrawScope.drawGoose3D(
     state: GooseState,
     timeSec: Float,
     expandProgress: Float,
@@ -657,16 +654,17 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     accent: Color,
     projection: GooseProjection,
     grid: GooseGrid,
-    model: GooseModel,
     sceneBlend: Float = 1f,
     kick: GooseKickPose? = null,
     kickMs: Float = 0f,
     flatFrame: ByteArray? = null,
+    flight: GooseFlatFlight? = null,
     action: GooseAction? = null,
     actionMs: Float = 0f,
     activity: MascotActivityKind? = null,
     audioLevel: Float = 0f,
     hasRecentGaze: Boolean = false,
+    idlePose: GooseIdlePose = GooseIdlePose.Rest,
 ) {
     val w = size.width
     val h = size.height
@@ -676,8 +674,10 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     val pool = projection.pool
     val egg = activeEgg
     val scene = if (egg == null) resolveGoose3DWorkScene(state, activity, timeSec) else Goose3DWorkScene.Idle
+    val idle = if (scene == Goose3DWorkScene.Idle && egg == null && kick == null && action == null) idlePose else GooseIdlePose.Rest
+    val idleHeadCos = cos(idle.headTilt)
+    val idleHeadSin = sin(idle.headTilt)
     val isGold = egg == GooseEasterEgg.GoldenLegend
-    val isPlush = model == GooseModel.PlushAgy
     val formation = kick?.formation ?: 1f
     val spotColor =
         when {
@@ -770,8 +770,8 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     var rotY = gazeX * 0.50f + sin(timeSec * 0.85f) * 0.08f
     var rotX = -gazeY * 0.34f - knock.thrustZ * 0.14f
     var rotZ = 0f
-    var bodyBob = sin(timeSec * 1.55f) * 1.25f
-    var bodyXShift = 0f
+    var bodyBob = sin(timeSec * 1.55f) * 1.25f + idle.bodyLift
+    var bodyXShift = idle.bodyShift
     var bodyZShift = 0f
 
     when {
@@ -884,17 +884,9 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     val cosZ = cos(rotZ)
     val sinZ = sin(rotZ)
 
-    val whiteCol = when {
-        isGold -> Color(0xFFF59E0B)
-        isPlush -> plushWhite
-        else -> Color(0xFFEDF1F8)
-    }
+    val whiteCol = if (isGold) Color(0xFFF59E0B) else plushWhite
     val whiteHi = if (isGold) Color(0xFFFFFBEB) else Color.White
-    val wingCol = when {
-        isGold -> Color(0xFFD97706)
-        isPlush -> plushWing
-        else -> accent
-    }
+    val wingCol = if (isGold) Color(0xFFD97706) else plushWing
     val wingHi = if (isGold) Color(0xFFFEF08A) else Color.White
     val crownCol = Color(0xFFFBBF24)
     val crownHi = Color(0xFFFFF9C4)
@@ -951,7 +943,7 @@ internal fun DrawScope.drawGoose3DLedSpheres(
             it.isAskEye = false
             it.seat = -1
             it.flat = 0f
-            it.plush = if (isPlush) 1f else 0f
+            it.plush = 1f
             it.vx = 0f
             it.vy = 0f
         }
@@ -970,12 +962,16 @@ internal fun DrawScope.drawGoose3DLedSpheres(
         isEye: Boolean = false,
         isThinkEye: Boolean = false,
         isAskEye: Boolean = false,
+        headDetail: Boolean = false,
     ) {
-        val x0 = px + bodyXShift
+        val headY = py - 8f - bodyBob
+        val detailX = if (headDetail) px * idleHeadCos - headY * idleHeadSin else px
+        val detailY = if (headDetail) px * idleHeadSin + headY * idleHeadCos + 8f + bodyBob else py
+        val x0 = detailX + bodyXShift
         val x1 = x0 * cosY + pz * sinY
         val z1 = -x0 * sinY + pz * cosY
-        val y2 = py * cosX - z1 * sinX
-        val z2 = py * sinX + z1 * cosX + bodyZShift
+        val y2 = detailY * cosX - z1 * sinX
+        val z2 = detailY * sinX + z1 * cosX + bodyZShift
         val x3 = x1 * cosZ - y2 * sinZ
         val y3 = x1 * sinZ + y2 * cosZ
         val k = (330f / max(78f, 330f - z2)) * modelScale
@@ -996,12 +992,27 @@ internal fun DrawScope.drawGoose3DLedSpheres(
         if (isEye) item.plush = 0f
     }
 
-    val voxels = Goose3DModel.voxels(model)
+    val voxels = Goose3DModel.voxels
     for (idx in voxels.indices) {
         val v = voxels[idx]
         var x = v.x3 * sxS
         var y = v.y3 * syS + pokeBounce + raveJump + bodyBob
         var z = v.z3
+
+        if (v.part == Goose3DPart.Head || v.part == Goose3DPart.Neck || v.part == Goose3DPart.Crown ||
+            v.part == Goose3DPart.BeakUpper || v.part == Goose3DPart.BeakLower) {
+            val headY = y - 8f - bodyBob
+            val headX = x * idleHeadCos - headY * idleHeadSin
+            y = x * idleHeadSin + headY * idleHeadCos + 8f + bodyBob
+            x = headX
+        }
+        if (v.part == Goose3DPart.WingL || v.part == Goose3DPart.WingR) {
+            x *= 1f + idle.wing * .16f
+            y -= idle.wing * 16f
+            z += idle.wing * 8f
+        }
+        if (v.part == Goose3DPart.FootL) y -= idle.leftFoot * 9f
+        if (v.part == Goose3DPart.FootR) y -= idle.rightFoot * 9f
 
         if (isCode && (v.part == Goose3DPart.WingL || v.part == Goose3DPart.WingR)) {
             val phase = if (v.part == Goose3DPart.WingL) 0f else PI.toFloat()
@@ -1063,9 +1074,18 @@ internal fun DrawScope.drawGoose3DLedSpheres(
             when (v.part) {
                 Goose3DPart.FootR -> {
                     val lower = ((v.y3 - 79f) / 25f).coerceIn(0.1f, 1f)
-                    x += (10f - bodyXShift - 20f - v.lx * 0.25f) * kick.foot * lower
-                    y -= (45f * kick.knee + (9f + v.lz * 0.26f) * kick.foot) * lower
-                    z += (31f * kick.knee + 160f * kick.foot) * lower
+                    if (kick.chat) {
+                        val chamber = kick.knee * (1f - kick.foot) * lower
+                        val reach = 171f * kick.foot * lower + 51f * chamber
+                        val lateral = 40f * chamber + (10f - v.lx * .25f) * kick.foot * lower
+                        x += cosY * lateral - sinY * reach
+                        z += sinY * lateral + cosY * reach
+                        y -= 56f * chamber + (40f + v.lz * .26f) * kick.foot * lower
+                    } else {
+                        x += (10f - bodyXShift - 20f - v.lx * 0.25f) * kick.foot * lower
+                        y -= (45f * kick.knee + (9f + v.lz * 0.26f) * kick.foot) * lower
+                        z += (31f * kick.knee + 160f * kick.foot) * lower
+                    }
                 }
                 Goose3DPart.FootL -> y -= kick.rise * 0.39f
                 Goose3DPart.WingL, Goose3DPart.WingR -> {
@@ -1153,7 +1173,7 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     for (cheek in EYE_PAIR_13) {
         emitProjected(
             cheek * 1.92f, -15f + bodyBob + pokeBounce + raveJump, 43f, 5.2f,
-            plushCheek, Color(0xFFFFE4E6), null, if (isPlush && !isGold) 0.84f else 0f, zBias = 4f,
+            plushCheek, Color(0xFFFFE4E6), null, if (isGold) 0f else 0.84f, zBias = 4f,
         )
     }
 
@@ -1264,18 +1284,8 @@ internal fun DrawScope.drawGoose3DLedSpheres(
         }
         else -> {
             val isIdle = scene == Goose3DWorkScene.Idle && egg == null
-            val idleBlink = isIdle && !isPoked && ((timeSec % 4.2f) > 4.03f)
-            val idleLookX =
-                if (isIdle && !hasRecentGaze) {
-                    val cyc = timeSec % 9.5f
-                    when {
-                        cyc in 2.6f..4.2f -> 2.8f
-                        cyc in 6.4f..7.6f -> -2.4f
-                        else -> 0f
-                    }
-                } else {
-                    0f
-                }
+            val idleBlink = isIdle && !isPoked && idle.eyeOpen < .24f
+            val idleLookX = if (isIdle && !hasRecentGaze) idle.lookX * 5.8f else 0f
             if (idleBlink) {
                 for (exOff in EYE_PAIR_13) {
                     for (k in SLEEP_LID_DXS.indices) {
@@ -1289,16 +1299,17 @@ internal fun DrawScope.drawGoose3DLedSpheres(
                             rim = null,
                             alpha = 1f,
                             zBias = 7f,
+                            headDetail = true,
                         )
                     }
                 }
             } else {
                 val dart = if (isSearch || isCal || isChat) sin(timeSec * 5.2f) * 4.6f else 0f
-                val eyeR = if (isAsk) 8.4f else 7.2f
+                val eyeR = (if (isAsk) 8.4f else 7.2f) * (.35f + .65f * idle.eyeOpen)
                 for (exOff in EYE_PAIR_13) {
                     emitProjected(
                         px = exOff + gazeX * 5.8f + dart + idleLookX,
-                        py = -29f + gazeY * 4.8f + pokeBounce + raveJump + bodyBob + (if (isThink) -2.5f else 0f),
+                        py = -29f + (gazeY + idle.lookY) * 4.8f + pokeBounce + raveJump + bodyBob + (if (isThink) -2.5f else 0f),
                         pz = 45f,
                         r = eyeR * easeM,
                         col = Color(0xFF0A0C12),
@@ -1309,6 +1320,7 @@ internal fun DrawScope.drawGoose3DLedSpheres(
                         isEye = true,
                         isThinkEye = isThink,
                         isAskEye = isAsk,
+                        headDetail = true,
                     )
                 }
             }
@@ -1843,22 +1855,23 @@ internal fun DrawScope.drawGoose3DLedSpheres(
     }
 
     val displayed = if (kick != null && flatFrame != null) {
-        projection.lift(used, formation, grid, flatFrame)
+        projection.lift(used, formation, grid, flatFrame, flight)
     } else {
         projection.blendScene(used, sceneBlend, grid, lift = false)
     }
     if (kick != null && flatFrame != null) {
-        with(projection) { drawUnpairedDots(grid, flatFrame, 1f - formation, lifting = true) }
+        with(projection) { drawUnpairedDots(grid, flatFrame, 1f - formation, flight, lifting = true) }
     } else {
         projection.noLooseDots()
     }
     drawSortedSpheres(pool, displayed, gazeX, gazeY, modelScale)
     projection.record(displayed, grid)
 
-    if (kick != null && tipCount > 0 && kickMs in GOOSE_KICK_CONTACT_MS..758f) {
-        val elapsed = kickMs - GOOSE_KICK_CONTACT_MS
+    if (kick != null && tipCount > 0 && kickMs - kick.contactMs in 0f..274f) {
+        val elapsed = kickMs - kick.contactMs
         val origin = projection.impactAt(Offset(tipX / tipCount, tipY / tipCount))
-        for (ring in 0..1) {
+        val rings = if (kick.chat) 1 else 2
+        for (ring in 0 until rings) {
             val p = ((elapsed - ring * 37f) / 235f).coerceIn(0f, 1f)
             if (p <= 0f && ring > 0) continue
             val opacity = (1f - p) * if (ring == 0) 0.86f else 0.54f
@@ -2107,15 +2120,15 @@ internal fun computeThanosTipPosition(
 }
 
 internal fun DrawScope.drawThanosSnapOverlay(
-    elapsedSec: Float,
+    sceneElapsedSec: Float,
     squareBounds: Rect,
     assemblyPlan: List<ThanosAssemblyPixel>,
     accent: Color,
     pool: ArrayList<ProjectedSphere>,
-    model: GooseModel,
     seed: GooseSnapSeed? = null,
+    drawBackdrop: Boolean = true,
 ) {
-    val isPlush = model == GooseModel.PlushAgy
+    val elapsedSec = gooseSnapTime(sceneElapsedSec)
     val snap = sampleThanosSnap(elapsedSec)
     val w = size.width
     val h = size.height
@@ -2134,17 +2147,27 @@ internal fun DrawScope.drawThanosSnapOverlay(
     val sqCX = sqBounds.center.x
     val sqCY = sqBounds.top + sqBounds.height * 0.52f
     val targetCY = (sqCY + min(h * 0.28f, sqSize * 2.15f)).coerceAtMost(h * 0.56f)
-    val gooseCX = sqCX
-    val gooseCY = sqCY + (targetCY - sqCY) * snap.flyEase
+    val squareCenter = Offset(sqCX, sqCY)
+    val portal = if (sceneElapsedSec < GOOSE_SNAP_PORTAL_CLOSE_SEC) {
+        gooseSnapPortalPose(sceneElapsedSec, squareCenter, Offset(sqCX, targetCY), w)
+    } else null
+    val gooseCX = portal?.goose?.x ?: sqCX
+    val gooseCY = portal?.goose?.y ?: targetCY
     val baseScale = innerS / 236f
     val targetScale = (min(w * 0.46f, h * 0.46f) / 236f).coerceIn(baseScale * 1.6f, baseScale * 2.65f)
-    val modelScale = baseScale + (targetScale - baseScale) * snap.flyEase
+    val modelScale = (baseScale + (targetScale - baseScale) * (portal?.growth ?: 1f)) * (portal?.scale ?: 1f)
 
-    if (snap.dimAlpha > 0.01f) {
-        drawRect(color = Color(0xFF06070B).copy(alpha = snap.dimAlpha))
+    val dim = max(snap.dimAlpha, if (portal != null) max(portal.sourceOpen, portal.destinationOpen) * .39f else 0f)
+    if (drawBackdrop && dim > 0.01f) {
+        drawRect(color = Color(0xFF06070B).copy(alpha = dim))
     }
 
-    if (snap.dustWave < 0.88f) {
+    if (portal != null) {
+        drawGoosePortal(squareCenter, sqSize * .61f, portal.sourceOpen, sceneElapsedSec, -12f)
+        drawGoosePortal(portal.door, sqSize * 1.02f, portal.destinationOpen, sceneElapsedSec + .33f, -23f)
+    }
+
+    if (snap.dustWave < 0.88f && elapsedSec > .12f) {
         val auraA = ((1f - snap.dustWave / 0.88f).coerceIn(0f, 1f)) * 0.44f
         val auraR = 136f * modelScale
         drawCircle(
@@ -2161,9 +2184,9 @@ internal fun DrawScope.drawThanosSnapOverlay(
         )
     }
 
-    val rotY = -0.22f + sin(elapsedSec * 1.8f) * 0.06f
+    val rotY = -0.22f + sin(elapsedSec * 1.8f) * 0.06f + (portal?.yaw ?: 0f)
     val rotX = -0.06f
-    val rotZ = snap.handRaise * -0.07f
+    val rotZ = snap.handRaise * -0.07f + (portal?.roll ?: 0f)
     val bodyBob = sin(elapsedSec * 3.0f) * 3f
     val cosY = cos(rotY)
     val sinY = sin(rotY)
@@ -2196,8 +2219,7 @@ internal fun DrawScope.drawThanosSnapOverlay(
     }
 
     var used = 0
-    val firstFaceKey = FACE_KEY + if (isPlush) 0 else 2
-    var extraKey = firstFaceKey
+    var extraKey = FACE_KEY
     fun pushSphere(
         x: Float,
         y: Float,
@@ -2225,21 +2247,24 @@ internal fun DrawScope.drawThanosSnapOverlay(
         item.isThinkEye = false
         item.isAskEye = false
         item.key = extraKey++
-        item.plush = if (isPlush && !isEye) 1f else 0f
+        item.plush = if (isEye) 0f else 1f
         item.flat = 0f
     }
 
-    val voxels = Goose3DModel.voxels(model)
+    val voxels = Goose3DModel.voxels
+    val wingAlpha = 1f - gooseEase(snap.handRaise, .12f, .43f)
     for (idx in voxels.indices) {
         val v = voxels[idx]
-        var dissolveAlpha = 1f
+        val replacesWing = v.part == Goose3DPart.WingR
+        if (replacesWing && wingAlpha <= .01f) continue
+        var dissolveAlpha = if (replacesWing) wingAlpha else 1f
         var dissolveScale = 1f
         if (snap.dustWave > 0f) {
             val thresh = voxelDissolveThreshold(v, idx)
             val local = (snap.dustWave - thresh) / 0.16f
             if (local >= 1f) continue
             if (local > 0f) {
-                dissolveAlpha = 1f - local
+                dissolveAlpha *= 1f - local
                 dissolveScale = 1f - local * 0.48f
             }
         }
@@ -2262,11 +2287,11 @@ internal fun DrawScope.drawThanosSnapOverlay(
         } else {
             when (v.role) {
                 Goose3DColorRole.White -> {
-                    col = if (isPlush) plushWhite else Color(0xFFEDF1F8)
+                    col = plushWhite
                     hi = Color.White
                 }
                 Goose3DColorRole.Wing -> {
-                    col = if (isPlush) plushWing else accent
+                    col = plushWing
                     hi = Color.White
                 }
                 Goose3DColorRole.Crown -> {
@@ -2311,16 +2336,14 @@ internal fun DrawScope.drawThanosSnapOverlay(
         item.isThinkEye = false
         item.isAskEye = false
         item.key = idx
-        item.plush = if (isPlush) 1f else 0f
+        item.plush = 1f
         item.flat = 0f
     }
 
     val eyesAlpha = (1f - snap.dustWave * 2.2f).coerceIn(0f, 1f)
     if (eyesAlpha > 0.03f) {
-        if (isPlush) {
-            for (cheek in EYE_PAIR_13) {
-                pushSphere(cheek * 1.92f, -15f + bodyBob, 43f, 5.2f, plushCheek, Color(0xFFFFE4E6), null, eyesAlpha * 0.84f)
-            }
+        for (cheek in EYE_PAIR_13) {
+            pushSphere(cheek * 1.92f, -15f + bodyBob, 43f, 5.2f, plushCheek, Color(0xFFFFE4E6), null, eyesAlpha * 0.84f)
         }
         for (exOff in EYE_PAIR_13) {
             pushSphere(
@@ -2400,8 +2423,8 @@ internal fun DrawScope.drawThanosSnapOverlay(
         tipY = projY
     }
 
-    if (seed != null && elapsedSec < 0.34f) {
-        val t = gooseEase(elapsedSec, 0f, 0.34f)
+    if (seed != null && portal != null && sceneElapsedSec < GOOSE_SNAP_PORTAL_TRANSFER_SEC) {
+        val t = gooseEase(sceneElapsedSec, .19f, GOOSE_SNAP_PORTAL_TRANSFER_SEC)
         val dx = sqBounds.left + padIn
         val dy = sqBounds.top + padIn
         val targetCount = used
@@ -2411,27 +2434,44 @@ internal fun DrawScope.drawThanosSnapOverlay(
             if (previous == null) {
                 p.alpha *= t
             } else {
-                p.x += (previous.x + dx - p.x) * (1f - t)
-                p.y += (previous.y + dy - p.y) * (1f - t)
+                val previousX = gooseCX + (previous.x + dx - sqCX) * portal.scale
+                val previousY = gooseCY + (previous.y + dy - sqCY) * portal.scale
+                p.x += (previousX - p.x) * (1f - t)
+                p.y += (previousY - p.y) * (1f - t)
                 p.z += (previous.z - p.z) * (1f - t)
-                p.r += (previous.r - p.r) * (1f - t)
+                p.r += (previous.r * portal.scale - p.r) * (1f - t)
                 p.col = blendGooseColor(previous.col, p.col, t)
                 p.hi = blendGooseColor(previous.hi, p.hi, t)
                 p.alpha += (previous.alpha - p.alpha) * (1f - t)
             }
         }
         for (previous in seed.points) {
-            if (previous.key < FACE_KEY || previous.key in firstFaceKey until extraKey) continue
+            if (previous.key < extraKey) continue
             if (used == pool.size) pool.add(ProjectedSphere())
             val extra = pool[used++]
             extra.copyFrom(previous)
-            extra.x += dx + t * innerS * 0.18f
-            extra.y += dy - t * innerS * 0.11f
+            extra.x = gooseCX + (extra.x + dx - sqCX) * portal.scale
+            extra.y = gooseCY + (extra.y + dy - sqCY) * portal.scale
+            extra.r *= portal.scale
             extra.alpha *= 1f - t
         }
     }
 
+    if (portal != null && portal.illumination < 1f) {
+        for (i in 0 until used) {
+            val point = pool[i]
+            point.col = lerp(goosePortalShadow, point.col, portal.illumination)
+            point.hi = lerp(goosePortalShadow, point.hi, portal.illumination)
+            point.rim = point.rim?.let { lerp(goosePortalShadow, it, portal.illumination) }
+            point.alpha *= portal.visibility
+        }
+    }
     drawSortedSpheres(pool, used, 0f, 0f, modelScale)
+
+    if (portal != null && sceneElapsedSec in GOOSE_SNAP_PORTAL_TRANSFER_SEC..0.97f) {
+        val mask = 1f - gooseEase(sceneElapsedSec, .77f, .97f)
+        drawGoosePortal(portal.door, sqSize * 1.02f, portal.destinationOpen * mask, sceneElapsedSec + .33f, -23f, front = true)
+    }
 
     if (snap.handRaise > 0.30f && snap.dustWave < 0.36f) {
         val flare =

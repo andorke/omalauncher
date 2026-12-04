@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.omalauncher.linux.Proot
+import dev.omalauncher.ui.home.DeckImageCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -231,10 +232,12 @@ class DeckAttachmentStore(
                                 copyStreamBounded(stream, dest, MAX_ATTACHMENT_BYTES)
                             } ?: AttachmentCopyResult.Failed
                         }.getOrDefault(AttachmentCopyResult.Failed)
+                    val mime = detectedMime.ifBlank { mimeFromExt(ext) }
                     if (copy is AttachmentCopyResult.Saved) {
+                        if (mime.startsWith("image/", ignoreCase = true) || isImage(safeName)) DeckImageCache.recordFileDimensions(dest)
                         pruneOldAttachmentFiles(attachmentsDir)
                     }
-                    Triple(copy, dest, safeName to detectedMime.ifBlank { mimeFromExt(ext) })
+                    Triple(copy, dest, safeName to mime)
                 }
             val (copy, dest, meta) = resolved
             val (displayName, mime) = meta
@@ -285,6 +288,7 @@ class DeckAttachmentStore(
                     val ok = runCatching { tempFile.copyTo(dest, overwrite = true) }.isSuccess
                     tempFile.delete()
                     if (ok) {
+                        DeckImageCache.recordFileDimensions(dest)
                         pruneOldAttachmentFiles(attachmentsDir)
                         dest
                     } else {
@@ -322,6 +326,7 @@ class DeckAttachmentStore(
                             FileOutputStream(dest).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 92, out) }
                         }.getOrDefault(false)
                     if (ok && dest.length() > 0L) {
+                        DeckImageCache.recordFileDimensions(dest)
                         pruneOldAttachmentFiles(attachmentsDir)
                         dest
                     } else {

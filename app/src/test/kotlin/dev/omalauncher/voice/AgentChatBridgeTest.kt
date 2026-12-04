@@ -2,6 +2,7 @@ package dev.omalauncher.voice
 
 import dev.ai.elements.core.chat.InputResponse
 import dev.ai.elements.core.model.ChatStatus
+import dev.ai.elements.core.model.FilePart
 import dev.ai.elements.core.model.ReasoningPart
 import dev.ai.elements.core.model.Role
 import dev.ai.elements.core.model.TextPart
@@ -18,6 +19,68 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentChatBridgeTest {
+    @Test
+    fun outgoingAnchorChangesOnSendAndIgnoresIncomingImagesAndHistory() {
+        val projection = AgentChatProjection { 1000L }
+        projection.hydrateFromTranscript(listOf(VoiceSession.Entry("you", "Earlier prompt")))
+        assertNull(projection.pendingOutgoingMessageId)
+
+        projection.onUserPrompt("Make a gallery")
+        val userId = projection.state.messages.last { it.role == Role.USER }.id
+        assertEquals(userId, projection.pendingOutgoingMessageId)
+        projection.onImage("/tmp/a.png", "/root/a.png")
+        projection.onImage("/tmp/b.png", "/root/b.png")
+        assertEquals(userId, projection.pendingOutgoingMessageId)
+        assertEquals(2, projection.state.messages.last().parts.filterIsInstance<FilePart>().size)
+        assertTrue(projection.consumeOutgoingMessage(userId))
+        assertFalse(projection.consumeOutgoingMessage(userId))
+
+        projection.onUserMessage("Another prompt")
+        val nextId = projection.state.messages.last().id
+        assertFalse(projection.consumeOutgoingMessage(userId))
+        assertEquals(nextId, projection.pendingOutgoingMessageId)
+        projection.reset()
+        assertNull(projection.pendingOutgoingMessageId)
+    }
+
+    @Test
+    fun hydrationKeepsImageGroupsWithinTranscriptBoundaries() {
+        val projection = AgentChatProjection { 1000L }
+        projection.hydrateFromTranscript(
+            listOf(
+                VoiceSession.Entry("image", "/tmp/a.png|/root/a.png"),
+                VoiceSession.Entry("image", "/tmp/b.png|/root/b.png"),
+                VoiceSession.Entry("note", "✓ run"),
+                VoiceSession.Entry("image", "/tmp/c.png|/root/c.png"),
+                VoiceSession.Entry("you", "Next turn"),
+                VoiceSession.Entry("image", "/tmp/d.png|/root/d.png"),
+            ),
+        )
+        assertEquals(
+            listOf(listOf("file:///tmp/a.png", "file:///tmp/b.png"), listOf("file:///tmp/c.png"), listOf("file:///tmp/d.png")),
+            projection.state.messages.filter { it.role == Role.ASSISTANT }.map { m -> m.parts.filterIsInstance<FilePart>().map { it.url } },
+        )
+        assertTrue(projection.state.messages[1].parts.first() is ToolPart)
+    }
+
+    @Test
+    fun regeneratedImageKeepsItsMessageAndPageIdentity() {
+        val projection = AgentChatProjection { 1000L }
+        projection.onUserPrompt("Make a gallery")
+        projection.onImage("/tmp/a.png", "/root/a.png")
+        projection.onImage("/tmp/b.png", "/root/b.png")
+        projection.onDone(error = null, cancelled = false)
+        val message = projection.state.messages.last()
+        val pages = message.parts.filterIsInstance<FilePart>()
+
+        projection.onImage("/tmp/new-b.png", "/root/b.png", replacingLocalPath = "/tmp/b.png")
+
+        assertEquals(2, projection.state.messages.size)
+        val updated = projection.state.messages.last()
+        assertEquals(message.id, updated.id)
+        assertEquals(listOf(pages[0], pages[1].copy(url = "file:///tmp/new-b.png")), updated.parts.filterIsInstance<FilePart>())
+    }
+
     @Test
     fun streamsUserAndAssistantMarkdownAndReasoningParts() {
         var now = 1000L

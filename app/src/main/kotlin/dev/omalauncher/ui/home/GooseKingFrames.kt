@@ -92,6 +92,7 @@ object GooseKingFrames {
         gazeX: Float = 0f,
         gazeY: Float = 0f,
         reuse: ByteArray? = null,
+        idlePose: GooseIdlePose? = null,
     ): ByteArray {
         val g = reuse ?: ByteArray(SIZE * SIZE)
         if (reuse != null) g.fill(OFF)
@@ -142,7 +143,23 @@ object GooseKingFrames {
                     }
                 }
             }
-            GooseState.Ready -> drawCalmIdle(g, t, gazeX = gazeX, gazeY = gazeY)
+            GooseState.Ready -> {
+                if (idlePose == null) drawCalmIdle(g, t, gazeX = gazeX, gazeY = gazeY)
+                else drawGoose(
+                    g,
+                    bx = idlePose.bodyShift / 5f,
+                    by = idlePose.bodyLift / 6f,
+                    headDx = idlePose.headTilt * 5f,
+                    headDy = -kotlin.math.abs(idlePose.headTilt) * 2f,
+                    eye = if (idlePose.eyeOpen < .4f) EyeState.Blink else EyeState.Normal,
+                    wing = if (idlePose.wing > .15f) WingMode.Puff else WingMode.Rest,
+                    legL = -idlePose.leftFoot,
+                    legR = -idlePose.rightFoot,
+                    crownTilt = idlePose.headTilt * 3f,
+                    gazeX = gazeX + if (hasGaze) 0f else idlePose.lookX,
+                    gazeY = gazeY + if (hasGaze) 0f else idlePose.lookY,
+                )
+            }
             GooseState.Thinking -> {
                 val scan = sin(t * 3.0f)
                 val eye =

@@ -14,6 +14,7 @@ import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.AgentStore
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.killTree
+import dev.omalauncher.ui.home.DeckImageCache
 import dev.omalauncher.ui.home.GooseAction
 import dev.omalauncher.ui.home.GooseState
 import kotlinx.coroutines.channels.BufferOverflow
@@ -800,14 +801,13 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         flushReply(t)
-        t.transcript.lastOrNull()?.takeIf { it.who == "image" && it.text.substringAfterLast('|') == guestPath }?.let {
-            val oldFile = File(it.text.substringBefore('|'))
-            files.execute { oldFile.delete() }
-            t.transcript.removeAt(t.transcript.lastIndex)
-        }
+        val replacedPath = t.transcript.lastOrNull()
+            ?.takeIf { it.who == "image" && it.text.substringAfterLast('|') == guestPath }
+            ?.text?.substringBefore('|')
+        if (replacedPath != null) t.transcript.removeAt(t.transcript.lastIndex)
         t.transcript += VoiceSession.Entry("image", "$copyPath|$guestPath")
-        t.chat.onImage(copyPath, guestPath)
-        saveTranscript(t)
+        t.chat.onImage(copyPath, guestPath, replacingLocalPath = replacedPath)
+        saveTranscript(t, replacedImage = replacedPath?.takeUnless { it == copyPath }?.let(::File))
     }
 
     private fun closeTab(t: AgentTab) {
@@ -1169,11 +1169,13 @@ class AgentHub(
         }
     }
 
-    private fun saveTranscript(t: AgentTab) {
+    private fun saveTranscript(t: AgentTab, replacedImage: File? = null) {
         val dir = storageDir ?: return
         val payload = JSONArray(t.transcript.takeLast(200).map { json("who" to it.who, "text" to it.text) }).toString()
         val target = File(dir, "transcript-${t.bin}.json")
-        files.execute { writeAtomic(target, payload) }
+        files.execute {
+            if (writeAtomic(target, payload)) replacedImage?.delete()
+        }
     }
 
     private fun syncUsageTotals() {
@@ -1208,7 +1210,10 @@ class AgentHub(
             val ext = source.extension.lowercase().ifEmpty { "png" }
             val copy = File(imagesDir, "${System.nanoTime()}.$ext")
             val ok = runCatching { source.copyTo(copy, overwrite = true) }.isSuccess
-            if (ok) postMain { appendImage(bin, copy.path, guestPath) }
+            if (ok) {
+                DeckImageCache.recordFileDimensions(copy)
+                postMain { appendImage(bin, copy.path, guestPath) }
+            }
         }
     }
 
@@ -1256,14 +1261,13 @@ class AgentHub(
     private fun writeAtomic(
         file: File,
         text: String,
-    ) {
+    ): Boolean =
         runCatching {
             file.parentFile?.mkdirs()
             val tmp = File(file.path + ".tmp")
             tmp.writeText(text)
             tmp.renameTo(file)
-        }
-    }
+        }.getOrDefault(false)
 
     companion object {
         private const val TAG = "agent-hub"

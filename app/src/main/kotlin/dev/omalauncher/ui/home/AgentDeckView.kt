@@ -1,19 +1,25 @@
 package dev.omalauncher.ui.home
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -46,7 +52,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -63,8 +68,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -76,10 +85,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.semantics.Role as SemanticRole
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -450,17 +457,27 @@ fun AgentDeckView(
             var deckSize by remember { mutableStateOf(IntSize.Zero) }
             var deckCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var gooseSquareBounds by remember { mutableStateOf(Rect.Zero) }
+            val chatViewport = remember {
+                {
+                    val viewport = gooseChatViewport(gooseSquareBounds, Size(deckSize.width.toFloat(), deckSize.height.toFloat()))
+                    val coords = deckCoords
+                    if (viewport != null && coords?.isAttached == true) viewport.copy(origin = coords.localToRoot(gooseSquareBounds.center))
+                    else viewport
+                }
+            }
             val gaze = remember { DeckGazeState() }
             val gazeProvider = remember(gaze) { { Offset(gaze.x.floatValue, gaze.y.floatValue) } }
             var snapHold2d by remember { mutableStateOf(false) }
-            val is3d = LauncherStyle.mascot3d && !snapHold2d
+            var rendered3d by remember { mutableStateOf(LauncherStyle.mascot3d) }
+            val requested3d = LauncherStyle.mascot3d
+            val is3d = rendered3d && !snapHold2d
             val uiScope = rememberCoroutineScope()
             val speech = rememberSpeechOutputState()
             val clipboard = LocalClipboardManager.current
             val haptics = LocalHapticFeedback.current
             val view = LocalView.current
             val density = LocalDensity.current
-            val deckMotionVisible = agentMotionVisible()
+            val deckMotionVisible = agentMotionVisible() && lightboxGallery == null
             LaunchedEffect(poked, lastPokeMs) {
                 if (poked) {
                     delay(1_200L)
@@ -474,6 +491,18 @@ fun AgentDeckView(
             }
             LaunchedEffect(snapActive, deckMotionVisible, snapRewinding) {
                 if (!snapActive) return@LaunchedEffect
+                if (!deckMotionVisible || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
+                    rendered3d = snapRewinding
+                    snapHold2d = !snapRewinding
+                    snapActive = false
+                    snapQuoteVisible = false
+                    snapWordVisible = false
+                    snapAssemblyPlan = emptyList()
+                    snapSeed = null
+                    gooseProjection.stageDim.floatValue = 0f
+                    return@LaunchedEffect
+                }
                 val initial = snapElapsedState.floatValue
                 val start = withFrameNanos { it }
                 val rewindSpeed = (initial / 0.55f).coerceAtLeast(1f)
@@ -481,17 +510,18 @@ fun AgentDeckView(
                     val delta = withFrameNanos { (it - start) / 1_000_000_000f }
                     val elapsed =
                         if (snapRewinding) (initial - delta * rewindSpeed).coerceAtLeast(0f)
-                        else (initial + delta).coerceAtMost(THANOS_SNAP_DURATION_SEC)
+                        else (initial + delta).coerceAtMost(GOOSE_SNAP_SCENE_DURATION_SEC)
                     snapElapsedState.floatValue = elapsed
-                    if (!snapRewinding && !snapContactFired && elapsed >= THANOS_SNAP_MOMENT_SEC) {
+                    if (!snapRewinding && !snapContactFired && elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC) {
                         snapContactFired = true
                         triggerGooseHaptic(view, haptics)
                     }
-                    snapQuoteVisible = elapsed >= THANOS_SNAP_MOMENT_SEC
-                    snapWordVisible = elapsed >= THANOS_SNAP_MOMENT_SEC && elapsed < THANOS_SNAP_MOMENT_SEC + 0.95f
-                    if (elapsed == 0f && snapRewinding || elapsed >= THANOS_SNAP_DURATION_SEC) break
+                    snapQuoteVisible = elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC
+                    snapWordVisible = elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC && elapsed < GOOSE_SNAP_SCENE_CONTACT_SEC + 0.95f
+                    if (elapsed == 0f && snapRewinding || elapsed >= GOOSE_SNAP_SCENE_DURATION_SEC) break
                 }
                 if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
+                rendered3d = snapRewinding
                 snapHold2d = !snapRewinding
                 snapActive = false
                 snapQuoteVisible = false
@@ -527,16 +557,11 @@ fun AgentDeckView(
                 popover = DeckPopover.None
                 poked = false
                 activeEgg = null
-                if (snapActive) {
-                    snapRewinding = want3d
-                } else {
-                    runtime.style.update { it.with(Style.MASCOT_3D, want3d) }
-                }
+                if (snapActive) snapRewinding = want3d
+                runtime.style.update { it.with(Style.MASCOT_3D, want3d) }
             }
             val startThanosSnap: () -> Unit = {
-                if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                    setMascot3d(false)
-                } else if (!snapActive) {
+                if (!snapActive) {
                     val compactPx = with(density) { 78.dp.toPx() }
                     val topPadPx = with(density) { 2.dp.toPx() }
                     snapSquareBounds =
@@ -562,6 +587,18 @@ fun AgentDeckView(
                     snapRewinding = false
                     snapContactFired = false
                     snapActive = true
+                }
+            }
+            LaunchedEffect(requested3d) {
+                when (gooseModeRoute(
+                    rendered3d, requested3d, snapActive, gooseProjection.stageActive.value,
+                    deckMotionVisible && android.animation.ValueAnimator.areAnimatorsEnabled(),
+                )) {
+                    GooseModeRoute.Morph -> rendered3d = requested3d
+                    GooseModeRoute.Snap -> {
+                        if (snapActive) snapRewinding = false else startThanosSnap()
+                    }
+                    GooseModeRoute.RewindSnap -> snapRewinding = true
                 }
             }
             val openTerminal = {
@@ -603,7 +640,7 @@ fun AgentDeckView(
                 }
             }
 
-            val resolveImage = remember(runtime) { { src: String -> resolveDeckImageFile(runtime, src) } }
+            val resolveImage = remember(runtime, active.cwd) { { src: String -> resolveDeckImageFile(runtime, src, active.cwd) } }
             val handleExpandGallery = remember { { items: List<DeckImageItem>, idx: Int -> lightboxGallery = DeckGallerySession(items, idx) } }
             val baseUriHandler = LocalUriHandler.current
             val linkContext = LocalContext.current
@@ -615,10 +652,11 @@ fun AgentDeckView(
                 }
             }
             val deckUriHandler =
-                remember(runtime, baseUriHandler, linkContext) {
+                remember(runtime, baseUriHandler, linkContext, active.cwd) {
                     DeckLinkHandler(
                         context = linkContext,
                         runtime = runtime,
+                        cwd = active.cwd,
                         fallback = baseUriHandler,
                         onImage = { src -> lightboxGallery = DeckGallerySession(listOf(DeckImageItem(src, src.substringAfterLast('/'))), 0) },
                         onMissing = { linkMissingToast = true },
@@ -702,13 +740,17 @@ fun AgentDeckView(
                         ),
                 )
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = activeEgg != null,
-                    enter = fadeIn(tween(200)),
-                    exit = fadeOut(tween(220)),
-                    modifier = Modifier.fillMaxSize().zIndex(1.5f),
-                ) {
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.36f)))
+                val eggBackdrop = animateFloatAsState(
+                    if (activeEgg != null && deckMotionVisible) .36f else 0f,
+                    tween(if (!deckMotionVisible) 0 else if (activeEgg != null) 200 else 220),
+                    label = "gooseBackdrop",
+                )
+                Canvas(Modifier.fillMaxSize().zIndex(1.5f)) {
+                    if (deckMotionVisible) {
+                        val snapDim = if (snapActive) gooseSnapBackdrop(snapElapsedState.floatValue) else 0f
+                        val dim = maxOf(eggBackdrop.value, gooseProjection.stageDim.floatValue, snapDim)
+                        if (dim > 0f) drawRect(Color(0xFF06070B).copy(alpha = dim))
+                    }
                 }
 
                 FloatingDeckOverlay(
@@ -723,9 +765,11 @@ fun AgentDeckView(
                     eggSeq = eggSeq,
                     snapActive = snapActive,
                     snapQuoteVisible = snapQuoteVisible,
-                    snapElapsedProvider = { snapElapsedState.floatValue },
+                    snapElapsedProvider = { gooseSnapTime(snapElapsedState.floatValue) },
                     snapAssemblyPlan = snapAssemblyPlan,
                     projection = gooseProjection,
+                    chatViewport = chatViewport,
+                    gooseExposed = lightboxGallery == null,
                     gazeProvider = gazeProvider,
                     onGooseBoundsChanged = { coords ->
                         val root = deckCoords
@@ -760,11 +804,7 @@ fun AgentDeckView(
                     },
                     onLongPressMascot = {
                         if (snapActive) return@FloatingDeckOverlay
-                        if (is3d) {
-                            startThanosSnap()
-                        } else {
-                            setMascot3d(true)
-                        }
+                        setMascot3d(!is3d)
                     },
                     onToggleAgentPicker = {
                         popover = if (popover == DeckPopover.AgentPicker) DeckPopover.None else DeckPopover.AgentPicker
@@ -783,7 +823,6 @@ fun AgentDeckView(
 
                 if (snapActive) {
                     val snapSpherePool = remember { ArrayList<ProjectedSphere>(280) }
-                    val snapModel = GooseModel.fromKey(LauncherStyle.mascotModel)
                     val snapAccent = if (LauncherStyle.isNothing) scheme.primary else LauncherStyle.signalColor
                     val badgeHalfW = with(density) { 46.dp.toPx() }
                     val badgeH = with(density) { 26.dp.toPx() }
@@ -791,13 +830,13 @@ fun AgentDeckView(
                     Box(Modifier.fillMaxSize().zIndex(5.5f)) {
                         Canvas(Modifier.fillMaxSize()) {
                             drawThanosSnapOverlay(
-                                elapsedSec = snapElapsedState.floatValue,
+                                sceneElapsedSec = snapElapsedState.floatValue,
                                 squareBounds = snapSquareBounds,
                                 assemblyPlan = snapAssemblyPlan,
                                 accent = snapAccent,
                                 pool = snapSpherePool,
-                                model = snapModel,
                                 seed = snapSeed,
+                                drawBackdrop = false,
                             )
                         }
                         androidx.compose.animation.AnimatedVisibility(
@@ -807,14 +846,14 @@ fun AgentDeckView(
                             modifier =
                                 Modifier.offset {
                                     val elapsed = snapElapsedState.floatValue
-                                    val wp = ((elapsed - THANOS_SNAP_MOMENT_SEC) / 0.95f).coerceIn(0f, 1f)
+                                    val wp = ((elapsed - GOOSE_SNAP_SCENE_CONTACT_SEC) / 0.95f).coerceIn(0f, 1f)
                                     val tip =
                                         computeThanosTipPosition(
                                             deckWidth = deckSize.width.toFloat().coerceAtLeast(1f),
                                             deckHeight = deckSize.height.toFloat().coerceAtLeast(1f),
                                             squareBounds = snapSquareBounds,
                                             density = density.density,
-                                            elapsedSec = elapsed,
+                                            elapsedSec = gooseSnapTime(elapsed),
                                         )
                                     IntOffset(
                                         x = (tip.x - badgeHalfW).roundToInt().coerceIn(8, (deckSize.width - 120).coerceAtLeast(8)),
@@ -1335,6 +1374,8 @@ private fun FloatingDeckOverlay(
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
     projection: GooseProjection,
+    chatViewport: () -> GooseChatViewport?,
+    gooseExposed: Boolean,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
@@ -1401,6 +1442,8 @@ private fun FloatingDeckOverlay(
             snapElapsedProvider = snapElapsedProvider,
             snapAssemblyPlan = snapAssemblyPlan,
             projection = projection,
+            chatViewport = chatViewport,
+            gooseExposed = gooseExposed,
             gazeProvider = gazeProvider,
             onGooseBoundsChanged = onGooseBoundsChanged,
             onPoke = onPoke,
@@ -1489,6 +1532,8 @@ private fun CenterGooseCluster(
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
     projection: GooseProjection,
+    chatViewport: () -> GooseChatViewport?,
+    gooseExposed: Boolean,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
@@ -1513,22 +1558,23 @@ private fun CenterGooseCluster(
     val mascotLabel = LauncherStyle.mascotName
     val bubbles = remember(eggSeq, activeEgg) { mutableStateListOf(0, 1, 2, 3, 4) }
     val activity = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
+    val nameHidden = snapActive || projection.stageActive.value
     val nameAlpha =
         animateFloatAsState(
-            targetValue = if (snapActive) 0f else 1f,
-            animationSpec = tween(if (snapActive) 220 else 340, easing = FastOutSlowInEasing),
+            targetValue = if (nameHidden) 0f else 1f,
+            animationSpec = tween(if (nameHidden) 220 else 340, easing = FastOutSlowInEasing),
             label = "gooseNameAlpha",
         )
     val nameScale =
         animateFloatAsState(
-            targetValue = if (snapActive) 0.72f else 1f,
-            animationSpec = if (snapActive) tween(220) else spring(dampingRatio = 0.56f, stiffness = 360f),
+            targetValue = if (nameHidden) 0.72f else 1f,
+            animationSpec = if (nameHidden) tween(220) else spring(dampingRatio = 0.56f, stiffness = 360f),
             label = "gooseNameScale",
         )
     val nameLiftY =
         animateDpAsState(
-            targetValue = if (snapActive) 10.dp else 0.dp,
-            animationSpec = if (snapActive) tween(220) else spring(dampingRatio = 0.62f, stiffness = 380f),
+            targetValue = if (nameHidden) 10.dp else 0.dp,
+            animationSpec = if (nameHidden) tween(220) else spring(dampingRatio = 0.62f, stiffness = 380f),
             label = "gooseNameLift",
         )
 
@@ -1553,6 +1599,8 @@ private fun CenterGooseCluster(
                 snapElapsedProvider = snapElapsedProvider,
                 snapAssemblyPlan = snapAssemblyPlan,
                 sharedProjection = projection,
+                chatViewport = chatViewport,
+                exposed = gooseExposed,
                 gazeProvider = gazeProvider,
                 pokeCombo = pokeCombo,
                 onPoke = onPoke,
@@ -1850,36 +1898,6 @@ private fun AgentPickerPopover(
                                     ),
                             )
                         }
-                    }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                val selected = GooseModel.fromKey(LauncherStyle.mascotModel)
-                for (model in GooseModel.entries) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .clip(CircleShape)
-                            .background(if (selected == model) scheme.primaryContainer else scheme.surfaceContainerLowest)
-                            .selectable(
-                                selected = selected == model,
-                                role = SemanticRole.RadioButton,
-                                onClick = { styleStore.update { it.with(Style.MASCOT_MODEL, model.key) } },
-                            )
-                            .padding(vertical = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BasicText(
-                            stringResource(model.title),
-                            style = Mono.copy(
-                                color = if (selected == model) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        )
                     }
                 }
             }
@@ -2483,6 +2501,12 @@ private fun AgentTabFeed(
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val chatState = tab.chat.state
+    val outgoingMessageId = tab.chat.pendingOutgoingMessageId
+    LaunchedEffect(tab.chat, listState, outgoingMessageId) {
+        if (outgoingMessageId != null && tab.chat.consumeOutgoingMessage(outgoingMessageId)) {
+            listState.requestScrollToItem(index = Int.MAX_VALUE)
+        }
+    }
     val surfaceState =
         when {
             !hasInstalledAgent -> DeckSurfaceState.NoAgents
@@ -2726,28 +2750,18 @@ private fun CleanConversation(
         tabBusy &&
             !hasPendingApprovalOrInput &&
             lastMessage?.role != Role.ASSISTANT
-    val tailKey = (lastMessage?.id.orEmpty() to (lastMessage?.text?.length ?: 0)) to (state.messages.size to needsTrailingTyping)
-    var prevMsgCount by remember(tabBin) { mutableIntStateOf(state.messages.size) }
-    LaunchedEffect(tailKey, state.inputRequests.size, state.error, contentPadding) {
-        val grew = state.messages.size > prevMsgCount
-        prevMsgCount = state.messages.size
-        if (stick.following) {
-            val lastIdx = listState.layoutInfo.totalItemsCount - 1
-            if (lastIdx >= 0) {
-                if (grew) {
-                    listState.animateScrollToItem(lastIdx)
-                } else {
-                    listState.scrollToItem(lastIdx, Int.MAX_VALUE / 2)
-                }
-            }
+    val expandedToolGroups = remember(tabBin) { mutableStateMapOf<String, ToolReveal>() }
+    val showAllToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
+    val expandedToolCards = remember(tabBin) { mutableStateMapOf<String, ToolReveal>() }
+    val resizingTools by remember(tabBin) {
+        derivedStateOf {
+            expandedToolGroups.values.any { it.animating } ||
+                expandedToolCards.values.any { it.animating }
         }
     }
-
-    val expandedToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
-    val showAllToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
-    val expandedToolCards = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val planExpandedOverrides = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val itemPlacementSpec = remember { spring<IntOffset>(dampingRatio = 0.86f, stiffness = 460f) }
+    val placement = itemPlacementSpec.takeUnless { resizingTools }
     var viewportHeight by remember(tabBin) { mutableIntStateOf(0) }
     LaunchedEffect(tabBin) {
         var prevHeight = 0
@@ -2771,10 +2785,17 @@ private fun CleanConversation(
                 .onSizeChanged { viewportHeight = it.height }
                 .nestedScroll(stick.connection),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
+        verticalArrangement = Arrangement.Bottom,
     ) {
+        var firstItem = true
+        fun nextItemGap() = if (firstItem) {
+            firstItem = false
+            0.dp
+        } else 8.dp
+
         for (msg in state.messages) {
             if (msg.role == Role.USER) {
+                val gap = nextItemGap()
                 item(key = "u-${msg.id}", contentType = "user") {
                     DeckUserBubble(
                         message = msg,
@@ -2784,9 +2805,9 @@ private fun CleanConversation(
                         modifier =
                             Modifier.animateItem(
                                 fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                placementSpec = itemPlacementSpec,
+                                placementSpec = placement,
                                 fadeOutSpec = tween(110),
-                            ),
+                            ).padding(top = gap),
                     )
                 }
             } else {
@@ -2823,85 +2844,80 @@ private fun CleanConversation(
                             hasBubbleContent = hasRealBubbleContent,
                         )
                     if (headerMode != DeckTurnHeaderMode.None) {
-                        val isGroupOpen = hiddenTools.isNotEmpty() && expandedToolGroups[msg.id] == true
+                        val group = expandedToolGroups[msg.id]
+                        val showAll = showAllToolGroups[msg.id] == true
+                        val previewCount = minOf(hiddenTools.size, TOOL_PREVIEW_COUNT)
+                        val remainingCount = hiddenTools.size - previewCount
+                        val gap = nextItemGap()
                         item(key = "tools-hdr-${msg.id}", contentType = "tool-header") {
-                            DeckTurnHeaderPill(
-                                mode = headerMode,
-                                expanded = isGroupOpen,
-                                onToggle =
-                                    if (hiddenTools.isNotEmpty()) {
-                                        { expandedToolGroups[msg.id] = !isGroupOpen }
-                                    } else {
-                                        null
-                                    },
-                                modifier =
-                                    Modifier.animateItem(
-                                        fadeInSpec = tween(170, easing = FastOutSlowInEasing),
-                                        placementSpec = itemPlacementSpec,
-                                        fadeOutSpec = tween(110),
-                                    ),
-                            )
-                        }
-                        if (isGroupOpen) {
-                            val showAll = showAllToolGroups[msg.id] == true
-                            val shown = if (showAll || hiddenTools.size <= 8) hiddenTools else hiddenTools.take(8)
-                            val hiddenCount = hiddenTools.size - shown.size
-                            val singleTool = hiddenTools.size == 1
-                            itemsIndexed(
-                                items = shown,
-                                key = { idx, tool -> "tool-${msg.id}-${tool.id}-$idx" },
-                                contentType = { _, _ -> "tool-step" },
-                            ) { idx, tool ->
-                                val cardKey = "${msg.id}:${tool.id}:$idx"
-                                val isOpen = expandedToolCards[cardKey] ?: singleTool
-                                ToolStepCard(
-                                    tool = tool,
-                                    open = isOpen,
-                                    onToggle = { expandedToolCards[cardKey] = !isOpen },
-                                    onCopyText = onCopyText,
-                                    modifier =
-                                        Modifier
-                                            .widthIn(max = 324.dp)
-                                            .padding(start = 2.dp)
-                                            .animateItem(
-                                                fadeInSpec = tween(130),
-                                                placementSpec = itemPlacementSpec,
-                                                fadeOutSpec = tween(90),
-                                            ),
-                                )
-                            }
-                            if (hiddenCount > 0) {
-                                item(key = "tools-more-${msg.id}", contentType = "tool-more") {
-                                    Box(
-                                        Modifier
-                                            .padding(start = 2.dp)
-                                            .animateItem(
-                                                fadeInSpec = tween(110),
-                                                placementSpec = itemPlacementSpec,
-                                                fadeOutSpec = tween(80),
-                                            )
-                                            .clip(CircleShape)
-                                            .background(scheme.surfaceContainerHigh)
-                                            .border(1.dp, scheme.outlineVariant, CircleShape)
-                                            .clickable { showAllToolGroups[msg.id] = true }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        BasicText(
-                                            stringResource(R.string.deck_tools_more, hiddenCount),
-                                            style =
-                                                MonoCode.copy(
-                                                    color = scheme.primary,
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                ),
-                                        )
+                            Column(
+                                Modifier.animateItem(
+                                    fadeInSpec = tween(170, easing = FastOutSlowInEasing),
+                                    placementSpec = placement,
+                                    fadeOutSpec = tween(110),
+                                ).padding(top = gap),
+                            ) {
+                                if (previewCount == 0) {
+                                    DeckTurnHeaderPill(mode = headerMode, onToggle = null)
+                                } else {
+                                    val reveal = group ?: remember(msg.id) { ToolReveal(initiallyExpanded = false) }
+                                    val transition = reveal.transition("toolGroup")
+                                    DeckTurnHeaderPill(
+                                        mode = headerMode,
+                                        onToggle = {
+                                            reveal.toggle()
+                                            expandedToolGroups[msg.id] = reveal
+                                        },
+                                        revealProgress = transition.toolChevronProgress(),
+                                    )
+                                    transition.ToolContent {
+                                        Column {
+                                            for (index in 0 until previewCount) {
+                                                val tool = hiddenTools[index]
+                                                key(tool.id) {
+                                                    ToolStepCard(
+                                                        tool = tool,
+                                                        initiallyOpen = hiddenTools.size == 1,
+                                                        savedReveal = expandedToolCards[tool.id],
+                                                        enabled = reveal.expanded,
+                                                        onToggle = { expandedToolCards[tool.id] = it },
+                                                        onCopyText = onCopyText,
+                                                    )
+                                                }
+                                            }
+                                            if (remainingCount > 0 && !showAll) {
+                                                ToolMoreButton(
+                                                    count = remainingCount,
+                                                    enabled = reveal.expanded,
+                                                    onClick = { showAllToolGroups[msg.id] = true },
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+                            }
+                        }
+                        if (showAll && group?.expanded == true && remainingCount > 0) {
+                            items(
+                                count = remainingCount,
+                                key = { offset -> "tool-${msg.id}-${hiddenTools[previewCount + offset].id}" },
+                                contentType = { "tool-step" },
+                            ) { offset ->
+                                val tool = hiddenTools[previewCount + offset]
+                                ToolStepCard(
+                                    tool = tool,
+                                    initiallyOpen = false,
+                                    savedReveal = expandedToolCards[tool.id],
+                                    enabled = true,
+                                    onToggle = { expandedToolCards[tool.id] = it },
+                                    onCopyText = onCopyText,
+                                )
                             }
                         }
                     }
                     if (msgPlan.isNotEmpty()) {
                         val planExpanded = planExpandedOverrides[msg.id] ?: defaultPlanExpanded(isRunningTurn, msgPlan)
+                        val gap = nextItemGap()
                         item(key = "plan-${msg.id}", contentType = "workflow-plan") {
                             DeckWorkflowStepperCard(
                                 steps = msgPlan,
@@ -2911,13 +2927,14 @@ private fun CleanConversation(
                                 modifier =
                                     Modifier.animateItem(
                                         fadeInSpec = tween(170, easing = FastOutSlowInEasing),
-                                        placementSpec = itemPlacementSpec,
+                                        placementSpec = placement,
                                         fadeOutSpec = tween(110),
-                                    ),
+                                    ).padding(top = gap),
                             )
                         }
                     }
                     if (hasRealBubbleContent) {
+                        val gap = nextItemGap()
                         item(key = "a-${msg.id}", contentType = "assistant") {
                             DeckAssistantBubble(
                                 message = msg,
@@ -2931,9 +2948,9 @@ private fun CleanConversation(
                                 modifier =
                                     Modifier.animateItem(
                                         fadeInSpec = tween(180, easing = FastOutSlowInEasing),
-                                        placementSpec = itemPlacementSpec,
+                                        placementSpec = placement,
                                         fadeOutSpec = tween(110),
-                                    ),
+                                    ).padding(top = gap),
                             )
                         }
                     }
@@ -2942,35 +2959,42 @@ private fun CleanConversation(
         }
 
         if (needsTrailingTyping) {
+            val gap = nextItemGap()
             item(key = "tools-hdr-pending", contentType = "tool-header") {
                 DeckTurnHeaderPill(
                     mode = DeckTurnHeaderMode.Thinking,
-                    expanded = false,
                     onToggle = null,
                     modifier =
                         Modifier.animateItem(
                             fadeInSpec = tween(170, easing = FastOutSlowInEasing),
-                            placementSpec = itemPlacementSpec,
+                            placementSpec = placement,
                             fadeOutSpec = tween(110),
-                        ),
+                        ).padding(top = gap),
                 )
             }
         }
 
-        items(
-            items = state.inputRequests,
-            key = { "req-${it.id}" },
-            contentType = { "input-request" },
-        ) { req ->
-            InputRequestCard(
-                request = req,
-                onRespond = { response -> onInputResponse(req.id, response) },
-            )
+        if (state.inputRequests.isNotEmpty()) {
+            val gap = nextItemGap()
+            itemsIndexed(
+                items = state.inputRequests,
+                key = { _, req -> "req-${req.id}" },
+                contentType = { _, _ -> "input-request" },
+            ) { index, req ->
+                Box(Modifier.padding(top = if (index == 0) gap else 8.dp)) {
+                    InputRequestCard(
+                        request = req,
+                        onRespond = { response -> onInputResponse(req.id, response) },
+                    )
+                }
+            }
         }
 
         state.error?.let { err ->
+            val gap = nextItemGap()
             item(key = "chat-error", contentType = "error") {
                 Surface(
+                    modifier = Modifier.padding(top = gap),
                     shape = RoundedCornerShape(18.dp),
                     color = scheme.errorContainer,
                     contentColor = scheme.onErrorContainer,
@@ -3285,7 +3309,7 @@ private fun DeckUserBubble(
         remember(files) {
             files
                 .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
-                .map { DeckImageItem(it.url, it.filename.orEmpty()) }
+                .map { DeckImageItem(it.url, it.filename.orEmpty(), partId = it.id) }
         }
     val docFiles =
         remember(files) {
@@ -3364,7 +3388,7 @@ private fun DeckAssistantBubble(
         remember(fileParts) {
             fileParts
                 .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
-                .map { DeckImageItem(it.url, it.filename.orEmpty()) }
+                .map { DeckImageItem(it.url, it.filename.orEmpty(), partId = it.id) }
         }
     val docFiles =
         remember(fileParts) {
@@ -3400,6 +3424,7 @@ private fun DeckAssistantBubble(
             )
         }
         val lastMdIndex = renderBlocks.indexOfLast { it is DeckRenderBlock.Markdown }
+        var imageBlockIndex = 0
         for ((idx, block) in renderBlocks.withIndex()) {
             when (block) {
                 is DeckRenderBlock.Markdown -> {
@@ -3433,20 +3458,11 @@ private fun DeckAssistantBubble(
                     }
                 }
                 is DeckRenderBlock.Images ->
-                    if (block.items.size >= 2) {
+                    key(imageBlockIndex++) {
                         DeckImagePeekCarousel(
                             items = block.items,
                             resolveLocalFile = resolveImageFile,
                             onOpenGallery = onExpandGallery,
-                            modifier = Modifier.widthIn(max = 324.dp),
-                        )
-                    } else if (block.items.size == 1) {
-                        val img = block.items[0]
-                        DeckInlineImageCard(
-                            source = img.source,
-                            alt = img.alt,
-                            resolveLocalFile = resolveImageFile,
-                            onExpand = { _, _ -> onExpandGallery(block.items, 0) },
                             modifier = Modifier.widthIn(max = 324.dp),
                         )
                     }
@@ -3462,12 +3478,80 @@ private fun DeckAssistantBubble(
     }
 }
 
+private const val TOOL_PREVIEW_COUNT = 8
+private const val TOOL_OPEN_MS = 230
+private const val TOOL_CLOSE_MS = 190
+
+internal class ToolReveal(initiallyExpanded: Boolean) {
+    var visibility by mutableStateOf(MutableTransitionState(initiallyExpanded))
+        private set
+    val expanded get() = visibility.targetState
+    val animating get() = !visibility.isIdle
+
+    fun toggle() {
+        visibility.targetState = !expanded
+    }
+
+    fun settle() {
+        if (animating) {
+            visibility = MutableTransitionState(expanded)
+        }
+    }
+}
+
+@Composable
+private fun ToolReveal.transition(label: String): Transition<Boolean> {
+    DisposableEffect(this) {
+        onDispose { settle() }
+    }
+    return rememberTransition(visibility, label)
+}
+
+private fun <T> toolRevealTween(open: Boolean) =
+    tween<T>(if (open) TOOL_OPEN_MS else TOOL_CLOSE_MS, easing = FastOutSlowInEasing)
+
+@Composable
+private fun Transition<Boolean>.ToolContent(content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = { it },
+        enter = expandVertically(animationSpec = toolRevealTween(open = true), expandFrom = Alignment.Top) +
+            fadeIn(animationSpec = toolRevealTween(open = true)),
+        exit = shrinkVertically(animationSpec = toolRevealTween(open = false), shrinkTowards = Alignment.Top) +
+            fadeOut(animationSpec = toolRevealTween(open = false)),
+    ) { content() }
+}
+
+@Composable
+private fun Transition<Boolean>.toolChevronProgress(): State<Float> =
+    animateFloat(transitionSpec = { toolRevealTween(open = targetState) }, label = "toolChevron") {
+        if (it) 1f else 0f
+    }
+
+@Composable
+private fun ToolMoreButton(count: Int, enabled: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        Modifier
+            .padding(top = 8.dp, start = 2.dp)
+            .clip(CircleShape)
+            .background(scheme.surfaceContainerHigh)
+            .border(1.dp, scheme.outlineVariant, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        BasicText(
+            stringResource(R.string.deck_tools_more, count),
+            style = MonoCode.copy(color = scheme.primary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+        )
+    }
+}
+
 @Composable
 private fun DeckTurnHeaderPill(
     mode: DeckTurnHeaderMode,
-    expanded: Boolean,
     onToggle: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    revealProgress: State<Float>? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val isActive = mode is DeckTurnHeaderMode.Thinking || mode is DeckTurnHeaderMode.WorkingTools
@@ -3534,7 +3618,7 @@ private fun DeckTurnHeaderPill(
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (onToggle != null) {
-                            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
+                            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = false, revealProgress = revealProgress)
                         }
                     }
                     is DeckTurnHeaderMode.Done -> {
@@ -3568,7 +3652,7 @@ private fun DeckTurnHeaderPill(
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (onToggle != null) {
-                            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
+                            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = false, revealProgress = revealProgress)
                         }
                     }
                     DeckTurnHeaderMode.None -> Spacer(Modifier.size(1.dp))
@@ -3581,12 +3665,16 @@ private fun DeckTurnHeaderPill(
 @Composable
 private fun ToolStepCard(
     tool: ToolPart,
-    open: Boolean,
-    onToggle: () -> Unit,
+    initiallyOpen: Boolean,
+    savedReveal: ToolReveal?,
+    enabled: Boolean,
+    onToggle: (ToolReveal) -> Unit,
     onCopyText: (String) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val reveal = savedReveal ?: remember(initiallyOpen) { ToolReveal(initiallyOpen) }
+    val open = reveal.expanded
+    val transition = reveal.transition("toolDetails")
     val isRunning = tool.state == ToolState.INPUT_AVAILABLE || tool.state == ToolState.INPUT_STREAMING
     val isError = tool.state == ToolState.OUTPUT_ERROR
     val verbLabel = stringResource(toolVerbRes(tool.name))
@@ -3597,6 +3685,8 @@ private fun ToolStepCard(
                 ?: firstToolInputPreview(tool.input)
                 ?: tool.name
         }
+    var summaryTruncated by remember(summary) { mutableStateOf(false) }
+    val summaryStyle = Mono.copy(color = scheme.onSurface, fontSize = 11.5.sp, lineHeight = 15.sp)
     val statusRes =
         when {
             isError -> R.string.deck_tool_failed
@@ -3619,7 +3709,10 @@ private fun ToolStepCard(
     val cardBg = lerp(scheme.surfaceContainerLow, scheme.surfaceContainerHigh, if (open) 0.50f else 0.22f)
 
     Column(
-        modifier
+        Modifier
+            .padding(top = 8.dp)
+            .widthIn(max = 324.dp)
+            .padding(start = 2.dp)
             .fillMaxWidth()
             .clip(cardShape)
             .background(cardBg)
@@ -3628,7 +3721,10 @@ private fun ToolStepCard(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle)
+                .clickable(enabled = enabled) {
+                    reveal.toggle()
+                    onToggle(reveal)
+                }
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -3664,32 +3760,27 @@ private fun ToolStepCard(
                 }
                 BasicText(
                     summary,
-                    style = Mono.copy(color = scheme.onSurface, fontSize = 11.5.sp, lineHeight = 15.sp),
-                    maxLines = if (open) 6 else 2,
+                    style = summaryStyle,
+                    onTextLayout = { summaryTruncated = it.hasVisualOverflow },
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = open)
+            ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = open, revealProgress = transition.toolChevronProgress())
         }
 
-        if (open) {
-            val detailReveal = remember(tool.id) { Animatable(0f) }
-            LaunchedEffect(tool.id) {
-                detailReveal.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
-            }
+        transition.ToolContent {
             val inputLines = remember(tool.input) { formatToolInputLines(tool.input) }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .graphicsLayer {
-                        val p = detailReveal.value
-                        alpha = p
-                        translationY = (1f - p) * -4.dp.toPx()
-                    }
                     .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Box(Modifier.fillMaxWidth().height(0.5.dp).background(scheme.outlineVariant.copy(alpha = 0.7f)))
+                if (summaryTruncated) {
+                    BasicText(summary, style = summaryStyle, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                }
                 val copyPayload =
                     remember(inputLines, tool.location, tool.output, tool.errorText) {
                         buildString {
@@ -3737,7 +3828,7 @@ private fun ToolStepCard(
                                     stringResource(R.string.deck_action_copy),
                                     Modifier
                                         .clip(CircleShape)
-                                        .clickable { onCopyText(copyPayload) }
+                                        .clickable(enabled = enabled && open) { onCopyText(copyPayload) }
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                     style = MonoCode.copy(color = scheme.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                                 )
@@ -3905,17 +3996,16 @@ private fun UsageRingGlyph(
 private fun ChevronDownGlyph(
     color: Color,
     flipped: Boolean,
+    revealProgress: State<Float>? = null,
 ) {
     Canvas(Modifier.size(10.dp)) {
         val u = size.width / 10f
         val s = 1.6f * u
-        if (flipped) {
-            drawLine(color, Offset(2f * u, 6.5f * u), Offset(5f * u, 3.5f * u), s, StrokeCap.Round)
-            drawLine(color, Offset(5f * u, 3.5f * u), Offset(8f * u, 6.5f * u), s, StrokeCap.Round)
-        } else {
-            drawLine(color, Offset(2f * u, 3.5f * u), Offset(5f * u, 6.5f * u), s, StrokeCap.Round)
-            drawLine(color, Offset(5f * u, 6.5f * u), Offset(8f * u, 3.5f * u), s, StrokeCap.Round)
-        }
+        val amount = revealProgress?.value ?: if (flipped) 1f else 0f
+        val wing = (3.5f + amount * 3f) * u
+        val tip = (6.5f - amount * 3f) * u
+        drawLine(color, Offset(2f * u, wing), Offset(5f * u, tip), s, StrokeCap.Round)
+        drawLine(color, Offset(5f * u, tip), Offset(8f * u, wing), s, StrokeCap.Round)
     }
 }
 

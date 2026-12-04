@@ -34,6 +34,9 @@ class AgentChatProjection(
     var state by mutableStateOf(ChatState())
         private set
 
+    internal var pendingOutgoingMessageId by mutableStateOf<String?>(null)
+        private set
+
     val messageDurationsMs = mutableStateMapOf<String, Long>()
     val messagePlans = mutableStateMapOf<String, List<PlanStep>>()
 
@@ -46,6 +49,7 @@ class AgentChatProjection(
     private val messageStartedAtMs = HashMap<String, Long>()
 
     fun hydrateFromTranscript(entries: List<VoiceSession.Entry>) {
+        pendingOutgoingMessageId = null
         if (entries.isEmpty()) {
             reset()
             return
@@ -58,7 +62,7 @@ class AgentChatProjection(
             built += Message(nextId("a"), Role.ASSISTANT, pendingTools.toList(), createdAt = at)
             pendingTools.clear()
         }
-        for (e in entries) {
+        for ((index, e) in entries.withIndex()) {
             t += 1000L
             when (e.who) {
                 "you" -> {
@@ -83,9 +87,15 @@ class AgentChatProjection(
                 "image" -> {
                     val file = e.text.substringBefore('|')
                     val name = e.text.substringAfterLast('|').substringAfterLast('/')
-                    val parts = pendingTools.toList() + FilePart(nextId("f"), "image/png", "file://$file", name)
-                    pendingTools.clear()
-                    built += Message(nextId("a"), Role.ASSISTANT, parts, createdAt = t)
+                    val image = FilePart(nextId("f"), "image/png", "file://$file", name)
+                    if (entries.getOrNull(index - 1)?.who == "image") {
+                        val message = built.last()
+                        built[built.lastIndex] = message.copy(parts = message.parts + image)
+                    } else {
+                        val parts = pendingTools.toList() + image
+                        pendingTools.clear()
+                        built += Message(nextId("a"), Role.ASSISTANT, parts, createdAt = t)
+                    }
                 }
                 "note" -> {
                     val trimmed = e.text.trim()
@@ -177,6 +187,7 @@ class AgentChatProjection(
                 status = ChatStatus.SUBMITTED,
                 error = null,
             )
+        pendingOutgoingMessageId = userMsg.id
     }
 
     fun onThinking(now: Long = clock()) {
@@ -431,10 +442,27 @@ class AgentChatProjection(
         localPath: String,
         guestPath: String,
         now: Long = clock(),
+        replacingLocalPath: String? = null,
     ) {
-        ensureActiveAssistant(now)
         val name = guestPath.substringAfterLast('/')
-        reduceActive(ChatEvent.File(nextId("f"), "image/png", "file://$localPath"), now)
+        val source = "file://$localPath"
+        if (replacingLocalPath != null) {
+            val oldSource = "file://$replacingLocalPath"
+            val index = state.messages.indexOfLast { message ->
+                message.role == Role.ASSISTANT && message.parts.any { it is FilePart && it.url == oldSource }
+            }
+            if (index >= 0) {
+                val messages = state.messages.toMutableList()
+                val message = messages[index]
+                messages[index] = message.copy(parts = message.parts.map { part ->
+                    if (part is FilePart && part.url == oldSource) part.copy(url = source, filename = name.ifEmpty { part.filename }) else part
+                })
+                state = state.copy(messages = messages)
+                return
+            }
+        }
+        ensureActiveAssistant(now)
+        reduceActive(ChatEvent.File(nextId("f"), "image/png", source), now)
         if (name.isNotEmpty()) {
             val msgs = state.messages.toMutableList()
             val idx = msgs.indexOfLast { it.id == activeAssistantId }
@@ -454,7 +482,15 @@ class AgentChatProjection(
         now: Long = clock(),
     ) {
         if (text.isBlank()) return
-        state = state.copy(messages = state.messages + Message(nextId("u"), Role.USER, listOf(TextPart(nextId("p"), text)), createdAt = now))
+        val message = Message(nextId("u"), Role.USER, listOf(TextPart(nextId("p"), text)), createdAt = now)
+        state = state.copy(messages = state.messages + message)
+        pendingOutgoingMessageId = message.id
+    }
+
+    internal fun consumeOutgoingMessage(id: String): Boolean {
+        if (pendingOutgoingMessageId != id) return false
+        pendingOutgoingMessageId = null
+        return true
     }
 
     fun onNote(
@@ -488,6 +524,7 @@ class AgentChatProjection(
     }
 
     fun reset() {
+        pendingOutgoingMessageId = null
         activeAssistantId = null
         activeTextId = null
         activeReasoningId = null

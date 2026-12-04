@@ -254,7 +254,6 @@ object LauncherStyle {
     val mascotName get() = style[Style.MASCOT_NAME]
 
     val mascot3d get() = style[Style.MASCOT_3D]
-    val mascotModel get() = style[Style.MASCOT_MODEL]
 
     val tileBorder: Color get() = color(style[Style.TILE_BORDER], Palette.border)
 
