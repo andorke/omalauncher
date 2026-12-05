@@ -41,6 +41,7 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
                                   get/set volume (music|media|ring|alarm|notification|call 0-100)
        omalauncher modes [dnd on|off|torch on|off]
                                   read or toggle DND and flashlight
+       omalauncher mascot [name]  read or rename the desktop mascot
        omalauncher alarm          next scheduled alarm
        omalauncher system         device model, Android SDK, RAM, storage, network, flags
        omalauncher ui <cmd>       UI automation via AccessibilityService (foss build):
@@ -155,7 +156,7 @@ fi
 case $1 in
   location | battery | version | folders | apps | alarm | system) [ $# -eq 1 ] || usage ;;
   ls) [ $# -le 2 ] || usage ;;
-  calendar) [ $# -ge 1 ] || usage ;;
+  calendar | mascot) [ $# -ge 1 ] || usage ;;
   launch | url) [ $# -eq 2 ] && [ -n "$2" ] || usage ;;
   notifications) [ $# -le 3 ] || usage ;;
   sms | calls | contacts | clipboard | ui) [ $# -ge 1 ] || usage ;;
