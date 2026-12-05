@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">Widgets</string>
+    <string name="native_widgets_close">Cerrar</string>
+    <string name="native_widgets_all">Todos los widgets</string>
+    <string name="native_widgets_search">Buscar aplicaciones y widgets</string>
+    <string name="native_widgets_empty">No se encontraron widgets</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">Añadir</string>
+    <string name="native_widget_does_not_fit">Este widget no cabe en esta pantalla.</string>
+    <string name="native_widget_unavailable">Widget no disponible. Revisa la aplicación o el perfil.</string>
+    <string name="native_widget_add_again">Añadir de nuevo</string>
+    <string name="native_widget_failed">No se pudo añadir el widget. Inténtalo de nuevo.</string>
+    <string name="native_widget_configure">Configurar</string>
+</resources>

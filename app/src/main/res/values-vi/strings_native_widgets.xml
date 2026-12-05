@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">Tiện ích</string>
+    <string name="native_widgets_close">Đóng</string>
+    <string name="native_widgets_all">Tất cả tiện ích</string>
+    <string name="native_widgets_search">Tìm ứng dụng và tiện ích</string>
+    <string name="native_widgets_empty">Không tìm thấy tiện ích</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">Thêm</string>
+    <string name="native_widget_does_not_fit">Tiện ích này không vừa màn hình này.</string>
+    <string name="native_widget_unavailable">Tiện ích không khả dụng. Kiểm tra ứng dụng hoặc hồ sơ.</string>
+    <string name="native_widget_add_again">Thêm lại</string>
+    <string name="native_widget_failed">Không thể thêm tiện ích. Hãy thử lại.</string>
+    <string name="native_widget_configure">Cấu hình</string>
+</resources>

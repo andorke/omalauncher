@@ -676,6 +676,10 @@ internal fun OneSearchDrawer(
                             },
                         )
                     }
+                    NativeWidgetAppAction(runtime, (hit as? AppHit.Android)?.app) { app ->
+                        menuHit = null
+                        state.pickNativeWidgets(runtime, app.component.packageName, runtime.nativeWidgets.profile(app.profile))
+                    }
                     DrawerPillChip(
                         label = stringResource(R.string.deck_error_dismiss),
                         active = false,

@@ -651,6 +651,7 @@ internal fun DockFolderOverlay(
     runtime: Runtime,
     host: DockFolderHost,
     onRenameFolder: (Int, String) -> Unit,
+    onWidgets: (dev.omalauncher.apps.AndroidApp) -> Unit,
     onRemoveApp: (Int, Int) -> Unit = { _, _ -> },
     onMoveApp: (Int, Int, Int) -> Unit = { _, _, _ -> },
     onFindFolderAt: (Offset) -> Pair<DockFolder, Rect>? = { null },
@@ -814,6 +815,11 @@ internal fun DockFolderOverlay(
                                                 Spacer(Modifier.height(6.dp))
                                             }
                                             EditBar {
+                                                NativeWidgetAppAction(runtime, app) { selected ->
+                                                    selectedKey = null
+                                                    host.dismiss()
+                                                    onWidgets(selected)
+                                                }
                                                 if (appIdx > 0) {
                                                     EditAction(stringResource(R.string.editor_key_left)) {
                                                         val nextApps = req.folder.apps.toMutableList()

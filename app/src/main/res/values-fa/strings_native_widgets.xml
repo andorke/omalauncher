@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">ابزارک‌ها</string>
+    <string name="native_widgets_close">بستن</string>
+    <string name="native_widgets_all">همهٔ ابزارک‌ها</string>
+    <string name="native_widgets_search">جستجوی برنامه‌ها و ابزارک‌ها</string>
+    <string name="native_widgets_empty">ابزارکی پیدا نشد</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">افزودن</string>
+    <string name="native_widget_does_not_fit">این ابزارک در این صفحه جا نمی‌شود.</string>
+    <string name="native_widget_unavailable">ابزارک در دسترس نیست. برنامه یا نمایه را بررسی کن.</string>
+    <string name="native_widget_add_again">افزودن دوباره</string>
+    <string name="native_widget_failed">افزودن ابزارک ممکن نشد. دوباره تلاش کن.</string>
+    <string name="native_widget_configure">پیکربندی</string>
+</resources>

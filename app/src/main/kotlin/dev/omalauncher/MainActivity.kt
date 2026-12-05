@@ -64,9 +64,17 @@ class MainActivity : ComponentActivity() {
         }
         applySystemBars(this, Palette.isLight)
         runtime.start()
+        runtime.nativeWidgets.recover(savedInstanceState != null)
         state.onSettings = { page, homePage -> runtime.openSettings(page, homePage) }
         setContent {
             KeyIndicated { LauncherDirection { LauncherRoot(runtime, state) } }
+            val nativeAttempt = runtime.widgets.nativeStore.pending
+            val nativeCatalog = runtime.nativeWidgets.catalog
+            LaunchedEffect(runtime.androidApps.apps.toList(), runtime.androidApps.pausedProfiles) { nativeCatalog.refresh() }
+            val nativeGrid = nativeAttempt?.let { runtime.nativeWidgets.grid(it.screen, it.record.provider) }
+            LaunchedEffect(nativeAttempt, nativeCatalog.loaded, nativeCatalog.providers, runtime.widgets.loaded, nativeGrid, runtime.nativeWidgets.geometryReady) {
+                runtime.nativeWidgets.launch(this@MainActivity)
+            }
             SystemBarsEffect(this@MainActivity)
             val fullScreen by remember { derivedStateOf { state.fullScreen && runtime.widgets.openScreen == null } }
             val statusBar = LauncherStyle.style[Style.STATUS_BAR_SHOWN] && !fullScreen
@@ -149,7 +157,7 @@ class MainActivity : ComponentActivity() {
         val folderOpen = state.homeFolderOpen || state.dockFolderOpen
         val nothingOpen =
             state.drawer.value == 0f && state.pulled == null && !state.homeMenuOpen && state.shared == null &&
-                state.sharing == null && runtime.widgets.openScreen == null && state.editing == null && !folderOpen
+                state.sharing == null && state.nativeWidgetPicker == null && runtime.widgets.openScreen == null && state.editing == null && !folderOpen
         if (!away && nothingOpen && intent.hasCategory(Intent.CATEGORY_HOME)) state.onHomeAgain()
         if (!away && folderOpen) state.closeFolders()
         state.close()
@@ -175,6 +183,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        runtime.nativeWidgets.started()
+        lifecycleScope.launch { runtime.nativeWidgets.catalog.refresh() }
         runtime.widgets.homeStarted()
         runtime.screenStarted()
         BrowserPages.started(true)
@@ -190,12 +200,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        runtime.nativeWidgets.stopped()
         away = true
         state.closeNow()
         runtime.usage.settle()
         runtime.widgets.homeStopped()
         runtime.screenStopped()
         BrowserPages.started(false)
+    }
+
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (application is App && runtime.nativeWidgets.result(requestCode, resultCode, data)) return
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun shortcut(keyCode: Int): Boolean {

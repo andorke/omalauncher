@@ -2,6 +2,9 @@ package dev.omalauncher.widgets
 
 import android.content.ComponentName
 import android.content.Context
+import dev.omalauncher.appwidgets.NativeWidgetDimensions
+import dev.omalauncher.appwidgets.NativeWidgetGrid
+import dev.omalauncher.appwidgets.NativeWidgetRecord
 import dev.omalauncher.apps.AndroidApp
 import dev.omalauncher.apps.AndroidShortcut
 import dev.omalauncher.apps.ShortcutRef
@@ -33,6 +36,23 @@ data class WidgetItem(
     override val resizable get() = !spec.isFace
     override val isFace get() = spec.isFace
 }
+
+data class NativeWidgetItem(
+    val record: NativeWidgetRecord,
+    override val page: Int,
+    override val size: Pair<Int, Int>,
+    val dimensions: NativeWidgetDimensions? = null,
+    val grid: NativeWidgetGrid? = null,
+) : HomeItem {
+    override val key get() = record.key
+    override val minSize get() = if (grid != null && dimensions != null) dimensions.minimum(grid) else 1 to 1
+    override val resizable get() = dimensions?.let { it.horizontal || it.vertical } == true
+}
+
+internal fun homeItemsByPage(items: List<HomeItem>, keepHome: Boolean): Map<Int, List<HomeItem>> =
+    items.groupBy { it.page }.toMutableMap().apply {
+        if (keepHome && items.any { it is NativeWidgetItem }) putIfAbsent(1, emptyList())
+    }
 
 data class Shortcut(
     override val key: String,

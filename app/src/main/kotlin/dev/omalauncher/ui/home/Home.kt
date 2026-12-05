@@ -22,6 +22,7 @@ import dev.omalauncher.widgets.HomeItem
 import dev.omalauncher.widgets.Screen
 import dev.omalauncher.widgets.Shortcut
 import dev.omalauncher.widgets.WidgetItem
+import dev.omalauncher.widgets.NativeWidgetItem
 import dev.omalauncher.widgets.WidgetSpec
 import dev.omalauncher.widgets.app
 import androidx.compose.foundation.layout.Box
@@ -130,6 +131,7 @@ fun HomeScreen(
         }
     SideEffect { engine.show(screen) }
     val per = if (showsTwoPages(windowSize())) 2 else 1
+    val nativeGridUnobscured = WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val pageNumbers =
         pagerPages(
             engine.pages,
@@ -155,6 +157,12 @@ fun HomeScreen(
         }
     }
 
+    LaunchedEffect(runtime.nativeWidgets.added) {
+        runtime.nativeWidgets.added?.let { (on, page) ->
+            if (on == screen) showPage = page
+            state.nativeWidgetPicker = null
+        }
+    }
     val terminals = runtime.terminals
     val editing = state.editing != null || arrange.folder != null
     SideEffect {
@@ -309,6 +317,7 @@ fun HomeScreen(
         state.editing = null
         when (item) {
             is WidgetItem -> engine.removeWidget(item.spec)
+            is NativeWidgetItem -> runtime.nativeWidgets.flow.remove(item.key)
             is Shortcut, is Folder -> engine.shortcuts.remove(item.key)
         }
         engine.layout.remove(item.key)
@@ -458,6 +467,15 @@ fun HomeScreen(
                         Spacer(Modifier.height(6.dp))
                     }
                     EditBar {
+                        NativeWidgetAppAction(runtime, app) { selected ->
+                            state.pickNativeWidgets(runtime, selected.component.packageName, runtime.nativeWidgets.profile(selected.profile))
+                        }
+                        if (item is NativeWidgetItem && runtime.nativeWidgets.catalog.find(item.record.provider, item.record.profile)?.reconfigurable == true) {
+                            EditAction(stringResource(R.string.native_widget_configure)) {
+                                state.editing = null
+                                runtime.nativeWidgets.flow.reconfigure(item.key, screen, item.page)
+                            }
+                        }
                         val spec = if (item is WidgetItem) item.spec else (item as? Shortcut)?.owl?.let(engine.specs::app)
                         if (spec != null) EditAction(stringResource(R.string.home_edit)) { edit(spec) }
                         if (spec != null && runtime.voice.canTalk) VoiceEditAction { editByVoice(spec) }
@@ -546,6 +564,7 @@ fun HomeScreen(
             onGroup = { app, target -> engine.shortcuts.group(app, target) },
             onReorder = { app, before -> engine.shortcuts.moveBefore(app.key, before) },
             onRenameFolder = { folder, name -> engine.shortcuts.rename(folder.key, name) },
+            onGeometry = { if (nativeGridUnobscured) runtime.nativeWidgets.captureGrid() },
             folderLift = folderLift,
         )
         }
@@ -679,6 +698,7 @@ private fun HomeTile(
     val open: () -> Unit =
         when (item) {
             is WidgetItem -> { -> engine.tap(item.spec) }
+            is NativeWidgetItem -> { -> runtime.nativeWidgets.focus(item.record) }
             is Shortcut -> { ->
                 runtime.open(item, anchorView = view)
             }
@@ -689,10 +709,11 @@ private fun HomeTile(
         }
     var keyed by remember(item.key) { mutableStateOf(false) }
     val inside = remember(item.key) { FocusRequester() }
-    val keyOpen: () -> Unit = if (item is WidgetItem && item.spec.program?.onTap == null) { { inside.requestFocus() } } else open
+    val keyOpen: () -> Unit = if (item is NativeWidgetItem || item is WidgetItem && item.spec.program?.onTap == null) { { inside.requestFocus() } } else open
     val tile = placed.passesKeys(state.homeEntry).keyActivated(keyOpen, { state.editing = item.key }, inside) { keyed = it.hasFocus }
     val highlighted = selected || keyed
     when (item) {
+        is NativeWidgetItem -> NativeWidgetTile(item, runtime, state, selected, tile)
         is WidgetItem -> {
             val instance = engine.instance(item.spec)
             val typing = instance != null && terminals.typingIn(instance)

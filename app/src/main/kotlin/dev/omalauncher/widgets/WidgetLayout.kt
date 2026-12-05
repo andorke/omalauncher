@@ -180,7 +180,7 @@ class WidgetLayout(
         for (items in tiles) {
             val kept = ArrayList<Cell>()
             for (item in items) {
-                val c = cells[item.key]?.let { if (item.resizable) it else it.copy(w = 1, h = 1) } ?: continue
+                val c = cells[item.key]?.let { if (item.resizable || item is NativeWidgetItem) it else it.copy(w = 1, h = 1) } ?: continue
                 if (kept.any { it.overlaps(c) }) cells.remove(item.key) else kept += c
             }
         }
@@ -294,8 +294,9 @@ class WidgetLayout(
         rows: Int,
     ): Cell? {
         // Shortcuts always show as 1x1, whatever an old saved cell says.
-        val others = items.mapNotNull { other -> if (other.key == item.key) null else cells[other.key]?.let { if (other.resizable) it else it.copy(w = 1, h = 1) } }
+        val others = items.mapNotNull { other -> if (other.key == item.key) null else cells[other.key]?.let { if (other.resizable || other is NativeWidgetItem) it else it.copy(w = 1, h = 1) } } + if (item is NativeWidgetItem) nativeReserved[item.page].orEmpty() else emptyList()
         val (pw, ph) = item.size ?: (cols / 2 to 3)
+        if (item is NativeWidgetItem && (pw > cols || ph > rows)) return null
         val w = pw.coerceIn(1, cols)
         val h = ph.coerceIn(1, rows)
         for (y in 0..rows - h) for (x in 0..cols - w) {
@@ -324,6 +325,7 @@ class WidgetLayout(
     @Volatile var pageSize: Pair<Int, Int>? = null
 
     @Volatile var turned = false
+    @Volatile var nativeReserved: Map<Int, List<Cell>> = emptyMap()
 
     fun tilePx(
         cells: Pair<Int, Int>,

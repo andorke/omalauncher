@@ -115,6 +115,7 @@ fun HomeMenu(
                 state.show()
             }
         }
+        MenuItem(stringResource(R.string.native_widgets_title)) { state.pickNativeWidgets(runtime) }
         MenuItem(stringResource(R.string.home_browse_store)) {
             state.homeMenuOpen = false
             state.show(SettingsPage.Store)

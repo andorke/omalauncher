@@ -124,6 +124,7 @@ class Runtime(
     val agents = AgentStore(proot, text = { id, arg -> context.getString(id, arg) }, onChanged = ::syncGuest)
     val pacman = Pacman(context, proot)
     val widgets = WidgetEngine(context, proot, this)
+    val nativeWidgets by lazy { dev.omalauncher.appwidgets.NativeWidgetHost(context) { widgets } }
 
     val dictation = Dictation(context)
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">ウィジェット</string>
+    <string name="native_widgets_close">閉じる</string>
+    <string name="native_widgets_all">すべてのウィジェット</string>
+    <string name="native_widgets_search">アプリとウィジェットを検索</string>
+    <string name="native_widgets_empty">ウィジェットが見つかりません</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">追加</string>
+    <string name="native_widget_does_not_fit">このウィジェットはこの画面に収まりません。</string>
+    <string name="native_widget_unavailable">ウィジェットを利用できません。アプリまたはプロファイルを確認してください。</string>
+    <string name="native_widget_add_again">再追加</string>
+    <string name="native_widget_failed">ウィジェットを追加できませんでした。もう一度お試しください。</string>
+    <string name="native_widget_configure">設定</string>
+</resources>

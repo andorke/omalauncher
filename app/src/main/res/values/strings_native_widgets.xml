@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">Widgets</string>
+    <string name="native_widgets_close">Close</string>
+    <string name="native_widgets_all">All widgets</string>
+    <string name="native_widgets_search">Search apps and widgets</string>
+    <string name="native_widgets_empty">No widgets found</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">Add</string>
+    <string name="native_widget_does_not_fit">This widget does not fit on this screen.</string>
+    <string name="native_widget_unavailable">Widget unavailable. Check its app or profile.</string>
+    <string name="native_widget_add_again">Add again</string>
+    <string name="native_widget_failed">Could not add the widget. Try again.</string>
+    <string name="native_widget_configure">Configure</string>
+</resources>

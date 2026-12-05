@@ -1,0 +1,42 @@
+package dev.omalauncher.widgets
+
+import dev.omalauncher.appwidgets.NativeWidgetDimensions
+import dev.omalauncher.appwidgets.NativeWidgetGrid
+import dev.omalauncher.appwidgets.NativeWidgetRecord
+import dev.omalauncher.appwidgets.nativeWidgetConflicts
+import org.junit.Assert.*
+import org.junit.Test
+
+class NativeWidgetLayoutTest {
+    private val native = NativeWidgetItem(NativeWidgetRecord("android-widget:calendar", 1, "example/.Widget", 0, "Calendar"), 2, 3 to 2)
+
+    @Test fun addingAWidgetOnTheNextPageKeepsTheAgentDeckHome() {
+        val pages = homeItemsByPage(listOf(native), true)
+        assertEquals(setOf(1, 2), pages.keys)
+        assertTrue(pages.getValue(1).isEmpty())
+        assertEquals(listOf(native), pages[2])
+        assertEquals(setOf(2), homeItemsByPage(listOf(native), false).keys)
+    }
+
+    @Test fun ordinaryAppsAndFoldersKeepTheirPagesBesideNativeWidgets() {
+        val app = Shortcut("app:example", 1, "Example")
+        val folder = Folder("folder:one", 3, listOf(app))
+        val pages = homeItemsByPage(listOf(app, native, folder), true)
+        assertEquals(listOf(app), pages[1])
+        assertEquals(listOf(native), pages[2])
+        assertEquals(listOf(folder), pages[3])
+    }
+
+    @Test fun legacyLayoutConflictsMoveOnlyTheOverlappingNativeCells() {
+        val conflicts = nativeWidgetConflicts(listOf("calendar" to Cell(0, 0, 3, 2), "notes" to Cell(0, 2, 3, 2)), listOf(Cell(1, 0, 1, 1)))
+        assertEquals(listOf("calendar"), conflicts)
+        assertEquals(listOf("second"), nativeWidgetConflicts(listOf("first" to Cell(0, 0, 2, 2), "second" to Cell(1, 0, 2, 2)), emptyList()))
+    }
+
+    @Test fun fixedSizeNativeWidgetKeepsItsDimensionsWithoutResizeHandles() {
+        val fixed = native.copy(dimensions = NativeWidgetDimensions(180, 160), grid = NativeWidgetGrid(5, 6, 60f, 80f))
+        assertEquals(3 to 2, fixed.size)
+        assertEquals(3 to 2, fixed.minSize)
+        assertFalse(fixed.resizable)
+    }
+}
