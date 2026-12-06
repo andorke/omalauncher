@@ -317,4 +317,5 @@
     <string name="assistant_tasks_action_add_file">Thêm tệp</string>
     <string name="assistant_tasks_task_bg_toggle">Cho phép chạy nền</string>
     <string name="assistant_tasks_blocked_reason">Bị chặn: %1$s</string>
+    <string name="assistant_tasks_created_note">Đã lưu tác vụ: %1$s</string>
 </resources>

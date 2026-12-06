@@ -90,4 +90,42 @@ class AssistantTasksBridgeTest {
             assertTrue("expected usage error for $mutating", bridge.handle(mutating) is PhoneBridge.Answer.Usage)
         }
     }
+
+    @Test
+    fun addSubcommandCreatesTaskWithoutEnablingBackground() {
+        var createdGoal: String? = null
+        var createdConstraints: List<String> = emptyList()
+        val bridge =
+            AssistantTasksBridge(
+                stateProvider = { AssistantState(settings = AssistantSettings(backgroundEnabled = false)) },
+                onCreateTask = { goal, constraints ->
+                    createdGoal = goal
+                    createdConstraints = constraints
+                    AssistantTask(
+                        taskId = "task-added",
+                        origin = TaskLifecycleOrigin.MANUAL_CREATED,
+                        basisHash = "bh-added",
+                        sourceRefs = emptyList(),
+                        title = goal.take(64),
+                        goal = goal,
+                        constraints = constraints,
+                        criterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, goal),
+                        nextStep = goal,
+                        status = TaskStatus.Ready,
+                        scope = TaskScope(allowBackground = false),
+                        createdAtMs = 1000L,
+                        updatedAtMs = 1000L,
+                    )
+                },
+            )
+        val ans = bridge.handle(listOf("add", "Find direct tickets", "direct, under 300 EUR"))
+        assertTrue(ans is PhoneBridge.Answer.Ok)
+        val json = JSONObject(ans.text.substringAfter('\n'))
+        assertTrue(json.getBoolean("created"))
+        assertEquals("task-added", json.getString("id"))
+        assertFalse(json.getBoolean("allowBackground"))
+        assertFalse(json.getBoolean("backgroundEnabled"))
+        assertEquals("Find direct tickets", createdGoal)
+        assertEquals(listOf("direct", "under 300 EUR"), createdConstraints)
+    }
 }

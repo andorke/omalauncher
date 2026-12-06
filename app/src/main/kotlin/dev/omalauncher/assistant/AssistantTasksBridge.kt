@@ -12,9 +12,10 @@ import dev.omalauncher.widgets.lang.Value
 class AssistantTasksBridge(
     private val stateProvider: () -> AssistantState,
     private val artifactReader: (TaskArtifactRef) -> String? = { null },
+    private val onCreateTask: ((goal: String, constraints: List<String>) -> AssistantTask?)? = null,
 ) {
     internal fun handle(args: List<String>): PhoneBridge.Answer {
-        if (args.isEmpty()) return PhoneBridge.Answer.Usage("tasks list | tasks show <id>")
+        if (args.isEmpty()) return PhoneBridge.Answer.Usage("tasks list | tasks show <id> | tasks add <goal> [constraints]")
         return when (args[0]) {
             "list" -> {
                 if (args.size != 1) return PhoneBridge.Answer.Usage("tasks list")
@@ -25,8 +26,42 @@ class AssistantTasksBridge(
                 if (args.size != 2 || id.isEmpty()) return PhoneBridge.Answer.Usage("tasks show <id>")
                 showTask(id)
             }
-            else -> PhoneBridge.Answer.Usage("tasks supports only read-only list and show <id>")
+            "add" -> {
+                val goal = args.getOrNull(1)?.trim().orEmpty()
+                if (args.size !in 2..3 || goal.isEmpty()) return PhoneBridge.Answer.Usage("tasks add <goal> [constraints]")
+                val constraints =
+                    args.getOrNull(2)
+                        ?.split(',', ';')
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotEmpty() }
+                        .orEmpty()
+                addTask(goal, constraints)
+            }
+            else -> PhoneBridge.Answer.Usage("tasks supports list, show <id>, and add <goal> [constraints]")
         }
+    }
+
+    private fun addTask(
+        goal: String,
+        constraints: List<String>,
+    ): PhoneBridge.Answer {
+        val creator = onCreateTask ?: return PhoneBridge.Answer.Denied("task creation unavailable")
+        val created = creator(goal, constraints) ?: return PhoneBridge.Answer.Error("cannot create task")
+        val state = stateProvider()
+        val payload =
+            Obj(
+                linkedMapOf(
+                    "created" to Bool(true),
+                    "id" to Str(created.taskId),
+                    "title" to Str(created.title),
+                    "goal" to Str(created.goal),
+                    "status" to Str(created.status.name),
+                    "constraints" to Lst(created.constraints.map(::Str)),
+                    "allowBackground" to Bool(created.scope.allowBackground),
+                    "backgroundEnabled" to Bool(state.settings.backgroundEnabled),
+                ),
+            )
+        return PhoneBridge.Answer.Ok(payload)
     }
 
     private fun listTasks(): PhoneBridge.Answer {

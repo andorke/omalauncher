@@ -317,4 +317,5 @@
     <string name="assistant_tasks_action_add_file">Ajouter un fichier</string>
     <string name="assistant_tasks_task_bg_toggle">Autoriser l’arrière-plan</string>
     <string name="assistant_tasks_blocked_reason">Bloquée : %1$s</string>
+    <string name="assistant_tasks_created_note">Tâche enregistrée : %1$s</string>
 </resources>

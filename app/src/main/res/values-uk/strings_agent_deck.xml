@@ -317,4 +317,5 @@
     <string name="assistant_tasks_action_add_file">Додати файл</string>
     <string name="assistant_tasks_task_bg_toggle">Дозволити фон</string>
     <string name="assistant_tasks_blocked_reason">Перешкода: %1$s</string>
+    <string name="assistant_tasks_created_note">Справу збережено: %1$s</string>
 </resources>

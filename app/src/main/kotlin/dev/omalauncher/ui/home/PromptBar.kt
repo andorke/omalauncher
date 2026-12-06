@@ -249,6 +249,24 @@ internal fun PromptBar(
         p: String,
         preferDeck: Boolean,
     ) {
+        dev.omalauncher.assistant.TaskTextCommand.parse(p)?.let { draft ->
+            val created =
+                runtime.assistantTasks.createManualTask(
+                    title = draft.title,
+                    goal = draft.goal,
+                    constraints = draft.constraints,
+                    allowBackground = false,
+                )
+            if (created != null) {
+                runtime.agentHub.activeTab?.let { tab ->
+                    runtime.agentHub.appendNote(tab.bin, context.getString(R.string.assistant_tasks_created_note, created.title))
+                }
+                state.query = ""
+                keyboard?.hide()
+                focusManager.clearFocus()
+                return
+            }
+        }
         val isDeckDirect = preferDeck || (state.agentDeckActive && !state.drawerShown)
         if (isDeckDirect) {
             val activeTab = runtime.agentHub.activeTab

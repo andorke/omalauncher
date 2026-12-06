@@ -1202,8 +1202,9 @@ class WidgetEngine(
             `omalauncher shell <cmd>` (в foss-сборке через Shizuku), `omalauncher proxy [status|restart]` (статус и перезапуск
             мобильного SSH-прокси из `~/.config/omalauncher/proxy.json`) (при наличии разрешений).
             `omalauncher notify <title> [text]` показывает уведомление на телефоне; `omalauncher share <file>...` открывает
-            системное меню «Поделиться»; `omalauncher tasks list` и `omalauncher tasks show <id>` возвращают JSON только
-            для чтения со статусами и результатами сохранённых дел ассистента (без изменения прав и включения фона);
+            системное меню «Поделиться»; `omalauncher tasks list` и `omalauncher tasks show <id>` возвращают JSON со
+            статусами и результатами сохранённых дел ассистента, а `omalauncher tasks add <goal> [constraints]`
+            сохраняет новое дело по просьбе пользователя в чате (без включения фона и изменения прав);
             `omalauncher version` печатает версию лаунчера и список доступных команд.
 
             ## Другие устройства

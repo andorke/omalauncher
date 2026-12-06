@@ -95,6 +95,8 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
        omalauncher tasks show <id>
                                   read-only JSON details of one saved task within
                                   connected sources
+       omalauncher tasks add <goal> [constraints]
+                                  saves a new assistant task (background stays off)
        omalauncher version        {version, versionCode, commands}
 
 Words that start with - are kept for options; put -- before one meant as
@@ -207,6 +209,8 @@ case $1 in
     if [ "${2-}" = list ] && [ $# -eq 2 ]; then
       :
     elif [ "${2-}" = show ] && [ $# -eq 3 ] && [ -n "$3" ]; then
+      :
+    elif [ "${2-}" = add ] && [ $# -ge 3 ] && [ $# -le 4 ] && [ -n "$3" ]; then
       :
     else
       usage
