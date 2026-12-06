@@ -10,6 +10,11 @@ data class WidgetTile(
     override val cell: Cell? = null,
 ) : Tile
 
+data class NativeWidgetTile(
+    val key: String,
+    override val cell: Cell? = null,
+) : Tile
+
 data class AppTile(
     val app: String,
     override val cell: Cell? = null,
@@ -38,7 +43,7 @@ data class HomeLayout(
 
 /** Agents and the user edit layout.toml too: keys it doesn't know at the top are kept, as in style.toml. */
 object HomeFile {
-    const val VERSION = 1
+    const val VERSION = 2
     private const val VERSION_KEY = "version"
     private const val COLUMNS = "columns"
     private const val PAGE = "page"
@@ -61,6 +66,9 @@ object HomeFile {
         |# A widget file left out stays where it is, and a new one goes by its own page:, order: and size:;
         |# an app left out comes off home. An app is a package, "pkg/activity" (with "@profile" for a work
         |# profile's), "linux:<desktop id>" or "owl:<file>".
+        |# Android widgets use { native_widget = "android-widget:<local key>", x = 0, y = 0, w = 2, h = 2 }.
+        |# Their keys refer to instances added on this phone; writing a key never binds or authorizes a widget.
+        |# Leaving an Android widget out keeps its instance; remove it from home's menu to free it.
         |# A foldable's cover screen has pages of its own under [cover], as [[cover.page]]; without them it
         |# starts from the pages above. With home.unfolded-layout, a Fold's inner screen has its own under
         |# [unfolded] (its columns home.unfolded-columns), starting from the pages above side by side.
@@ -113,13 +121,14 @@ object HomeFile {
         val out = LinkedHashMap<String, Any>()
         when (tile) {
             is WidgetTile -> out["widget"] = tile.file
+            is NativeWidgetTile -> out["native_widget"] = tile.key
             is AppTile -> out["app"] = tile.app
             is FolderTile -> out["folder"] = tile.name.orEmpty()
         }
         tile.cell?.let { c ->
             out["x"] = c.x.toDouble()
             out["y"] = c.y.toDouble()
-            if (tile is WidgetTile) {
+            if (tile is WidgetTile || tile is NativeWidgetTile) {
                 out["w"] = c.w.toDouble()
                 out["h"] = c.h.toDouble()
             }
@@ -180,7 +189,7 @@ object HomeFile {
                     problems += "$where: tiles takes a list, [ { widget = \"…\" }, … ]"
                 } else {
                     val decoded = tiles.mapIndexedNotNull { j, t -> tile(t, "$where, tile ${j + 1}", problems) }
-                    if (decoded.isNotEmpty()) pages += TilePage(decoded)
+                    if (decoded.isNotEmpty() || (tiles.isEmpty() && whole(table[VERSION_KEY] ?: 1.0) == 2)) pages += TilePage(decoded)
                 }
             }
         }
@@ -196,9 +205,9 @@ object HomeFile {
             problems += "$where: write a tile as { widget = \"…\" }, { app = \"…\" } or { folder = \"…\", apps = [...] }"
             return null
         }
-        val kinds = listOf("widget", "app", "folder").filter { it in t }
+        val kinds = listOf("widget", "native_widget", "app", "folder").filter { it in t }
         if (kinds.size != 1) {
-            problems += "$where: a tile is one of widget, app or folder"
+            problems += "$where: a tile is one of widget, native_widget, app or folder"
             return null
         }
         val kind = kinds[0]
@@ -209,9 +218,14 @@ object HomeFile {
             problems += "$where: $kind takes a name in quotes"
             return null
         }
-        val cell = cell(t, kind == "widget", where, problems)
+        if (kind == "native_widget" && !name.startsWith("android-widget:")) {
+            problems += "$where: native_widget takes a local android-widget: key"
+            return null
+        }
+        val cell = cell(t, kind == "widget" || kind == "native_widget", where, problems)
         return when (kind) {
             "widget" -> WidgetTile(name, cell)
+            "native_widget" -> NativeWidgetTile(name, cell)
             "app" -> AppTile(name, cell)
             else -> {
                 val apps = (t["apps"] as? List<*>)?.filterIsInstance<String>()?.filter { it.isNotBlank() }.orEmpty()

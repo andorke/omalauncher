@@ -47,6 +47,29 @@ agent can rewrite it. Here Grok sorts it into folders:
 
 <img src="art/drawer-folders.webp" width="360" alt="Grok rewrites drawer.owl, and the app drawer opens sorted into folders">
 
+### Android-виджеты
+
+Удерживай свободное место рабочего стола и выбери **Виджеты**: каталог показывает
+виджеты установленных Android-приложений, их превью и размеры. Поиск работает по
+приложению и названию виджета. В стандартном меню значка приложения, включая
+OneSearch и папки, **Виджеты** открывает тот же каталог сразу с нужным фильтром.
+Пункт появляется только у приложений с доступными виджетами.
+
+Нажми **Добавить**. Если Android запросит разрешение или приложение откроет свою
+настройку, заверши её. Виджет займёт свободное место текущей страницы; если места
+нет, откроется подходящая следующая или новая страница. Удержание выделяет виджет
+для перемещения и удаления. Ручки изменения размера и действие **Настроить**
+появляются только при поддержке приложением. Отмена первоначальной настройки
+не оставляет пустую плитку.
+
+Android-виджеты работают без Linux, Shizuku и агента в обеих сборках. Их экземпляры
+и расположение сохраняются при перезапуске и обновлении APK поверх установки.
+Если приложение или профиль недоступен, показывается заглушка; её можно удалить
+или явно добавить виджет заново. Перенос одной раскладки на другой телефон не
+переносит конфигурацию виджета — потребуется повторное добавление.
+
+Создание OWL-виджетов через агента остаётся отдельным действием.
+
 ### The `omalauncher` command
 
 Scripts and agents in Linux reach the phone through `omalauncher`:
@@ -164,6 +187,21 @@ In debug builds you can launch guest commands with
   the widget language
 - [AGENTS.md](AGENTS.md): working on the code, as a person or a coding agent:
   build and test, the rules for changes, commit style
+
+## Настройка Codex
+
+Проектные скиллы Codex находятся в `.agents/skills/`: OpenSpec и Android-набор
+(`material-3`, `android-hidden-api`, `android-native-cpp`, `android-ml-hardware`,
+`litert`). Требования и задачи новых изменений ведём в `openspec/`.
+Состав установки и контрольные суммы записаны в `.project-kit/installed.json`.
+
+OpenSpec запускается через `./scripts/openspec`; требуется Node.js 22.20+.
+На другой машине сначала установите закреплённую версию:
+
+```sh
+npm install --prefix "$HOME/.local/share/project-kit/openspec-2.2.0" --save-exact --ignore-scripts --no-audit --no-fund @fission-ai/openspec@2.2.0
+./scripts/openspec --version
+```
 
 ## Layout
 

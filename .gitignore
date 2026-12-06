@@ -21,3 +21,9 @@ fastlane/README.md
 keystore.properties
 # captured by scripts/collage-captures.sh
 store/collage/raw/
+.env
+.env.*
+!.env.example
+research/
+**/__pycache__/
+.project-kit/local/

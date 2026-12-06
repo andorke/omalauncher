@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">Віджети</string>
+    <string name="native_widgets_close">Закрити</string>
+    <string name="native_widgets_all">Усі віджети</string>
+    <string name="native_widgets_search">Пошук застосунків і віджетів</string>
+    <string name="native_widgets_empty">Віджетів не знайдено</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">Додати</string>
+    <string name="native_widget_does_not_fit">Віджет не вміщується на цьому екрані.</string>
+    <string name="native_widget_unavailable">Віджет недоступний. Перевір застосунок або профіль.</string>
+    <string name="native_widget_add_again">Додати заново</string>
+    <string name="native_widget_failed">Не вдалося додати віджет. Спробуй ще раз.</string>
+    <string name="native_widget_configure">Налаштувати</string>
+</resources>

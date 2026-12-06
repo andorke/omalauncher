@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">小组件</string>
+    <string name="native_widgets_close">关闭</string>
+    <string name="native_widgets_all">所有小组件</string>
+    <string name="native_widgets_search">搜索应用和小组件</string>
+    <string name="native_widgets_empty">未找到小组件</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">添加</string>
+    <string name="native_widget_does_not_fit">此小组件无法放入此屏幕。</string>
+    <string name="native_widget_unavailable">小组件不可用。请检查其应用或个人资料。</string>
+    <string name="native_widget_add_again">重新添加</string>
+    <string name="native_widget_failed">无法添加小组件，请重试。</string>
+    <string name="native_widget_configure">配置</string>
+</resources>

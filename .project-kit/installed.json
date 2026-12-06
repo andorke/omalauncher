@@ -1,0 +1,107 @@
+{
+  "files": {
+    ".agents/skills/android-hidden-api/SKILL.md": "6162abf387c0c214117432746e7ea28f8a8aa98eb133b3585557b499a212bb63",
+    ".agents/skills/android-ml-hardware/SKILL.md": "7a87ef4ed96a9fd27c46434f0a079a3fbf86b7f62f74fe3a1e62d63b1d33fc58",
+    ".agents/skills/android-ml-hardware/references/executorch-qnn.md": "6aa66cd7c0a249922580621a302867f6f3905a241fc5115f6c63826b3a424812",
+    ".agents/skills/android-ml-hardware/references/litert-stack.md": "317d73c41c7f47f9131e84e4a3322673fdc0f1f3923579201441c68ecf8834e4",
+    ".agents/skills/android-ml-hardware/references/llama-cpp-android.md": "7427f260c1b6bd847016f85a24ebea407b4eb2d70a74e70d557d09651ce48292",
+    ".agents/skills/android-ml-hardware/references/measurement-and-memory.md": "bafeef6b4d23b4228f1760bca78ffb00711c9aae4889e4ced58d747d7f00708d",
+    ".agents/skills/android-ml-hardware/references/soc-and-npu-access.md": "f95c36d425181938fe9f9c145c06c90e72df388d6c6810bd9e3a2c0359d6ae4e",
+    ".agents/skills/android-native-cpp/SKILL.md": "e212302bf5294212b6b3f10ebb6ed5acf22702681187cd587131b655a6ea980c",
+    ".agents/skills/android-native-cpp/references/build-and-packaging.md": "e2fc99ba097a72048f309341226104e3e16fcb040dc0307de399cc7c1ad619e6",
+    ".agents/skills/android-native-cpp/references/crash-and-sanitizers.md": "1ccea89b3958986530c40fd3568d5c0a413d8b47c69b895e13afda4fc074932c",
+    ".agents/skills/android-native-cpp/references/jni-rules.md": "9fc952af26cce91f74319a9f5230876eca31f1046b5695e0ea3f52cf25a0827e",
+    ".agents/skills/android-native-cpp/references/profiling.md": "08eeb0576433311e3c02383057807a2dde3af747faf4767a2294d7401624cb40",
+    ".agents/skills/litert/LICENSE": "526431305126df513e201e454f0d8e507fdfb7569926364fa52d63ff7c8fe8af",
+    ".agents/skills/litert/README.md": "b700f3debbc0b54d0f3edd52505531d53af62b14fa2f1600906f4c52ef7107e4",
+    ".agents/skills/litert/SKILL.md": "2fce6c4786a7c6ee06169df704d88daf55baa8e2d6526db5e60df4d01e6cdd96",
+    ".agents/skills/litert/references/gpu-acceleration.md": "0d3821efdcef5ad19a2472f809684eefa083d44488276ed7bce44c34f7c7a1b0",
+    ".agents/skills/litert/references/litert-lm.md": "b722c8aba8c9f779e1141189d5d54160a4db3d700ab8a2dea2cda1201dca9ca2",
+    ".agents/skills/litert/references/migration.md": "58a87c86cf4e64bdd5578c83aaed39473f18eedb8d0fe1b065361597cff6f1a2",
+    ".agents/skills/litert/references/model-conversion.md": "ee9a5cf28e4156b8d2ed442e0ddd1b58413c841ceb562653a9d4e056a149d229",
+    ".agents/skills/litert/references/npu-acceleration.md": "c1165d4e963f1ef0f2d475dabebe25c0d898e52b9b625713c800487afc835b6a",
+    ".agents/skills/material-3/CONTRIBUTING.md": "2f856cea84abb36cfa6a69c3d10f4ab404e9189b56ce0974f472c6c50d7868a4",
+    ".agents/skills/material-3/LICENSE": "032688e90ca77b75568e8e0d8c4dcd6d541f0a02041877ce0cdca4f3d8c4cc0e",
+    ".agents/skills/material-3/README.md": "7ae0532d358e05fadfb97615f422f7edd4242d653cb58649a295df8c59731b12",
+    ".agents/skills/material-3/SKILL.md": "94188eba269027d825c4116c3da206056efe1ebac157b3cf5aff43ff5cd5380c",
+    ".agents/skills/material-3/assets/m3-hero.png": "e10843685e5c0b849c31ede6cedd131a80adbdbaa7ceeba39be099ba21eabe67",
+    ".agents/skills/material-3/references/color-system.md": "f8cd3649ee72710722b2af1c58fdd59b5bca84247f3aa7a41dd718a3610d21d9",
+    ".agents/skills/material-3/references/component-catalog.md": "8f6abb1c5b2cbddd5e25b40e08645cbbd7a8b08ff2ef1c95fd2e9656164b8496",
+    ".agents/skills/material-3/references/layout-and-responsive.md": "3ab6a538dcb78aea1ff9de399397e9a53546aca90d069918823ccf4036bd04c7",
+    ".agents/skills/material-3/references/navigation-patterns.md": "9108e572d2ecfcdeec999b9e0c6326a887eb55ba3493b4c05181de7245f6f6e5",
+    ".agents/skills/material-3/references/theming-and-dynamic-color.md": "01b36327768ecd2e21b10fc5c01bbd02b5d826370834683d46af70428ec85852",
+    ".agents/skills/material-3/references/typography-and-shape.md": "d5a04981ee819a9c7b0691707fedd411a2e33fdb47de9b3cf98cd45621d50f03",
+    ".gitignore": "fb2cd85f494528f4a553cf28c8579264ef402e4f371696639c2fba2552a75ff2",
+    "AGENTS.md": "e6c2eb7cc39242c78ed22319df8753784238fe28aa9978ff96ee7238266878c0",
+    "scripts/openspec": "06c89a37e4897f1a3da5afca4fe31693bfee69d7bc1130537e69bce0a00374fe"
+  },
+  "openspec": {
+    "files": {
+      ".agents/skills/openspec-apply-change/SKILL.md": "a8933b263ab01b4ce0a04ac805bd5321cadab78c84b6717b8617fea7eb2dc7dc",
+      ".agents/skills/openspec-archive-change/SKILL.md": "8ea5eb23ac050a781616c7b951228c9763f62fccb7e0a6537f286679f1c01a08",
+      ".agents/skills/openspec-bulk-archive-change/SKILL.md": "ecdd713771651c50970c4ccf8167d5ecb0e2dbdffecc3f471f18123db31ab35c",
+      ".agents/skills/openspec-continue-change/SKILL.md": "66c2eba5d06c3650719bc2813e0a54c85761a1a08aea358bd0dbe0052fe7d7a6",
+      ".agents/skills/openspec-explore/SKILL.md": "8eb7074d34277cf09e630ebd189a127154b8007d48445824b2c4c676806d501a",
+      ".agents/skills/openspec-ff-change/SKILL.md": "78a8fa3e1524cfe166ac67ec36954095d09fa2f6c0ee26400390d84c2656f022",
+      ".agents/skills/openspec-new-change/SKILL.md": "fb538f6c146e3eb703c2418d0fa09b062afef61319f4230b79471f5b40f025de",
+      ".agents/skills/openspec-onboard/SKILL.md": "cfca0c17fdcc439ef4c18c97916c8b6e4302affe02d5b6d1e212ace4dbea44aa",
+      ".agents/skills/openspec-propose/SKILL.md": "e353e74472fdef44af4af2c646348085b5b87df60efe06949ca401ff00c972e6",
+      ".agents/skills/openspec-sync-specs/SKILL.md": "75556d2ca69892525698a0c681e0c3deead1e25f3b7b9be5449eaaf1621f026b",
+      ".agents/skills/openspec-update-change/SKILL.md": "ca7ef061078b2260be47c2654e7df29b4c81ac1173dc73cbd565c3ea40879e87",
+      ".agents/skills/openspec-verify-change/SKILL.md": "3b86fbb9734fdb6b942dd12d0afa4247457aa7f212bb48832eae133f5e66880a"
+    },
+    "scope": "project",
+    "tools": [
+      "codex"
+    ],
+    "version": "2.2.0"
+  },
+  "preset": "android",
+  "rules_sha256": "33dfef84bc8e8bc65c56caedfde7598420afe47302634f0f84be519d5c59fc90",
+  "schema_version": 1,
+  "skills": {
+    "codex/android-hidden-api": {
+      "license": "See the installed package LICENSE/NOTICE",
+      "revision": null,
+      "sha256": "46e0af37c9670c47ead911cfa441f994d77a567272cb603005ce169218c71f0e",
+      "source": "~/.codex/library/skills/android-hidden-api",
+      "upstream": null,
+      "version": null
+    },
+    "codex/android-ml-hardware": {
+      "license": "See the installed package LICENSE/NOTICE",
+      "revision": null,
+      "sha256": "7fd2c4b229c40c60e029b3f04a9aeaae719681093861327777c85a8f8c716590",
+      "source": "~/.codex/library/skills/android-ml-hardware",
+      "upstream": null,
+      "version": null
+    },
+    "codex/android-native-cpp": {
+      "license": "See the installed package LICENSE/NOTICE",
+      "revision": null,
+      "sha256": "28ee0abfa3e3db8128c0175aa7d59499deb7cc80e5dde6e1fbb769be04ef782a",
+      "source": "~/.codex/library/skills/android-native-cpp",
+      "upstream": null,
+      "version": null
+    },
+    "codex/litert": {
+      "license": "See the installed package LICENSE/NOTICE",
+      "revision": null,
+      "sha256": "8e549c1e56454c5973d8d6f484eb88571053aee578b66880d66ff6664c36b7c3",
+      "source": "~/.codex/library/skills/litert",
+      "upstream": null,
+      "version": null
+    },
+    "codex/material-3": {
+      "license": "See the installed package LICENSE/NOTICE",
+      "revision": null,
+      "sha256": "7879967c65da9e8d93d18ec067703df97ff65cb29e3b7bcf25a2dcd76227ea7f",
+      "source": "~/.codex/library/skills/material-3",
+      "upstream": null,
+      "version": null
+    }
+  },
+  "tools": [
+    "codex"
+  ]
+}

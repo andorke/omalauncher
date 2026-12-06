@@ -30,6 +30,7 @@ import dev.omalauncher.widgets.isFacePage
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.Shortcut
 import dev.omalauncher.widgets.HomeItem
+import dev.omalauncher.widgets.NativeWidgetItem
 import dev.omalauncher.widgets.WidgetLayout
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Box
@@ -137,8 +138,8 @@ private class Grid(
         c: Cell,
         item: HomeItem,
     ): Cell {
-        val w = if (item.resizable) c.w.coerceIn(1, cols) else 1
-        val h = if (item.resizable) c.h.coerceIn(1, rows) else 1
+        val w = if (item.resizable || item is NativeWidgetItem) c.w.coerceIn(1, cols) else 1
+        val h = if (item.resizable || item is NativeWidgetItem) c.h.coerceIn(1, rows) else 1
         return Cell(c.x.coerceIn(0, cols - w), c.y.coerceIn(0, rows - h), w, h)
     }
 
@@ -291,6 +292,7 @@ internal fun HomeGrid(
     onGroup: (Shortcut, HomeItem) -> Unit,
     onReorder: (Shortcut, String?) -> Unit,
     onRenameFolder: (Folder, String) -> Unit,
+    onGeometry: () -> Unit = {},
     modifier: Modifier = Modifier,
     room: Dp = 0.dp,
     turned: Boolean = false,
@@ -342,7 +344,7 @@ internal fun HomeGrid(
         val window = LocalWindowInfo.current.containerSize
         val windowSize = "${minOf(window.width, window.height)}x${maxOf(window.width, window.height)}"
         val used by remember(slots, itemsOn, layout) {
-            derivedStateOf { slots.flatten().flatMap(itemsOn).maxOfOrNull { item -> layout.cell(item.key)?.let { if (item.resizable) it.bottom else it.y + 1 } ?: 0 } ?: 0 }
+            derivedStateOf { slots.flatten().flatMap(itemsOn).maxOfOrNull { item -> layout.cell(item.key)?.let { if (item.resizable || item is NativeWidgetItem) it.bottom else it.y + 1 } ?: 0 } ?: 0 }
         }
         val cols = layout.columns
         val grid =
@@ -399,6 +401,12 @@ internal fun HomeGrid(
             layout.geometry = Triple(grid.cellW, grid.cellH, gap)
             layout.pageSize = wide.width to wide.height
             layout.turned = turned
+            layout.nativeReserved = if (deckPage != null && deckRectProvider != null) {
+                val bottom = deckRectProvider().bottom
+                val rows = kotlin.math.ceil((bottom - grid.pad.top) / grid.cellH).toInt().coerceIn(0, grid.rows)
+                mapOf(deckPage to listOf(Cell(0, 0, grid.cols, rows)))
+            } else emptyMap()
+            onGeometry()
         }
         val grab = with(density) { 20.dp.roundToPx() }
         val sideGrab = with(density) { 36.dp.roundToPx() }
@@ -516,7 +524,7 @@ internal fun HomeGrid(
                             val (slots, grids) = current
                             val (dPage, dGrid, _) = latestDeck
                             val over = pagesAt(pager.targetPage, slots)
-                            val g = gridFor(over, grids, dPage, dGrid)
+                            val g = if (item is NativeWidgetItem) gridFor(over, grids) else gridFor(over, grids, dPage, dGrid)
                             val side = g.side(position)
                             val at = g.local(position, side)
                             val page = over.getOrNull(side)
@@ -531,7 +539,7 @@ internal fun HomeGrid(
                             val others = placedOn(page, g).filter { it.first.key != item.key }
                             val under = others.lastOrNull { (o, r) -> g.rect(o, r).has(at) }
                             val groups = item is Shortcut && (under?.first is Shortcut || under?.first is Folder)
-                            val target = under?.takeIf { groups || (!inFolder && !item.isFace && !it.first.isFace) }
+                            val target = under?.takeIf { item !is NativeWidgetItem && it.first !is NativeWidgetItem && (groups || (!inFolder && !item.isFace && !it.first.isFace)) }
                             val onlyFaces = isFacePage(page) && !item.isFace
                             arrange.grouping = groups
                             arrange.swapWith = target?.first?.key
@@ -543,7 +551,7 @@ internal fun HomeGrid(
                                 } else {
                                     val x = g.colLine(at - hold).coerceIn(0, (g.cols - cell.w).coerceAtLeast(0))
                                     val y = g.rowLine(at - hold).coerceIn(0, (g.rows - cell.h).coerceAtLeast(0))
-                                    Cell(x, y, cell.w, cell.h).takeIf { n -> others.none { it.second.overlaps(n) } }
+                                    Cell(x, y, cell.w, cell.h).takeIf { n -> others.none { it.second.overlaps(n) } && (item !is NativeWidgetItem || layout.nativeReserved[page].orEmpty().none { it.overlaps(n) }) }
                                 }
                         }
                         val page = arrange.page
@@ -601,7 +609,11 @@ internal fun HomeGrid(
                         val (dPage, dGrid, dRectProvider) = latestDeck
                         val dRect = dRectProvider?.invoke()
                         val shown = pagesAt(pager.currentPage, slots)
-                        val g = gridFor(shown, grids, dPage, dGrid)
+                        val baseGrid = gridFor(shown, grids)
+                        val baseSide = baseGrid.side(start)
+                        val nativeHit = shown.getOrNull(baseSide)?.let { p -> placedOn(p, baseGrid).any { (i, c) -> i is NativeWidgetItem && baseGrid.rect(i, c).has(baseGrid.local(start, baseSide)) } } == true
+                        val nativeSelected = shown.any { p -> itemsOn(p).any { it.key == sel && it is NativeWidgetItem } }
+                        val g = if (nativeHit || nativeSelected) baseGrid else gridFor(shown, grids, dPage, dGrid)
                         val side = g.side(start)
                         val page = shown.getOrElse(side) { shown[0] }
                         val at = g.local(start, side)
@@ -711,18 +723,22 @@ internal fun HomeGrid(
                             try {
                                 val rect = g.rect(item, cell)
                                 val edges = if (item.resizable) g.edges(edgesAt(rect, selAt, grab, sideGrab)) else Edges(false, false, false, false)
+                                val allowedEdges = (item as? NativeWidgetItem)?.dimensions?.let { d ->
+                                    Edges(edges.left && d.horizontal, edges.top && d.vertical, edges.right && d.horizontal, edges.bottom && d.vertical)
+                                } ?: edges
                                 when {
-                                    edges.any -> {
-                                        val others = placed.filter { it.first.key != item.key }.map { it.second }
+                                    allowedEdges.any -> {
+                                        val others = placed.filter { it.first.key != item.key }.map { it.second } + if (item is NativeWidgetItem) layout.nativeReserved[shown[selSide]].orEmpty() else emptyList()
                                         trackUntilUp(down.id) { position ->
                                             val minW = item.minSize.first.coerceAtMost(g.cols)
                                             val minH = item.minSize.second
                                             val p = g.local(position, selSide)
-                                            val x0 = if (edges.left) g.colLine(p).coerceAtMost(cell.right - minW) else cell.x
-                                            val x1 = if (edges.right) g.colLine(p).coerceAtLeast(cell.x + minW) else cell.right
-                                            val y0 = if (edges.top) g.rowLine(p).coerceAtMost(cell.bottom - minH) else cell.y
-                                            val y1 = if (edges.bottom) g.rowLine(p).coerceAtLeast(cell.y + minH) else cell.bottom
-                                            val next = Cell(x0, y0, x1 - x0, y1 - y0)
+                                            val x0 = if (allowedEdges.left) g.colLine(p).coerceAtMost(cell.right - minW) else cell.x
+                                            val x1 = if (allowedEdges.right) g.colLine(p).coerceAtLeast(cell.x + minW) else cell.right
+                                            val y0 = if (allowedEdges.top) g.rowLine(p).coerceAtMost(cell.bottom - minH) else cell.y
+                                            val y1 = if (allowedEdges.bottom) g.rowLine(p).coerceAtLeast(cell.y + minH) else cell.bottom
+                                            val proposed = Cell(x0, y0, x1 - x0, y1 - y0)
+                                            val next = if (item is NativeWidgetItem && item.grid != null) item.dimensions?.resize(cell, proposed, item.grid) ?: cell else proposed
                                             if (others.none { it.overlaps(next) }) layout.set(item.key, next)
                                         }
                                         layout.save()
@@ -740,6 +756,7 @@ internal fun HomeGrid(
                         }
 
                         val hit = placed.lastOrNull { (i, c) -> g.rect(i, c).has(at) }
+                        if (hit?.first is NativeWidgetItem) return@awaitEachGesture
                         if (hit?.first?.isFace == true) {
                             if (!awaitLongPress(down.id, start)) return@awaitEachGesture
                             val held = SystemClock.uptimeMillis()
@@ -1134,12 +1151,16 @@ private fun TiledPage(
                         size = androidx.compose.ui.geometry.Size(r.width.toFloat(), r.height.toFloat()),
                         style = Stroke(3.dp.toPx()),
                     )
-                    for (p in listOf(
-                        Offset(r.center.x.toFloat(), r.top.toFloat()),
-                        Offset(r.center.x.toFloat(), r.bottom.toFloat()),
-                        Offset(r.left.toFloat(), r.center.y.toFloat()),
-                        Offset(r.right.toFloat(), r.center.y.toFloat()),
-                    )) {
+                    val native = sel as? NativeWidgetItem
+                    val horizontal = native?.dimensions?.let { if (grid.turned) it.vertical else it.horizontal } ?: true
+                    val vertical = native?.dimensions?.let { if (grid.turned) it.horizontal else it.vertical } ?: true
+                    val handles = listOfNotNull(
+                        if (vertical) Offset(r.center.x.toFloat(), r.top.toFloat()) else null,
+                        if (vertical) Offset(r.center.x.toFloat(), r.bottom.toFloat()) else null,
+                        if (horizontal) Offset(r.left.toFloat(), r.center.y.toFloat()) else null,
+                        if (horizontal) Offset(r.right.toFloat(), r.center.y.toFloat()) else null,
+                    )
+                    for (p in handles) {
                         drawCircle(Palette.background, handle / 2f + 2.dp.toPx(), p)
                         drawCircle(Palette.accent, handle / 2f, p)
                     }

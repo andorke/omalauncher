@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">Виджеты</string>
+    <string name="native_widgets_close">Закрыть</string>
+    <string name="native_widgets_all">Все виджеты</string>
+    <string name="native_widgets_search">Поиск приложений и виджетов</string>
+    <string name="native_widgets_empty">Виджеты не найдены</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">Добавить</string>
+    <string name="native_widget_does_not_fit">Виджет не помещается на этом экране.</string>
+    <string name="native_widget_unavailable">Виджет недоступен. Проверь приложение или профиль.</string>
+    <string name="native_widget_add_again">Добавить заново</string>
+    <string name="native_widget_failed">Не удалось добавить виджет. Попробуй ещё раз.</string>
+    <string name="native_widget_configure">Настроить</string>
+</resources>

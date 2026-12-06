@@ -6,6 +6,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeFileTest {
+    @Test fun versionTwoKeepsAnEmptyHomeBeforeTheNativeWidgetPage() {
+        val decoded = HomeFile.decode(Toml.parse("""
+            version = 2
+            [[page]]
+            tiles = []
+            [[page]]
+            tiles = [ { native_widget = "android-widget:calendar", x = 0, y = 0, w = 3, h = 2 } ]
+        """.trimIndent()), 5)
+        assertEquals(2, decoded.layout.pages.size)
+        assertEquals(listOf(1, 2), HomeFile.numbers(decoded.layout.pages))
+        assertEquals(TilePage(emptyList()), decoded.layout.pages.first())
+    }
+
+    @Test fun nativeWidgetsAndLegacyTilesRoundTripAcrossScreens() {
+        val layout = HomeLayout(5, listOf(TilePage(listOf(WidgetTile("clock.owl", Cell(0, 0, 2, 1)), AppTile("example", Cell(2, 0, 1, 1)), NativeWidgetTile("android-widget:one", Cell(0, 1, 5, 2))))))
+        val cover = HomeLayout(3, listOf(TilePage(listOf(NativeWidgetTile("android-widget:one", Cell(0, 0, 3, 2))))))
+        val encoded = HomeFile.encode(emptyMap(), layout, mapOf(Screen.COVER to cover))
+        val decoded = HomeFile.decode(encoded, 5)
+        assertEquals(emptyList<String>(), decoded.problems)
+        assertEquals(cover, decoded.screens[Screen.COVER])
+        assertEquals(layout.copy(pages = listOf(TilePage((layout.pages.single() as TilePage).tiles.map(::unsized)))), decoded.layout)
+    }
+
+    @Test fun nativeWidgetReferencesKeepTheirSizeAndLocalIdentity() {
+        val source = Toml.parse("""
+            version = 2
+            columns = 5
+            extra = "keep"
+            [[page]]
+            tiles = [ { native_widget = "android-widget:calendar", x = 1, y = 2, w = 3, h = 2 } ]
+        """.trimIndent())
+        val decoded = HomeFile.decode(source, 5)
+        assertEquals(emptyList<String>(), decoded.problems)
+        val encoded = HomeFile.encode(source, decoded.layout)
+        val pages = encoded["page"] as List<*>
+        val tiles = (pages.single() as Map<*, *>)["tiles"] as List<*>
+        val tile = tiles.single() as Map<*, *>
+        assertEquals("android-widget:calendar", tile["native_widget"])
+        assertEquals(3.0, tile["w"])
+        assertEquals(2.0, tile["h"])
+        assertEquals("keep", encoded["extra"])
+    }
+
     private val layout =
         HomeLayout(
             6,
@@ -33,6 +76,7 @@ class HomeFileTest {
     private fun unsized(t: Tile) =
         when (t) {
             is WidgetTile -> t
+            is NativeWidgetTile -> t
             is AppTile -> t.copy(cell = t.cell?.copy(w = 0, h = 0))
             is FolderTile -> t.copy(cell = t.cell?.copy(w = 0, h = 0))
         }

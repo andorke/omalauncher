@@ -115,11 +115,12 @@ class HomeStore(
                         val cell = layout.cell(item.key, screen)
                         when (item) {
                             is WidgetItem -> WidgetTile(item.key, cell)
+                            is NativeWidgetItem -> NativeWidgetTile(item.key, cell)
                             is Shortcut -> AppTile(fileKey(item.key), cell)
                             is Folder -> FolderTile(item.name, item.apps.map { fileKey(it.key) }, cell)
                         }
                     }
-            if (tiles.isNotEmpty()) pages += TilePage(tiles)
+            if (tiles.isNotEmpty() || items.isEmpty()) pages += TilePage(tiles)
         }
         return HomeLayout(layout.columnsOf(screen), pages)
     }
@@ -145,6 +146,7 @@ class HomeStore(
             val key =
                 when (tile) {
                     is WidgetTile -> tile.file
+                    is NativeWidgetTile -> tile.key
                     is AppTile -> shortcutKey(tile.app)
                     is FolderTile -> tile.apps.firstNotNullOfOrNull(::shortcutKey)?.let { first -> shortcuts.items.firstOrNull { it.key == first }?.folder }
                 }
@@ -174,7 +176,7 @@ class HomeStore(
                             return@forEachIndexed
                         }
                         moves += item to page
-                        cells[item.key] = cell(tile.cell, sizeOf(item.key, screen, specs, cols), section.columns, cols, item.resizable, taken, at, problems)
+                        cells[item.key] = cell(tile.cell, sizeOf(item.key, screen, specs, cols), section.columns, cols, item.resizable || item is NativeWidgetItem, taken, at, problems)
                     }
                 }
             }
@@ -184,6 +186,7 @@ class HomeStore(
         try {
             for ((item, page) in moves) if (layout.page(item.key, screen) != page) engine.moveToPage(item, page, screen)
             for ((key, cell) in cells) if (cell == null) layout.clearCell(key, screen) else layout.set(key, cell, screen)
+            clearNativeOverlaps(screen)
             layout.save()
         } finally {
             applying = false
@@ -200,6 +203,7 @@ class HomeStore(
         var gone = false
         val placed = HashSet<String>()
         val widgets = ArrayList<Pair<WidgetSpec, Int>>()
+        val native = ArrayList<Pair<String, Int>>()
         val apps = ArrayList<Shortcut>()
         val folders = ArrayList<FolderEntry>()
         val cells = HashMap<String, Cell?>()
@@ -254,6 +258,16 @@ class HomeStore(
                         val key: String
                         val size: Pair<Int, Int>
                         when (tile) {
+                            is NativeWidgetTile -> {
+                                if (!placed.add(tile.key)) {
+                                    problems += "$at: ${tile.key} is on home already; left out here"
+                                    return@forEachIndexed
+                                }
+                                if (engine.nativeStore.entries.none { it.key == tile.key }) problems += "$at: ${tile.key} isn't bound on this phone; add it from Widgets"
+                                native += tile.key to page
+                                key = tile.key
+                                size = sizeOf(key, Screen.MAIN, specs, cols)
+                            }
                             is WidgetTile -> {
                                 if (!widget(tile.file, page, face = false, at)) return@forEachIndexed
                                 key = tile.file
@@ -274,7 +288,7 @@ class HomeStore(
                             }
                         }
                         if (key in cells) return@forEachIndexed
-                        cells[key] = cell(tile.cell, size, file.columns, cols, tile is WidgetTile, taken, at, problems)
+                        cells[key] = cell(tile.cell, size, file.columns, cols, tile is WidgetTile || tile is NativeWidgetTile, taken, at, problems)
                     }
                 }
             }
@@ -283,13 +297,27 @@ class HomeStore(
         applying = true
         try {
             for ((spec, page) in widgets) if (layout.page(spec.file.name, Screen.MAIN) != page) engine.moveToPage(WidgetItem(spec), page, Screen.MAIN)
+            for ((key, page) in native) {
+                engine.nativeStore.reference(key)
+                layout.setPage(key, page, Screen.MAIN)
+            }
             shortcuts.replace(apps, folders)
             for ((key, cell) in cells) if (cell == null) layout.clearCell(key, Screen.MAIN) else layout.set(key, cell, Screen.MAIN)
+            clearNativeOverlaps(Screen.MAIN)
             layout.save()
         } finally {
             applying = false
         }
         return gone
+    }
+
+    private fun clearNativeOverlaps(screen: Screen) {
+        for ((page, items) in engine.itemsByPageOn(screen)) {
+            val taken = items.filterNot { it is NativeWidgetItem }.mapNotNull { layout.cell(it.key, screen) } +
+                if (screen == layout.screen) layout.nativeReserved[page].orEmpty() else emptyList()
+            val native = items.filterIsInstance<NativeWidgetItem>().mapNotNull { item -> layout.cell(item.key, screen)?.let { item.key to it } }
+            for (key in dev.omalauncher.appwidgets.nativeWidgetConflicts(native, taken)) layout.clearCell(key, screen)
+        }
     }
 
     private fun sizeOf(

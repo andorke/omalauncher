@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">الأدوات</string>
+    <string name="native_widgets_close">إغلاق</string>
+    <string name="native_widgets_all">كل الأدوات</string>
+    <string name="native_widgets_search">البحث عن تطبيقات وأدوات</string>
+    <string name="native_widgets_empty">لم يتم العثور على أدوات</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">إضافة</string>
+    <string name="native_widget_does_not_fit">هذه الأداة لا تتسع في هذه الشاشة.</string>
+    <string name="native_widget_unavailable">الأداة غير متاحة. تحقق من التطبيق أو الملف الشخصي.</string>
+    <string name="native_widget_add_again">إضافة من جديد</string>
+    <string name="native_widget_failed">تعذرت إضافة الأداة. حاول مرة أخرى.</string>
+    <string name="native_widget_configure">إعداد</string>
+</resources>

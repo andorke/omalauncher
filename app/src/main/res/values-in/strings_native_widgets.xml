@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_widgets_title">Widget</string>
+    <string name="native_widgets_close">Tutup</string>
+    <string name="native_widgets_all">Semua widget</string>
+    <string name="native_widgets_search">Cari aplikasi dan widget</string>
+    <string name="native_widgets_empty">Widget tidak ditemukan</string>
+    <string name="native_widgets_size">%1$d × %2$d</string>
+    <string name="native_widgets_add">Tambahkan</string>
+    <string name="native_widget_does_not_fit">Widget ini tidak muat di layar ini.</string>
+    <string name="native_widget_unavailable">Widget tidak tersedia. Periksa aplikasi atau profilnya.</string>
+    <string name="native_widget_add_again">Tambahkan lagi</string>
+    <string name="native_widget_failed">Tidak dapat menambahkan widget. Coba lagi.</string>
+    <string name="native_widget_configure">Konfigurasi</string>
+</resources>

@@ -105,11 +105,13 @@ class WidgetEngine(
     private val instances = mutableStateMapOf<String, WidgetInstance>()
     val layout = WidgetLayout(context)
     val shortcuts = Shortcuts(context, layout)
+    val nativeStore = dev.omalauncher.appwidgets.NativeWidgetStore(File(context.noBackupFilesDir, "native-widgets.json"))
 
     val home =
         HomeStore(context, this, runtime).also { home ->
             layout.onSave = home::changed
             shortcuts.onSave = home::changed
+            nativeStore.onChanged = home::changed
         }
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, e -> Log.e("widgets", "a widget's job failed", e) })
@@ -367,6 +369,7 @@ class WidgetEngine(
         for (item in itemsOn(page)) {
             when (item) {
                 is WidgetItem -> removeWidget(item.spec)
+                is NativeWidgetItem -> runtime.nativeWidgets.flow.remove(item.key)
                 is Shortcut, is Folder -> shortcuts.remove(item.key)
             }
             layout.remove(item.key)
@@ -381,6 +384,7 @@ class WidgetEngine(
     ) {
         when (item) {
             is WidgetItem -> if (screen == layout.screen) placeOnPage(item.key, page) else layout.setPage(item.key, page, screen)
+            is NativeWidgetItem -> layout.setPage(item.key, page, screen)
             is Shortcut, is Folder -> shortcuts.move(item.key, page, screen)
         }
     }
@@ -490,16 +494,18 @@ class WidgetEngine(
     fun itemsByPageOn(screen: Screen): Map<Int, List<HomeItem>> {
         if (screen == layout.screen) return itemsByPage
         val widgets = specs.filter(::onHome).map { spec -> WidgetItem(spec.onPage(layout.pageOn(spec.file.name, spec.program?.page ?: if (spec.isFace) FACE_PAGE else 1, screen))) }
-        return (widgets + shortcuts.onGrid(screen)).groupBy { it.page }
+        return homeItemsByPage(widgets + shortcuts.onGrid(screen) + nativeItems(screen), dev.omalauncher.ui.LauncherStyle.agentDeck)
     }
 
     private val itemsByPage by derivedStateOf {
-        (specs.filter(::onHome).map(::WidgetItem) + shortcuts.onGrid()).groupBy { it.page }
+        homeItemsByPage(specs.filter(::onHome).map(::WidgetItem) + shortcuts.onGrid() + nativeItems(layout.screen), dev.omalauncher.ui.LauncherStyle.agentDeck)
     }
 
     private val pageList by derivedStateOf {
-        (specs.filter(::onHome).map { it.page } + shortcuts.onGrid().map { it.page }).distinct().sorted().ifEmpty { listOf(1) }
+        itemsByPage.keys.sorted().ifEmpty { listOf(1) }
     }
+
+    private fun nativeItems(screen: Screen) = nativeStore.entries.filterNot { it.removing }.map { runtime.nativeWidgets.item(it, screen) }
 
     val pages: List<Int> get() = pageList
 

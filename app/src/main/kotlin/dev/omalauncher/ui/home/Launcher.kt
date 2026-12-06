@@ -222,6 +222,8 @@ private fun DesktopScreen(
 
     LaunchedEffect(handlers) { runtime.widgets.appHandlers = handlers }
 
+    NativeWidgetPicker(runtime, state)
+
     val drawer = runtime.widgets.drawerPanel()
     val shownPanels by remember(state, drawer) {
         derivedStateOf { setOfNotNull(drawer?.takeIf { state.drawer.value > 0f }, state.pulled?.takeIf { state.pull.value > 0f }) }
@@ -384,6 +386,7 @@ private fun DesktopScreen(
         runtime = runtime,
         host = dockHost,
         onRenameFolder = dockState::rename,
+        onWidgets = { app -> state.pickNativeWidgets(runtime, app.component.packageName, runtime.nativeWidgets.profile(app.profile)) },
         onRemoveApp = dockState::removeApp,
         onMoveApp = dockState::moveApp,
         liftProgress = folderLift,
