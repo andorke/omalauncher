@@ -1,5 +1,7 @@
 package dev.omalauncher.ui.home
 
+import android.graphics.Rect
+import android.view.View
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -49,11 +51,18 @@ internal fun shortcutMenu(
     page: () -> Int,
     onOpen: () -> Unit = {},
     onPinned: () -> Unit = {},
+    launchFrom: View? = null,
+    launchBounds: () -> Rect? = { null },
 ) = ShortcutMenu(
     load = { runtime.androidApps.offered(app) },
     open = {
-        onOpen()
-        runtime.androidApps.open(it)
+        if (launchFrom == null) {
+            onOpen()
+            runtime.androidApps.open(it)
+        } else {
+            runtime.androidApps.open(it, launchFrom, launchBounds())
+            onOpen()
+        }
     },
     pin = { offered ->
         runtime.androidApps.pin(offered) {

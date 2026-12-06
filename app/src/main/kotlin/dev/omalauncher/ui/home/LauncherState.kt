@@ -5,22 +5,44 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.platform.LocalView
 import kotlinx.coroutines.Dispatchers
 import dev.omalauncher.Runtime
 import dev.omalauncher.ui.settings.SettingsPage
 
 class LauncherState {
-    val drawer = Animatable(0f)
+    var drawerProgress by mutableFloatStateOf(0f)
+        private set
+    val drawerShown by derivedStateOf(structuralEqualityPolicy()) { drawerProgress > .01f }
+    val drawerBarActive by derivedStateOf(structuralEqualityPolicy()) { drawerInputActive || drawerProgress > .35f }
+    val drawerFullyOpen by derivedStateOf(structuralEqualityPolicy()) { drawerProgress == 1f && !drawerDragging }
+    var drawerDragging by mutableStateOf(false)
+        private set
+    var drawerInputActive by mutableStateOf(false)
+        private set
+    var drawerHeightPx by mutableFloatStateOf(1f)
+
+    private var drawerTargetOpen = false
+    private var drawerDragStartedOpen = false
+    private var drawerAnimation: Job? = null
+    private var drawerIme: DrawerIme? = null
+    internal val drawerImeBottom get() = drawerIme?.viewportBottom ?: -1
 
     var onSettings: (SettingsPage, Int) -> Unit = { _, _ -> }
 
@@ -33,8 +55,9 @@ class LauncherState {
     var homeMenuOpen by mutableStateOf(false)
     var nativeWidgetPicker by mutableStateOf<NativeWidgetPickerRequest?>(null)
 
-    val homeCovered: Boolean
-        get() = drawer.value > 0.99f || shared != null || sharing != null || nativeWidgetPicker != null
+    val homeCovered by derivedStateOf(structuralEqualityPolicy()) {
+        drawerProgress > 0.99f || shared != null || sharing != null || nativeWidgetPicker != null
+    }
 
     fun closeScreens() {
         homeMenuOpen = false
@@ -49,7 +72,7 @@ class LauncherState {
 
     val stripEntry = FocusRequester()
 
-    fun focusHome() = drawer.value == 0f && pulled == null && !homeMenuOpen && nativeWidgetPicker == null && homeEntry.requestFocus()
+    fun focusHome() = drawerProgress == 0f && pulled == null && !homeMenuOpen && nativeWidgetPicker == null && homeEntry.requestFocus()
 
     var wallpaperOffset by mutableFloatStateOf(0.5f)
 
@@ -62,7 +85,7 @@ class LauncherState {
     var statusBarAway by mutableStateOf(false)
 
     val fullScreen: Boolean
-        get() = statusBarAway && drawer.value < 0.01f && !homeMenuOpen && nativeWidgetPicker == null && shared == null && sharing == null
+        get() = statusBarAway && !drawerShown && !homeMenuOpen && nativeWidgetPicker == null && shared == null && sharing == null
 
     var currentPage by mutableStateOf(1)
 
@@ -78,19 +101,24 @@ class LauncherState {
 
     var onHomeAgain: () -> Unit = {}
 
-    var homeFolderOpen by mutableStateOf(false)
+    internal val folders = FolderSession()
 
-    var dockFolderOpen by mutableStateOf(false)
+    internal val arrange = Arrange()
 
-    var closeHomeFolder: () -> Unit = {}
+    internal val dockFolderBounds = HashMap<String, androidx.compose.ui.geometry.Rect>()
 
-    var closeHomeFolderHandover: () -> Unit = {}
+    internal val homeFolderBounds = HashMap<String, androidx.compose.ui.geometry.Rect>()
 
-    var closeDockFolder: () -> Unit = {}
+    internal var gridBridge: HomeGridBridge? = null
+
+    internal var dockTargetFor: (androidx.compose.ui.geometry.Offset, dev.omalauncher.widgets.HomeItem) -> String? = { _, _ -> null }
+
+    internal var dropIntoDock: (dev.omalauncher.widgets.Shortcut, CarrySource, String) -> Unit = { _, _, _ -> }
+
+    internal var removeDockSource: (CarrySource.Dock) -> Unit = {}
 
     fun closeFolders() {
-        closeHomeFolder()
-        closeDockFolder()
+        folders.dismiss()
     }
 
     /** Compose animations need a composition's frame clock. */
@@ -100,23 +128,54 @@ class LauncherState {
     @Composable
     fun bindScope() {
         val s = rememberCoroutineScope()
+        val view = LocalView.current
+        val ime = remember(view) { DrawerIme(view) }
         SideEffect { composeScope = s }
+        DisposableEffect(ime) {
+            drawerIme = ime
+            onDispose {
+                ime.finish(false)
+                if (drawerIme === ime) drawerIme = null
+            }
+        }
     }
 
-    private fun animate(
-        target: Float,
-        stiffness: Float,
-    ) = composeScope?.launch { drawer.animateTo(target, spring(stiffness = stiffness)) }
-        ?: scope.launch { drawer.snapTo(target) }
+    private fun slideDrawer(open: Boolean, initialVelocity: Float = 0f): Job {
+        drawerAnimation?.cancel()
+        if (open) folders.dismiss()
+        drawerTargetOpen = open
+        drawerDragging = false
+        if (!open && drawerIme?.linked != true) drawerInputActive = false
+        if (open && drawerProgress >= 0.72f) drawerInputActive = true
+        val target = if (open) 1f else 0f
+        val frameScope = composeScope
+        return (frameScope ?: scope).launch {
+            if (frameScope != null && drawerProgress != target) {
+                animate(drawerProgress, target, initialVelocity,
+                    spring(stiffness = if (open) Spring.StiffnessMediumLow else Spring.StiffnessMedium)) { progress, _ ->
+                    moveDrawer(progress)
+                    if (open && !drawerInputActive && progress >= 0.72f) drawerInputActive = true
+                }
+            }
+            moveDrawer(target)
+            drawerIme?.finish(open)
+            drawerInputActive = open
+        }.also { drawerAnimation = it }
+    }
 
-    fun open() = animate(1f, Spring.StiffnessMediumLow)
+    fun open(): Job = slideDrawer(open = true)
 
-    fun close() = animate(0f, Spring.StiffnessMedium)
+    fun close(): Job = slideDrawer(open = false)
 
     /** Compose animations pause while the launcher is in the background, and could leave an invisible drawer catching touches. */
-    fun closeNow() =
-        scope.launch {
-            drawer.snapTo(0f)
+    fun closeNow(): Job {
+        drawerAnimation?.cancel()
+        drawerTargetOpen = false
+        drawerDragging = false
+        drawerProgress = 0f
+        drawerIme?.finish(false)
+        drawerInputActive = false
+        return scope.launch {
             if (pulled != null && pull.targetValue > 0.5f) {
                 pull.snapTo(1f)
             } else {
@@ -124,14 +183,34 @@ class LauncherState {
                 pulled = null
             }
         }
+    }
 
-    fun toggle() = if (drawer.targetValue > 0.5f) close() else open()
+    fun toggle() = if (drawerTargetOpen) close() else open()
 
-    private var lastDragUp = false
+    fun dragDrawerBy(dy: Float) {
+        val travel = drawerHeightPx.coerceAtLeast(1f)
+        if (dy == 0f) return
+        if (!drawerDragging) {
+            if (dy < 0f && drawerProgress >= 1f || dy > 0f && drawerProgress <= 0f) return
+            if (dy < 0f && folders.hasOpen) folders.dismiss()
+            drawerAnimation?.cancel()
+            drawerDragStartedOpen = drawerTargetOpen || drawerProgress > .7f
+            drawerDragging = true
+            if (drawerProgress > 0f && dy > 0f) drawerIme?.begin(drawerProgress, travel)
+        }
+        moveDrawer(drawerProgress - dy / travel)
+    }
 
-    fun dragBy(fraction: Float) = scope.launch {
-        if (fraction != 0f) lastDragUp = fraction > 0
-        drawer.snapTo((drawer.value + fraction).coerceIn(0f, 1f)) }
+    private fun moveDrawer(progress: Float) {
+        drawerProgress = progress.coerceIn(0f, 1f)
+        drawerIme?.follow(drawerProgress)
+    }
+
+    fun settleDrawer(velocity: Float, flingThreshold: Float) {
+        if (!drawerDragging) return
+        val open = drawerSettlesOpen(drawerProgress, drawerDragStartedOpen, velocity, flingThreshold)
+        slideDrawer(open, -velocity / drawerHeightPx.coerceAtLeast(1f))
+    }
 
     val pull = Animatable(0f)
 
@@ -173,17 +252,14 @@ class LauncherState {
         }
     }
 
-    fun settle(velocity: Float) {
-        when {
-            velocity < -800f -> open()
-            velocity > 800f -> close()
-            // Compose sometimes reports 0 velocity for the first gesture after resuming.
-            velocity == 0f && drawer.value > 0.05f -> if (lastDragUp) open() else close()
-            drawer.value > 0.2f -> open()
-            else -> close()
-        }
-    }
 }
+
+internal fun drawerSettlesOpen(progress: Float, startedOpen: Boolean, velocity: Float, flingThreshold: Float): Boolean =
+    when {
+        velocity < -flingThreshold -> true
+        velocity > flingThreshold -> false
+        else -> progress >= if (startedOpen) .70f else .24f
+    }
 
 fun LauncherState.withAgent(
     runtime: Runtime,
@@ -192,4 +268,9 @@ fun LauncherState.withAgent(
 ) {
     val agent = runtime.agents.default ?: return show(SettingsPage.Agents)
     runtime.terminal(command(agent.bin), title, agent)
+}
+
+internal fun dockLeave(progress: Float): Float {
+    val t = (progress / 0.45f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
 }

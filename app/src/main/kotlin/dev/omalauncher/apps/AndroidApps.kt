@@ -302,8 +302,8 @@ class AndroidAppCatalog(
         return runCatching {
             val loc = IntArray(2)
             anchorView.getLocationOnScreen(loc)
-            val localX = (sourceBounds.left - loc[0]).coerceAtLeast(0)
-            val localY = (sourceBounds.top - loc[1]).coerceAtLeast(0)
+            val localX = sourceBounds.left - loc[0]
+            val localY = sourceBounds.top - loc[1]
             ActivityOptions.makeClipRevealAnimation(
                 anchorView,
                 localX,
@@ -331,6 +331,7 @@ class AndroidAppCatalog(
                         Intent(Intent.ACTION_MAIN)
                             .addCategory(Intent.CATEGORY_LAUNCHER)
                             .setComponent(component)
+                            .apply { this.sourceBounds = sourceBounds }
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
                         opts,
                     )
@@ -414,7 +415,11 @@ class AndroidAppCatalog(
         }
     }
 
-    fun open(shortcut: OfferedShortcut) = open(shortcut.ref, shortcut.user)
+    fun open(
+        shortcut: OfferedShortcut,
+        anchorView: View? = null,
+        sourceBounds: Rect? = null,
+    ) = open(shortcut.ref, shortcut.user, anchorView, sourceBounds)
 
     fun pin(
         shortcut: OfferedShortcut,

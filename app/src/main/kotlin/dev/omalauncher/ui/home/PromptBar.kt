@@ -48,7 +48,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -188,16 +187,20 @@ internal fun PromptBar(
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
     val galleryPicker =
         rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
-            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            val tab = runtime.agentHub.activeTab
             attachScope.launch {
-                for (uri in uris) attachStore.importUri(uri)
+                var added = false
+                for (uri in uris) if (attachStore.importUri(uri)) added = true
+                if (added) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
             }
         }
     val filePicker =
         rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            val tab = runtime.agentHub.activeTab
             attachScope.launch {
-                for (uri in uris) attachStore.importUri(uri)
+                var added = false
+                for (uri in uris) if (attachStore.importUri(uri)) added = true
+                if (added) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
             }
         }
     val cameraLauncher =
@@ -205,7 +208,10 @@ internal fun PromptBar(
             val file = pendingCameraFile
             pendingCameraFile = null
             if (saved && file != null) {
-                attachScope.launch { attachStore.importCameraFile(file) }
+                val tab = runtime.agentHub.activeTab
+                attachScope.launch {
+                    if (attachStore.importCameraFile(file)) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
+                }
             } else {
                 file?.delete()
             }
@@ -218,7 +224,8 @@ internal fun PromptBar(
     }
     val text = state.query
     var focused by remember { mutableStateOf(false) }
-    val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
+    var drawerOwnsInput by remember { mutableStateOf(false) }
+    val panelShown = state.drawerBarActive
     val deckDirect = state.agentDeckActive && !panelShown
     val agent = runtime.agents.default
     val deckAgent =
@@ -242,7 +249,7 @@ internal fun PromptBar(
         p: String,
         preferDeck: Boolean,
     ) {
-        val isDeckDirect = preferDeck || (state.agentDeckActive && state.drawer.value <= 0.01f)
+        val isDeckDirect = preferDeck || (state.agentDeckActive && !state.drawerShown)
         if (isDeckDirect) {
             val activeTab = runtime.agentHub.activeTab
             if (activeTab == null || runtime.agents.installed.none { it.bin == activeTab.bin }) {
@@ -341,7 +348,8 @@ internal fun PromptBar(
                     out
                 }.getOrNull()
             if (bmp != null) {
-                attachStore.importBitmap(bmp, "screen")
+                val tab = runtime.agentHub.activeTab
+                if (attachStore.importBitmap(bmp, "screen")) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
                 bmp.recycle()
             } else {
                 attachStore.lastError = AttachmentErrorKind.Failed
@@ -359,18 +367,23 @@ internal fun PromptBar(
         val item = clip.getItemAt(0)
         val uri = item.uri
         if (uri != null) {
-            attachScope.launch { attachStore.importUri(uri) }
+            val tab = runtime.agentHub.activeTab
+            attachScope.launch {
+                if (attachStore.importUri(uri)) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
+            }
             return
         }
         val pasted = item.coerceToText(context)?.toString()?.trim().orEmpty()
         if (pasted.isNotEmpty()) {
-            attachStore.attachPastedText(pasted)
+            if (attachStore.attachPastedText(pasted)) {
+                runtime.agentHub.activeTab?.gooseActions?.tryEmit(GooseAction.Attachment)
+            }
         } else {
             attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
         }
     }
 
-    fun drawer() = if (state.drawer.value > 0.01f) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
+    fun drawer() = if (state.drawerShown) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
 
     fun submit() {
         val current = state.query
@@ -450,12 +463,13 @@ internal fun PromptBar(
         }
         state.promptRequest = null
     }
-    LaunchedEffect(panelShown) {
-        // Focusing the field can raise the soft keyboard.
-        if (panelShown && !speech.listening) {
+    LaunchedEffect(state.drawerInputActive) {
+        if (state.drawerInputActive && !speech.listening) {
+            drawerOwnsInput = true
             focus.requestFocus()
             if (runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it) }?.second?.program?.keyboard != false) keyboard?.show() else keyboard?.hide()
-        } else if (!panelShown && focused && !state.agentDeckActive) {
+        } else if (!state.drawerInputActive && drawerOwnsInput) {
+            drawerOwnsInput = false
             focusManager.clearFocus()
             keyboard?.hide()
         }
@@ -650,7 +664,7 @@ internal fun PromptBar(
                                 AppsGridGlyph(scheme.primary.copy(alpha = 0.88f))
                             }
                         } else {
-                            AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                            AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
                         }
                         BasicTextField(
                             value = shown,
@@ -738,7 +752,7 @@ internal fun PromptBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (!deckDirect) {
-                        AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                        AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
                     } else {
                         Spacer(Modifier.width(10.dp))
                     }

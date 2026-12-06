@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -131,16 +130,12 @@ internal fun Runtime.gestureProblems(): List<Pair<String, List<String>>> {
 }
 
 @Composable
-internal fun Modifier.drawerSwipe(
-    state: LauncherState,
-    enabled: Boolean = true,
-): Modifier {
-    val screenHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
+internal fun Modifier.drawerSwipe(state: LauncherState): Modifier {
+    val fling = with(LocalDensity.current) { 420.dp.toPx() }
     return draggable(
         orientation = Orientation.Vertical,
-        enabled = enabled,
-        state = rememberDraggableState { dy -> state.dragBy(-dy / screenHeight) },
-        onDragStopped = { velocity -> state.settle(velocity) },
+        state = rememberDraggableState { dy -> state.dragDrawerBy(dy) },
+        onDragStopped = { velocity -> state.settleDrawer(velocity, fling) },
     )
 }
 
@@ -173,13 +168,12 @@ internal fun Modifier.homeSwipe(
 ): Modifier {
     val gestures = runtime.gestures
     val haptics = LocalHapticFeedback.current
-    val drawerShown by remember(state) { derivedStateOf { state.drawer.value > 0f } }
-    // Box is inline in Compose: reading whether the drawer shows here would recompose all of home each time it opens or closes.
-    val drags = gestures.swipeUp != Gestures.NONE || gestures.swipeDown != Gestures.NONE || drawerShown
+    val drags = gestures.swipeUp != Gestures.NONE || gestures.swipeDown != Gestures.NONE || state.drawerShown
     val density = LocalDensity.current
     val screenHeight = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
     val shadeDistancePx = with(density) { 44.dp.toPx() }
     val shadeFlingPx = with(density) { 850.dp.toPx() }
+    val drawerFlingPx = with(density) { 420.dp.toPx() }
     val drag = remember { DragTrack() }
     // Compose drops a drag under way when its handler is replaced.
     return draggable(
@@ -190,7 +184,7 @@ internal fun Modifier.homeSwipe(
                 if (drag.state == HomeDragState.Undecided && dy != 0f) {
                     drag.state =
                         when {
-                            state.drawer.value > 0f -> HomeDragState.Drawer
+                            state.drawerProgress > 0f -> HomeDragState.Drawer
                             dy < 0f && gestures.swipeUp != Gestures.NONE -> HomeDragState.Drawer
                             dy > 0f ->
                                 when (val target = runtime.swipeDownTarget()) {
@@ -205,7 +199,7 @@ internal fun Modifier.homeSwipe(
                         }
                 }
                 when (val current = drag.state) {
-                    HomeDragState.Drawer -> state.dragBy(-dy / screenHeight)
+                    HomeDragState.Drawer -> state.dragDrawerBy(dy)
                     is HomeDragState.PullPanel -> state.pullBy(dy / screenHeight)
                     is HomeDragState.NotificationShade -> {
                         current.distancePx = (current.distancePx + dy).coerceAtLeast(0f)
@@ -224,7 +218,7 @@ internal fun Modifier.homeSwipe(
         },
         onDragStopped = { velocity ->
             when (val current = drag.state) {
-                HomeDragState.Drawer -> state.settle(velocity)
+                HomeDragState.Drawer -> state.settleDrawer(velocity, drawerFlingPx)
                 is HomeDragState.PullPanel -> state.settlePull(velocity)
                 is HomeDragState.NotificationShade -> {
                     if (!current.triggered && velocity >= shadeFlingPx) {

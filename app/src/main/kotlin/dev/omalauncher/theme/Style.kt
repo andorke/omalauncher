@@ -285,7 +285,7 @@ class Style(
             Setting.Flag(
                 "agent.mascot-3d",
                 false,
-                "Render the Agent Deck mascot as volumetric 3D LED spheres; long-press the mascot or toggle its badge.",
+                "Render the agent mascot as a 3D model.",
             )
     }
 
@@ -309,15 +309,17 @@ class Style(
  */
 object StyleFile {
     /** The file's format. Bump it with a step in [MIGRATIONS] when a key is renamed or a value's meaning changes. */
-    const val VERSION = 1
+    const val VERSION = 2
     const val VERSION_KEY = "version"
+    private const val OLD_MASCOT_MODEL = "agent.mascot-model"
 
     /**
      * MIGRATIONS[n] turns a version n + 1 table into version n + 2, in place.
      * Adding a setting doesn't need one; renaming or reshaping one does, for
      * example `{ t -> t.remove("icons")?.let { t["icons.monochrome"] = it == "monochrome" } }`.
      */
-    val MIGRATIONS: List<(MutableMap<String, Any>) -> Unit> = emptyList()
+    val MIGRATIONS: List<(MutableMap<String, Any>) -> Unit> =
+        listOf({ table -> table.remove(OLD_MASCOT_MODEL) })
 
     val ALL: List<Setting<*>> =
         with(Style) {
@@ -329,7 +331,10 @@ object StyleFile {
     private val byKey = ALL.associateBy { it.key }
 
     /** A file without a version was written by hand against the current defaults.toml; one below 1 reads as the first. */
-    fun versionOf(table: Map<String, Any>) = ((table[VERSION_KEY] as? Double)?.toInt() ?: VERSION).coerceAtLeast(1)
+    fun versionOf(table: Map<String, Any>): Int {
+        val version = (table[VERSION_KEY] as? Double)?.toInt()
+        return (version ?: if (OLD_MASCOT_MODEL in table) 1 else VERSION).coerceAtLeast(1)
+    }
 
     /** A newer one (after a downgrade) is left as it is. */
     fun migrate(table: MutableMap<String, Any>) {

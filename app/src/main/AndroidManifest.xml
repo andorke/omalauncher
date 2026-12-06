@@ -45,6 +45,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
         <!-- Icon packs (Arcticons and the like) for the Style menu's picker. -->
         <intent>
             <action android:name="org.adw.launcher.THEMES" />

@@ -189,6 +189,7 @@ import dev.omalauncher.ui.home.GooseKingFrames
 import dev.omalauncher.ui.home.DeckContentSegment
 import dev.omalauncher.ui.home.DeckImageLightbox
 import dev.omalauncher.ui.home.DeckInlineImageCard
+import dev.omalauncher.ui.home.agentMotionVisible
 import dev.omalauncher.ui.home.GooseKingMatrix
 import dev.omalauncher.ui.home.parseDeckMarkdownSegments
 import dev.omalauncher.ui.home.GooseState
@@ -1632,6 +1633,7 @@ private fun NothingVoiceHero(
     modifier: Modifier = Modifier,
 ) {
     val activeAudio = speech.listening || speaker.speaking
+    val exposed = LocalWindowInfo.current.isWindowFocused
     val gooseState =
         when {
             speech.listening -> GooseState.Listening
@@ -1649,8 +1651,9 @@ private fun NothingVoiceHero(
         label = "voicePress",
     )
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(activeAudio, session.busy) {
-        if (!activeAudio && !session.busy) return@LaunchedEffect
+    val visible = agentMotionVisible() && exposed
+    LaunchedEffect(activeAudio, visible) {
+        if (!activeAudio || !visible) return@LaunchedEffect
         var last = 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
@@ -1717,6 +1720,9 @@ private fun NothingVoiceHero(
                     state = gooseState,
                     size = gooseSize,
                     audioLevel = level,
+                    is3d = LauncherStyle.mascot3d,
+                    actions = session.activeTab?.gooseActions,
+                    exposed = exposed,
                 )
             }
             if (!compact) {

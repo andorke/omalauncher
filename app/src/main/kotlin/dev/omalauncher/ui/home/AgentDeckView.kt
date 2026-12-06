@@ -503,6 +503,10 @@ fun AgentDeckView(
             var activeEgg by remember { mutableStateOf<GooseEasterEgg?>(null) }
             var eggSeq by remember { mutableIntStateOf(0) }
             var snapActive by remember { mutableStateOf(false) }
+            var snapRewinding by remember { mutableStateOf(false) }
+            var snapContactFired by remember { mutableStateOf(false) }
+            var snapSeed by remember { mutableStateOf<GooseSnapSeed?>(null) }
+            val gooseProjection = remember { GooseProjection() }
             val snapElapsedState = remember { mutableFloatStateOf(0f) }
             var snapQuoteVisible by remember { mutableStateOf(false) }
             var snapWordVisible by remember { mutableStateOf(false) }
@@ -511,63 +515,74 @@ fun AgentDeckView(
             var deckSize by remember { mutableStateOf(IntSize.Zero) }
             var deckCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
             var gooseSquareBounds by remember { mutableStateOf(Rect.Zero) }
+            val chatViewport = remember {
+                {
+                    gooseChatViewport(gooseSquareBounds, Size(deckSize.width.toFloat(), (deckSize.height - imeOverlapPx().coerceAtLeast(0)).toFloat()))
+                }
+            }
             val gaze = remember { DeckGazeState() }
             val gazeProvider = remember(gaze) { { Offset(gaze.x.floatValue, gaze.y.floatValue) } }
             var snapHold2d by remember { mutableStateOf(false) }
-            val is3d = LauncherStyle.mascot3d && !snapHold2d
+            var rendered3d by remember { mutableStateOf(LauncherStyle.mascot3d) }
+            val requested3d = LauncherStyle.mascot3d
+            val is3d = rendered3d && !snapHold2d
             val uiScope = rememberCoroutineScope()
             val speech = rememberSpeechOutputState()
             val clipboard = LocalClipboardManager.current
             val haptics = LocalHapticFeedback.current
             val view = LocalView.current
             val density = LocalDensity.current
-            val snapSpherePool = remember { ArrayList<ProjectedSphere>(280) }
+            val deckMotionVisible = agentMotionVisible() && lightboxGallery == null
             LaunchedEffect(poked, lastPokeMs) {
                 if (poked) {
                     delay(1_200L)
                     poked = false
                 }
             }
-            LaunchedEffect(activeEgg, eggSeq) {
+            LaunchedEffect(activeEgg, eggSeq, deckMotionVisible) {
                 val running = activeEgg ?: return@LaunchedEffect
-                delay(running.durationMs)
+                if (deckMotionVisible) delay(running.durationMs)
                 activeEgg = null
             }
-            LaunchedEffect(snapActive) {
-                if (!snapActive) {
-                    snapElapsedState.floatValue = 0f
+            LaunchedEffect(snapActive, deckMotionVisible, snapRewinding) {
+                if (!snapActive) return@LaunchedEffect
+                if (!deckMotionVisible || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                    if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
+                    rendered3d = snapRewinding
+                    snapHold2d = !snapRewinding
+                    snapActive = false
                     snapQuoteVisible = false
                     snapWordVisible = false
+                    snapAssemblyPlan = emptyList()
+                    snapSeed = null
+                    gooseProjection.stageDim.floatValue = 0f
                     return@LaunchedEffect
                 }
-                var startNanos = 0L
-                var hapticFired = false
-                while (snapActive) {
+                val initial = snapElapsedState.floatValue
+                val start = withFrameNanos { it }
+                val rewindSpeed = (initial / 0.55f).coerceAtLeast(1f)
+                while (deckMotionVisible) {
+                    val delta = withFrameNanos { (it - start) / 1_000_000_000f }
                     val elapsed =
-                        withFrameNanos { frameNanos ->
-                            if (startNanos == 0L) startNanos = frameNanos
-                            ((frameNanos - startNanos) / 1_000_000_000f).coerceAtLeast(0f)
-                        }
+                        if (snapRewinding) (initial - delta * rewindSpeed).coerceAtLeast(0f)
+                        else (initial + delta).coerceAtMost(GOOSE_SNAP_SCENE_DURATION_SEC)
                     snapElapsedState.floatValue = elapsed
-                    if (elapsed >= THANOS_SNAP_MOMENT_SEC && !hapticFired) {
-                        hapticFired = true
-                        snapQuoteVisible = true
-                        snapWordVisible = true
+                    if (!snapRewinding && !snapContactFired && elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC) {
+                        snapContactFired = true
                         triggerGooseHaptic(view, haptics)
                     }
-                    if (snapWordVisible && elapsed > THANOS_SNAP_MOMENT_SEC + 0.95f) {
-                        snapWordVisible = false
-                    }
-                    if (elapsed >= THANOS_SNAP_DURATION_SEC) {
-                        runtime.style.update { it.with(Style.MASCOT_3D, false) }
-                        snapActive = false
-                        snapElapsedState.floatValue = 0f
-                        snapQuoteVisible = false
-                        snapWordVisible = false
-                        snapAssemblyPlan = emptyList()
-                        break
-                    }
+                    snapQuoteVisible = elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC
+                    snapWordVisible = elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC && elapsed < GOOSE_SNAP_SCENE_CONTACT_SEC + 0.95f
+                    if (elapsed == 0f && snapRewinding || elapsed >= GOOSE_SNAP_SCENE_DURATION_SEC) break
                 }
+                if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
+                rendered3d = snapRewinding
+                snapHold2d = !snapRewinding
+                snapActive = false
+                snapQuoteVisible = false
+                snapWordVisible = false
+                snapAssemblyPlan = emptyList()
+                snapSeed = null
             }
             LaunchedEffect(LauncherStyle.mascot3d, snapActive) {
                 if (!snapActive && !LauncherStyle.mascot3d) snapHold2d = false
@@ -593,6 +608,13 @@ fun AgentDeckView(
                 hub.refreshQuota(active.bin, force = false)
             }
 
+            val setMascot3d: (Boolean) -> Unit = { want3d ->
+                popover = DeckPopover.None
+                poked = false
+                activeEgg = null
+                if (snapActive) snapRewinding = want3d
+                runtime.style.update { it.with(Style.MASCOT_3D, want3d) }
+            }
             val startThanosSnap: () -> Unit = {
                 if (!snapActive) {
                     val compactPx = with(density) { 78.dp.toPx() }
@@ -611,22 +633,28 @@ fun AgentDeckView(
                     poked = false
                     gaze.x.floatValue = 0f
                     gaze.y.floatValue = 0f
-                    snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(active.gooseState, timeSec = 0.2f))
+                    val awake = active.gooseState.awakeForTransition()
+                    snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(awake, timeSec = 0f))
                     snapElapsedState.floatValue = 0f
                     snapQuoteVisible = false
                     snapWordVisible = false
+                    snapSeed = if (awake == active.gooseState) gooseProjection.capture() else null
                     snapHold2d = true
+                    snapRewinding = false
+                    snapContactFired = false
                     snapActive = true
                 }
             }
-            val enter3dWithKnock: () -> Unit = {
-                if (!snapActive) {
-                    popover = DeckPopover.None
-                    poked = false
-                    runtime.style.update { it.with(Style.MASCOT_3D, true) }
-                    eggBag.markPlayed(GooseEasterEgg.FootKnock)
-                    activeEgg = GooseEasterEgg.FootKnock
-                    eggSeq++
+            LaunchedEffect(requested3d) {
+                when (gooseModeRoute(
+                    rendered3d, requested3d, snapActive, gooseProjection.stageActive.value,
+                    deckMotionVisible && android.animation.ValueAnimator.areAnimatorsEnabled(),
+                )) {
+                    GooseModeRoute.Morph -> rendered3d = requested3d
+                    GooseModeRoute.Snap -> {
+                        if (snapActive) snapRewinding = false else startThanosSnap()
+                    }
+                    GooseModeRoute.RewindSnap -> snapRewinding = true
                 }
             }
             val openTerminal = {
@@ -669,7 +697,7 @@ fun AgentDeckView(
                 }
             }
 
-            val resolveImage = remember(runtime) { { src: String -> resolveDeckImageFile(runtime, src) } }
+            val resolveImage = remember(runtime, active.cwd) { { src: String -> resolveDeckImageFile(runtime, src, active.cwd) } }
             val handleExpandGallery = remember { { items: List<DeckImageItem>, idx: Int -> lightboxGallery = DeckGallerySession(items, idx) } }
             val baseUriHandler = LocalUriHandler.current
             val linkContext = LocalContext.current
@@ -681,10 +709,11 @@ fun AgentDeckView(
                 }
             }
             val deckUriHandler =
-                remember(runtime, baseUriHandler, linkContext) {
+                remember(runtime, baseUriHandler, linkContext, active.cwd) {
                     DeckLinkHandler(
                         context = linkContext,
                         runtime = runtime,
+                        cwd = active.cwd,
                         fallback = baseUriHandler,
                         onImage = { src -> lightboxGallery = DeckGallerySession(listOf(DeckImageItem(src, src.substringAfterLast('/'))), 0) },
                         onMissing = { linkMissingToast = true },
@@ -770,13 +799,21 @@ fun AgentDeckView(
                         ),
                 )
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = activeEgg != null,
-                    enter = fadeIn(tween(200)),
-                    exit = fadeOut(tween(220)),
-                    modifier = Modifier.fillMaxSize().zIndex(1.5f),
-                ) {
-                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.36f)))
+                val eggBackdrop = animateFloatAsState(
+                    if (activeEgg != null && deckMotionVisible) .36f else 0f,
+                    tween(if (!deckMotionVisible) 0 else if (activeEgg != null) 200 else 220),
+                    label = "gooseBackdrop",
+                )
+                Canvas(Modifier.fillMaxSize().zIndex(1.5f)) {
+                    if (deckMotionVisible) {
+                        val snapDim = if (snapActive) gooseSnapBackdrop(snapElapsedState.floatValue) else 0f
+                        val dim = maxOf(eggBackdrop.value, gooseProjection.stageDim.floatValue, snapDim)
+                        if (dim > 0f) drawRect(Color(0xFF06070B).copy(alpha = dim))
+                    }
+                }
+
+                Canvas(Modifier.fillMaxSize().zIndex(1.7f)) {
+                    if (deckMotionVisible) gooseProjection.returnPortal.value?.let { drawGooseReturnPortals(it, front = false) }
                 }
 
                 FloatingDeckOverlay(
@@ -791,8 +828,11 @@ fun AgentDeckView(
                     eggSeq = eggSeq,
                     snapActive = snapActive,
                     snapQuoteVisible = snapQuoteVisible,
-                    snapElapsedProvider = { snapElapsedState.floatValue },
+                    snapElapsedProvider = { gooseSnapTime(snapElapsedState.floatValue) },
                     snapAssemblyPlan = snapAssemblyPlan,
+                    projection = gooseProjection,
+                    chatViewport = chatViewport,
+                    gooseExposed = lightboxGallery == null,
                     gazeProvider = gazeProvider,
                     onGooseBoundsChanged = { coords ->
                         val root = deckCoords
@@ -806,8 +846,8 @@ fun AgentDeckView(
                         }
                     },
                     onPoke = {
-                        if (snapActive) return@FloatingDeckOverlay
-                        if (LauncherStyle.mascot3d) {
+                        if (snapActive || gooseProjection.stageActive.value) return@FloatingDeckOverlay
+                        if (is3d) {
                             popover = DeckPopover.None
                             poked = false
                             activeEgg = eggBag.next()
@@ -827,11 +867,7 @@ fun AgentDeckView(
                     },
                     onLongPressMascot = {
                         if (snapActive) return@FloatingDeckOverlay
-                        if (LauncherStyle.mascot3d) {
-                            startThanosSnap()
-                        } else {
-                            enter3dWithKnock()
-                        }
+                        setMascot3d(!is3d)
                     },
                     onToggleAgentPicker = {
                         popover = if (popover == DeckPopover.AgentPicker) DeckPopover.None else DeckPopover.AgentPicker
@@ -848,35 +884,26 @@ fun AgentDeckView(
                     modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
                 )
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = snapActive,
-                    enter = fadeIn(tween(140)),
-                    exit = fadeOut(tween(240)),
-                    modifier = Modifier.fillMaxSize().zIndex(5.5f),
-                ) {
+                Canvas(Modifier.fillMaxSize().zIndex(2.5f)) {
+                    if (deckMotionVisible) gooseProjection.returnPortal.value?.let { drawGooseReturnPortals(it, front = true) }
+                }
+
+                if (snapActive) {
+                    val snapSpherePool = remember { ArrayList<ProjectedSphere>(280) }
                     val snapAccent = if (LauncherStyle.isNothing) scheme.primary else LauncherStyle.signalColor
                     val badgeHalfW = with(density) { 46.dp.toPx() }
                     val badgeH = with(density) { 26.dp.toPx() }
                     val riseMaxPx = with(density) { 38.dp.toPx() }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val ev = awaitPointerEvent()
-                                        for (change in ev.changes) change.consume()
-                                    }
-                                }
-                            },
-                    ) {
+                    Box(Modifier.fillMaxSize().zIndex(5.5f)) {
                         Canvas(Modifier.fillMaxSize()) {
                             drawThanosSnapOverlay(
-                                elapsedSec = snapElapsedState.floatValue,
+                                sceneElapsedSec = snapElapsedState.floatValue,
                                 squareBounds = snapSquareBounds,
                                 assemblyPlan = snapAssemblyPlan,
                                 accent = snapAccent,
                                 pool = snapSpherePool,
+                                seed = snapSeed,
+                                drawBackdrop = false,
                             )
                         }
                         androidx.compose.animation.AnimatedVisibility(
@@ -886,14 +913,14 @@ fun AgentDeckView(
                             modifier =
                                 Modifier.offset {
                                     val elapsed = snapElapsedState.floatValue
-                                    val wp = ((elapsed - THANOS_SNAP_MOMENT_SEC) / 0.95f).coerceIn(0f, 1f)
+                                    val wp = ((elapsed - GOOSE_SNAP_SCENE_CONTACT_SEC) / 0.95f).coerceIn(0f, 1f)
                                     val tip =
                                         computeThanosTipPosition(
                                             deckWidth = deckSize.width.toFloat().coerceAtLeast(1f),
                                             deckHeight = deckSize.height.toFloat().coerceAtLeast(1f),
                                             squareBounds = snapSquareBounds,
                                             density = density.density,
-                                            elapsedSec = elapsed,
+                                            elapsedSec = gooseSnapTime(elapsed),
                                         )
                                     IntOffset(
                                         x = (tip.x - badgeHalfW).roundToInt().coerceIn(8, (deckSize.width - 120).coerceAtLeast(8)),
@@ -942,7 +969,7 @@ fun AgentDeckView(
                     visible = popover == DeckPopover.AgentPicker,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = 42.dp, start = 8.dp).zIndex(5f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = 42.dp, start = 8.dp).zIndex(6f),
                 ) {
                     AgentPickerPopover(
                         tabs = hub.tabs,
@@ -953,15 +980,7 @@ fun AgentDeckView(
                         approvalMode = hub.approvalMode,
                         onSetApprovalMode = hub::setApprovalMode,
                         onSetEffort = { level -> hub.setEffort(level, active.bin) },
-                        onSet3d = { want3d ->
-                            if (want3d == LauncherStyle.mascot3d) {
-                                popover = DeckPopover.None
-                            } else if (want3d) {
-                                enter3dWithKnock()
-                            } else {
-                                startThanosSnap()
-                            }
-                        },
+                        onSet3d = setMascot3d,
                         onSelect = { bin ->
                             hub.selectTab(bin)
                             popover = DeckPopover.None
@@ -1421,6 +1440,9 @@ private fun FloatingDeckOverlay(
     snapQuoteVisible: Boolean,
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
+    projection: GooseProjection,
+    chatViewport: () -> GooseChatViewport?,
+    gooseExposed: Boolean,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
@@ -1486,6 +1508,9 @@ private fun FloatingDeckOverlay(
             snapQuoteVisible = snapQuoteVisible,
             snapElapsedProvider = snapElapsedProvider,
             snapAssemblyPlan = snapAssemblyPlan,
+            projection = projection,
+            chatViewport = chatViewport,
+            gooseExposed = gooseExposed,
             gazeProvider = gazeProvider,
             onGooseBoundsChanged = onGooseBoundsChanged,
             onPoke = onPoke,
@@ -1573,6 +1598,9 @@ private fun CenterGooseCluster(
     snapQuoteVisible: Boolean,
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
+    projection: GooseProjection,
+    chatViewport: () -> GooseChatViewport?,
+    gooseExposed: Boolean,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
@@ -1597,22 +1625,23 @@ private fun CenterGooseCluster(
     val mascotLabel = LauncherStyle.mascotName
     val bubbles = remember(eggSeq, activeEgg) { mutableStateListOf(0, 1, 2, 3, 4) }
     val activity = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
+    val nameHidden = snapActive || projection.stageActive.value
     val nameAlpha =
         animateFloatAsState(
-            targetValue = if (snapActive) 0f else 1f,
-            animationSpec = tween(if (snapActive) 220 else 340, easing = FastOutSlowInEasing),
+            targetValue = if (nameHidden) 0f else 1f,
+            animationSpec = tween(if (nameHidden) 220 else 340, easing = FastOutSlowInEasing),
             label = "gooseNameAlpha",
         )
     val nameScale =
         animateFloatAsState(
-            targetValue = if (snapActive) 0.72f else 1f,
-            animationSpec = if (snapActive) tween(220) else spring(dampingRatio = 0.56f, stiffness = 360f),
+            targetValue = if (nameHidden) 0.72f else 1f,
+            animationSpec = if (nameHidden) tween(220) else spring(dampingRatio = 0.56f, stiffness = 360f),
             label = "gooseNameScale",
         )
     val nameLiftY =
         animateDpAsState(
-            targetValue = if (snapActive) 10.dp else 0.dp,
-            animationSpec = if (snapActive) tween(220) else spring(dampingRatio = 0.62f, stiffness = 380f),
+            targetValue = if (nameHidden) 10.dp else 0.dp,
+            animationSpec = if (nameHidden) tween(220) else spring(dampingRatio = 0.62f, stiffness = 380f),
             label = "gooseNameLift",
         )
 
@@ -1632,9 +1661,13 @@ private fun CenterGooseCluster(
                 activeEgg = activeEgg,
                 eggSeq = eggSeq,
                 activity = activity,
+                actions = tab.gooseActions,
                 snapActive = snapActive,
                 snapElapsedProvider = snapElapsedProvider,
                 snapAssemblyPlan = snapAssemblyPlan,
+                sharedProjection = projection,
+                chatViewport = chatViewport,
+                exposed = gooseExposed,
                 gazeProvider = gazeProvider,
                 pokeCombo = pokeCombo,
                 onPoke = onPoke,

@@ -40,11 +40,8 @@ internal fun UpPanel(
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(inst, hidden) {
         snapshotFlow { hidden() }.collect { closed ->
-            when {
-                !closed -> runtime.refreshApps()
-                // Compose keeps focus in what's composed but hidden.
-                focused -> focusManager.clearFocus(force = true)
-            }
+            // Compose keeps focus in what's composed but hidden.
+            if (closed && focused) focusManager.clearFocus(force = true)
         }
     }
     val bar = remember(state) { { state.query } }
