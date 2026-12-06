@@ -3,7 +3,6 @@ package dev.omalauncher.ui.home
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.sin
 
 internal enum class GooseAction(val durationMs: Long) {
@@ -97,6 +96,7 @@ private fun sampleFlatFlight(to3d: Boolean, ms: Float): GooseFlatFlight =
     }
 
 internal class GooseKickPose {
+    val rig = GooseKickRig()
     var chat = false
         private set
     val contactMs: Float get() = if (chat) GOOSE_CHAT_KICK_CONTACT_MS else GOOSE_KICK_CONTACT_MS
@@ -140,19 +140,15 @@ internal class GooseKickPose {
     }
 
     private fun atChat(ms: Float) {
-        val p = gooseChatPhase(ms)
-        val spin = ((p - .083f) / .897f).coerceIn(0f, 1f)
-        val turn = 1f - (1f - spin).pow(2.53f)
-        val release = gooseEase(p, .577f, .685f)
-        val recoil = gooseEase(p, .57f, .6f) * (1f - gooseEase(p, .6f, .681f))
-        val bank = sin(turn * 2f * PI.toFloat())
+        val p = gooseChatPhase(gooseKickReferenceMs(ms))
+        rig.at(ms)
         formation = gooseEase(p, .275f, .53f)
-        yaw = turn * 2f * PI.toFloat()
-        front = gooseEase(p, .245f, .514f) * (1f - gooseEase(p, .65f, .958f))
-        knee = gooseEase(p, .30f, .477f) * (1f - release)
-        foot = gooseEase(p, .511f, .57f) * (1f - release)
-        lean = -.26f * bank - .59f * knee * (1f - foot) - .43f * foot + .15f * recoil
-        rise = -8f * knee * (1f - foot) + 4f * recoil
+        yaw = rig.yaw
+        front = gooseEase(ms, 550f, 950f)
+        knee = rig.chamber
+        foot = rig.extension
+        lean = 0f
+        rise = 0f
         slide = 0f
     }
 }

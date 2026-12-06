@@ -40,7 +40,7 @@ class GooseChatFlightTest {
     }
 
     @Test
-    fun chatKickBeginsAndLandsInTheTileAndContinuesTurningAfterContact() {
+    fun chatKickBeginsAndLandsInTheTileAndRetractsAfterOneContact() {
         val start = gooseChatLayer(stage, 0f, true)
         val ready = gooseChatLayer(stage, GOOSE_CHAT_LIFT_FLAT_MS, true)
         val impact = gooseChatLayer(stage, GOOSE_CHAT_KICK_CONTACT_MS, true)
@@ -58,8 +58,8 @@ class GooseChatFlightTest {
         assertEquals(1f, kick.formation, .002f)
         assertEquals(1f, kick.foot, .002f)
         val contactAngle = kick.yaw
-        kick.at(GOOSE_CHAT_KICK_CONTACT_MS + 180f, chat = true)
-        assertTrue(kick.yaw > contactAngle)
+        kick.at(GOOSE_KICK_READ_END_MS + 180f, chat = true)
+        assertEquals(contactAngle, kick.yaw, .001f)
         assertTrue(kick.foot < .95f)
     }
 
@@ -111,5 +111,90 @@ class GooseChatFlightTest {
         for (state in listOf(GooseState.Off, GooseState.Ready, GooseState.Done, GooseState.Failed, GooseState.Ask)) {
             assertTrue(!gooseMatrixHasContinuousPose(state))
         }
+    }
+
+    @Test fun tattooReadingWindowKeepsTheWholeLayerStill() {
+        val start = GOOSE_KICK_READ_START_MS
+        val end = GOOSE_KICK_READ_END_MS
+        val contact = gooseChatLayer(stage, start, true)
+        for (ms in start.toInt()..end.toInt() step 10) assertEquals(contact, gooseChatLayer(stage, ms.toFloat(), true))
+        assertEquals(1100L, gooseTattooReadWaitMs(start))
+        assertEquals(0L, gooseTattooReadWaitMs(GOOSE_CHAT_KICK_CONTACT_MS))
+        assertEquals(0L, gooseTattooReadWaitMs(end))
+        assertEquals(0L, gooseTattooReadWaitMs(end - 300f, retargetedAt = end - 400f))
+        assertEquals(100L, gooseTattooReadWaitMs(end - 100f, retargetedAt = end - 500f))
+    }
+
+    @Test fun returnUsesOneGooseBetweenTwoGates() {
+        val start = checkNotNull(gooseReturnPortalPose(GOOSE_CHAT_RETURN_START_MS, stage))
+        assertEquals(GooseReturnPhase.Enter, start.phase)
+        assertEquals(1f, start.visibility, 0f)
+        val hidden = checkNotNull(gooseReturnPortalPose(GOOSE_CHAT_RETURN_START_MS + .51f * GOOSE_CHAT_RETURN_MS, stage))
+        assertEquals(GooseReturnPhase.Hidden, hidden.phase)
+        assertEquals(0f, hidden.visibility, 0f)
+        assertTrue(hidden.exitGate.open > 0f)
+        val exit = checkNotNull(gooseReturnPortalPose(GOOSE_CHAT_RETURN_START_MS + .65f * GOOSE_CHAT_RETURN_MS, stage))
+        assertEquals(GooseReturnPhase.Exit, exit.phase)
+        assertEquals(1f, exit.visibility, 0f)
+        assertEquals(0f, start.opacity(start.entryGate.center - start.entryGate.normal * 100f, 4f, 0f), 0f)
+        assertEquals(1f, start.opacity(start.entryGate.center + start.entryGate.normal * 100f, 4f, 0f), 0f)
+    }
+
+    @Test fun gooseCrossesTheMouthOfTheEntryGateAndEmergesFromTheTile() {
+        val compact = checkNotNull(gooseChatViewport(Rect(118f, 4f, 190f, 76f), Size(308f, 322f)))
+        for (viewport in listOf(stage, compact)) {
+            val nearPlane = (180..430).map { tick ->
+                checkNotNull(gooseReturnPortalPose(GOOSE_CHAT_RETURN_START_MS + GOOSE_CHAT_RETURN_MS * tick / 1000f, viewport))
+            }.minBy { abs(it.distance(viewport.origin + it.layer.offset)) }
+            assertTrue((viewport.origin + nearPlane.layer.offset - nearPlane.entryGate.center).getDistance() < 1f)
+            assertTrue(nearPlane.entryGate.open > .9f)
+            val exit = checkNotNull(gooseReturnPortalPose(GOOSE_CHAT_RETURN_START_MS + GOOSE_CHAT_RETURN_MS * .60f, viewport))
+            assertEquals(viewport.origin, exit.exitGate.center)
+            assertEquals(exit.exitGate.center, viewport.origin + exit.layer.offset)
+        }
+    }
+
+    @Test fun aSleepingAgentUsesTheAwakeMascotDuringEitherTransition() {
+        assertEquals(GooseState.Ready, GooseState.Off.awakeForTransition())
+        assertEquals(Goose3DWorkScene.Idle, resolveGoose3DWorkScene(GooseState.Off.awakeForTransition(), null))
+        assertEquals(GooseState.Working, GooseState.Working.awakeForTransition())
+    }
+
+    @Test fun returnEndsExactlyInTheTileAfterTheOldFlightWouldHaveEnded() {
+        assertEquals(5720f, GOOSE_CHAT_LIFT_MS, 0f)
+        assertTrue(gooseChatLayer(stage, 2125f, true).scale > 1.5f)
+        val before = gooseChatLayer(stage, GOOSE_CHAT_RETURN_START_MS - .01f, true)
+        val start = checkNotNull(gooseReturnPortalPose(GOOSE_CHAT_RETURN_START_MS, stage))
+        assertEquals(before.offset.x, start.layer.offset.x, .01f)
+        assertEquals(before.offset.y, start.layer.offset.y, .01f)
+        val end = checkNotNull(gooseReturnPortalPose(GOOSE_CHAT_LIFT_MS, stage))
+        assertEquals(GooseChatLayer(Offset.Zero, 1f), end.layer)
+        assertEquals(0f, end.entryGate.open, 0f)
+        assertEquals(0f, end.exitGate.open, 0f)
+        assertEquals(0f, end.dim, 0f)
+        assertEquals(null, gooseReturnPortalPose(GOOSE_CHAT_LIFT_MS + 1f, stage))
+    }
+
+    @Test fun returnRebasesWithTheViewport() {
+        val old = checkNotNull(gooseReturnPortalPose(3850f, stage))
+        val moved = checkNotNull(gooseChatViewport(Rect(132f, 49f, 220f, 137f), Size(400f, 510f)))
+        val next = checkNotNull(gooseReturnPortalPose(3850f, moved))
+        val layer = gooseRebaseLayer(old.layer, stage, moved)
+        val rebased = gooseRebaseReturnPortal(old, next, layer, 1f)
+        assertEquals(stage.origin + old.layer.offset, moved.origin + rebased.layer.offset)
+        assertEquals(old.entryGate, rebased.entryGate)
+        assertEquals(old.exitGate, rebased.exitGate)
+        assertEquals(old.layer.scale * stage.tileSize, rebased.layer.scale * moved.tileSize, .001f)
+    }
+
+    @Test fun finishingTheStageClearsEveryTemporaryLayer() {
+        val projection = GooseProjection()
+        projection.stageActive.value = true
+        projection.stageDim.floatValue = .54f
+        projection.returnPortal.value = gooseReturnPortalPose(3850f, stage)
+        projection.finishStage()
+        assertEquals(false, projection.stageActive.value)
+        assertEquals(0f, projection.stageDim.floatValue, 0f)
+        assertEquals(null, projection.returnPortal.value)
     }
 }

@@ -66,6 +66,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -100,11 +101,13 @@ private class GooseModeMotion(
     val flatVelocity: Offset,
     viewport: GooseChatViewport?,
     private val layerFrom: GooseChatLayer?,
+    private var wakeFoldSource: Boolean,
 ) {
-    var viewport: GooseChatViewport? = viewport
+    var viewport: GooseChatViewport? by mutableStateOf(viewport)
         private set
     private var correction: GooseChatLayer? = null
     private var correctedAt = 0f
+    private var portalFrom: GooseReturnPortalPose? = null
     val liftFlatMs = if (viewport == null) GOOSE_LIFT_FLAT_MS else GOOSE_CHAT_LIFT_FLAT_MS
     val contactMs = if (viewport == null) GOOSE_KICK_CONTACT_MS else GOOSE_CHAT_KICK_CONTACT_MS
     val endMs = when {
@@ -115,6 +118,8 @@ private class GooseModeMotion(
         flatFrom != null -> GOOSE_FLAT_RETURN_MS
         else -> GOOSE_FOLD_MS.toFloat()
     }
+
+    fun takeWakeFoldSource(): Boolean = wakeFoldSource.also { wakeFoldSource = false }
 
     fun chatLayer(elapsed: Float): GooseChatLayer? {
         val stage = viewport ?: return null
@@ -127,12 +132,27 @@ private class GooseModeMotion(
     fun retarget(next: GooseChatViewport, elapsed: Float) {
         val previous = viewport ?: return
         if (previous == next) return
+        val oldPortal = portalPose(elapsed)
         val from = gooseRebaseLayer(checkNotNull(chatLayer(elapsed)), previous, next)
         viewport = next
         val base = gooseChatLayer(next, elapsed, to3d, layerFrom, startMs)
         correction = GooseChatLayer(from.offset - base.offset, from.scale - base.scale)
         correctedAt = elapsed
+        portalFrom = oldPortal
     }
+
+    fun portalPose(elapsed: Float): GooseReturnPortalPose? {
+        if (!to3d) return null
+        val stage = viewport ?: return null
+        val base = gooseReturnPortalPose(elapsed, stage) ?: return null
+        val delta = correction
+        val keep = 1f - gooseEase(elapsed, correctedAt, minOf(correctedAt + 365f, endMs))
+        val layer = if (delta == null) base.layer else GooseChatLayer(base.layer.offset + delta.offset * keep, base.layer.scale + delta.scale * keep)
+        val old = portalFrom
+        return if (old == null) base.copy(layer = layer) else gooseRebaseReturnPortal(old, base, layer, keep)
+    }
+
+    fun readWaitMs(elapsed: Float) = gooseTattooReadWaitMs(elapsed, if (correction == null) Float.NEGATIVE_INFINITY else correctedAt)
 }
 
 private data class GooseMotionPolicy(val visible: Boolean, val reduced: Boolean)
@@ -219,6 +239,7 @@ internal fun GooseKingMatrix(
     val animate = ValueAnimator.areAnimatorsEnabled()
     val view = LocalView.current
     val haptics = LocalHapticFeedback.current
+    val pawMemory = remember(view.context.resources) { loadGoosePawMemory(view.context.resources) }
     val wantsVolume = is3d && !mini && !snapActive
     val volume = remember { mutableStateOf(wantsVolume) }
     val dimension = remember { mutableStateOf<GooseModeMotion?>(null) }
@@ -230,8 +251,7 @@ internal fun GooseKingMatrix(
     val projection = remember(sharedProjection) { sharedProjection ?: GooseProjection() }
     DisposableEffect(projection) {
         onDispose {
-            projection.stageDim.floatValue = 0f
-            projection.stageActive.value = false
+            projection.finishStage()
         }
     }
     val snapWasVisible = remember { mutableStateOf(false) }
@@ -283,8 +303,7 @@ internal fun GooseKingMatrix(
             }
             snapWasVisible.value = snapActive
             dimension.value = null
-            projection.stageDim.floatValue = 0f
-            projection.stageActive.value = false
+            projection.finishStage()
             volume.value = wantsVolume
             return@LaunchedEffect
         }
@@ -296,15 +315,18 @@ internal fun GooseKingMatrix(
         if (!wantsVolume && interrupted?.to3d == true && !fromVolume && flatFrom == null) {
             volume.value = false
             dimension.value = null
-            projection.stageDim.floatValue = 0f
-            projection.stageActive.value = false
+            projection.finishStage()
             return@LaunchedEffect
         }
-        val pose = latestScene.copy(egg = null, cue = null)
+        val source = latestScene
+        val awake = source.state.awakeForTransition()
+        val waking = awake != source.state
+        val asleepBeforeSwitch = waking || track.value.scene.state == GooseState.Off
+        val pose = source.copy(state = awake, activity = source.activity.takeUnless { waking }, egg = null, cue = null)
         val time = if (wantsVolume && fromVolume) sceneMs.floatValue + track.value.poseOffsetMs else 0f
         val flat = when {
             interrupted != null && (!fromVolume || interrupted.scene.state == pose.state) -> interrupted.flat
-            wantsVolume && !fromVolume && frame.any { it != GooseKingFrames.OFF } -> frame.copyOf()
+            wantsVolume && !fromVolume && !asleepBeforeSwitch && frame.any { it != GooseKingFrames.OFF } -> frame.copyOf()
             else -> GooseKingFrames.render(pose.state, 0f)
         }
         val viewport = interrupted?.viewport ?: chatViewport?.invoke()
@@ -314,9 +336,11 @@ internal fun GooseKingMatrix(
         } else 0f
         val run = GooseModeMotion(
             wantsVolume, pose, time, flat, startMs, flatFrom, projection.flatVelocity, viewport, layerFrom,
+            wakeFoldSource = !wantsVolume && fromVolume && interrupted == null && asleepBeforeSwitch,
         )
         dimensionMs.floatValue = startMs
         dimension.value = run
+        projection.returnPortal.value = null
         projection.stageActive.value = true
         val dimFrom = projection.stageDim.floatValue
         val section = if (run.to3d) "Goose lift" else "Goose fold"
@@ -332,8 +356,10 @@ internal fun GooseKingMatrix(
                     run.retarget(next, dimensionMs.floatValue)
                 }
                 dimensionMs.floatValue = elapsed
-                projection.stageDim.floatValue = gooseFlightDim(elapsed - startMs, run.endMs - startMs, dimFrom)
-                if (run.to3d && !contacted && elapsed >= run.contactMs) {
+                val portal = run.portalPose(elapsed)
+                projection.returnPortal.value = portal
+                projection.stageDim.floatValue = maxOf(gooseFlightDim(elapsed - startMs, run.endMs - startMs, dimFrom), portal?.dim ?: 0f)
+                if (run.to3d && !contacted && elapsed >= run.contactMs && (run.viewport == null || elapsed <= GOOSE_KICK_READ_START_MS)) {
                     contacted = true
                     Trace.beginSection("Goose kick contact")
                     try {
@@ -343,6 +369,20 @@ internal fun GooseKingMatrix(
                     }
                 }
                 if (elapsed >= run.endMs) break
+                if (run.to3d && run.viewport != null) {
+                    val wait = run.readWaitMs(elapsed)
+                    if (wait > 0L) {
+                        val waitingAt = System.nanoTime()
+                        val next = withTimeoutOrNull(wait) {
+                            snapshotFlow { chatViewport?.invoke() }.first { it != run.viewport }
+                        }
+                        if (next != null) {
+                            val observed = (elapsed + (System.nanoTime() - waitingAt) / 1_000_000f).coerceAtMost(run.endMs)
+                            run.retarget(next, observed)
+                            dimensionMs.floatValue = observed
+                        }
+                    }
+                }
             }
         } finally {
             Trace.endAsyncSection(section, id)
@@ -351,8 +391,7 @@ internal fun GooseKingMatrix(
         sceneMs.floatValue = run.sceneMs
         volume.value = run.to3d
         dimension.value = null
-        projection.stageDim.floatValue = 0f
-        projection.stageActive.value = false
+        projection.finishStage()
     }
 
     val changingMode = dimension.value != null
@@ -516,6 +555,7 @@ internal fun GooseKingMatrix(
         wantsVolume -> signal.copy(alpha = if (activeEgg != null) 0.88f else 0.55f)
         else -> Palette.border
     }
+    val inset = if (mini) 2.dp else 3.dp
 
     Box(
         modifier
@@ -526,25 +566,31 @@ internal fun GooseKingMatrix(
                 rotationZ = nudge * 2.2f
             }
             .size(size)
-            .background(housing, shape)
-            .border(if (!mini && activeEgg != null) 1.6.dp else 1.dp, rim, shape)
-            .then(gestures)
-            .padding(if (mini) 2.dp else 3.dp),
+            .then(gestures),
     ) {
-        if (!mini) {
-            Box(Modifier.matchParentSize().drawWithCache {
-                val grid = GooseGrid(this.size.width, this.size.height, colors)
-                onDrawBehind {
-                    drawPoints(grid.points, PointMode.Points, colors[0], grid.cell * 0.36f, cap = StrokeCap.Round)
-                }
-            })
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer { alpha = 1f - .95f * (projection.returnPortal.value?.exitGate?.open ?: 0f) }
+                .background(housing, shape)
+                .border(if (!mini && activeEgg != null) 1.6.dp else 1.dp, rim, shape)
+                .padding(inset),
+        ) {
+            if (!mini) {
+                Box(Modifier.matchParentSize().drawWithCache {
+                    val grid = GooseGrid(this.size.width, this.size.height, colors)
+                    onDrawBehind {
+                        drawPoints(grid.points, PointMode.Points, colors[0], grid.cell * 0.36f, cap = StrokeCap.Round)
+                    }
+                })
+            }
         }
         Box(
             Modifier
                 .matchParentSize()
+                .padding(inset)
                 .graphicsLayer {
                     val amount = breath.floatValue
-                    val placement = dimension.value?.chatLayer(dimensionMs.floatValue)
+                    val placement = projection.returnPortal.value?.layer ?: dimension.value?.chatLayer(dimensionMs.floatValue)
                     translationX = placement?.offset?.x ?: 0f
                     translationY = placement?.offset?.y ?: (-0.85.dp.toPx() * amount)
                     scaleX = placement?.scale ?: 1f
@@ -567,6 +613,13 @@ internal fun GooseKingMatrix(
                                 drawSnapAssembly(grid, snapAssemblyPlan, snapElapsedProvider())
                             }
                             mode != null && !mode.to3d -> {
+                                if (mode.takeWakeFoldSource()) {
+                                    drawGoose3D(
+                                        state = mode.scene.state, timeSec = 0f, expandProgress = 0f, gazeX = 0f, gazeY = 0f,
+                                        pokeElapsedSec = null, activeEgg = null, eggElapsedSec = 0f, accent = signal,
+                                        projection = projection, grid = grid, projectOnly = true,
+                                    )
+                                }
                                 projection.begin(mode)
                                 val elapsed = dimensionMs.floatValue
                                 val flight = gooseFlatFlight(false, elapsed, mode.flatFrom, mode.flatVelocity, mode.viewport != null)
@@ -575,7 +628,7 @@ internal fun GooseKingMatrix(
                                 if (projection.hasVolume && progress > 0f) {
                                     val count = projection.fold(progress, grid, mode.flat, flight)
                                     with(projection) { drawUnpairedDots(grid, mode.flat, 1f - progress, flight) }
-                                    drawSortedSpheres(projection.pool, count, 0f, 0f, grid.cell * GooseKingFrames.SIZE / 236f)
+                                    drawSortedSpheres(projection.pool, count, 0f, 0f, grid.cell * GooseKingFrames.SIZE / 236f, pawMemory)
                                     projection.record(count, grid)
                                 } else {
                                     drawFlatGoose(grid, mode.flat, groups, flight)
@@ -625,6 +678,7 @@ internal fun GooseKingMatrix(
                                         audioLevel = audioLevel,
                                         hasRecentGaze = abs(look.x) > 0.08f || abs(look.y) > 0.08f,
                                         idlePose = idle,
+                                        pawMemory = pawMemory,
                                     )
                                 }
                                 if (mode == null) {

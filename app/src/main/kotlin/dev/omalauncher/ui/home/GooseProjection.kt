@@ -51,6 +51,7 @@ internal class GooseSnapSeed(val points: List<ProjectedSphere>) {
 internal class GooseProjection {
     val stageDim = mutableFloatStateOf(0f)
     val stageActive = mutableStateOf(false)
+    val returnPortal = mutableStateOf<GooseReturnPortalPose?>(null)
     val pool = ArrayList<ProjectedSphere>()
     private val source = ArrayList<ProjectedSphere>()
     private val byKey = SparseIntArray()
@@ -103,6 +104,16 @@ internal class GooseProjection {
     }
 
     val hasVolume get() = count != 0
+
+    fun hideVolume() {
+        for (i in 0 until count) pool[i].alpha = 0f
+    }
+
+    fun finishStage() {
+        returnPortal.value = null
+        stageDim.floatValue = 0f
+        stageActive.value = false
+    }
 
     fun capture(): GooseSnapSeed? =
         if (count == 0) null else GooseSnapSeed(List(count) { i -> ProjectedSphere().apply { copyFrom(pool[i]) } })
