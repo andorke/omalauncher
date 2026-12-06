@@ -2,7 +2,9 @@ package dev.omalauncher.linux
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import dev.omalauncher.upgrade.writeAtomically
 import dev.omalauncher.widgets.lang.Lst
@@ -13,24 +15,48 @@ import dev.omalauncher.widgets.lang.Str
 import dev.omalauncher.widgets.lang.Value
 import dev.omalauncher.widgets.lang.bool
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
+
+sealed interface ProxyReadiness {
+    data object NotRequired : ProxyReadiness
+
+    data object Ready : ProxyReadiness
+
+    data class Unavailable(val reason: String) : ProxyReadiness
+}
 
 interface TunnelProcessHandle {
     val isAlive: Boolean
 
+    val diagnostic: String? get() = null
+
     fun kill()
+
+    suspend fun awaitExit() {
+        while (isAlive) delay(1_000L)
+    }
+
+    suspend fun close() {
+        kill()
+        withTimeout(5_000L) { awaitExit() }
+    }
 }
 
 data class TunnelStatus(
@@ -40,6 +66,7 @@ data class TunnelStatus(
     val ports: List<Int>,
     val restarts: Int = 0,
     val lastError: String? = null,
+    val upstreamCheckedAt: Long? = null,
 ) {
     fun toValue(): Value =
         Obj(
@@ -50,6 +77,7 @@ data class TunnelStatus(
                 "ports" to Lst(ports.map { Num(it.toDouble()) }),
                 "restarts" to Num(restarts.toDouble()),
                 "lastError" to (lastError?.let(::Str) ?: Null),
+                "upstreamCheckedAt" to (upstreamCheckedAt?.let { Num(it.toDouble()) } ?: Null),
             ),
         )
 }
@@ -76,6 +104,7 @@ object ProxyTunnelRunner {
     ): Pair<TunnelStatus, TunnelProcessHandle?> {
         var lastError: String? = null
         for (route in spec.routes) {
+            var probeError: String? = null
             val handle =
                 try {
                     startRoute(route)
@@ -93,10 +122,10 @@ object ProxyTunnelRunner {
                 try {
                     probeRoute(route, handle)
                 } catch (e: CancellationException) {
-                    handle.kill()
+                    withContext(NonCancellable) { handle.close() }
                     throw e
                 } catch (e: Exception) {
-                    lastError = "${route.name}: ${e.message ?: "probe failed"}"
+                    probeError = e.message ?: "probe failed"
                     false
                 }
             if (ok && handle.isAlive) {
@@ -109,8 +138,8 @@ object ProxyTunnelRunner {
                     lastError = null,
                 ) to handle
             }
-            handle.kill()
-            lastError = "${route.name}: probe failed"
+            withContext(NonCancellable) { handle.close() }
+            lastError = "${route.name}: ${handle.diagnostic ?: probeError ?: "upstream probe failed"}"
         }
         return TunnelStatus(
             name = spec.name,
@@ -123,6 +152,95 @@ object ProxyTunnelRunner {
     }
 }
 
+internal class ProxyReadinessCoordinator {
+    @Volatile private var active = false
+    private val wrapperPorts = ConcurrentHashMap<String, Int>()
+    private val portToTunnel = ConcurrentHashMap<Int, String>()
+    private val flows = ConcurrentHashMap<String, MutableStateFlow<TunnelStatus>>()
+    private val wakes = ConcurrentHashMap<String, Channel<Unit>>()
+
+    fun configure(config: ProxyConfig): Map<String, Channel<Unit>> {
+        reset()
+        if (!config.enabled) return emptyMap()
+        for (wrapper in config.wrappers) {
+            wrapperPorts[wrapper.bin] = wrapper.port
+        }
+        val channels = LinkedHashMap<String, Channel<Unit>>(config.tunnels.size)
+        for (spec in config.tunnels) {
+            for (port in spec.localPorts) {
+                portToTunnel[port] = spec.name
+            }
+            flows[spec.name] = MutableStateFlow(TunnelStatus(spec.name, "starting", null, spec.localPorts))
+            val channel = Channel<Unit>(Channel.CONFLATED)
+            wakes[spec.name] = channel
+            channels[spec.name] = channel
+        }
+        active = true
+        return channels
+    }
+
+    fun publish(status: TunnelStatus) {
+        flows[status.name]?.value = status
+    }
+
+    fun reset() {
+        active = false
+        for ((name, flow) in flows) {
+            val current = flow.value
+            flow.value = current.copy(state = "stopped", activeRoute = null, lastError = "proxy stopped")
+            wakes[name]?.close()
+        }
+        wrapperPorts.clear()
+        portToTunnel.clear()
+        flows.clear()
+        wakes.clear()
+    }
+
+    fun isReadyOrNotRequired(bin: String): Boolean {
+        if (!active) return true
+        val tunnelName = tunnelForBin(bin) ?: return true
+        val flow = flows[tunnelName] ?: return true
+        return flow.value.state == "up"
+    }
+
+    suspend fun awaitReadyForBin(
+        bin: String,
+        timeoutMs: Long = ProxyBridge.DEFAULT_READY_TIMEOUT_MS,
+    ): ProxyReadiness {
+        if (!active) return ProxyReadiness.NotRequired
+        val tunnelName = tunnelForBin(bin) ?: return ProxyReadiness.NotRequired
+        val flow = flows[tunnelName] ?: return ProxyReadiness.NotRequired
+        val current = flow.value
+        if (current.state == "up") return ProxyReadiness.Ready
+        if (current.state == "waiting-network") {
+            return ProxyReadiness.Unavailable("no network for proxy $tunnelName")
+        }
+        if (current.state == "stopped") {
+            return ProxyReadiness.Unavailable("proxy $tunnelName stopped")
+        }
+        wakes[tunnelName]?.trySend(Unit)
+        val settled =
+            withTimeoutOrNull(timeoutMs) {
+                flow.first { it.state == "up" || it.state == "waiting-network" || it.state == "stopped" }
+            }
+        return when {
+            settled == null -> {
+                val latest = flow.value
+                val detail = latest.lastError ?: latest.state
+                ProxyReadiness.Unavailable("proxy $tunnelName not ready: $detail")
+            }
+            settled.state == "up" -> ProxyReadiness.Ready
+            settled.state == "waiting-network" -> ProxyReadiness.Unavailable("no network for proxy $tunnelName")
+            else -> ProxyReadiness.Unavailable("proxy $tunnelName stopped")
+        }
+    }
+
+    private fun tunnelForBin(bin: String): String? {
+        val port = wrapperPorts[bin] ?: return null
+        return portToTunnel[port]
+    }
+}
+
 class ProxyBridge(
     private val context: Context,
     private val proot: Proot,
@@ -131,11 +249,9 @@ class ProxyBridge(
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val lock = Any()
     private val statuses = ConcurrentHashMap<String, TunnelStatus>()
-    private val specs = ConcurrentHashMap<String, ProxyTunnelSpec>()
-    private val handles = ConcurrentHashMap<String, TunnelProcessHandle>()
-    private val jobs = ArrayList<Job>()
-    private var networkRegistered = false
-    private var networkKickJob: Job? = null
+    private val readiness = ProxyReadinessCoordinator()
+    private var supervisor: Job? = null
+    private var generation = 0L
 
     @Volatile private var running = false
 
@@ -144,13 +260,6 @@ class ProxyBridge(
     @Volatile private var configError: String? = null
 
     val active: Boolean get() = running && enabled
-
-    private val networkCallback =
-        object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = scheduleNetworkReconcile()
-
-            override fun onLost(network: Network) = scheduleNetworkReconcile()
-        }
 
     fun start() {
         synchronized(lock) {
@@ -161,39 +270,46 @@ class ProxyBridge(
                 configError = null
                 return
             }
-            val parsed = loadConfig(proot.home)
-            val cfg =
-                parsed.getOrElse { e ->
+            val config =
+                loadConfig(proot.home).getOrElse { error ->
                     enabled = false
-                    configError = e.message ?: "invalid proxy.json"
-                    Log.w(TAG, "invalid proxy config", e)
+                    configError = error.message ?: "invalid proxy.json"
+                    Log.w(TAG, "invalid proxy config", error)
                     return
                 }
             configError = null
-            enabled = cfg.enabled
-            if (!cfg.enabled) return
-            runCatching { installWrappers(proot.home, cfg) }
+            enabled = config.enabled
+            if (!enabled) return
+            runCatching { installWrappers(proot.home, config) }
                 .onFailure { Log.w(TAG, "cannot install proxy wrappers", it) }
             running = true
-            registerNetworkLocked()
-            for (tunnel in cfg.tunnels) {
-                specs[tunnel.name] = tunnel
-                statuses[tunnel.name] = TunnelStatus(tunnel.name, "starting", null, tunnel.localPorts)
-                jobs += scope.launch(Dispatchers.IO) { supervise(tunnel) }
+            val session = generation
+            val previous = supervisor
+            val wakeChannels = readiness.configure(config)
+            for (spec in config.tunnels) {
+                statuses[spec.name] = TunnelStatus(spec.name, "starting", null, spec.localPorts)
             }
+            supervisor =
+                scope.launch(Dispatchers.IO) {
+                    previous?.join()
+                    ensureActive()
+                    supervise(config, session, wakeChannels)
+                }
         }
     }
 
     fun stop() {
-        synchronized(lock) {
-            stopLocked()
-        }
+        synchronized(lock) { stopLocked() }
     }
 
-    fun restart() {
-        stop()
-        start()
-    }
+    fun restart() = start()
+
+    fun isReadyOrNotRequired(bin: String): Boolean = readiness.isReadyOrNotRequired(bin)
+
+    suspend fun awaitReadyForBin(
+        bin: String,
+        timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS,
+    ): ProxyReadiness = readiness.awaitReadyForBin(bin, timeoutMs)
 
     fun status(): Value =
         Obj(
@@ -206,162 +322,173 @@ class ProxyBridge(
         )
 
     private fun stopLocked() {
+        generation++
         running = false
-        networkKickJob?.cancel()
-        networkKickJob = null
-        if (networkRegistered) {
-            networkRegistered = false
-            runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
-        }
-        for (job in jobs) job.cancel()
-        jobs.clear()
-        for (handle in handles.values) runCatching { handle.kill() }
-        handles.clear()
-        specs.clear()
+        supervisor?.cancel()
         statuses.clear()
+        readiness.reset()
     }
 
-    private fun registerNetworkLocked() {
-        if (networkRegistered) return
-        runCatching {
-            connectivity?.registerDefaultNetworkCallback(networkCallback)
-            networkRegistered = true
-        }.onFailure { Log.w(TAG, "cannot watch network changes for proxy", it) }
-    }
+    private suspend fun supervise(
+        config: ProxyConfig,
+        session: Long,
+        wakeChannels: Map<String, Channel<Unit>>,
+    ): Unit =
+        coroutineScope {
+            val network = MutableStateFlow(ProxyNetworkState())
+            val callback =
+                object : ConnectivityManager.NetworkCallback() {
+                    private var current: Network? = null
+                    private var capabilities: NetworkCapabilities? = null
+                    private var links: LinkProperties? = null
+                    private var blocked = false
 
-    private fun scheduleNetworkReconcile() {
-        if (!running) return
-        synchronized(lock) {
-            networkKickJob?.cancel()
-            networkKickJob =
-                scope.launch(Dispatchers.IO) {
-                    delay(NETWORK_DEBOUNCE_MS)
-                    if (!running) return@launch
-                    for ((name, handle) in handles.entries.toList()) {
-                        val spec = specs[name] ?: continue
-                        ProxyTunnelRunner.reconcileHandle(spec, handle, ::tcpListening, ::httpConnectReady)
+                    private fun update() {
+                        val connection = current ?: return
+                        val caps = capabilities ?: return
+                        val properties = links ?: return
+                        val transports =
+                            listOf(
+                                NetworkCapabilities.TRANSPORT_WIFI,
+                                NetworkCapabilities.TRANSPORT_CELLULAR,
+                                NetworkCapabilities.TRANSPORT_VPN,
+                                NetworkCapabilities.TRANSPORT_ETHERNET,
+                            ).filter { caps.hasTransport(it) }
+                        val key =
+                            listOf(
+                                connection.networkHandle,
+                                transports,
+                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                                properties.linkAddresses.sortedBy { it.toString() },
+                                properties.routes.sortedBy { it.toString() },
+                                properties.dnsServers.map { it.hostAddress }.sortedBy { it },
+                                properties.mtu,
+                                blocked,
+                            ).joinToString("|")
+                        network.value =
+                            ProxyNetworkState(
+                                key,
+                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && !blocked,
+                            )
+                    }
+
+                    override fun onAvailable(network: Network) {
+                        current = network
+                        capabilities = null
+                        links = null
+                        blocked = false
+                    }
+
+                    override fun onLost(lost: Network) {
+                        if (lost != current) return
+                        current = null
+                        network.value = ProxyNetworkState()
+                    }
+
+                    override fun onCapabilitiesChanged(
+                        network: Network,
+                        caps: NetworkCapabilities,
+                    ) {
+                        if (network != current) return
+                        capabilities = caps
+                        update()
+                    }
+
+                    override fun onLinkPropertiesChanged(
+                        network: Network,
+                        properties: LinkProperties,
+                    ) {
+                        if (network != current) return
+                        links = properties
+                        update()
+                    }
+
+                    override fun onBlockedStatusChanged(
+                        network: Network,
+                        isBlocked: Boolean,
+                    ) {
+                        if (network != current) return
+                        blocked = isBlocked
+                        update()
                     }
                 }
-        }
-    }
-
-    private suspend fun supervise(spec: ProxyTunnelSpec) {
-        val restarts = AtomicInteger(0)
-        var backoffIdx = 0
-        while (scope.isActive && running) {
-            val (selected, handle) =
-                ProxyTunnelRunner.selectRoute(
-                    spec = spec,
-                    startRoute = { route -> startSshProcess(spec, route) },
-                    probeRoute = { _, h -> waitUntilReady(spec, h) },
-                    restarts = restarts.get(),
-                )
-            statuses[spec.name] = selected
-            if (handle == null) {
-                val waitMs = BACKOFF_MS[backoffIdx.coerceAtMost(BACKOFF_MS.lastIndex)]
-                backoffIdx++
-                restarts.incrementAndGet()
-                delay(waitMs)
-                continue
-            }
-            backoffIdx = 0
-            handles[spec.name] = handle
+            val registered =
+                runCatching {
+                    checkNotNull(connectivity).registerDefaultNetworkCallback(callback)
+                }.onFailure {
+                    Log.w(TAG, "cannot watch network changes for proxy", it)
+                    network.value = ProxyNetworkState("unobserved", true)
+                }.isSuccess
             try {
-                while (scope.isActive && running && handle.isAlive) {
-                    delay(HEALTH_CHECK_MS)
-                    if (!spec.localPorts.all(::tcpListening)) break
+                for (spec in config.tunnels) {
+                    launch {
+                        ProxyTunnelSupervisor(
+                            spec,
+                            startRoute = { route -> startSshProcess(spec, route) },
+                            probe = { _, deadline -> probeProxyPorts(spec, deadline) },
+                            publish = { status ->
+                                synchronized(lock) {
+                                    if (running && generation == session) {
+                                        statuses[spec.name] = status
+                                        readiness.publish(status)
+                                    }
+                                }
+                            },
+                            wake = wakeChannels[spec.name],
+                        ).run(network)
+                    }
                 }
+                awaitCancellation()
             } finally {
-                handles.remove(spec.name, handle)
-                handle.kill()
-            }
-            if (running) {
-                restarts.incrementAndGet()
-                statuses[spec.name] =
-                    TunnelStatus(
-                        name = spec.name,
-                        state = "reconnecting",
-                        activeRoute = null,
-                        ports = spec.localPorts,
-                        restarts = restarts.get(),
-                        lastError = "tunnel dropped",
-                    )
-                delay(BACKOFF_MS[0])
+                if (registered) runCatching { connectivity?.unregisterNetworkCallback(callback) }
             }
         }
-    }
 
     private fun startSshProcess(
         spec: ProxyTunnelSpec,
         route: ProxyRoute,
     ): TunnelProcessHandle {
-        val cmd = ProxyConfig.sshCommand(spec, route)
-        val process = proot.process(cmd).start()
+        val process = proot.process(ProxyConfig.sshCommand(spec, route)).start()
+        val exited = CompletableDeferred<Unit>()
+        val diagnostics = ProxyDiagnostics()
         Thread {
-            runCatching { process.inputStream.bufferedReader().forEachLine { } }
+            try {
+                process.inputStream.reader().use { reader ->
+                    val buffer = CharArray(512)
+                    var count = reader.read(buffer)
+                    while (count >= 0) {
+                        diagnostics.append(String(buffer, 0, count))
+                        count = reader.read(buffer)
+                    }
+                }
+            } catch (_: java.io.IOException) {
+            } finally {
+                runCatching { process.waitFor() }
+                exited.complete(Unit)
+            }
         }.apply {
+            name = "proxy-${spec.name}"
             isDaemon = true
             start()
         }
         return object : TunnelProcessHandle {
             override val isAlive: Boolean get() = process.isAlive
+            override val diagnostic: String? get() = diagnostics.summary()
+
+            override suspend fun awaitExit() = exited.await()
 
             override fun kill() {
                 runCatching { killTree(process) }
                 runCatching { process.destroyForcibly() }
+                runCatching { process.inputStream.close() }
             }
         }
     }
-
-    private suspend fun waitUntilReady(
-        spec: ProxyTunnelSpec,
-        handle: TunnelProcessHandle,
-    ): Boolean {
-        val deadline = System.currentTimeMillis() + ROUTE_READY_MS
-        while (System.currentTimeMillis() < deadline && handle.isAlive && running) {
-            if (spec.localPorts.all(::tcpListening)) {
-                val url = spec.probeUrl
-                if (url == null || httpConnectReady(spec.localPorts.first(), url)) return true
-            }
-            delay(300L)
-        }
-        return false
-    }
-
-    private fun tcpListening(port: Int): Boolean =
-        runCatching {
-            Socket().use { s ->
-                s.connect(InetSocketAddress("127.0.0.1", port), 600)
-                true
-            }
-        }.getOrDefault(false)
-
-    private fun httpConnectReady(
-        port: Int,
-        probeUrl: String,
-    ): Boolean =
-        runCatching {
-            val uri = URI(probeUrl)
-            val host = uri.host ?: return false
-            val targetPort = if (uri.port > 0) uri.port else if (uri.scheme == "http") 80 else 443
-            Socket().use { s ->
-                s.soTimeout = 5_000
-                s.connect(InetSocketAddress("127.0.0.1", port), 2_000)
-                val req = "CONNECT $host:$targetPort HTTP/1.1\r\nHost: $host:$targetPort\r\n\r\n"
-                s.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
-                s.getOutputStream().flush()
-                val line = s.getInputStream().bufferedReader(Charsets.US_ASCII).readLine().orEmpty()
-                line.contains(" 200")
-            }
-        }.getOrDefault(false)
 
     companion object {
         private const val TAG = "proxy"
         const val CONFIG_REL_PATH = ".config/omalauncher/proxy.json"
-        private const val ROUTE_READY_MS = 14_000L
-        private const val HEALTH_CHECK_MS = 5_000L
-        private const val NETWORK_DEBOUNCE_MS = 1_500L
-        private val BACKOFF_MS = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L)
+        const val DEFAULT_READY_TIMEOUT_MS = 15_000L
 
         fun loadConfig(home: File): Result<ProxyConfig> {
             val file = File(home, CONFIG_REL_PATH)

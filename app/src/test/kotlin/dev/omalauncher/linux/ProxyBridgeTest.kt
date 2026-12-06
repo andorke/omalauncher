@@ -1,7 +1,10 @@
 package dev.omalauncher.linux
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -22,6 +25,28 @@ class ProxyBridgeTest {
             }
         }
     }
+
+    private val sampleConfig =
+        ProxyConfig(
+            enabled = true,
+            noProxy = ProxyConfig.DEFAULT_NO_PROXY,
+            tunnels =
+                listOf(
+                    ProxyTunnelSpec(
+                        name = "codex-agy",
+                        localPorts = listOf(8890, 8896),
+                        remoteHost = "127.0.0.1",
+                        remotePort = 18888,
+                        probeUrl = "https://example.com/",
+                        routes = listOf(ProxyRoute("nl", "/cfg", "nl-host")),
+                    ),
+                ),
+            wrappers =
+                listOf(
+                    ProxyWrapperSpec("codex", "/root/.local/share/mise/shims/codex", 8890),
+                    ProxyWrapperSpec("agy", "/root/.local/share/mise/shims/agy", 8896),
+                ),
+        )
 
     @Test
     fun failsOverToSecondRouteWhenFirstProbeFailsAndKillsPreviousProcess() {
@@ -147,5 +172,85 @@ class ProxyBridgeTest {
             )
         assertEquals(false, ok)
         assertTrue(killed)
+    }
+
+    @Test
+    fun keepsTheConnectFailureInRouteDiagnostics() = runBlocking {
+        val spec =
+            ProxyTunnelSpec(
+                "test",
+                listOf(8888),
+                "127.0.0.1",
+                8888,
+                "https://example.com/",
+                listOf(ProxyRoute("mobile", "/cfg", "mobile")),
+            )
+        var killed = false
+        val (status, handle) =
+            ProxyTunnelRunner.selectRoute(
+                spec,
+                startRoute = { FakeHandle { killed = true } },
+                probeRoute = { _, _ -> error("CONNECT timed out") },
+            )
+        assertEquals(null, handle)
+        assertTrue(killed)
+        assertTrue(status.lastError.orEmpty().contains("CONNECT timed out"))
+    }
+
+    @Test
+    fun readinessReturnsNotRequiredWhenDisabledOrBinHasNoWrapper() = runBlocking {
+        val gate = ProxyReadinessCoordinator()
+        assertTrue(gate.isReadyOrNotRequired("agy"))
+        assertEquals(ProxyReadiness.NotRequired, gate.awaitReadyForBin("agy", 500L))
+
+        gate.configure(sampleConfig.copy(enabled = false))
+        assertTrue(gate.isReadyOrNotRequired("agy"))
+        assertEquals(ProxyReadiness.NotRequired, gate.awaitReadyForBin("agy", 500L))
+
+        gate.configure(sampleConfig)
+        assertTrue(gate.isReadyOrNotRequired("claude"))
+        assertEquals(ProxyReadiness.NotRequired, gate.awaitReadyForBin("claude", 500L))
+    }
+
+    @Test
+    fun readinessWaitsForUpAndWakesSupervisor() = runBlocking {
+        val gate = ProxyReadinessCoordinator()
+        val wakes = gate.configure(sampleConfig)
+        assertFalse(gate.isReadyOrNotRequired("agy"))
+
+        val waiter = async { gate.awaitReadyForBin("agy", 2_000L) }
+        val woke = wakes.getValue("codex-agy").receive()
+        assertEquals(Unit, woke)
+        gate.publish(TunnelStatus("codex-agy", "up", "nl", listOf(8890, 8896)))
+        assertEquals(ProxyReadiness.Ready, waiter.await())
+        assertTrue(gate.isReadyOrNotRequired("agy"))
+        assertEquals(ProxyReadiness.Ready, gate.awaitReadyForBin("agy", 10L))
+    }
+
+    @Test
+    fun readinessReturnsImmediatelyOnWaitingNetworkAndReportsTimeoutReason() = runBlocking {
+        val gate = ProxyReadinessCoordinator()
+        gate.configure(sampleConfig)
+        gate.publish(TunnelStatus("codex-agy", "waiting-network", null, listOf(8890, 8896)))
+        val offline = gate.awaitReadyForBin("agy", 5_000L)
+        assertTrue(offline is ProxyReadiness.Unavailable)
+        assertTrue((offline as ProxyReadiness.Unavailable).reason.contains("no network"))
+
+        gate.publish(TunnelStatus("codex-agy", "down", null, listOf(8890, 8896), lastError = "nl: connection refused"))
+        val timedOut = gate.awaitReadyForBin("agy", 60L)
+        assertTrue(timedOut is ProxyReadiness.Unavailable)
+        assertTrue((timedOut as ProxyReadiness.Unavailable).reason.contains("connection refused"))
+    }
+
+    @Test
+    fun readinessAbortsWhenProxyStops() = runBlocking {
+        val gate = ProxyReadinessCoordinator()
+        gate.configure(sampleConfig)
+        val waiter = async { gate.awaitReadyForBin("agy", 5_000L) }
+        delay(30L)
+        gate.reset()
+        val res = waiter.await()
+        assertTrue(res is ProxyReadiness.Unavailable)
+        assertTrue((res as ProxyReadiness.Unavailable).reason.contains("stopped"))
     }
 }
