@@ -1,0 +1,1195 @@
+package dev.omalauncher.assistant
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+sealed class TaskCardAction {
+    abstract val taskId: String
+    abstract val taskRevision: Long
+
+    data class OpenResult(
+        override val taskId: String,
+        override val taskRevision: Long,
+    ) : TaskCardAction()
+
+    data class OpenDecision(
+        override val taskId: String,
+        override val taskRevision: Long,
+    ) : TaskCardAction()
+
+    data class ContinueTask(
+        override val taskId: String,
+        override val taskRevision: Long,
+    ) : TaskCardAction()
+
+    data class ReviewCandidate(
+        override val taskId: String,
+        override val taskRevision: Long,
+    ) : TaskCardAction()
+}
+
+sealed class CardActionOutcome {
+    data class ResultOpened(
+        val task: AssistantTask,
+        val artifactTexts: Map<String, String>,
+    ) : CardActionOutcome()
+
+    data class ArtifactMissing(
+        val task: AssistantTask,
+        val missingPaths: List<String>,
+    ) : CardActionOutcome()
+
+    data class DecisionOpened(
+        val task: AssistantTask,
+    ) : CardActionOutcome()
+
+    data class CandidateOpened(
+        val task: AssistantTask,
+    ) : CardActionOutcome()
+
+    data class ReadyToContinue(
+        val task: AssistantTask,
+    ) : CardActionOutcome()
+
+    data class StaleTask(
+        val currentTask: AssistantTask,
+        val reason: String,
+    ) : CardActionOutcome()
+
+    data class RequiresAcceptance(
+        val task: AssistantTask,
+    ) : CardActionOutcome()
+
+    data class NotFound(
+        val taskId: String,
+    ) : CardActionOutcome()
+}
+
+sealed class BackgroundTickOutcome {
+    data class Executed(
+        val taskId: String,
+        val runId: String,
+        val taskStatus: TaskStatus,
+        val runStatus: TaskRunStatus,
+        val notification: NotificationDecision,
+    ) : BackgroundTickOutcome()
+
+    data class Deferred(
+        val reason: String,
+        val blockReason: TaskBlockReason = TaskBlockReason.NONE,
+    ) : BackgroundTickOutcome()
+}
+
+class TaskCoordinator(
+    val store: AssistantTaskStore,
+    val sourceIndexStore: SourceIndexStore,
+    val artifactStore: TaskArtifactStore,
+    private val sourceReader: TaskSourceReader,
+    private val discovery: TaskDiscovery,
+    private val runner: TaskRunner,
+    private val wakeScheduler: TaskWakeScheduler? = null,
+    private val sandboxBaseDir: File,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
+) {
+    private val runMutex = Mutex()
+    private val cancelledRuns = ConcurrentHashMap<String, String>()
+
+    var uiState by mutableStateOf(store.load())
+        private set
+
+    val tasksBridge: AssistantTasksBridge =
+        AssistantTasksBridge(
+            stateProvider = { store.snapshot() },
+            artifactReader = { ref -> artifactStore.readArtifactText(ref) },
+        )
+
+    fun refreshState(): AssistantState {
+        val current = store.snapshot()
+        uiState = current
+        return current
+    }
+
+    fun readyHelpSummary(): ReadyHelpSummary = TaskDelivery.readyHelpSummary(store.snapshot(), clock())
+
+    fun recoverAfterCrash(): List<TaskRun> {
+        val now = clock()
+        val recovered = ArrayList<TaskRun>()
+        val result =
+            store.update { state ->
+                val nextGen = state.ownerGeneration + 1L
+                var tasks = state.tasks
+                var presentations = state.presentations
+                val updatedRuns =
+                    state.runs.map { run ->
+                        if (!run.isActive) {
+                            run
+                        } else {
+                            val task = tasks[run.taskId]
+                            val foundArtifacts = artifactStore.scanRunArtifacts(run.taskId, run.runId)
+                            if (task != null &&
+                                !task.isTerminal &&
+                                task.status != TaskStatus.Paused &&
+                                run.taskRevision == task.revision &&
+                                run.permissionRevision == task.permissionRevision &&
+                                foundArtifacts.isNotEmpty()
+                            ) {
+                                val candidate =
+                                    RunOutcomeCandidate(
+                                        claimedComplete = true,
+                                        summary = task.result?.summary?.ifBlank { foundArtifacts.first().relativePath } ?: foundArtifacts.first().relativePath,
+                                        artifacts = foundArtifacts,
+                                    )
+                                val applied =
+                                    AssistantTaskLifecycle.applyRunOutcome(
+                                        task = task,
+                                        run = run,
+                                        currentOwnerGeneration = run.ownerGeneration,
+                                        candidate = candidate,
+                                        nowMs = now,
+                                        readArtifactText = artifactStore::readArtifactText,
+                                    )
+                                if (applied != null) {
+                                    val (updatedTask, check) = applied
+                                    tasks = tasks + (updatedTask.taskId to updatedTask)
+                                    presentations = updatePresentationForTask(presentations, updatedTask, now)
+                                    val finishedRun =
+                                        run.copy(
+                                            status = if (check.verified) TaskRunStatus.SUCCEEDED else TaskRunStatus.PARTIAL,
+                                            verificationPassed = check.verified,
+                                            verificationDetail = if (check.verified) "recovered_verified_artifact" else check.missingCriteria.joinToString(","),
+                                            artifactIds = foundArtifacts.map { it.artifactId },
+                                            finishedAtMs = now,
+                                        )
+                                    recovered += finishedRun
+                                    finishedRun
+                                } else {
+                                    val interrupted =
+                                        run.copy(
+                                            status = TaskRunStatus.INTERRUPTED,
+                                            verificationDetail = "recovered_stale_run",
+                                            finishedAtMs = now,
+                                        )
+                                    recovered += interrupted
+                                    interrupted
+                                }
+                            } else {
+                                val interrupted =
+                                    run.copy(
+                                        status = TaskRunStatus.INTERRUPTED,
+                                        verificationDetail = "recovered_without_artifact",
+                                        finishedAtMs = now,
+                                    )
+                                recovered += interrupted
+                                interrupted
+                            }
+                        }
+                    }
+                state.copy(
+                    tasks = tasks,
+                    runs = updatedRuns,
+                    presentations = presentations,
+                    ownerGeneration = nextGen,
+                ) to recovered
+            }
+        syncUiState(result)
+        return recovered
+    }
+
+    fun registerSource(
+        sourceId: String,
+        type: TaskSourceType,
+        reference: String,
+        label: String,
+        enabled: Boolean = false,
+    ): TaskSource {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val existing = state.sources[sourceId]
+                val next =
+                    if (existing != null) {
+                        existing.copy(
+                            reference = reference,
+                            label = label,
+                            enabled = existing.enabled || enabled,
+                            availability = if (existing.availability == TaskSourceAvailability.REVOKED && !enabled) TaskSourceAvailability.REVOKED else TaskSourceAvailability.AVAILABLE,
+                            revision = existing.revision + 1L,
+                        )
+                    } else {
+                        TaskSource(
+                            sourceId = sourceId,
+                            type = type,
+                            enabled = enabled,
+                            revision = 1L,
+                            reference = reference,
+                            label = label,
+                            availability = TaskSourceAvailability.AVAILABLE,
+                            lastCheckedAtMs = now,
+                        )
+                    }
+                state.copy(sources = state.sources + (sourceId to next)) to next
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value ?: store.snapshot().sources.getValue(sourceId)
+    }
+
+    fun setSourceEnabled(
+        sourceId: String,
+        enabled: Boolean,
+    ): Boolean {
+        val now = clock()
+        if (!enabled) {
+            val revoked = store.revokeSource(sourceId, now)
+            syncUiState(revoked)
+            if (revoked is StoreUpdateResult.Applied) {
+                revoked.value.forEach { runId -> cancelledRuns[runId] = "source_revoked:$sourceId" }
+                return true
+            }
+            return false
+        }
+        val res =
+            store.update { state ->
+                val existing = state.sources[sourceId] ?: return@update state to false
+                val updated =
+                    existing.copy(
+                        enabled = true,
+                        availability = TaskSourceAvailability.AVAILABLE,
+                        unavailableReason = null,
+                        revision = existing.revision + 1L,
+                        lastCheckedAtMs = now,
+                    )
+                state.copy(sources = state.sources + (sourceId to updated)) to true
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    fun createManualTask(
+        title: String,
+        goal: String,
+        constraints: List<String> = emptyList(),
+        criterion: CompletionCriterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, goal),
+        nextStep: String = goal,
+        sourceIds: Set<String> = emptySet(),
+        allowWebResearch: Boolean = false,
+        allowDraftCreation: Boolean = true,
+        allowBackground: Boolean = false,
+        deadlineAtMs: Long? = null,
+    ): AssistantTask? {
+        val now = clock()
+        val id = "task-${UUID.randomUUID().toString().take(8)}"
+        val basis = AssistantHashing.basisHash("manual", "$id-$now", goal)
+        val task =
+            AssistantTask(
+                taskId = id,
+                origin = TaskLifecycleOrigin.MANUAL_CREATED,
+                basisHash = basis,
+                sourceRefs = emptyList(),
+                title = title.trim().ifEmpty { goal.take(64) },
+                goal = goal.trim(),
+                constraints = constraints,
+                criterion = criterion,
+                nextStep = nextStep.trim(),
+                status = TaskStatus.Ready,
+                deadlineAtMs = deadlineAtMs,
+                scope =
+                    TaskScope(
+                        allowedSourceIds = sourceIds,
+                        allowWebResearch = allowWebResearch,
+                        allowDraftCreation = allowDraftCreation,
+                        allowBackground = allowBackground,
+                    ),
+                createdAtMs = now,
+                updatedAtMs = now,
+            )
+        val res = store.upsertTaskFromBasis(task, now)
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    fun addOrUpdateTask(task: AssistantTask): AssistantTask? {
+        val res = store.upsertTaskFromBasis(task, clock())
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    suspend fun scanPermittedSources(sourceIds: Set<String>? = null): DiscoveryOutcome {
+        val now = clock()
+        val state = store.snapshot()
+        val targets =
+            state.sources.values.filter { src ->
+                src.enabled &&
+                    src.availability != TaskSourceAvailability.REVOKED &&
+                    (sourceIds == null || src.sourceId in sourceIds)
+            }
+        val allNewRecords = ArrayList<SourceRecord>()
+        val sourceUpdates = HashMap<String, TaskSource>()
+        for (src in targets) {
+            when (val read = sourceReader.read(src, now)) {
+                is SourceReadOutcome.Available -> {
+                    sourceUpdates[src.sourceId] = read.source
+                    allNewRecords += read.newRecords
+                }
+                is SourceReadOutcome.Unavailable -> {
+                    sourceUpdates[src.sourceId] = read.source
+                }
+                is SourceReadOutcome.NotPermitted -> Unit
+            }
+        }
+        if (sourceUpdates.isNotEmpty()) {
+            val res = store.updateState { s -> s.copy(sources = s.sources + sourceUpdates) }
+            syncUiState(res)
+        }
+        if (allNewRecords.isEmpty()) {
+            return DiscoveryOutcome(emptyList(), emptyList(), RunAccounting())
+        }
+        val freshState = store.snapshot()
+        val discoveryOutcome = discovery.discover(freshState, allNewRecords, now)
+        for (discovered in discoveryOutcome.acceptedOrUpdatedTasks) {
+            val res = store.upsertTaskFromBasis(discovered, now)
+            syncUiState(res)
+        }
+        return discoveryOutcome
+    }
+
+    fun acceptCandidate(
+        taskId: String,
+        allowWebResearch: Boolean? = null,
+        allowDraftCreation: Boolean? = null,
+        allowBackground: Boolean = false,
+    ): AssistantTask? {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                if (task.status != TaskStatus.Candidate && task.status != TaskStatus.NeedsInput) {
+                    return@update state to task
+                }
+                val nextScope =
+                    task.scope.copy(
+                        allowWebResearch = allowWebResearch ?: task.scope.allowWebResearch,
+                        allowDraftCreation = allowDraftCreation ?: task.scope.allowDraftCreation,
+                        allowBackground = allowBackground,
+                    )
+                val accepted = AssistantTaskLifecycle.acceptCandidate(task, now, scope = nextScope)
+                val nextPres = updatePresentationForTask(state.presentations, accepted, now)
+                state.copy(
+                    tasks = state.tasks + (taskId to accepted),
+                    presentations = nextPres,
+                ) to accepted
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    fun pauseTask(taskId: String): AssistantTask? {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                val paused = AssistantTaskLifecycle.pause(task, now)
+                val cancelled = ArrayList<String>()
+                val nextRuns =
+                    state.runs.map { run ->
+                        if (run.taskId == taskId && run.isActive) {
+                            cancelled += run.runId
+                            run.copy(status = TaskRunStatus.CANCELLED, verificationDetail = "task_paused", finishedAtMs = now)
+                        } else {
+                            run
+                        }
+                    }
+                cancelled.forEach { cancelledRuns[it] = "task_paused" }
+                state.copy(
+                    tasks = state.tasks + (taskId to paused),
+                    runs = nextRuns,
+                ) to paused
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    fun resumeTask(taskId: String): AssistantTask? {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                if (task.status != TaskStatus.Paused && task.status != TaskStatus.Blocked) {
+                    return@update state to task
+                }
+                val resumed = AssistantTaskLifecycle.resume(task, now)
+                state.copy(tasks = state.tasks + (taskId to resumed)) to resumed
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    fun cancelTask(taskId: String): AssistantTask? {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                val cancelledTask = AssistantTaskLifecycle.cancel(task, now)
+                val nextRuns =
+                    state.runs.map { run ->
+                        if (run.taskId == taskId && run.isActive) {
+                            cancelledRuns[run.runId] = "task_cancelled"
+                            run.copy(status = TaskRunStatus.CANCELLED, verificationDetail = "task_cancelled", finishedAtMs = now)
+                        } else {
+                            run
+                        }
+                    }
+                state.copy(
+                    tasks = state.tasks + (taskId to cancelledTask),
+                    runs = nextRuns,
+                ) to cancelledTask
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    fun markAlreadyDone(taskId: String): AssistantTask? {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                val done = AssistantTaskLifecycle.markCompletedByUser(task, now)
+                val nextRuns =
+                    state.runs.map { run ->
+                        if (run.taskId == taskId && run.isActive) {
+                            cancelledRuns[run.runId] = "user_marked_done"
+                            run.copy(status = TaskRunStatus.CANCELLED, verificationDetail = "user_marked_done", finishedAtMs = now)
+                        } else {
+                            run
+                        }
+                    }
+                val nextPres =
+                    state.presentations + (
+                        taskId to
+                            (state.presentations[taskId] ?: TaskPresentation(taskId = taskId)).copy(
+                                resultRevision = done.result?.resultRevision ?: 0L,
+                                seen = true,
+                                savedAtMs = now,
+                            )
+                    )
+                state.copy(
+                    tasks = state.tasks + (taskId to done),
+                    runs = nextRuns,
+                    presentations = nextPres,
+                ) to done
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    fun deleteTask(
+        taskId: String,
+        forgetSuppression: Boolean = false,
+    ): Boolean {
+        store.snapshot().runs.filter { it.taskId == taskId && it.isActive }.forEach {
+            cancelledRuns[it.runId] = "task_deleted"
+        }
+        val res = store.deleteTask(taskId, forgetSuppression = forgetSuppression, deleteArtifacts = artifactStore::deleteTaskArtifacts)
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    fun snoozeCard(
+        taskId: String,
+        durationMs: Long = 2L * 60L * 60L * 1000L,
+    ): Boolean {
+        val until = clock() + durationMs.coerceAtLeast(60_000L)
+        val res =
+            store.update { state ->
+                if (taskId !in state.tasks) return@update state to false
+                val current = state.presentations[taskId] ?: TaskPresentation(taskId = taskId)
+                val next = current.copy(snoozedUntilMs = until)
+                state.copy(presentations = state.presentations + (taskId to next)) to true
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    fun hideCard(taskId: String): Boolean {
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to false
+                val current = state.presentations[taskId] ?: TaskPresentation(taskId = taskId)
+                val stepFp = AssistantHashing.stepFingerprint(task.nextStep, task.questionForUser, task.status)
+                val resultRev = task.result?.resultRevision ?: 0L
+                val next =
+                    current.copy(
+                        hidden = true,
+                        hiddenForResultRevision = resultRev,
+                        hiddenForNextStep = stepFp,
+                    )
+                state.copy(presentations = state.presentations + (taskId to next)) to true
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    fun setBackgroundEnabled(
+        enabled: Boolean,
+        linuxAvailable: Boolean = true,
+    ): Boolean {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val nextSettings = state.settings.copy(backgroundEnabled = enabled)
+                val nextRuns =
+                    if (!enabled) {
+                        state.runs.map { run ->
+                            if (run.isActive && run.origin == RunOrigin.BACKGROUND_FOLLOW_THROUGH) {
+                                cancelledRuns[run.runId] = "background_disabled"
+                                run.copy(status = TaskRunStatus.CANCELLED, verificationDetail = "background_disabled", finishedAtMs = now)
+                            } else {
+                                run
+                            }
+                        }
+                    } else {
+                        state.runs
+                    }
+                state.copy(settings = nextSettings, runs = nextRuns) to true
+            }
+        syncUiState(res)
+        wakeScheduler?.syncSchedule(backgroundEnabled = enabled, linuxAvailable = linuxAvailable)
+        return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean): Boolean {
+        val res =
+            store.update { state ->
+                state.copy(settings = state.settings.copy(notificationsEnabled = enabled)) to true
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    fun setTaskBackgroundAllowed(
+        taskId: String,
+        allowed: Boolean,
+    ): Boolean {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to false
+                if (task.status == TaskStatus.Candidate || task.isTerminal) return@update state to false
+                val updated =
+                    task.copy(
+                        scope = task.scope.copy(allowBackground = allowed),
+                        permissionRevision = task.permissionRevision + 1L,
+                        revision = task.revision + 1L,
+                        updatedAtMs = now,
+                    )
+                state.copy(tasks = state.tasks + (taskId to updated)) to true
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    fun onLinuxUnavailable() {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val nextRuns =
+                    state.runs.map { run ->
+                        if (run.isActive) {
+                            cancelledRuns[run.runId] = "linux_unavailable"
+                            run.copy(status = TaskRunStatus.CANCELLED, verificationDetail = "linux_unavailable", finishedAtMs = now)
+                        } else {
+                            run
+                        }
+                    }
+                state.copy(runs = nextRuns) to Unit
+            }
+        syncUiState(res)
+        wakeScheduler?.cancelAll()
+    }
+
+    fun onEventTrigger(
+        reason: String,
+        linuxAvailable: Boolean,
+    ): Boolean {
+        val settings = store.snapshot().settings
+        return wakeScheduler?.notifyEvent(reason, settings.backgroundEnabled, linuxAvailable) == true
+    }
+
+    fun handleCardAction(action: TaskCardAction): CardActionOutcome {
+        val state = store.snapshot()
+        val task = state.tasks[action.taskId] ?: return CardActionOutcome.NotFound(action.taskId)
+        return when (action) {
+            is TaskCardAction.OpenResult -> {
+                val result = task.result
+                if (result == null) {
+                    return CardActionOutcome.DecisionOpened(task)
+                }
+                val texts = LinkedHashMap<String, String>()
+                val missing = ArrayList<String>()
+                for (artifact in result.artifacts) {
+                    val content = artifactStore.readArtifactText(artifact)
+                    if (content != null) {
+                        texts[artifact.relativePath] = content
+                    } else {
+                        missing += artifact.relativePath
+                    }
+                }
+                if (missing.isNotEmpty() && texts.isEmpty()) {
+                    return CardActionOutcome.ArtifactMissing(task, missing)
+                }
+                markSeen(task.taskId, result.resultRevision)
+                CardActionOutcome.ResultOpened(store.snapshot().tasks[task.taskId] ?: task, texts)
+            }
+
+            is TaskCardAction.OpenDecision -> {
+                CardActionOutcome.DecisionOpened(task)
+            }
+
+            is TaskCardAction.ReviewCandidate -> {
+                if (task.status != TaskStatus.Candidate) {
+                    CardActionOutcome.StaleTask(task, "no_longer_candidate:${task.status.name}")
+                } else {
+                    CardActionOutcome.CandidateOpened(task)
+                }
+            }
+
+            is TaskCardAction.ContinueTask -> {
+                when {
+                    task.isTerminal -> CardActionOutcome.StaleTask(task, "task_already_closed:${task.status.name}")
+                    task.status == TaskStatus.Paused -> CardActionOutcome.StaleTask(task, "task_is_paused")
+                    task.status == TaskStatus.Candidate -> CardActionOutcome.RequiresAcceptance(task)
+                    task.revision != action.taskRevision -> CardActionOutcome.StaleTask(task, "stale_revision:${action.taskRevision}!=${task.revision}")
+                    else -> CardActionOutcome.ReadyToContinue(task)
+                }
+            }
+        }
+    }
+
+    fun markSeen(
+        taskId: String,
+        resultRevision: Long,
+    ) {
+        val res =
+            store.update { state ->
+                val existing = state.presentations[taskId] ?: TaskPresentation(taskId = taskId)
+                val updated =
+                    existing.copy(
+                        seen = true,
+                        resultRevision = maxOf(existing.resultRevision, resultRevision),
+                    )
+                state.copy(presentations = state.presentations + (taskId to updated)) to Unit
+            }
+        syncUiState(res)
+    }
+
+    fun claimRun(
+        taskId: String,
+        origin: RunOrigin,
+        agentBin: String?,
+    ): TaskRun? {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                if (task.isTerminal || task.status == TaskStatus.Paused) return@update state to null
+                if (state.runs.any { it.taskId == taskId && it.isActive }) return@update state to null
+                var timestamps = TaskSchedulePolicy.pruneRollingTimestamps(state.backgroundRunTimestampsMs, now)
+                if (origin == RunOrigin.BACKGROUND_FOLLOW_THROUGH) {
+                    if (!state.settings.backgroundEnabled) return@update state to null
+                    if (state.runs.any { it.isActive && it.origin == RunOrigin.BACKGROUND_FOLLOW_THROUGH }) return@update state to null
+                    if (timestamps.size >= TaskSchedulePolicy.MAX_BACKGROUND_RUNS_PER_24H) return@update state to null
+                    timestamps = timestamps + now
+                }
+                val run =
+                    TaskRun(
+                        runId = "run-${UUID.randomUUID().toString().take(8)}",
+                        taskId = taskId,
+                        origin = origin,
+                        taskRevision = task.revision,
+                        conditionRevision = task.conditionRevision,
+                        permissionRevision = task.permissionRevision,
+                        ownerGeneration = state.ownerGeneration,
+                        agentBin = agentBin,
+                        status = TaskRunStatus.CLAIMED,
+                        startedAtMs = now,
+                    )
+                state.copy(
+                    runs = state.runs + run,
+                    backgroundRunTimestampsMs = timestamps,
+                ) to run
+            }
+        syncUiState(res)
+        return (res as? StoreUpdateResult.Applied)?.value
+    }
+
+    suspend fun continueTaskManually(
+        taskId: String,
+        agentBin: String,
+        agentVersion: String?,
+        profile: TaskExecutionProfile = TaskExecutionProfile.SNAPSHOT_ONLY,
+    ): TaskRunExecutionOutcome =
+        runMutex.withLock {
+            val state = store.snapshot()
+            val task =
+                state.tasks[taskId]
+                    ?: return@withLock TaskRunExecutionOutcome.Cancelled("task_not_found", RunAccounting())
+            if (task.isTerminal || task.status == TaskStatus.Paused || task.status == TaskStatus.Candidate) {
+                return@withLock TaskRunExecutionOutcome.Cancelled("task_not_runnable:${task.status.name}", RunAccounting())
+            }
+            val claimed =
+                claimRun(taskId, RunOrigin.USER_MANUAL, agentBin)
+                    ?: return@withLock TaskRunExecutionOutcome.Cancelled("already_running", RunAccounting())
+            executeClaimedRun(task, claimed, agentBin, agentVersion, profile)
+        }
+
+    suspend fun evaluateBackgroundTick(
+        env: EnvironmentAvailability,
+        systemNotificationsAllowed: Boolean,
+        onNotify: (NotificationDecision.Deliver) -> Unit = {},
+    ): BackgroundTickOutcome =
+        runMutex.withLock {
+            val now = clock()
+            markExpiredDeadlines(now)
+            val state = store.snapshot()
+            when (val selection = TaskSchedulePolicy.selectNextBackgroundTask(state, env, now)) {
+                is BackgroundEligibility.Deferred -> {
+                    if (selection.blockReason in setOf(TaskBlockReason.LINUX_UNAVAILABLE, TaskBlockReason.NETWORK_UNAVAILABLE, TaskBlockReason.EXECUTOR_UNVERIFIED)) {
+                        recordEnvironmentBlockForDueTasks(selection.blockReason, selection.reason, now)
+                    }
+                    BackgroundTickOutcome.Deferred(selection.reason, selection.blockReason)
+                }
+
+                is BackgroundEligibility.Eligible -> {
+                    val task = selection.task
+                    val profile =
+                        if (task.scope.allowWebResearch) {
+                            TaskExecutionProfile.RESTRICTED_RESEARCH
+                        } else {
+                            TaskExecutionProfile.SNAPSHOT_ONLY
+                        }
+                    val claimed =
+                        claimRun(task.taskId, RunOrigin.BACKGROUND_FOLLOW_THROUGH, selection.agentBin)
+                            ?: return@withLock BackgroundTickOutcome.Deferred("claim_failed")
+                    val exec = executeClaimedRun(task, claimed, selection.agentBin, selection.agentVersion, profile)
+                    val updatedState = store.snapshot()
+                    val updatedTask = updatedState.tasks[task.taskId] ?: task
+                    val updatedPres = updatedState.presentations[task.taskId]
+                    val decision =
+                        TaskDelivery.evaluateNotification(
+                            task = updatedTask,
+                            presentation = updatedPres,
+                            settings = updatedState.settings,
+                            systemNotificationsAllowed = systemNotificationsAllowed,
+                            nowMs = clock(),
+                            zoneId = zoneIdProvider(),
+                        )
+                    if (decision is NotificationDecision.Deliver) {
+                        recordNotificationSent(decision.taskId, decision.resultRevision, clock())
+                        onNotify(decision)
+                    }
+                    val finalRunStatus =
+                        when (exec) {
+                            is TaskRunExecutionOutcome.Finished -> exec.runStatus
+                            is TaskRunExecutionOutcome.Cancelled -> TaskRunStatus.CANCELLED
+                            is TaskRunExecutionOutcome.Blocked -> TaskRunStatus.FAILED
+                        }
+                    BackgroundTickOutcome.Executed(
+                        taskId = task.taskId,
+                        runId = claimed.runId,
+                        taskStatus = updatedTask.status,
+                        runStatus = finalRunStatus,
+                        notification = decision,
+                    )
+                }
+            }
+        }
+
+    fun evaluatePendingNotifications(
+        systemNotificationsAllowed: Boolean,
+        onNotify: (NotificationDecision.Deliver) -> Unit = {},
+    ): List<NotificationDecision.Deliver> {
+        val now = clock()
+        val zone = zoneIdProvider()
+        val state = store.snapshot()
+        val delivered = ArrayList<NotificationDecision.Deliver>()
+        for (task in state.tasks.values) {
+            val pres = state.presentations[task.taskId]
+            val decision =
+                TaskDelivery.evaluateNotification(
+                    task = task,
+                    presentation = pres,
+                    settings = state.settings,
+                    systemNotificationsAllowed = systemNotificationsAllowed,
+                    nowMs = now,
+                    zoneId = zone,
+                )
+            if (decision is NotificationDecision.Deliver) {
+                recordNotificationSent(decision.taskId, decision.resultRevision, now)
+                onNotify(decision)
+                delivered += decision
+            }
+        }
+        return delivered
+    }
+
+    private suspend fun executeClaimedRun(
+        initialTask: AssistantTask,
+        claimed: TaskRun,
+        agentBin: String,
+        agentVersion: String?,
+        profile: TaskExecutionProfile,
+    ): TaskRunExecutionOutcome {
+        markRunRunning(claimed.runId)
+        val snapshotText = buildPermittedContextSnapshot(initialTask)
+        val sandboxDir = File(File(sandboxBaseDir, "sandbox"), "${initialTask.taskId}-${claimed.runId}").apply { mkdirs() }
+        val request =
+            TaskExecutionRequest(
+                task = initialTask,
+                run = claimed,
+                origin = claimed.origin,
+                agentBin = agentBin,
+                agentVersion = agentVersion,
+                profile = profile,
+                contextSnapshot = snapshotText,
+                sandboxDir = sandboxDir.canonicalPath,
+            )
+        val outcome =
+            try {
+                runner.run(
+                    request = request,
+                    isStillValid = {
+                        val s = store.snapshot()
+                        val cur = s.tasks[initialTask.taskId]
+                        cur != null && AssistantTaskLifecycle.isRunStillValid(cur, claimed, s.ownerGeneration)
+                    },
+                    cancelSignal = { cancelledRuns[claimed.runId] },
+                )
+            } finally {
+                sandboxDir.deleteRecursively()
+                cancelledRuns.remove(claimed.runId)
+            }
+        commitRunOutcome(claimed, outcome)
+        return outcome
+    }
+
+    private fun markRunRunning(runId: String) {
+        val res =
+            store.updateState { state ->
+                state.copy(
+                    runs =
+                        state.runs.map { r ->
+                            if (r.runId == runId && r.status == TaskRunStatus.CLAIMED) r.copy(status = TaskRunStatus.RUNNING) else r
+                        },
+                )
+            }
+        syncUiState(res)
+    }
+
+    private fun commitRunOutcome(
+        claimed: TaskRun,
+        outcome: TaskRunExecutionOutcome,
+    ) {
+        val now = clock()
+        val res =
+            store.updateState { state ->
+                val task = state.tasks[claimed.taskId] ?: return@updateState state
+                val nextAccounting =
+                    if (claimed.origin == RunOrigin.BACKGROUND_FOLLOW_THROUGH) {
+                        state.totalBackgroundAccounting + outcomeAccounting(outcome)
+                    } else {
+                        state.totalBackgroundAccounting
+                    }
+                when (outcome) {
+                    is TaskRunExecutionOutcome.Cancelled -> {
+                        val nextRuns =
+                            state.runs.map { r ->
+                                if (r.runId == claimed.runId) {
+                                    r.copy(
+                                        status = TaskRunStatus.CANCELLED,
+                                        accounting = outcome.accounting,
+                                        verificationDetail = outcome.reason,
+                                        finishedAtMs = now,
+                                    )
+                                } else {
+                                    r
+                                }
+                            }
+                        state.copy(runs = nextRuns, totalBackgroundAccounting = nextAccounting)
+                    }
+
+                    is TaskRunExecutionOutcome.Blocked -> {
+                        val blockedTask =
+                            if (AssistantTaskLifecycle.isRunStillValid(task, claimed, state.ownerGeneration)) {
+                                AssistantTaskLifecycle.block(task, outcome.blockReason, outcome.detail, now)
+                            } else {
+                                task
+                            }
+                        val nextRuns =
+                            state.runs.map { r ->
+                                if (r.runId == claimed.runId) {
+                                    r.copy(
+                                        status = TaskRunStatus.FAILED,
+                                        accounting = outcome.accounting,
+                                        verificationDetail = outcome.detail,
+                                        finishedAtMs = now,
+                                    )
+                                } else {
+                                    r
+                                }
+                            }
+                        state.copy(
+                            tasks = state.tasks + (blockedTask.taskId to blockedTask),
+                            runs = nextRuns,
+                            totalBackgroundAccounting = nextAccounting,
+                        )
+                    }
+
+                    is TaskRunExecutionOutcome.Finished -> {
+                        if (!AssistantTaskLifecycle.isRunStillValid(task, claimed, state.ownerGeneration)) {
+                            val nextRuns =
+                                state.runs.map { r ->
+                                    if (r.runId == claimed.runId) {
+                                        r.copy(
+                                            status = TaskRunStatus.CANCELLED,
+                                            accounting = outcome.accounting,
+                                            verificationDetail = "stale_at_commit",
+                                            finishedAtMs = now,
+                                        )
+                                    } else {
+                                        r
+                                    }
+                                }
+                            return@updateState state.copy(runs = nextRuns, totalBackgroundAccounting = nextAccounting)
+                        }
+                        if (outcome.runStatus == TaskRunStatus.FAILED) {
+                            val nextErrors = task.transientErrorCount + 1
+                            val nextCheck = TaskSchedulePolicy.nextCheckAfterTransientError(nextErrors, now)
+                            val updatedTask =
+                                task.copy(
+                                    status = TaskStatus.Waiting,
+                                    transientErrorCount = nextErrors,
+                                    nextCheckAtMs = nextCheck,
+                                    blockDetail = outcome.candidate.missingDetails.firstOrNull(),
+                                    revision = task.revision + 1L,
+                                    updatedAtMs = now,
+                                )
+                            val nextRuns =
+                                state.runs.map { r ->
+                                    if (r.runId == claimed.runId) {
+                                        r.copy(
+                                            status = TaskRunStatus.FAILED,
+                                            accounting = outcome.accounting,
+                                            verificationDetail = outcome.candidate.missingDetails.joinToString(","),
+                                            finishedAtMs = now,
+                                        )
+                                    } else {
+                                        r
+                                    }
+                                }
+                            return@updateState state.copy(
+                                tasks = state.tasks + (updatedTask.taskId to updatedTask),
+                                runs = nextRuns,
+                                totalBackgroundAccounting = nextAccounting,
+                            )
+                        }
+
+                        val adjustedCandidate =
+                            if (outcome.candidate.noProgress) {
+                                val nextCount = task.noProgressCount + 1
+                                outcome.candidate.copy(
+                                    nextCheckAtMs = TaskSchedulePolicy.nextCheckAfterNoProgress(nextCount, now),
+                                )
+                            } else {
+                                outcome.candidate
+                            }
+                        val applied =
+                            AssistantTaskLifecycle.applyRunOutcome(
+                                task = task,
+                                run = claimed,
+                                currentOwnerGeneration = state.ownerGeneration,
+                                candidate = adjustedCandidate,
+                                nowMs = now,
+                                readArtifactText = artifactStore::readArtifactText,
+                            )
+                        if (applied == null) {
+                            return@updateState state
+                        }
+                        var (updatedTask, check) = applied
+                        if (outcome.limitReason != null) {
+                            updatedTask =
+                                updatedTask.copy(
+                                    status = TaskStatus.Blocked,
+                                    blockReason = TaskBlockReason.LIMIT_EXCEEDED,
+                                    blockDetail = outcome.limitReason,
+                                    nextCheckAtMs = null,
+                                )
+                        } else if (!check.verified && updatedTask.noProgressCount >= TaskSchedulePolicy.MAX_NO_PROGRESS_BEFORE_PAUSE) {
+                            updatedTask =
+                                updatedTask.copy(
+                                    status = TaskStatus.Waiting,
+                                    blockReason = TaskBlockReason.NO_PROGRESS_LIMIT,
+                                    blockDetail = "no_progress_after_${updatedTask.noProgressCount}_runs",
+                                    nextCheckAtMs = null,
+                                )
+                        }
+                        val nextRuns =
+                            state.runs.map { r ->
+                                if (r.runId == claimed.runId) {
+                                    r.copy(
+                                        status = if (check.verified) TaskRunStatus.SUCCEEDED else outcome.runStatus,
+                                        accounting = outcome.accounting,
+                                        verificationPassed = check.verified,
+                                        verificationDetail = if (check.verified) check.evidence?.summary else check.missingCriteria.joinToString(","),
+                                        artifactIds = outcome.candidate.artifacts.map { it.artifactId },
+                                        finishedAtMs = now,
+                                    )
+                                } else {
+                                    r
+                                }
+                            }
+                        val nextPresentations = updatePresentationForTask(state.presentations, updatedTask, now)
+                        state.copy(
+                            tasks = state.tasks + (updatedTask.taskId to updatedTask),
+                            runs = nextRuns,
+                            presentations = nextPresentations,
+                            totalBackgroundAccounting = nextAccounting,
+                        )
+                    }
+                }
+            }
+        syncUiState(res)
+    }
+
+    private fun buildPermittedContextSnapshot(task: AssistantTask): String {
+        val state = store.snapshot()
+        return buildString {
+            for (ref in task.sourceRefs) {
+                val src = state.sources[ref.sourceId]
+                if (src != null && src.enabled && src.availability == TaskSourceAvailability.AVAILABLE) {
+                    appendLine("[${src.label} / ${ref.entryId}]")
+                    appendLine(ref.quote)
+                }
+            }
+        }.trim()
+    }
+
+    private fun markExpiredDeadlines(nowMs: Long) {
+        val res =
+            store.updateState { state ->
+                var changed = false
+                val nextTasks =
+                    state.tasks.mapValues { (_, task) ->
+                        if (!task.isTerminal &&
+                            task.status != TaskStatus.Paused &&
+                            task.status != TaskStatus.NeedsInput &&
+                            task.deadlineAtMs != null &&
+                            nowMs > task.deadlineAtMs
+                        ) {
+                            changed = true
+                            task.copy(
+                                status = TaskStatus.NeedsInput,
+                                questionForUser = task.questionForUser ?: "Deadline passed; keep working or close this task?",
+                                nextCheckAtMs = null,
+                                revision = task.revision + 1L,
+                                updatedAtMs = nowMs,
+                            )
+                        } else {
+                            task
+                        }
+                    }
+                if (changed) state.copy(tasks = nextTasks) else state
+            }
+        syncUiState(res)
+    }
+
+    private fun recordEnvironmentBlockForDueTasks(
+        reason: TaskBlockReason,
+        detail: String,
+        nowMs: Long,
+    ) {
+        val res =
+            store.updateState { state ->
+                var changed = false
+                val nextTasks =
+                    state.tasks.mapValues { (_, task) ->
+                        val due = task.nextCheckAtMs == null || nowMs >= task.nextCheckAtMs
+                        if (task.isAccepted && task.scope.allowBackground && task.status != TaskStatus.Paused && due) {
+                            changed = true
+                            task.copy(
+                                status = TaskStatus.Blocked,
+                                blockReason = reason,
+                                blockDetail = detail,
+                                updatedAtMs = nowMs,
+                            )
+                        } else {
+                            task
+                        }
+                    }
+                if (changed) state.copy(tasks = nextTasks) else state
+            }
+        syncUiState(res)
+    }
+
+    private fun recordNotificationSent(
+        taskId: String,
+        resultRevision: Long,
+        nowMs: Long,
+    ) {
+        val res =
+            store.updateState { state ->
+                val cur = state.presentations[taskId] ?: TaskPresentation(taskId = taskId)
+                state.copy(
+                    presentations =
+                        state.presentations + (
+                            taskId to
+                                cur.copy(
+                                    notifiedResultRevision = resultRevision,
+                                    notifiedAtMs = nowMs,
+                                )
+                        ),
+                )
+            }
+        syncUiState(res)
+    }
+
+    private fun updatePresentationForTask(
+        presentations: Map<String, TaskPresentation>,
+        task: AssistantTask,
+        nowMs: Long,
+    ): Map<String, TaskPresentation> {
+        val cur = presentations[task.taskId] ?: TaskPresentation(taskId = task.taskId)
+        val newResultRev = task.result?.resultRevision ?: 0L
+        val newStepFp = AssistantHashing.stepFingerprint(task.nextStep, task.questionForUser, task.status)
+        val hasNewMaterial = newResultRev > cur.resultRevision || newStepFp != cur.nextStepFingerprint
+        val next =
+            cur.copy(
+                resultRevision = newResultRev,
+                nextStepFingerprint = newStepFp,
+                seen = if (newResultRev > cur.resultRevision) false else cur.seen,
+                hidden = if (hasNewMaterial) false else cur.hidden,
+                savedAtMs = nowMs,
+            )
+        return presentations + (task.taskId to next)
+    }
+
+    private fun outcomeAccounting(outcome: TaskRunExecutionOutcome): RunAccounting =
+        when (outcome) {
+            is TaskRunExecutionOutcome.Finished -> outcome.accounting
+            is TaskRunExecutionOutcome.Cancelled -> outcome.accounting
+            is TaskRunExecutionOutcome.Blocked -> outcome.accounting
+        }
+
+    private fun syncUiState(result: StoreUpdateResult<*>) {
+        when (result) {
+            is StoreUpdateResult.Applied -> uiState = result.state
+            is StoreUpdateResult.ReadOnlyFutureVersion -> uiState = result.state
+        }
+    }
+}

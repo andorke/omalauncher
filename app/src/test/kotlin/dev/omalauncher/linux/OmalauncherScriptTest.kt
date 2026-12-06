@@ -159,6 +159,26 @@ class OmalauncherScriptTest {
         assertEquals("nothing went to the launcher", null, received)
     }
 
+    @Test fun tasksCommandIsReadOnlyAndChecksArguments() {
+        answer = { "ok\n{\"readOnly\":true,\"tasks\":[]}" }
+        val listRun = run("tasks", "list")
+        assertEquals(0, listRun.code)
+        assertEquals("{\"readOnly\":true,\"tasks\":[]}\n", listRun.out)
+        assertEquals(listOf("tasks", "list"), received)
+
+        answer = { "ok\n{\"readOnly\":true,\"id\":\"t1\"}" }
+        val showRun = run("tasks", "show", "t1")
+        assertEquals(0, showRun.code)
+        assertEquals("{\"readOnly\":true,\"id\":\"t1\"}\n", showRun.out)
+        assertEquals(listOf("tasks", "show", "t1"), received)
+
+        received = null
+        for (bad in listOf(arrayOf("tasks"), arrayOf("tasks", "list", "extra"), arrayOf("tasks", "show"), arrayOf("tasks", "delete", "t1"), arrayOf("tasks", "enable"))) {
+            assertEquals(bad.joinToString(" "), 2, run(*bad).code)
+        }
+        assertEquals(null, received)
+    }
+
     @Test fun answersBecomeExitCodes() {
         for ((reply, code) in listOf("ok\n[1,2]" to 0, "usage: days: 1 to 366" to 2, "denied: not allowed" to 3, "error: no AirPods connected" to 1)) {
             answer = { reply }

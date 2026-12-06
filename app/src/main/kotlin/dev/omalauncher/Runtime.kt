@@ -1,10 +1,13 @@
 package dev.omalauncher
 
 import android.app.ActivityManager
+import android.app.NotificationManager
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import android.view.KeyEvent
@@ -53,6 +56,24 @@ import dev.omalauncher.ui.home.Gestures
 import dev.omalauncher.ui.home.GlanceStore
 import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.settings.SettingsPage
+import dev.omalauncher.assistant.AgentHubChatProvider
+import dev.omalauncher.assistant.AssistantTaskStore
+import dev.omalauncher.assistant.DiscoveryModelResponse
+import dev.omalauncher.assistant.EnvironmentAvailability
+import dev.omalauncher.assistant.PhoneFolderFileProvider
+import dev.omalauncher.assistant.ProotTaskExecutionTransport
+import dev.omalauncher.assistant.SourceIndexStore
+import dev.omalauncher.assistant.TaskArtifactStore
+import dev.omalauncher.assistant.TaskCoordinator
+import dev.omalauncher.assistant.TaskDiscovery
+import dev.omalauncher.assistant.TaskExecutionProfile
+import dev.omalauncher.assistant.TaskRunPolicy
+import dev.omalauncher.assistant.TaskRunner
+import dev.omalauncher.assistant.TaskSourceReader
+import dev.omalauncher.assistant.TaskWakeScheduler
+import dev.omalauncher.assistant.WorkManagerTaskWakeBackend
+import dev.omalauncher.system.postNotification
+import dev.omalauncher.voice.AgentConnectionFactory
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.Speaker
 import dev.omalauncher.voice.VoiceSession
@@ -135,7 +156,7 @@ class Runtime(
     val phoneFolders = PhoneFolders(context)
 
     /** `omalauncher` in the guest; `phone` is its old name. */
-    private val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }) }
+    private val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }, { assistantTasks.tasksBridge }) }
     val proxyBridge by lazy { ProxyBridge(context, proot, scope) }
 
     /** Computers linked through the Omarchy plugin, over SSH to the guest. */
@@ -145,8 +166,53 @@ class Runtime(
 
     val speaker = Speaker(context)
 
-    private val agentHubLazy = lazy { AgentHub.create(context, proot, agents, proxyBridge) { style.style[Style.MASCOT_NAME] } }
+    private val agentHubLazy: Lazy<AgentHub> =
+        lazy {
+            AgentHub.create(context, proot, agents, proxyBridge) { style.style[Style.MASCOT_NAME] }.also { hub ->
+                hub.onTranscriptSaved = { _, _ ->
+                    if (assistantTasksLazy.isInitialized()) {
+                        assistantTasks.onEventTrigger("transcript_updated", linux)
+                    }
+                }
+                hub.onUserTurnCompleted = { _ ->
+                    if (assistantTasksLazy.isInitialized()) {
+                        assistantTasks.onEventTrigger("user_turn_completed", linux)
+                    }
+                }
+            }
+        }
     val agentHub by agentHubLazy
+
+    private val assistantTasksLazy: Lazy<TaskCoordinator> =
+        lazy {
+            val dir = LauncherData.assistantDir(context)
+            val taskStore = AssistantTaskStore(dir)
+            val indexStore = SourceIndexStore(dir)
+            val artifacts = TaskArtifactStore(dir)
+            val reader =
+                TaskSourceReader(
+                    indexStore = indexStore,
+                    chatProvider = AgentHubChatProvider({ if (agentHubLazy.isInitialized()) agentHub else null }, File(context.filesDir, "voice")),
+                    fileProvider = PhoneFolderFileProvider({ phoneFolders }, { uri -> context.contentResolver.openInputStream(uri) }),
+                )
+            val discovery = TaskDiscovery { DiscoveryModelResponse("{\"proposals\":[]}") }
+            val transport = ProotTaskExecutionTransport(AgentConnectionFactory(proot, dispatchOnMain = false))
+            val runner = TaskRunner(artifacts, transport)
+            val wake = TaskWakeScheduler(WorkManagerTaskWakeBackend(context))
+            TaskCoordinator(
+                store = taskStore,
+                sourceIndexStore = indexStore,
+                artifactStore = artifacts,
+                sourceReader = reader,
+                discovery = discovery,
+                runner = runner,
+                wakeScheduler = wake,
+                sandboxBaseDir = dir,
+            ).also { coordinator ->
+                coordinator.recoverAfterCrash()
+            }
+        }
+    val assistantTasks: TaskCoordinator by assistantTasksLazy
 
     val deckAttachments by lazy { dev.omalauncher.voice.DeckAttachmentStore(context, proot) }
 
@@ -387,6 +453,7 @@ class Runtime(
                 before?.join()
                 linux = false
                 if (agentHubLazy.isInitialized()) agentHub.closeAll()
+                if (assistantTasksLazy.isInitialized()) assistantTasks.onLinuxUnavailable()
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
@@ -438,6 +505,7 @@ class Runtime(
             scope.launch {
                 linux = false
                 if (agentHubLazy.isInitialized()) agentHub.closeAll()
+                if (assistantTasksLazy.isInitialized()) assistantTasks.onLinuxUnavailable()
                 launcherFont.forget()
                 widgets.linuxChanged(false)
                 audio.stop()
@@ -567,6 +635,13 @@ class Runtime(
     fun screenStarted() {
         if (screens++ == 0) proot.procShim.setActive(true)
         if (linux) scope.launch { updates.check() }
+        if (assistantTasksLazy.isInitialized()) {
+            assistantTasks.onEventTrigger("foreground", linux)
+            val allowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+            assistantTasks.evaluatePendingNotifications(allowed) { decision ->
+                context.postNotification("assistant_tasks", context.getString(R.string.assistant_tasks_title), decision.title, decision.summary)
+            }
+        }
     }
 
     fun screenStopped() {
@@ -758,6 +833,60 @@ class Runtime(
 
     fun openFiles(path: String? = null) {
         InstantActivity.startInstantly(context, Intent(context, FilesActivity::class.java).putExtra(FilesActivity.EXTRA_PATH, path))
+    }
+
+    suspend fun runAssistantBackgroundTick() {
+        val env = currentAssistantEnvironment()
+        val notificationsAllowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+        assistantTasks.evaluateBackgroundTick(env, notificationsAllowed) { decision ->
+            context.postNotification("assistant_tasks", context.getString(R.string.assistant_tasks_title), decision.title, decision.summary)
+        }
+    }
+
+    fun continueAssistantTask(taskId: String) {
+        if (!linux) return
+        val env = currentAssistantEnvironment()
+        val bin = env.verifiedBackgroundBin ?: agents.installed.firstOrNull()?.bin ?: return
+        val version = env.verifiedBackgroundVersion
+        scope.launch(Dispatchers.IO) {
+            assistantTasks.continueTaskManually(
+                taskId = taskId,
+                agentBin = bin,
+                agentVersion = version,
+                profile = TaskExecutionProfile.SNAPSHOT_ONLY,
+            )
+        }
+    }
+
+    fun currentAssistantEnvironment(): EnvironmentAvailability {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val networkOk = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val userBusy = agentHubLazy.isInitialized() && agentHub.hasActiveUserInteraction()
+        val installedBins = agents.installed.map { it.bin }
+        val verifiedBin =
+            listOf("claude", "codex").firstOrNull { candidate -> candidate in installedBins }
+        val verifiedVersion =
+            when (verifiedBin) {
+                "claude" -> TaskRunPolicy.MIN_CLAUDE_VERSION
+                "codex" -> TaskRunPolicy.MIN_CODEX_VERSION
+                else -> null
+            }
+        val unverifiedReason =
+            if (verifiedBin == null) {
+                val other = installedBins.firstOrNull()
+                if (other != null) "unverified_backend_protocol:$other" else "no_installed_agent"
+            } else {
+                null
+            }
+        return EnvironmentAvailability(
+            linuxReady = linux,
+            networkAvailable = networkOk,
+            userAgentBusy = userBusy,
+            verifiedBackgroundBin = verifiedBin,
+            verifiedBackgroundVersion = verifiedVersion,
+            unverifiedReason = unverifiedReason,
+        )
     }
 
     fun edit(

@@ -91,6 +91,10 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
        omalauncher-sync call <request>...
                                   a request to a device this phone follows, as
                                   JSON (omalauncher-sync --help lists them)
+       omalauncher tasks list     read-only JSON summary of saved assistant tasks
+       omalauncher tasks show <id>
+                                  read-only JSON details of one saved task within
+                                  connected sources
        omalauncher version        {version, versionCode, commands}
 
 Words that start with - are kept for options; put -- before one meant as
@@ -199,6 +203,15 @@ case $1 in
     [ $# -eq 1 ] || set -- pick "$(absolute "$2")"
     ;;
   devices) [ $# -le 5 ] || usage ;;
+  tasks)
+    if [ "${2-}" = list ] && [ $# -eq 2 ]; then
+      :
+    elif [ "${2-}" = show ] && [ $# -eq 3 ] && [ -n "$3" ]; then
+      :
+    else
+      usage
+    fi
+    ;;
   # A linked computer's request, from omalauncher-link (ComputerLink.kt); not for agents, so not in the usage.
   link) [ $# -ge 3 ] || usage ;;
   *) usage ;;

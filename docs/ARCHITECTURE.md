@@ -67,6 +67,10 @@ a module folder; the OWL language is under
   `store/` the widget store and sharing; `voice/` the Voice screen
 - `voice/`: what Voice runs on: its session with an agent, the agents' links,
   speech to text (the phone's recognizer or Parakeet) and text to speech
+- `assistant/`: durable assistant tasks (`AssistantTaskStore`), isolated
+  restricted task execution (`TaskRunner`, `TaskRunPolicy`, `TaskArtifactStore`),
+  source reading (`TaskSourceReader`, `TaskDiscovery`), background scheduling
+  and recovery (`TaskCoordinator`, `TaskWakeScheduler`, `TaskDelivery`)
 - `apps/`: the phone's Android apps, their shortcuts, usage and icon packs
 - `net/`: HTTPS with pinning, WebSocket, the local network
 - `storage/`: the launcher's own data directories (`LauncherData`) and the
@@ -235,7 +239,16 @@ reach existing installs without breaking them. There are four mechanisms:
 - **Saved data** (`upgrade/Versioned.kt`): preferences and JSON files are
   stored as `{"v": N, "data": …}`. A format change bumps `N` and adds a
   migration step to the reader. Entries are parsed one at a time, so a bad
-  one is skipped instead of losing the rest.
+  one is skipped instead of losing the rest. Durable assistant tasks live
+  outside `files/arch` in `files/assistant/state.json` (`Versioned` v1,
+  single atomic write serialized through `AssistantTaskStore`, read-only
+  protection if a newer unknown schema version is detected after a downgrade),
+  with source indexes in `files/assistant/source-index.json` (`Versioned` v1)
+  and host-written text artifacts under
+  `files/assistant/results/<taskId>/<runId>/`. Existing installs upgrade with
+  background runs and proactive notifications off by default; removing or
+  stopping Linux cancels active task runs and stops scheduling while keeping
+  saved task state and results readable in the native task sheet.
 - **Widgets**: `Compiler.LEVEL` in the owl module is the language version.
   Widgets that need a newer one declare `meta { owl: N }`, and store entries
   carry it. An older launcher then shows "needs a newer launcher" instead of
@@ -279,6 +292,50 @@ guest process is killed, the foreground service goes, and `Proot.process`
 refuses to start another until it's started again. The `linux_stopped`
 preference keeps it stopped across restarts; meanwhile the Wayland server and
 the bridges stay up, and whatever needs Linux opens its settings.
+
+## Assistant tasks and restricted agent runs
+
+Durable assistant tasks live outside the chat transcript and outside `files/arch`
+in `files/assistant/state.json` (`Versioned` v1), with source read indexes in
+`files/assistant/source-index.json` (`Versioned` v1) and host-written text
+artifacts (`md`, `txt`, `json`, max 256 KiB per file) under
+`files/assistant/results/<taskId>/<runId>/`. `Runtime` owns the single
+`TaskCoordinator` instance; UI (`AgentDeckView`, `AssistantTaskSheet`), the
+read-only `omalauncher tasks list/show` bridge, and WorkManager's
+`AssistantWakeWorker` all serialize mutations through that single coordinator.
+
+- **Isolated launch**: `voice/AgentConnectionFactory.kt` extracts the process
+  spawning mechanics from `AgentHub.create` so `TaskRunner` opens a separate
+  agent process/session with an explicit `RunOrigin` (`USER_MANUAL`,
+  `DISCOVERY`, `BACKGROUND_FOLLOW_THROUGH`) without touching active tabs,
+  `sessionId`, `PromptQueue`, approval queues, or user turn counters.
+- **Verifiable restricted profiles (`TaskRunPolicy`)**: background runs require
+  a proven-restricted backend profile (`claude` >= 1.0.0 or `codex` >= 0.1.0),
+  either `SNAPSHOT_ONLY` (no tools, MCP disabled) or `RESTRICTED_RESEARCH`
+  (sandboxed reads and optional public-HTTPS web research only; shell, editing,
+  UI control, and MCP are denied at both CLI config and protocol request
+  layers). `ApprovalMode.Auto` from normal chat never applies to background
+  runs, and `Act.Verb` alone is never treated as proof of restriction. ACP
+  agents and unverified versions stay manual-only.
+- **Scheduling, gating, and recovery**: background follow-through and task
+  notifications are OFF by default on both fresh installs and upgrades. When
+  explicitly enabled, `WorkManagerTaskWakeBackend` schedules one unique 1-hour
+  periodic job (`omalauncher_assistant_tasks_periodic`) and coalesced event
+  re-evaluations without adding Play permissions (`RECEIVE_BOOT_COMPLETED` and
+  `WAKE_LOCK` are removed in the merged manifest). WorkManager execution is
+  best-effort under Android Doze and battery constraints; overdue triggers
+  coalesce into one evaluation. Gating enforces user-interaction priority,
+  1 active background run app-wide, max 3 background runs per rolling 24 hours,
+  180s / 16 ops / 24 KiB context / 64 KiB output per run, no-progress backoff
+  (1h → 6h → pause until new signal/user decision), quiet hours 22:00–09:00,
+  and crash recovery reconciling already-written artifacts before claiming new
+  work.
+- **Stop and rollback**: turning off background follow-through, stopping Linux,
+  or removing Linux cancels unique WorkManager jobs and active task runs while
+  keeping `files/assistant/` readable in `AssistantTaskSheet`. Downgrading to
+  an older APK ignores `files/assistant/`; opening a newer unknown schema
+  version switches `AssistantTaskStore` into read-only mode so newer data is
+  never overwritten.
 
 ## Speech
 
@@ -378,3 +435,9 @@ they cover, in `owl/src/test` or `app/src/test`.
   `Runtime.kt`), synced by `upgrade/ManagedFiles.kt`. See "Updates" above.
 - **A saved format** (preferences, JSON in `files/`): it is stored through
   `upgrade/Versioned.kt`: bump its version and add a migration; never drop the old reader.
+- **Assistant tasks and proactive follow-through**: models, lifecycle, store,
+  sources, restricted runner, coordinator and scheduler live in `assistant/`;
+  `Runtime` owns the single `TaskCoordinator` instance; `AgentDeckView` shows
+  the compact ready-help indicator and opens `AssistantTaskSheet` without
+  changing empty-chat suggestions; `PhoneBridge` and `assets/omalauncher.sh`
+  expose read-only `omalauncher tasks list` and `omalauncher tasks show <id>`.

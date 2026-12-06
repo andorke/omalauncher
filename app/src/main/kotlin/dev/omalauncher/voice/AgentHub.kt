@@ -316,6 +316,10 @@ class AgentHub(
     }
 
     var listener: AgentHubListener? = null
+    var onTranscriptSaved: ((bin: String, sessionId: String?) -> Unit)? = null
+    var onUserTurnCompleted: ((bin: String) -> Unit)? = null
+
+    fun hasActiveUserInteraction(): Boolean = tabs.any { it.busy || it.approvals.isNotEmpty() }
 
     val activeTab: AgentTab?
         get() = tabs.firstOrNull { it.bin == activeBin } ?: tabs.firstOrNull()
@@ -1079,6 +1083,9 @@ class AgentHub(
                         if (t.bin == "agy" || t.bin == "codex") refreshQuota(t.bin, force = false)
                     }
                     listener?.onHubDone(t.bin, e.error, e.cancelled, had, said, t.speakReplies)
+                    if (t.turns == 0) {
+                        onUserTurnCompleted?.invoke(t.bin)
+                    }
                     if (t.turns == 0 && t.queue.isNotEmpty()) {
                         if (e.error != null) t.queuePaused = true else drainNext(t)
                     }
@@ -1265,6 +1272,7 @@ class AgentHub(
         val payload = JSONArray(t.transcript.takeLast(200).map { json("who" to it.who, "text" to it.text) }).toString()
         val target = File(dir, "transcript-${t.bin}.json")
         files.execute { writeAtomic(target, payload) }
+        onTranscriptSaved?.invoke(t.bin, t.sessionId)
     }
 
     private fun syncUsageTotals() {
@@ -1467,114 +1475,21 @@ class AgentHub(
             mascotNameProvider: () -> String? = { null },
         ): AgentHub {
             val main = Handler(Looper.getMainLooper())
-            val writer = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-write").apply { isDaemon = true } }
-            val killer = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-kill").apply { isDaemon = true } }
+            val factory = AgentConnectionFactory(proot, main = main)
             val storage = File(context.filesDir, "voice")
 
             return AgentHub(
                 initialSpecs = specsFor(agents.installed),
                 launcher = { spec, resume, onEvents ->
                     val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider())
-                    var process: Process? = null
-                    fun connectionFailed(failed: Process, reason: String) {
-                        main.post {
-                            if (process === failed) onEvents(listOf(LinkEvent.Failed(reason)))
-                        }
-                    }
-
-                    val link =
-                        voiceLink(
-                            spec.bin,
-                            { line ->
-                                process?.let { p ->
-                                    writer.execute {
-                                        runCatching {
-                                            p.outputStream.write((line + "\n").toByteArray())
-                                            p.outputStream.flush()
-                                        }.onFailure {
-                                            Log.w(TAG, "write failed for ${spec.bin}", it)
-                                            connectionFailed(p, it.message ?: "agent input closed")
-                                        }
-                                    }
-                                }
-                            },
-                            prompt,
-                        ) ?: return@AgentHub null
-                    val started =
-                        runCatching { proot.process(link.command(resume, spec.effort)).redirectErrorStream(false).start() }
-                            .onFailure { Log.w(TAG, "start failed for ${spec.bin}", it) }
-                            .getOrNull() ?: return@AgentHub null
-                    process = started
-                    (link as? CodexLink)?.watchRequests(main) { method ->
-                        connectionFailed(started, "$method timed out")
-                    }
-                    val opening = runCatching { link.open(resume) }.getOrDefault(emptyList())
-                    if (resume != null && spec.promptChanged) {
-                        runCatching { link.markPromptUpdated() }
-                    }
-                    spec.effort?.let { runCatching { link.setEffort(it) } }
-                    if (opening.isNotEmpty()) onEvents(opening)
-                    Thread({
-                        val read = runCatching {
-                            started.inputStream.bufferedReader().forEachLine { line ->
-                                main.post {
-                                    if (process === started) {
-                                        val evs =
-                                            runCatching { link.read(line) }
-                                                .onFailure { Log.w(TAG, "read failed for ${spec.bin}", it) }
-                                                .getOrDefault(emptyList())
-                                        if (evs.isNotEmpty()) onEvents(evs)
-                                    }
-                                }
-                            }
-                        }
-                        val code = runCatching { started.exitValue() }.getOrNull()
-                        connectionFailed(started, read.exceptionOrNull()?.message ?: code?.let { "exited $it" } ?: "agent output closed")
-                    }, "hub-read-${spec.bin}").apply { isDaemon = true }.start()
-                    Thread({
-                        runCatching {
-                            started.errorStream.bufferedReader().forEachLine { line ->
-                                Log.d(TAG, "${spec.bin}! ${line.take(200)}")
-                            }
-                        }
-                    }, "hub-err-${spec.bin}").apply { isDaemon = true }.start()
-
-                    object : AgentSessionHandle {
-                        override fun sendPrompt(text: String) {
-                            runCatching { link.prompt(text) }.onFailure { Log.w(TAG, "prompt failed for ${spec.bin}", it) }
-                        }
-
-                        override fun sendAnswer(
-                            id: String,
-                            allow: Boolean,
-                            always: Boolean,
-                            instead: String?,
-                        ): Boolean = runCatching { link.answer(id, allow, always, instead) }.getOrDefault(false)
-
-                        override fun sendQuestionAnswer(
-                            id: String,
-                            answer: String?,
-                        ) {
-                            runCatching { link.answerQuestion(id, answer) }.onFailure { Log.w(TAG, "answer failed for ${spec.bin}", it) }
-                        }
-
-                        override fun sendCancel() {
-                            runCatching { link.cancel() }.onFailure { Log.w(TAG, "cancel failed for ${spec.bin}", it) }
-                        }
-
-                        override fun sendEffort(effort: String?): Boolean =
-                            runCatching { link.setEffort(effort) }.getOrDefault(false)
-
-                        override fun sendSteer(text: String): Boolean =
-                            runCatching { link.steer(text) }.getOrDefault(false)
-
-                        override fun close() {
-                            val p = process
-                            process = null
-                            (link as? RpcLink)?.stopPendingRequests()
-                            if (p != null) killer.execute { killTree(p) }
-                        }
-                    }
+                    factory.open(
+                        bin = spec.bin,
+                        prompt = prompt,
+                        resume = resume,
+                        effort = spec.effort,
+                        promptChanged = spec.promptChanged,
+                        onEvents = onEvents,
+                    )
                 },
                 branchReader = { cwd ->
                     proot.guestFile(cwd)?.let(::readGitBranch)
