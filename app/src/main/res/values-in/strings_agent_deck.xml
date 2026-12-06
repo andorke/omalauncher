@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">Lanjutkan</string>
     <string name="deck_queue_send_now">Sekarang</string>
     <string name="deck_link_missing">File tidak ditemukan</string>
+    <string name="deck_jump_to_bottom">Ke pesan terbaru</string>
+    <string name="deck_tools_show_less">Tampilkan terbaru</string>
+    <string name="deck_interim_note">Catatan progres</string>
 </resources>

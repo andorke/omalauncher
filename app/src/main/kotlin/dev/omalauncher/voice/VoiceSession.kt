@@ -877,6 +877,9 @@ class VoiceSession(
             }
         process = p
         to = p
+        (l as? CodexLink)?.watchRequests(main) { method ->
+            if (process === p) events(listOf(LinkEvent.Failed("$method timed out")))
+        }
         val opening = l.open(session)
         trace('$', "start ${a.bin}" + (session?.let { " resuming $it" } ?: ""))
         // Stopping the agent closes its pipes under these readers: that ends them, it isn't an error.
@@ -929,6 +932,7 @@ class VoiceSession(
     private fun stopAgent() {
         val p = process ?: return
         process = null
+        (link as? RpcLink)?.stopPendingRequests()
         if (localTurns > 0) saveSession(busy = true)
         speaker.stop()
         localApprovals.clear()
@@ -957,6 +961,7 @@ class VoiceSession(
     private fun exited(p: Process) {
         if (process !== p) return
         process = null
+        (link as? RpcLink)?.stopPendingRequests()
         val code = runCatching { p.exitValue() }.getOrDefault(-1)
         val said = complaints.joinToString(" ").lowercase()
         // The agent's output can quote the conversation: release logs get only its length.

@@ -101,7 +101,7 @@ class AgentLinkTest {
                 LinkEvent.Working,
                 LinkEvent.Step(
                     Act(Act.Verb.Read, "p.png"),
-                    listOf("/root/p.png"),
+                    emptyList(),
                     callId = "t1",
                     detail = "Read p.png",
                     location = "/root/p.png",
@@ -272,6 +272,83 @@ class AgentLinkTest {
         assertEquals("turn/interrupt", written.last().getString("method"))
     }
 
+    @Test fun codexResumesWithoutDownloadingTurns() {
+        val link = CodexLink(write)
+        link.open("saved-thread")
+        link.prompt("continue here")
+        link.read("""{"id":1,"result":{}}""")
+
+        val resume = written.last()
+        assertEquals("thread/resume", resume.getString("method"))
+        assertEquals("saved-thread", resume.getJSONObject("params").getString("threadId"))
+        assertTrue("resume must exclude turn history", resume.getJSONObject("params").optBoolean("excludeTurns"))
+
+        assertEquals(listOf(LinkEvent.Ready), link.read("""{"id":2,"result":{"thread":{"id":"saved-thread","turns":[]}}}"""))
+        val turn = written.last()
+        assertEquals("turn/start", turn.getString("method"))
+        assertEquals("saved-thread", turn.getJSONObject("params").getString("threadId"))
+        assertEquals("continue here", turn.getJSONObject("params").getJSONArray("input").getJSONObject(0).getString("text"))
+    }
+
+    @Test fun codexExpiresUnansweredResumeAndIgnoresLateResponse() {
+        val link = CodexLink(write)
+        val deadlines = RequestDeadlines(link)
+        link.open("saved-thread")
+        assertEquals(1, deadlines.pending.size)
+        val initialize = deadlines.pending.single()
+
+        link.read("""{"id":1,"result":{}}""")
+        assertEquals(1, deadlines.pending.size)
+        assertFalse(initialize in deadlines.pending)
+        link.prompt("continue here")
+        deadlines.expire()
+
+        assertEquals(listOf("thread/resume"), deadlines.timedOut)
+        assertTrue(link.read("""{"id":2,"result":{"thread":{"id":"saved-thread"}}}""").isEmpty())
+        assertEquals("thread/resume", written.last().getString("method"))
+    }
+
+    @Test fun codexCancelsDeadlineWhenTurnIsAccepted() {
+        val link = CodexLink(write)
+        val deadlines = RequestDeadlines(link)
+        link.open(null)
+        link.read("""{"id":1,"result":{}}""")
+        link.read("""{"id":2,"result":{"thread":{"id":"t1"}}}""")
+        assertTrue(deadlines.pending.isEmpty())
+
+        link.prompt("take your time")
+        assertEquals(1, deadlines.pending.size)
+        val turnStart = deadlines.pending.single()
+        link.read("""{"id":3,"result":{"turn":{"id":"u1"}}}""")
+
+        assertTrue(deadlines.pending.isEmpty())
+        turnStart.run()
+        assertTrue(deadlines.timedOut.isEmpty())
+    }
+
+    private class RequestDeadlines(link: RpcLink) {
+        val pending = mutableSetOf<Runnable>()
+        val timedOut = mutableListOf<String>()
+
+        init {
+            link.watchRequests(
+                schedule = { delay, task ->
+                    assertEquals(60_000L, delay)
+                    pending.add(task)
+                    val cancel: () -> Unit = { pending.remove(task) }
+                    cancel
+                },
+                onTimeout = { timedOut += it },
+            )
+        }
+
+        fun expire() {
+            val task = pending.single()
+            pending.remove(task)
+            task.run()
+        }
+    }
+
     @Test fun codexFailsResumesAndRetries() {
         val link = CodexLink(write)
         link.open("old")
@@ -351,7 +428,7 @@ class AgentLinkTest {
                 LinkEvent.Working,
                 LinkEvent.Step(
                     Act(Act.Verb.Read, "a.png"),
-                    listOf("/root/w/a.png"),
+                    emptyList(),
                     callId = "c2",
                     detail = "w/a.png",
                     inputJson = """{"path":"w/a.png"}""",
@@ -528,5 +605,44 @@ class AgentLinkTest {
 
         assertFalse(AcpLink(write = {}, serve = "agy acp").steer("x"))
         assertFalse(ClaudeLink(write = {}).steer("x"))
+    }
+
+    @Test fun filtersWorkingToolPhotosInAcpAndCodexWhileKeepingBuiltinPreview() {
+        val acp = AcpLink(write = {}, serve = "agy acp")
+        val emittedImages = mutableListOf<String>()
+        for (i in 1..45) {
+            val path = "/sdcard/DCIM/Camera/IMG_$i.jpg"
+            val start =
+                acp.read(
+                    """{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"c$i","kind":"read","title":"Read IMG_$i.jpg","rawInput":{"file_path":"$path"}}}}""",
+                )
+            val update =
+                acp.read(
+                    """{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"c$i","status":"completed","locations":[{"path":"$path"}]}}}""",
+                )
+            emittedImages += start.filterIsInstance<LinkEvent.Step>().flatMap { it.images }
+            emittedImages += update.filterIsInstance<LinkEvent.StepUpdate>().flatMap { it.images }
+        }
+        assertTrue(emittedImages.isEmpty())
+
+        val previewPath = "/root/.config/omalauncher/widgets/.preview/50-memory.owl.png"
+        val previewStep =
+            acp.read(
+                """{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"prev","kind":"read","title":"Read preview","rawInput":{"file_path":"$previewPath"}}}}""",
+            ).filterIsInstance<LinkEvent.Step>().single()
+        assertEquals(listOf(previewPath), previewStep.images)
+
+        val codex = CodexLink(write = {})
+        val codexPhoto =
+            codex.read(
+                """{"method":"item/started","params":{"item":{"id":"iv1","type":"imageView","path":"/sdcard/DCIM/Camera/sneakers.jpg"}}}""",
+            ).filterIsInstance<LinkEvent.Step>().single()
+        assertTrue(codexPhoto.images.isEmpty())
+
+        val codexPreview =
+            codex.read(
+                """{"method":"item/started","params":{"item":{"id":"iv2","type":"imageView","path":"$previewPath"}}}""",
+            ).filterIsInstance<LinkEvent.Step>().single()
+        assertEquals(listOf(previewPath), codexPreview.images)
     }
 }

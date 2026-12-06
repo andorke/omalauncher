@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">再開</string>
     <string name="deck_queue_send_now">今すぐ</string>
     <string name="deck_link_missing">ファイルが見つかりません</string>
+    <string name="deck_jump_to_bottom">最新へ移動</string>
+    <string name="deck_tools_show_less">最新のみ表示</string>
+    <string name="deck_interim_note">経過メモ</string>
 </resources>

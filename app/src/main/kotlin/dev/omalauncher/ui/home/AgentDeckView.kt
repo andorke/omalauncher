@@ -68,6 +68,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,10 +85,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,6 +98,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -105,6 +109,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -114,6 +119,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -163,6 +170,7 @@ import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.AgentUsageTracker
 import dev.omalauncher.voice.ApprovalMode
+import dev.omalauncher.voice.DeckTurnLogEntry
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.UsageQuotaState
 import dev.omalauncher.voice.VoiceSession
@@ -292,6 +300,7 @@ internal sealed interface DeckTurnHeaderMode {
 
     data class WorkingTools(
         val count: Int,
+        val activeLabel: String? = null,
     ) : DeckTurnHeaderMode
 
     data class Done(
@@ -306,12 +315,21 @@ internal fun resolveTurnHeaderMode(
     hasRunningTools: Boolean,
     durationMs: Long?,
     hasBubbleContent: Boolean,
+    chronologyCount: Int = toolsCount,
+    activeToolLabel: String? = null,
 ): DeckTurnHeaderMode =
     when {
-        isRunningTurn && (toolsCount > 0 || hasRunningTools) -> DeckTurnHeaderMode.WorkingTools(toolsCount.coerceAtLeast(1))
+        isRunningTurn && (toolsCount > 0 || hasRunningTools) ->
+            DeckTurnHeaderMode.WorkingTools(
+                count = toolsCount.coerceAtLeast(1),
+                activeLabel = activeToolLabel?.trim()?.takeIf { it.isNotEmpty() },
+            )
         isRunningTurn -> DeckTurnHeaderMode.Thinking
-        toolsCount > 0 -> DeckTurnHeaderMode.Done(durationMs = durationMs, toolsCount = toolsCount)
-        durationMs != null && hasBubbleContent -> DeckTurnHeaderMode.Done(durationMs = durationMs, toolsCount = 0)
+        toolsCount > 0 || chronologyCount > 0 ->
+            DeckTurnHeaderMode.Done(
+                durationMs = durationMs,
+                toolsCount = maxOf(toolsCount, chronologyCount),
+            )
         else -> DeckTurnHeaderMode.None
     }
 
@@ -323,6 +341,37 @@ internal fun computeImeViewportDeltaPx(
     if (prevHeightPx <= 0 || newHeightPx <= 0 || prevHeightPx == newHeightPx) return 0f
     val delta = (prevHeightPx - newHeightPx).toFloat()
     return if (delta < 0f && !canScrollForward) 0f else delta
+}
+
+internal fun computeImeOverlapScrollDeltaPx(
+    prevOverlapPx: Int,
+    nextOverlapPx: Int,
+    followingBottom: Boolean,
+    canScrollForward: Boolean,
+): Float {
+    if (prevOverlapPx == nextOverlapPx || !followingBottom) return 0f
+    val delta = (nextOverlapPx - prevOverlapPx).toFloat()
+    return if (delta < 0f && !canScrollForward) 0f else delta
+}
+
+internal fun computeNextImeVisualShiftPx(
+    currentShiftPx: Float,
+    overlapPx: Float,
+    followingBottom: Boolean,
+): Float {
+    val clampedOverlap = overlapPx.coerceAtLeast(0f)
+    if (clampedOverlap <= 0f) return 0f
+    return if (followingBottom) clampedOverlap else minOf(currentShiftPx.coerceAtLeast(0f), clampedOverlap)
+}
+
+internal fun selectVisibleChronologyRange(
+    totalCount: Int,
+    showAll: Boolean,
+    tailLimit: Int = 8,
+): Pair<Int, Int> {
+    if (totalCount <= 0 || showAll || totalCount <= tailLimit) return 0 to 0
+    val start = (totalCount - tailLimit).coerceAtLeast(0)
+    return start to start
 }
 
 internal enum class AssistantSlotKind { Hidden, Typing, Content }
@@ -370,6 +419,7 @@ fun AgentDeckView(
     onOpenAgents: () -> Unit,
     onSwipeDownShade: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    imeOverlapPx: () -> Int = { 0 },
 ) {
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
@@ -407,21 +457,34 @@ fun AgentDeckView(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .drawWithContent {
-                            drawContent()
+                        .drawWithCache {
                             val stroke = 1.15.dp.toPx()
                             val half = stroke * 0.5f
-                            val r = 18.dp.toPx()
-                            drawRoundRect(
-                                color = borderColor.value,
-                                topLeft = Offset(half, half),
-                                size = Size(size.width - stroke, size.height - stroke),
-                                cornerRadius = CornerRadius(r, r),
-                                style = Stroke(stroke),
-                            )
+                            val radius = CornerRadius(18.dp.toPx())
+                            val border = Stroke(stroke)
+                            val clip = Path()
+                            onDrawWithContent {
+                                val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
+                                drawRoundRect(
+                                    color = deckFill,
+                                    topLeft = Offset.Zero,
+                                    size = Size(size.width, bottom),
+                                    cornerRadius = radius,
+                                )
+                                clip.reset()
+                                clip.addRoundRect(RoundRect(0f, 0f, size.width, bottom, radius))
+                                clipPath(clip) { this@onDrawWithContent.drawContent() }
+                                drawRoundRect(
+                                    color = borderColor.value,
+                                    topLeft = Offset(half, half),
+                                    size = Size((size.width - stroke).coerceAtLeast(0f), bottom - stroke),
+                                    cornerRadius = radius,
+                                    style = border,
+                                )
+                            }
                         },
                 shape = RoundedCornerShape(18.dp),
-                color = deckFill,
+                color = Color.Transparent,
                 contentColor = scheme.onSurface,
             ) {
             if (active == null) {
@@ -584,11 +647,12 @@ fun AgentDeckView(
 
             val tabListStates = remember { mutableMapOf<String, LazyListState>() }
             val activeListState = remember(active.bin) { tabListStates.getOrPut(active.bin) { LazyListState() } }
+            var userScrolling by remember(active.bin) { mutableStateOf(false) }
             var mascotShrunk by remember(active.bin) { mutableStateOf(false) }
             LaunchedEffect(activeListState, active.bin) {
                 snapshotFlow {
                     Triple(
-                        activeListState.isScrollInProgress,
+                        userScrolling && activeListState.isScrollInProgress,
                         activeListState.firstVisibleItemIndex,
                         activeListState.firstVisibleItemScrollOffset,
                     )
@@ -686,6 +750,8 @@ fun AgentDeckView(
                             onExpandGallery = handleExpandGallery,
                             onCopyText = handleCopyText,
                             onMessageLongPress = handleMessageLongPress,
+                            imeOverlapPx = imeOverlapPx,
+                            onUserScrollingChanged = { scrolling -> userScrolling = scrolling },
                         )
                     }
                 }
@@ -2460,6 +2526,8 @@ private fun AgentTabFeed(
     onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onCopyText: (String) -> Unit,
     onMessageLongPress: (Message) -> Unit,
+    imeOverlapPx: () -> Int = { 0 },
+    onUserScrollingChanged: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val dotField = LocalDotField.current
@@ -2516,6 +2584,8 @@ private fun AgentTabFeed(
 
     val durationForMsg = remember(tab.chat) { { id: String -> tab.chat.messageDurationsMs[id] } }
     val planForMsg = remember(tab.chat) { { id: String -> tab.chat.messagePlans[id] } }
+    val chronologyForMsg = remember(tab.chat) { { id: String -> tab.chat.messageChronology[id] } }
+    val isSystemNoteMsg = remember(tab.chat) { { id: String -> tab.chat.systemNoteMessageIds[id] == true } }
     val handleRegenerate =
         remember(tab, hub) {
             {
@@ -2599,7 +2669,11 @@ private fun AgentTabFeed(
                     hasPendingApprovalOrInput = tab.approvals.isNotEmpty() || chatState.inputRequests.isNotEmpty(),
                     durationForMessage = durationForMsg,
                     planForMessage = planForMsg,
-                    modifier = Modifier.fillMaxSize(),
+                    chronologyForMessage = chronologyForMsg,
+                    isSystemNote = isSystemNoteMsg,
+                    imeOverlapPx = imeOverlapPx,
+                    onUserScrollingChanged = onUserScrollingChanged,
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 112.dp, bottom = 14.dp),
                     onRegenerate = handleRegenerate,
                     onDismissError = handleDismissError,
@@ -2689,6 +2763,10 @@ private fun CleanConversation(
     hasPendingApprovalOrInput: Boolean,
     durationForMessage: (String) -> Long?,
     planForMessage: (String) -> List<PlanStep>?,
+    chronologyForMessage: (String) -> List<DeckTurnLogEntry>?,
+    isSystemNote: (String) -> Boolean,
+    imeOverlapPx: () -> Int,
+    onUserScrollingChanged: (Boolean) -> Unit,
     contentPadding: PaddingValues,
     onRegenerate: () -> Unit,
     onDismissError: () -> Unit,
@@ -2702,26 +2780,37 @@ private fun CleanConversation(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val stick = rememberStickToBottomState(listState)
     val lastMessage = state.messages.lastOrNull()
-    val lastAssistantId = state.messages.lastOrNull { it.role == Role.ASSISTANT }?.id
+    val lastAssistantId = state.messages.lastOrNull { it.role == Role.ASSISTANT && !isSystemNote(it.id) }?.id
     val needsTrailingTyping =
         tabBusy &&
             !hasPendingApprovalOrInput &&
-            lastMessage?.role != Role.ASSISTANT
+            (lastMessage?.role != Role.ASSISTANT || isSystemNote(lastMessage.id))
     val tailKey = (lastMessage?.id.orEmpty() to (lastMessage?.text?.length ?: 0)) to (state.messages.size to needsTrailingTyping)
-    var prevMsgCount by remember(tabBin) { mutableIntStateOf(state.messages.size) }
-    LaunchedEffect(tailKey, state.inputRequests.size, state.error, contentPadding) {
-        val grew = state.messages.size > prevMsgCount
-        prevMsgCount = state.messages.size
+    var hasUnreadBelow by remember(tabBin) { mutableStateOf(false) }
+    var lastSeenTailKey by remember(tabBin) { mutableStateOf(tailKey) }
+    val showJumpButton by remember(stick, listState) {
+        derivedStateOf { stick.showJumpToLatest || (!stick.following && listState.canScrollForward) }
+    }
+    LaunchedEffect(stick.following, listState.canScrollForward) {
+        if (stick.following || !listState.canScrollForward) {
+            hasUnreadBelow = false
+        }
+    }
+    LaunchedEffect(tailKey, state.inputRequests.size, state.error) {
+        if (tailKey != lastSeenTailKey) {
+            lastSeenTailKey = tailKey
+            if (!stick.following && listState.canScrollForward) {
+                hasUnreadBelow = true
+            }
+        }
         if (stick.following) {
             val lastIdx = listState.layoutInfo.totalItemsCount - 1
             if (lastIdx >= 0) {
-                if (grew) {
-                    listState.animateScrollToItem(lastIdx)
-                } else {
-                    listState.scrollToItem(lastIdx, Int.MAX_VALUE / 2)
-                }
+                listState.scrollToItem(lastIdx, Int.MAX_VALUE / 2)
             }
         }
     }
@@ -2730,256 +2819,437 @@ private fun CleanConversation(
     val showAllToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val expandedToolCards = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val planExpandedOverrides = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
-    val itemPlacementSpec = remember { spring<IntOffset>(dampingRatio = 0.86f, stiffness = 460f) }
-    var viewportHeight by remember(tabBin) { mutableIntStateOf(0) }
-    LaunchedEffect(tabBin) {
-        var prevHeight = 0
-        snapshotFlow { viewportHeight }.collect { nextHeight ->
-            val delta = computeImeViewportDeltaPx(prevHeight, nextHeight, listState.canScrollForward)
-            prevHeight = nextHeight
-            if (delta != 0f) {
-                try {
-                    listState.scrollBy(delta)
-                } catch (_: CancellationException) {
-                    currentCoroutineContext().ensureActive()
+    val shiftState = remember(tabBin) { floatArrayOf(0f) }
+    val userScrollTracker =
+        remember(onUserScrollingChanged, shiftState, listState) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                        onUserScrollingChanged(true)
+                        if (available.y > 0f && shiftState[0] > 0f && !listState.canScrollBackward) {
+                            val consumed = minOf(available.y, shiftState[0])
+                            shiftState[0] = (shiftState[0] - consumed).coerceAtLeast(0f)
+                            return Offset(0f, consumed)
+                        }
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPostFling(
+                    consumed: Velocity,
+                    available: Velocity,
+                ): Velocity {
+                    onUserScrollingChanged(false)
+                    return Velocity.Zero
                 }
             }
         }
+    LaunchedEffect(listState, tabBin) {
+        snapshotFlow { listState.isScrollInProgress }.collect { inProgress ->
+            if (!inProgress) onUserScrollingChanged(false)
+        }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier =
-            modifier
-                .onSizeChanged { viewportHeight = it.height }
-                .nestedScroll(stick.connection),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-    ) {
-        for (msg in state.messages) {
-            if (msg.role == Role.USER) {
-                item(key = "u-${msg.id}", contentType = "user") {
-                    DeckUserBubble(
-                        message = msg,
-                        resolveImageFile = resolveImageFile,
-                        onExpandGallery = onExpandGallery,
-                        onLongPress = { onMessageLongPress(msg) },
-                        modifier =
-                            Modifier.animateItem(
-                                fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                placementSpec = itemPlacementSpec,
-                                fadeOutSpec = tween(110),
-                            ),
-                    )
-                }
-            } else {
-                val slot =
-                    resolveAssistantSlot(
-                        msg = msg,
-                        isLastAssistant = msg.id == lastAssistantId,
-                        tabBusy = tabBusy,
-                        hasPendingApprovalOrInput = hasPendingApprovalOrInput,
-                    )
-                val msgPlan = planForMessage(msg.id).orEmpty()
-                if (slot != AssistantSlotKind.Hidden || msgPlan.isNotEmpty()) {
-                    val hiddenTools =
-                        msg.parts.filterIsInstance<ToolPart>().filter { it.state != ToolState.APPROVAL_REQUESTED }
-                    val isRunningTurn = tabBusy && msg.id == lastAssistantId && !hasPendingApprovalOrInput
-                    val hasRealBubbleContent =
-                        msg.parts.any { p ->
-                            (p is TextPart && p.text.isNotBlank()) ||
-                                p is FilePart ||
-                                (p is ToolPart && p.state == ToolState.APPROVAL_REQUESTED)
-                        }
-                    val hasRunningTools =
-                        isRunningTurn &&
-                            hiddenTools.any {
-                                it.state == ToolState.INPUT_AVAILABLE || it.state == ToolState.INPUT_STREAMING
-                            }
-                    val msgDurationMs = durationForMessage(msg.id)
-                    val headerMode =
-                        resolveTurnHeaderMode(
-                            toolsCount = hiddenTools.size,
-                            isRunningTurn = isRunningTurn,
-                            hasRunningTools = hasRunningTools,
-                            durationMs = msgDurationMs,
-                            hasBubbleContent = hasRealBubbleContent,
+    Box(modifier) {
+        LazyColumn(
+            state = listState,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val overlap = imeOverlapPx().coerceAtLeast(0).toFloat()
+                        val next = computeNextImeVisualShiftPx(shiftState[0], overlap, stick.following)
+                        shiftState[0] = next
+                        translationY = -next
+                    }
+                    .nestedScroll(userScrollTracker)
+                    .nestedScroll(stick.connection),
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom),
+        ) {
+            state.messages.forEachIndexed { msgIndex, msg ->
+                if (msg.role == Role.USER) {
+                    val turnGap = if (msgIndex > 0) Modifier.padding(top = 12.dp) else Modifier
+                    item(key = "u-${msg.id}", contentType = "user") {
+                        DeckUserBubble(
+                            message = msg,
+                            resolveImageFile = resolveImageFile,
+                            onExpandGallery = onExpandGallery,
+                            onLongPress = { onMessageLongPress(msg) },
+                            modifier = turnGap,
                         )
-                    if (headerMode != DeckTurnHeaderMode.None) {
-                        val isGroupOpen = hiddenTools.isNotEmpty() && expandedToolGroups[msg.id] == true
-                        item(key = "tools-hdr-${msg.id}", contentType = "tool-header") {
-                            DeckTurnHeaderPill(
-                                mode = headerMode,
-                                expanded = isGroupOpen,
-                                onToggle =
-                                    if (hiddenTools.isNotEmpty()) {
-                                        { expandedToolGroups[msg.id] = !isGroupOpen }
-                                    } else {
-                                        null
-                                    },
-                                modifier =
-                                    Modifier.animateItem(
-                                        fadeInSpec = tween(170, easing = FastOutSlowInEasing),
-                                        placementSpec = itemPlacementSpec,
-                                        fadeOutSpec = tween(110),
-                                    ),
+                    }
+                } else if (isSystemNote(msg.id)) {
+                    val noteText = msg.text.trim()
+                    if (noteText.isNotEmpty()) {
+                        item(key = "sys-${msg.id}", contentType = "system-note") {
+                            DeckSystemNoteRow(
+                                text = noteText,
+                                modifier = if (msgIndex > 0) Modifier.padding(top = 6.dp) else Modifier,
                             )
                         }
-                        if (isGroupOpen) {
-                            val showAll = showAllToolGroups[msg.id] == true
-                            val shown = if (showAll || hiddenTools.size <= 8) hiddenTools else hiddenTools.take(8)
-                            val hiddenCount = hiddenTools.size - shown.size
-                            val singleTool = hiddenTools.size == 1
-                            itemsIndexed(
-                                items = shown,
-                                key = { idx, tool -> "tool-${msg.id}-${tool.id}-$idx" },
-                                contentType = { _, _ -> "tool-step" },
-                            ) { idx, tool ->
-                                val cardKey = "${msg.id}:${tool.id}:$idx"
-                                val isOpen = expandedToolCards[cardKey] ?: singleTool
-                                ToolStepCard(
-                                    tool = tool,
-                                    open = isOpen,
-                                    onToggle = { expandedToolCards[cardKey] = !isOpen },
-                                    onCopyText = onCopyText,
-                                    modifier =
-                                        Modifier
-                                            .widthIn(max = 324.dp)
-                                            .padding(start = 2.dp)
-                                            .animateItem(
-                                                fadeInSpec = tween(130),
-                                                placementSpec = itemPlacementSpec,
-                                                fadeOutSpec = tween(90),
-                                            ),
+                    }
+                } else {
+                    val slot =
+                        resolveAssistantSlot(
+                            msg = msg,
+                            isLastAssistant = msg.id == lastAssistantId,
+                            tabBusy = tabBusy,
+                            hasPendingApprovalOrInput = hasPendingApprovalOrInput,
+                        )
+                    val msgPlan = planForMessage(msg.id).orEmpty()
+                    val chronology = chronologyForMessage(msg.id).orEmpty()
+                    if (slot != AssistantSlotKind.Hidden || msgPlan.isNotEmpty() || chronology.isNotEmpty()) {
+                        val hiddenTools =
+                            msg.parts.filterIsInstance<ToolPart>().filter { it.state != ToolState.APPROVAL_REQUESTED }
+                        val toolById = hiddenTools.associateBy { it.id }
+                        val logEntries =
+                            if (chronology.isNotEmpty()) {
+                                chronology
+                            } else {
+                                hiddenTools.map { DeckTurnLogEntry.Step(it.id) }
+                            }
+                        val isRunningTurn = tabBusy && msg.id == lastAssistantId && !hasPendingApprovalOrInput
+                        val hasRealBubbleContent =
+                            msg.parts.any { p ->
+                                (p is TextPart && p.text.isNotBlank()) ||
+                                    p is FilePart ||
+                                    (p is ToolPart && p.state == ToolState.APPROVAL_REQUESTED)
+                            }
+                        val activeTool =
+                            hiddenTools.lastOrNull {
+                                it.state == ToolState.INPUT_AVAILABLE || it.state == ToolState.INPUT_STREAMING
+                            }
+                        val hasRunningTools = isRunningTurn && activeTool != null
+                        val activeToolLabel =
+                            activeTool?.let { t ->
+                                t.title?.takeIf { it.isNotBlank() }
+                                    ?: t.location?.takeIf { it.isNotBlank() }
+                                    ?: firstToolInputPreview(t.input)
+                                    ?: t.name
+                            }
+                        val msgDurationMs = durationForMessage(msg.id)
+                        val headerMode =
+                            resolveTurnHeaderMode(
+                                toolsCount = hiddenTools.size,
+                                isRunningTurn = isRunningTurn,
+                                hasRunningTools = hasRunningTools,
+                                durationMs = msgDurationMs,
+                                hasBubbleContent = hasRealBubbleContent,
+                                chronologyCount = logEntries.size,
+                                activeToolLabel = activeToolLabel,
+                            )
+                        if (headerMode != DeckTurnHeaderMode.None) {
+                            val hasToggleableLog = logEntries.isNotEmpty()
+                            val isGroupOpen = hasToggleableLog && expandedToolGroups[msg.id] == true
+                            item(key = "tools-hdr-${msg.id}", contentType = "tool-header") {
+                                DeckTurnHeaderPill(
+                                    mode = headerMode,
+                                    expanded = isGroupOpen,
+                                    onToggle =
+                                        if (hasToggleableLog) {
+                                            { expandedToolGroups[msg.id] = !isGroupOpen }
+                                        } else {
+                                            null
+                                        },
                                 )
                             }
-                            if (hiddenCount > 0) {
-                                item(key = "tools-more-${msg.id}", contentType = "tool-more") {
-                                    Box(
-                                        Modifier
-                                            .padding(start = 2.dp)
-                                            .animateItem(
-                                                fadeInSpec = tween(110),
-                                                placementSpec = itemPlacementSpec,
-                                                fadeOutSpec = tween(80),
+                            if (isGroupOpen) {
+                                val showAll = showAllToolGroups[msg.id] == true
+                                val (startIdx, hiddenOlderCount) = selectVisibleChronologyRange(logEntries.size, showAll)
+                                val shown = logEntries.subList(startIdx, logEntries.size)
+                                val singleTool = hiddenTools.size == 1 && logEntries.size == 1
+                                if (hiddenOlderCount > 0) {
+                                    item(key = "tools-more-${msg.id}", contentType = "tool-more") {
+                                        Box(
+                                            Modifier
+                                                .padding(start = 2.dp)
+                                                .clip(CircleShape)
+                                                .background(scheme.surfaceContainerHigh)
+                                                .border(1.dp, scheme.outlineVariant, CircleShape)
+                                                .clickable { showAllToolGroups[msg.id] = true }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            BasicText(
+                                                stringResource(R.string.deck_tools_more, hiddenOlderCount),
+                                                style =
+                                                    MonoCode.copy(
+                                                        color = scheme.primary,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    ),
                                             )
-                                            .clip(CircleShape)
-                                            .background(scheme.surfaceContainerHigh)
-                                            .border(1.dp, scheme.outlineVariant, CircleShape)
-                                            .clickable { showAllToolGroups[msg.id] = true }
-                                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        BasicText(
-                                            stringResource(R.string.deck_tools_more, hiddenCount),
-                                            style =
-                                                MonoCode.copy(
-                                                    color = scheme.primary,
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                ),
-                                        )
+                                        }
+                                    }
+                                } else if (showAll && logEntries.size > 8) {
+                                    item(key = "tools-less-${msg.id}", contentType = "tool-more") {
+                                        Box(
+                                            Modifier
+                                                .padding(start = 2.dp)
+                                                .clip(CircleShape)
+                                                .background(scheme.surfaceContainerHigh)
+                                                .border(1.dp, scheme.outlineVariant, CircleShape)
+                                                .clickable { showAllToolGroups[msg.id] = false }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            BasicText(
+                                                stringResource(R.string.deck_tools_show_less),
+                                                style =
+                                                    MonoCode.copy(
+                                                        color = scheme.onSurfaceVariant,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    ),
+                                            )
+                                        }
+                                    }
+                                }
+                                itemsIndexed(
+                                    items = shown,
+                                    key = { idx, entry ->
+                                        val absIdx = startIdx + idx
+                                        when (entry) {
+                                            is DeckTurnLogEntry.Step -> "tool-${msg.id}-${entry.toolId}-$absIdx"
+                                            is DeckTurnLogEntry.InterimNote -> "interim-${msg.id}-$absIdx"
+                                        }
+                                    },
+                                    contentType = { _, entry ->
+                                        when (entry) {
+                                            is DeckTurnLogEntry.Step -> "tool-step"
+                                            is DeckTurnLogEntry.InterimNote -> "interim-note"
+                                        }
+                                    },
+                                ) { idx, entry ->
+                                    val absIdx = startIdx + idx
+                                    when (entry) {
+                                        is DeckTurnLogEntry.Step -> {
+                                            val tool = toolById[entry.toolId]
+                                            if (tool != null) {
+                                                val cardKey = "${msg.id}:${tool.id}:$absIdx"
+                                                val isOpen = expandedToolCards[cardKey] ?: singleTool
+                                                ToolStepCard(
+                                                    tool = tool,
+                                                    open = isOpen,
+                                                    onToggle = { expandedToolCards[cardKey] = !isOpen },
+                                                    onCopyText = onCopyText,
+                                                    modifier =
+                                                        Modifier
+                                                            .widthIn(max = 324.dp)
+                                                            .padding(start = 2.dp),
+                                                )
+                                            }
+                                        }
+                                        is DeckTurnLogEntry.InterimNote -> {
+                                            DeckInterimNoteCard(
+                                                text = entry.text,
+                                                modifier =
+                                                    Modifier
+                                                        .widthIn(max = 324.dp)
+                                                        .padding(start = 2.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    if (msgPlan.isNotEmpty()) {
-                        val planExpanded = planExpandedOverrides[msg.id] ?: defaultPlanExpanded(isRunningTurn, msgPlan)
-                        item(key = "plan-${msg.id}", contentType = "workflow-plan") {
-                            DeckWorkflowStepperCard(
-                                steps = msgPlan,
-                                running = isRunningTurn,
-                                expanded = planExpanded,
-                                onToggle = { planExpandedOverrides[msg.id] = !planExpanded },
-                                modifier =
-                                    Modifier.animateItem(
-                                        fadeInSpec = tween(170, easing = FastOutSlowInEasing),
-                                        placementSpec = itemPlacementSpec,
-                                        fadeOutSpec = tween(110),
-                                    ),
-                            )
+                        if (msgPlan.isNotEmpty()) {
+                            val planExpanded = planExpandedOverrides[msg.id] ?: defaultPlanExpanded(isRunningTurn, msgPlan)
+                            item(key = "plan-${msg.id}", contentType = "workflow-plan") {
+                                DeckWorkflowStepperCard(
+                                    steps = msgPlan,
+                                    running = isRunningTurn,
+                                    expanded = planExpanded,
+                                    onToggle = { planExpandedOverrides[msg.id] = !planExpanded },
+                                )
+                            }
                         }
-                    }
-                    if (hasRealBubbleContent) {
-                        item(key = "a-${msg.id}", contentType = "assistant") {
-                            DeckAssistantBubble(
-                                message = msg,
-                                onToolApproval = onToolApproval,
-                                onToolDecision = onToolDecision,
-                                resolveImageFile = resolveImageFile,
-                                onExpandGallery = onExpandGallery,
-                                onLongPress = {
-                                    if (msg.text.isNotBlank()) onMessageLongPress(msg)
-                                },
-                                modifier =
-                                    Modifier.animateItem(
-                                        fadeInSpec = tween(180, easing = FastOutSlowInEasing),
-                                        placementSpec = itemPlacementSpec,
-                                        fadeOutSpec = tween(110),
-                                    ),
-                            )
+                        if (hasRealBubbleContent) {
+                            item(key = "a-${msg.id}", contentType = "assistant") {
+                                DeckAssistantBubble(
+                                    message = msg,
+                                    onToolApproval = onToolApproval,
+                                    onToolDecision = onToolDecision,
+                                    resolveImageFile = resolveImageFile,
+                                    onExpandGallery = onExpandGallery,
+                                    onLongPress = {
+                                        if (msg.text.isNotBlank()) onMessageLongPress(msg)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (needsTrailingTyping) {
-            item(key = "tools-hdr-pending", contentType = "tool-header") {
-                DeckTurnHeaderPill(
-                    mode = DeckTurnHeaderMode.Thinking,
-                    expanded = false,
-                    onToggle = null,
-                    modifier =
-                        Modifier.animateItem(
-                            fadeInSpec = tween(170, easing = FastOutSlowInEasing),
-                            placementSpec = itemPlacementSpec,
-                            fadeOutSpec = tween(110),
-                        ),
+            if (needsTrailingTyping) {
+                item(key = "tools-hdr-pending", contentType = "tool-header") {
+                    DeckTurnHeaderPill(
+                        mode = DeckTurnHeaderMode.Thinking,
+                        expanded = false,
+                        onToggle = null,
+                    )
+                }
+            }
+
+            items(
+                items = state.inputRequests,
+                key = { "req-${it.id}" },
+                contentType = { "input-request" },
+            ) { req ->
+                InputRequestCard(
+                    request = req,
+                    onRespond = { response -> onInputResponse(req.id, response) },
                 )
             }
-        }
 
-        items(
-            items = state.inputRequests,
-            key = { "req-${it.id}" },
-            contentType = { "input-request" },
-        ) { req ->
-            InputRequestCard(
-                request = req,
-                onRespond = { response -> onInputResponse(req.id, response) },
-            )
-        }
-
-        state.error?.let { err ->
-            item(key = "chat-error", contentType = "error") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = scheme.errorContainer,
-                    contentColor = scheme.onErrorContainer,
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+            state.error?.let { err ->
+                item(key = "chat-error", contentType = "error") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = scheme.errorContainer,
+                        contentColor = scheme.onErrorContainer,
                     ) {
-                        BasicText(
-                            err,
-                            style = Mono.copy(color = scheme.onErrorContainer, fontSize = 13.sp),
-                        )
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            TextButton(onClick = onDismissError) {
-                                Text(stringResource(R.string.deck_error_dismiss), color = scheme.onErrorContainer)
-                            }
-                            TextButton(onClick = onRegenerate) {
-                                Text(stringResource(R.string.deck_action_retry), color = scheme.onErrorContainer)
+                            BasicText(
+                                err,
+                                style = Mono.copy(color = scheme.onErrorContainer, fontSize = 13.sp),
+                            )
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                TextButton(onClick = onDismissError) {
+                                    Text(stringResource(R.string.deck_error_dismiss), color = scheme.onErrorContainer)
+                                }
+                                TextButton(onClick = onRegenerate) {
+                                    Text(stringResource(R.string.deck_action_retry), color = scheme.onErrorContainer)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showJumpButton,
+            enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
+            exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.88f),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .graphicsLayer { translationY = -imeOverlapPx().coerceAtLeast(0).toFloat() }
+                    .padding(end = 12.dp, bottom = 10.dp),
+        ) {
+            JumpToBottomButton(
+                hasActivity = hasUnreadBelow || tabBusy,
+                onClick = {
+                    hasUnreadBelow = false
+                    scope.launch { stick.jumpToLatest() }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeckSystemNoteRow(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .widthIn(max = 324.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(scheme.surfaceContainerLow.copy(alpha = 0.78f))
+                    .border(1.dp, scheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(scheme.onSurfaceVariant.copy(alpha = 0.65f)),
+            )
+            BasicText(
+                text = text,
+                style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.5.sp, lineHeight = 15.sp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeckInterimNoteCard(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(scheme.surfaceContainerLow.copy(alpha = 0.85f))
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.7f), shape)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        BasicText(
+            text = stringResource(R.string.deck_interim_note),
+            style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+        )
+        BasicText(
+            text = text,
+            style = Mono.copy(color = scheme.onSurface.copy(alpha = 0.85f), fontSize = 12.sp, lineHeight = 16.sp),
+        )
+    }
+}
+
+@Composable
+private fun JumpToBottomButton(
+    hasActivity: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val desc = stringResource(R.string.deck_jump_to_bottom)
+    Box(
+        modifier =
+            modifier
+                .size(36.dp)
+                .semantics { contentDescription = desc }
+                .clip(CircleShape)
+                .background(lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, if (hasActivity) 0.34f else 0.14f))
+                .border(1.dp, if (hasActivity) scheme.primary.copy(alpha = 0.72f) else scheme.outlineVariant, CircleShape)
+                .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        ChevronDownGlyph(color = if (hasActivity) scheme.primary else scheme.onSurface, flipped = false)
+        if (hasActivity) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(scheme.primary),
+            )
         }
     }
 }
@@ -3366,8 +3636,16 @@ private fun DeckAssistantBubble(
             textParts.flatMap { parseDeckMarkdownSegments(it.text) }
         }
     val renderBlocks =
-        remember(imageFileItems, combinedSegments) {
-            groupDeckRenderBlocks(imageFileItems, combinedSegments)
+        remember(imageFileItems, combinedSegments, resolveImageFile) {
+            groupDeckRenderBlocks(
+                fileImages = imageFileItems,
+                segments = combinedSegments,
+                canonicalKey = { src ->
+                    resolveImageFile(src)?.let { f ->
+                        runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+                    } ?: src.trim().removePrefix("file://")
+                },
+            )
         }
     val isStreamingAny = textParts.any { it.isStreaming }
 
@@ -3387,17 +3665,10 @@ private fun DeckAssistantBubble(
             when (block) {
                 is DeckRenderBlock.Markdown -> {
                     val streamingThis = isStreamingAny && idx == lastMdIndex
-                    val streamingAnim =
-                        if (streamingThis) {
-                            Modifier.animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f))
-                        } else {
-                            Modifier
-                        }
                     Surface(
                         modifier =
                             Modifier
                                 .widthIn(max = 324.dp)
-                                .then(streamingAnim)
                                 .bubbleLongPress("${message.id}-md-$idx", onLongPress),
                         shape = bubbleShape,
                         color = bubbleFill,
@@ -3512,9 +3783,10 @@ private fun DeckTurnHeaderPill(
                             } else {
                                 stringResource(R.string.deck_tools_steps, current.count)
                             }
+                        val leadLabel = current.activeLabel ?: stringResource(R.string.deck_tools_working)
                         BlinkingAccentDot(scheme.primary, dotSize = 5.5.dp)
                         BasicText(
-                            "${stringResource(R.string.deck_tools_working)} · $countLabel",
+                            "$leadLabel · $countLabel",
                             Modifier.weight(1f, fill = false),
                             style =
                                 Mono.copy(

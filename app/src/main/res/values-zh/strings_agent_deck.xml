@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">继续</string>
     <string name="deck_queue_send_now">立即</string>
     <string name="deck_link_missing">找不到文件</string>
+    <string name="deck_jump_to_bottom">跳至最新</string>
+    <string name="deck_tools_show_less">仅显示最近</string>
+    <string name="deck_interim_note">过程说明</string>
 </resources>

@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">Riprendi</string>
     <string name="deck_queue_send_now">Ora</string>
     <string name="deck_link_missing">File non trovato</string>
+    <string name="deck_jump_to_bottom">Vai all\'ultimo</string>
+    <string name="deck_tools_show_less">Mostra recenti</string>
+    <string name="deck_interim_note">Nota di avanzamento</string>
 </resources>

@@ -1,9 +1,14 @@
 package dev.omalauncher.voice
 
+import dev.omalauncher.linux.ProxyReadiness
 import dev.omalauncher.ui.home.GooseState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -165,6 +170,37 @@ class AgentHubTest {
 
         second.emit(listOf(LinkEvent.Text("Alive!")))
         assertEquals("Alive!", tab.reply)
+    }
+
+    @Test fun connectionFailureKeepsTheQuestionAndResumesTheSameSession() {
+        val sessions = mutableListOf<Pair<String?, FakeSession>>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("codex", "Codex", "APP-SRV", "/root")),
+                launcher = { spec, resume, onEvents ->
+                    FakeSession(spec.bin).also { session ->
+                        session.emit = onEvents
+                        sessions += resume to session
+                    }
+                },
+            )
+
+        val tab = hub.ensureStarted("codex")!!
+        val first = sessions.single().second
+        first.emit(listOf(LinkEvent.Session("saved-thread"), LinkEvent.Ready))
+        assertTrue(hub.sendPrompt("question"))
+        assertTrue(hub.sendPrompt("next question"))
+
+        first.emit(listOf(LinkEvent.Failed("thread/resume timed out")))
+
+        assertFalse(tab.busy)
+        assertTrue(first.closed)
+        assertEquals("thread/resume timed out", tab.notice)
+        assertTrue(tab.transcript.any { it.who == "you" && it.text == "question" })
+        assertEquals(listOf("next question"), tab.queue.map { it.text })
+        hub.ensureStarted("codex")
+        assertEquals("saved-thread", sessions.last().first)
+        assertTrue(sessions.last().second.prompts.isEmpty())
     }
 
     @Test fun defaultTabPrefersAgyEvenBeforeInstallScanCompletes() {
@@ -505,6 +541,157 @@ class AgentHubTest {
             assertTrue(tab.queue.isEmpty())
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test fun waitsForProxyBeforeStartingAgentAndSendsPromptWhenReady() = runBlocking {
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val sessions = mutableMapOf<String, FakeSession>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+                launcher = { spec, _, onEvents -> FakeSession(spec.bin).also { it.emit = onEvents; sessions[spec.bin] = it } },
+                proxyFastReady = { false },
+                awaitProxyReady = { gate.await() },
+                proxyScope = this,
+            )
+        assertTrue(hub.sendPrompt("check outfit", bin = "agy"))
+        val tab = hub.tab("agy")!!
+        assertTrue(tab.busy)
+        assertEquals(VoiceSession.Phase.Starting, tab.phase)
+        assertNull(sessions["agy"])
+
+        gate.complete(ProxyReadiness.Ready)
+        yield()
+        val session = sessions["agy"]
+        assertNotNull(session)
+        assertEquals(listOf("check outfit"), session!!.prompts)
+        assertEquals(VoiceSession.Phase.Thinking, tab.phase)
+    }
+
+    @Test fun waitsForProxyReconnectOnRunningAgentAndQueuesSecondPrompt() = runBlocking {
+        var fastReady = true
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val sessions = mutableMapOf<String, FakeSession>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+                launcher = { spec, _, onEvents -> FakeSession(spec.bin).also { it.emit = onEvents; sessions[spec.bin] = it } },
+                proxyFastReady = { fastReady },
+                awaitProxyReady = { gate.await() },
+                proxyScope = this,
+            )
+        hub.sendPrompt("first", bin = "agy")
+        val session = sessions["agy"]!!
+        session.emit(listOf(LinkEvent.Done()))
+
+        fastReady = false
+        assertTrue(hub.sendPrompt("second", bin = "agy"))
+        assertTrue(hub.sendPrompt("third", bin = "agy"))
+        val tab = hub.tab("agy")!!
+        assertEquals(listOf("first"), session.prompts)
+        assertEquals(listOf("third"), tab.queue.map { it.text })
+
+        fastReady = true
+        gate.complete(ProxyReadiness.Ready)
+        yield()
+        assertEquals(listOf("first", "second"), session.prompts)
+        session.emit(listOf(LinkEvent.Done()))
+        assertEquals(listOf("first", "second", "third"), session.prompts)
+        assertTrue(tab.queue.isEmpty())
+    }
+
+    @Test fun cancellingWhileWaitingForProxyAbortsPendingStart() = runBlocking {
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val sessions = mutableMapOf<String, FakeSession>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+                launcher = { spec, _, onEvents -> FakeSession(spec.bin).also { it.emit = onEvents; sessions[spec.bin] = it } },
+                proxyFastReady = { false },
+                awaitProxyReady = { gate.await() },
+                proxyScope = this,
+            )
+        hub.sendPrompt("cancelled turn", bin = "agy")
+        val tab = hub.tab("agy")!!
+        hub.cancel("agy")
+        assertFalse(tab.busy)
+        assertEquals(VoiceSession.Phase.Off, tab.phase)
+
+        gate.complete(ProxyReadiness.Ready)
+        yield()
+        assertNull(sessions["agy"])
+        assertFalse(tab.busy)
+    }
+
+    @Test fun proxyUnavailableFailsTurnPreservingTranscriptAndQueue() = runBlocking {
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val sessions = mutableMapOf<String, FakeSession>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+                launcher = { spec, _, onEvents -> FakeSession(spec.bin).also { it.emit = onEvents; sessions[spec.bin] = it } },
+                proxyFastReady = { false },
+                awaitProxyReady = { gate.await() },
+                proxyScope = this,
+            )
+        hub.sendPrompt("first", bin = "agy")
+        hub.sendPrompt("queued", bin = "agy")
+        gate.complete(ProxyReadiness.Unavailable("no network for proxy codex-agy"))
+        yield()
+
+        val tab = hub.tab("agy")!!
+        assertNull(sessions["agy"])
+        assertFalse(tab.busy)
+        assertEquals(GooseState.Failed, tab.gooseState)
+        assertTrue(tab.notice.orEmpty().contains("no network"))
+        assertTrue(tab.transcript.any { it.who == "you" && it.text == "first" })
+        assertEquals(listOf("queued"), tab.queue.map { it.text })
+        assertTrue(tab.queuePaused)
+    }
+
+    @Test fun preservesReferencedImageCopiesAcrossManyNewImagesAndDropsStaleTurnCopy() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        val guestDir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val savedSrc = java.io.File(guestDir, "saved.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+            val extraSrc = java.io.File(guestDir, "extra.png").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+            val imagesDir = java.io.File(dir, "images").apply { mkdirs() }
+            val keptCopy = java.io.File(imagesDir, "000001.png").apply { writeBytes(byteArrayOf(9, 9, 9)) }
+            for (i in 1..45) {
+                java.io.File(imagesDir, "0001%02d.png".format(i)).writeBytes(byteArrayOf(i.toByte()))
+            }
+
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub =
+                AgentHub(
+                    initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+                    launcher = { spec, _, onEvents -> FakeSession(spec.bin).also { it.emit = onEvents; sessions[spec.bin] = it } },
+                    storageDir = dir,
+                    guestFileResolver = { path ->
+                        when (path) {
+                            "/root/saved.png" -> savedSrc
+                            "/root/extra.png" -> extraSrc
+                            else -> null
+                        }
+                    },
+                )
+            hub.appendImage("agy", keptCopy.path, "/root/saved.png")
+            hub.sendPrompt("preview", bin = "agy")
+            sessions["agy"]!!.emit(
+                listOf(
+                    LinkEvent.Step(
+                        act = Act(Act.Verb.Read, "extra.png"),
+                        images = listOf("/root/extra.png"),
+                    ),
+                ),
+            )
+            Thread.sleep(200)
+            assertTrue(keptCopy.isFile)
+            assertTrue(hub.tab("agy")!!.transcript.any { it.who == "image" && it.text.startsWith(keptCopy.path) })
+        } finally {
+            dir.deleteRecursively()
+            guestDir.deleteRecursively()
         }
     }
 }

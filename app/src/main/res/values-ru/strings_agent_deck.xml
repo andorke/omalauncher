@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">Продолжить</string>
     <string name="deck_queue_send_now">Сейчас</string>
     <string name="deck_link_missing">Файл не найден</string>
+    <string name="deck_jump_to_bottom">К последнему</string>
+    <string name="deck_tools_show_less">Показать последние</string>
+    <string name="deck_interim_note">По ходу работы</string>
 </resources>

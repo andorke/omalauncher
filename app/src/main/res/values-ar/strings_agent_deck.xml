@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">متابعة</string>
     <string name="deck_queue_send_now">الآن</string>
     <string name="deck_link_missing">الملف غير موجود</string>
+    <string name="deck_jump_to_bottom">الانتقال إلى الأحدث</string>
+    <string name="deck_tools_show_less">عرض الأحدث</string>
+    <string name="deck_interim_note">ملاحظة التقدم</string>
 </resources>

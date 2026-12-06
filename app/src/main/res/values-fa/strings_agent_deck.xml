@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">ادامه</string>
     <string name="deck_queue_send_now">الان</string>
     <string name="deck_link_missing">فایل پیدا نشد</string>
+    <string name="deck_jump_to_bottom">رفتن به آخرین</string>
+    <string name="deck_tools_show_less">نمایش اخیر</string>
+    <string name="deck_interim_note">یادداشت پیشرفت</string>
 </resources>

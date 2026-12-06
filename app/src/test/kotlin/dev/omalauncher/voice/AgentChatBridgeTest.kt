@@ -245,4 +245,81 @@ class AgentChatBridgeTest {
         val lastUser = proj.state.messages[proj.state.messages.size - 2]
         assertEquals(1, lastUser.parts.filterIsInstance<dev.ai.elements.core.model.FilePart>().size)
     }
+
+    @Test
+    fun keepsMultiStepTurnCohesiveAndMovesInterimNotesIntoChronology() {
+        val proj = AgentChatProjection { 8000L }
+        proj.onUserPrompt("Подбери лук по фоткам", now = 8000L)
+        proj.onText("Сейчас посмотрю твои фото в галерее.", now = 8100L)
+        proj.onStep(Act(Act.Verb.Read, "img1.jpg"), "read img1.jpg", sub = false, callId = "c1", now = 8200L)
+        proj.onStepUpdate(callId = "c1", done = true, now = 8300L)
+        proj.onText("Нашёл кроссовки, сверяю куртки.", now = 8400L)
+        proj.onStep(Act(Act.Verb.Read, "img2.jpg"), "read img2.jpg", sub = false, callId = "c2", now = 8500L)
+        proj.onStepUpdate(callId = "c2", done = true, now = 8600L)
+        proj.onText("Вот итоговый лук из пяти фото.", now = 8700L)
+        proj.onDone(error = null, cancelled = false, now = 8900L)
+
+        assertEquals(2, proj.state.messages.size)
+        val assistant = proj.state.messages[1]
+        assertEquals("Вот итоговый лук из пяти фото.", assistant.text)
+        val log = proj.messageChronology[assistant.id].orEmpty()
+        assertEquals(4, log.size)
+        assertEquals(DeckTurnLogEntry.InterimNote("Сейчас посмотрю твои фото в галерее."), log[0])
+        assertTrue(log[1] is DeckTurnLogEntry.Step)
+        assertEquals(DeckTurnLogEntry.InterimNote("Нашёл кроссовки, сверяю куртки."), log[2])
+        assertTrue(log[3] is DeckTurnLogEntry.Step)
+    }
+
+    @Test
+    fun restoresLastInterimNoteIfTurnFinishesWithoutFinalText() {
+        val proj = AgentChatProjection { 9000L }
+        proj.onUserPrompt("Проверь", now = 9000L)
+        proj.onText("Готово, запускаю финальную проверку.", now = 9100L)
+        proj.onStep(Act(Act.Verb.Run, "check"), "run check", sub = false, callId = "c1", now = 9200L)
+        proj.onDone(error = null, cancelled = false, now = 9300L)
+
+        val assistant = proj.state.messages[1]
+        assertEquals("Готово, запускаю финальную проверку.", assistant.text)
+        assertEquals(1, proj.messageChronology[assistant.id]?.size)
+    }
+
+    @Test
+    fun marksSystemNotesSeparatelyAndGroupsHydratedUserAndAssistantBlocks() {
+        val proj = AgentChatProjection { 10_000L }
+        proj.onNote("Сессия переподключена", now = 10_000L)
+        val liveNote = proj.state.messages.single()
+        assertEquals("Сессия переподключена", liveNote.text)
+        assertEquals(true, proj.systemNoteMessageIds[liveNote.id])
+
+        proj.hydrateFromTranscript(
+            listOf(
+                VoiceSession.Entry("you-image", "/tmp/u1.jpg|/root/u1.jpg"),
+                VoiceSession.Entry("you-file", "/tmp/spec.pdf|/root/spec.pdf|application/pdf|spec.pdf|1024"),
+                VoiceSession.Entry("you", "Вот фотка и файл"),
+                VoiceSession.Entry("note", "✓ read u1.jpg"),
+                VoiceSession.Entry("image", "/tmp/out1.jpg|/root/out1.jpg"),
+                VoiceSession.Entry("image", "/tmp/out2.jpg|/root/out2.jpg"),
+                VoiceSession.Entry("agent", "Собрал обе картинки"),
+                VoiceSession.Entry("note", "Ход отменён"),
+                VoiceSession.Entry("you", "Второй вопрос"),
+            ),
+        )
+        assertEquals(4, proj.state.messages.size)
+        val user1 = proj.state.messages[0]
+        assertEquals(Role.USER, user1.role)
+        assertEquals("Вот фотка и файл", user1.text)
+        assertEquals(2, user1.parts.filterIsInstance<dev.ai.elements.core.model.FilePart>().size)
+
+        val assistant1 = proj.state.messages[1]
+        assertEquals(Role.ASSISTANT, assistant1.role)
+        assertEquals("Собрал обе картинки", assistant1.text)
+        assertEquals(2, assistant1.parts.filterIsInstance<dev.ai.elements.core.model.FilePart>().size)
+        assertEquals(1, proj.messageChronology[assistant1.id]?.size)
+
+        val sysNote = proj.state.messages[2]
+        assertEquals("Ход отменён", sysNote.text)
+        assertEquals(true, proj.systemNoteMessageIds[sysNote.id])
+
+        assertEquals("Второй вопрос", proj.state.messages[3].text)
+    }
 }

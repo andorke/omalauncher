@@ -13,9 +13,17 @@ import dev.omalauncher.linux.AGENTS
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.AgentStore
 import dev.omalauncher.linux.Proot
+import dev.omalauncher.linux.ProxyBridge
+import dev.omalauncher.linux.ProxyReadiness
 import dev.omalauncher.linux.killTree
 import dev.omalauncher.ui.home.GooseState
 import dev.omalauncher.widgets.WidgetEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -210,6 +218,7 @@ class AgentTab(
 
     internal var turnStartedAtMs: Long? = null
     internal var generation: Long = 0L
+    internal var proxyWaitJob: Job? = null
     internal var lastQuotaRefreshMs: Long = 0L
     internal var promptHash: String? = null
 
@@ -226,6 +235,9 @@ class AgentHub(
     private val quotaReader: (bin: String, modelHint: String?, sessionId: String?) -> LinkEvent.Telemetry? = { _, _, _ -> null },
     private val promptHashProvider: () -> String? = { null },
     private val guestFileResolver: (String) -> File? = { null },
+    private val proxyFastReady: (bin: String) -> Boolean = { true },
+    private val awaitProxyReady: suspend (bin: String) -> ProxyReadiness = { ProxyReadiness.NotRequired },
+    private val proxyScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -417,8 +429,48 @@ class AgentHub(
                 return true
             }
         }
+        if (!proxyFastReady(bin)) {
+            val t = tab(bin) ?: return false
+            if (t.handle == null) loadPersistedIfEmpty(t)
+            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments)
+            t.phase = VoiceSession.Phase.Starting
+            t.gooseState = GooseState.Starting
+            t.proxyWaitJob?.cancel()
+            lateinit var waitJob: Job
+            waitJob =
+                proxyScope.launch {
+                    val readiness =
+                        try {
+                            awaitProxyReady(t.bin)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ProxyReadiness.Unavailable(e.message ?: "proxy error")
+                        }
+                    postMain {
+                        finishProxyWait(t, waitJob, effectivePrompt, readiness)
+                    }
+                }
+            t.proxyWaitJob = waitJob
+            return true
+        }
         val t = ensureStarted(bin) ?: return false
         val h = t.handle ?: return false
+        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments)
+        t.phase = VoiceSession.Phase.Thinking
+        t.gooseState = GooseState.Thinking
+        h.sendPrompt(effectivePrompt)
+        return true
+    }
+
+    private fun recordOutgoingPrompt(
+        t: AgentTab,
+        text: String,
+        speakReplies: Boolean,
+        displayText: String?,
+        extraEntries: List<VoiceSession.Entry>,
+        attachments: List<DeckAttachment>,
+    ) {
         refreshBranch(t)
         t.speakReplies = speakReplies
         t.notice = null
@@ -450,11 +502,43 @@ class AgentHub(
         t.chat.onUserPrompt(shown, imgs, attachments)
         saveTranscript(t)
         saveSession(t, busy = true)
+        t.statusDetail = shown.ifEmpty { attachments.firstOrNull()?.displayName.orEmpty() }.take(64)
+    }
+
+    private fun finishProxyWait(
+        t: AgentTab,
+        job: Job,
+        effectivePrompt: String,
+        readiness: ProxyReadiness,
+    ) {
+        if (t.proxyWaitJob !== job) return
+        t.proxyWaitJob = null
+        if (readiness is ProxyReadiness.Unavailable) {
+            failProxyWait(t, readiness.reason)
+            return
+        }
+        val started = ensureStarted(t.bin)
+        val handle = started?.handle
+        if (handle == null) {
+            failProxyWait(t, "failed to start ${t.label}")
+            return
+        }
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
-        t.statusDetail = shown.ifEmpty { attachments.firstOrNull()?.displayName.orEmpty() }.take(64)
-        h.sendPrompt(effectivePrompt)
-        return true
+        handle.sendPrompt(effectivePrompt)
+    }
+
+    private fun failProxyWait(
+        t: AgentTab,
+        reason: String,
+    ) {
+        if (t.queue.isNotEmpty()) t.queuePaused = true
+        t.turns = 0
+        t.notice = reason
+        t.chat.onFailed(reason)
+        t.phase = if (t.handle != null) VoiceSession.Phase.Idle else VoiceSession.Phase.Off
+        t.gooseState = GooseState.Failed
+        saveSession(t, busy = false)
     }
 
     fun approve(
@@ -619,6 +703,8 @@ class AgentHub(
 
     fun cancel(bin: String = activeBin) {
         val t = tab(bin) ?: return
+        t.proxyWaitJob?.cancel()
+        t.proxyWaitJob = null
         for (a in t.approvals.toList()) {
             if (a.choices != null) answerQuestion(a.id, null, bin = t.bin) else approve(a.id, allow = false, bin = t.bin)
         }
@@ -783,6 +869,8 @@ class AgentHub(
 
     private fun closeTab(t: AgentTab) {
         t.generation++
+        t.proxyWaitJob?.cancel()
+        t.proxyWaitJob = null
         val h = t.handle
         t.handle = null
         if (t.turns > 0) saveSession(t, busy = true)
@@ -1152,6 +1240,9 @@ class AgentHub(
         bin: String,
         guestPath: String,
     ) {
+        val t = tab(bin) ?: return
+        val expectedGen = t.generation
+        val expectedTurn = t.totalTurns
         val dir = storageDir
         if (dir == null) {
             listener?.onHubImage(bin, guestPath)
@@ -1162,14 +1253,77 @@ class AgentHub(
             listener?.onHubImage(bin, guestPath)
             return
         }
+        val liveReferenced = referencedImagePaths()
         files.execute {
             val imagesDir = File(dir, "images").apply { mkdirs() }
-            imagesDir.listFiles()?.sortedBy { it.name }?.dropLast(39)?.forEach { it.delete() }
+            val referenced = HashSet<String>(liveReferenced)
+            collectDiskReferencedImages(dir, referenced)
+            pruneUnreferencedImages(imagesDir, referenced, keepUnreferenced = 39)
             val ext = source.extension.lowercase().ifEmpty { "png" }
             val copy = File(imagesDir, "${System.nanoTime()}.$ext")
             val ok = runCatching { source.copyTo(copy, overwrite = true) }.isSuccess
-            if (ok) postMain { appendImage(bin, copy.path, guestPath) }
+            if (ok) {
+                postMain {
+                    val current = tab(bin)
+                    if (current != null && current.generation == expectedGen && current.totalTurns == expectedTurn) {
+                        appendImage(bin, copy.path, guestPath)
+                    } else {
+                        files.execute { copy.delete() }
+                    }
+                }
+            }
         }
+    }
+
+    private fun referencedImagePaths(): Set<String> {
+        val out = HashSet<String>()
+        for (tab in tabs) {
+            for (entry in tab.transcript) {
+                if (entry.who == "image" || entry.who == "you-image") {
+                    val path = entry.text.substringBefore('|').trim()
+                    if (path.isNotEmpty()) out += canonicalImageKey(path)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun collectDiskReferencedImages(
+        dir: File,
+        out: MutableSet<String>,
+    ) {
+        val transcriptFiles = dir.listFiles { f -> f.isFile && f.name.startsWith("transcript-") && f.name.endsWith(".json") } ?: return
+        for (file in transcriptFiles) {
+            val raw = runCatching { file.readText() }.getOrNull() ?: continue
+            val arr = runCatching { JSONArray(raw) }.getOrNull() ?: continue
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val who = obj.optString("who")
+                if (who == "image" || who == "you-image") {
+                    val path = obj.optString("text").substringBefore('|').trim()
+                    if (path.isNotEmpty()) out += canonicalImageKey(path)
+                }
+            }
+        }
+    }
+
+    private fun pruneUnreferencedImages(
+        imagesDir: File,
+        referenced: Set<String>,
+        keepUnreferenced: Int,
+    ) {
+        val unreferenced =
+            imagesDir
+                .listFiles()
+                ?.filter { it.isFile && canonicalImageKey(it.path) !in referenced }
+                ?.sortedBy { it.name }
+                ?: return
+        unreferenced.dropLast(keepUnreferenced).forEach { it.delete() }
+    }
+
+    private fun canonicalImageKey(path: String): String {
+        val clean = path.removePrefix("file://").trim()
+        return runCatching { File(clean).canonicalPath }.getOrDefault(clean)
     }
 
     private fun loadApprovalMode(): ApprovalMode {
@@ -1265,6 +1419,7 @@ class AgentHub(
             context: Context,
             proot: Proot,
             agents: AgentStore,
+            proxyBridge: ProxyBridge? = null,
             mascotNameProvider: () -> String? = { null },
         ): AgentHub {
             val main = Handler(Looper.getMainLooper())
@@ -1277,6 +1432,12 @@ class AgentHub(
                 launcher = { spec, resume, onEvents ->
                     val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider())
                     var process: Process? = null
+                    fun connectionFailed(failed: Process, reason: String) {
+                        main.post {
+                            if (process === failed) onEvents(listOf(LinkEvent.Failed(reason)))
+                        }
+                    }
+
                     val link =
                         voiceLink(
                             spec.bin,
@@ -1286,7 +1447,10 @@ class AgentHub(
                                         runCatching {
                                             p.outputStream.write((line + "\n").toByteArray())
                                             p.outputStream.flush()
-                                        }.onFailure { Log.w(TAG, "write failed for ${spec.bin}", it) }
+                                        }.onFailure {
+                                            Log.w(TAG, "write failed for ${spec.bin}", it)
+                                            connectionFailed(p, it.message ?: "agent input closed")
+                                        }
                                     }
                                 }
                             },
@@ -1297,6 +1461,9 @@ class AgentHub(
                             .onFailure { Log.w(TAG, "start failed for ${spec.bin}", it) }
                             .getOrNull() ?: return@AgentHub null
                     process = started
+                    (link as? CodexLink)?.watchRequests(main) { method ->
+                        connectionFailed(started, "$method timed out")
+                    }
                     val opening = runCatching { link.open(resume) }.getOrDefault(emptyList())
                     if (resume != null && spec.promptChanged) {
                         runCatching { link.markPromptUpdated() }
@@ -1304,7 +1471,7 @@ class AgentHub(
                     spec.effort?.let { runCatching { link.setEffort(it) } }
                     if (opening.isNotEmpty()) onEvents(opening)
                     Thread({
-                        runCatching {
+                        val read = runCatching {
                             started.inputStream.bufferedReader().forEachLine { line ->
                                 main.post {
                                     if (process === started) {
@@ -1317,10 +1484,8 @@ class AgentHub(
                                 }
                             }
                         }
-                        val code = runCatching { started.waitFor() }.getOrDefault(-1)
-                        main.post {
-                            if (process === started && code != 0) onEvents(listOf(LinkEvent.Failed("exited $code")))
-                        }
+                        val code = runCatching { started.exitValue() }.getOrNull()
+                        connectionFailed(started, read.exceptionOrNull()?.message ?: code?.let { "exited $it" } ?: "agent output closed")
                     }, "hub-read-${spec.bin}").apply { isDaemon = true }.start()
                     Thread({
                         runCatching {
@@ -1362,6 +1527,7 @@ class AgentHub(
                         override fun close() {
                             val p = process
                             process = null
+                            (link as? RpcLink)?.stopPendingRequests()
                             if (p != null) killer.execute { killTree(p) }
                         }
                     }
@@ -1381,6 +1547,8 @@ class AgentHub(
                     promptDigest(composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider()))
                 },
                 guestFileResolver = { path -> proot.guestFile(path) },
+                proxyFastReady = { bin -> proxyBridge?.isReadyOrNotRequired(bin) ?: true },
+                awaitProxyReady = { bin -> proxyBridge?.awaitReadyForBin(bin) ?: ProxyReadiness.NotRequired },
             )
         }
 

@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">fortsetzen</string>
     <string name="deck_queue_send_now">jetzt</string>
     <string name="deck_link_missing">datei nicht gefunden</string>
+    <string name="deck_jump_to_bottom">Zum Neuesten</string>
+    <string name="deck_tools_show_less">Letzte zeigen</string>
+    <string name="deck_interim_note">Zwischenstand</string>
 </resources>

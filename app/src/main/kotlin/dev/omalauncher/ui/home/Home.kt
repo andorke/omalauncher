@@ -499,7 +499,7 @@ fun HomeScreen(
             deckMode = deckMode,
             imeBottomPx = { if (deckActive && !terminals.typing) ime.getBottom(density) else 0 },
             promptBarPx = with(density) { barRoom.roundToPx() },
-            deckSlot = { deckMod ->
+            deckSlot = { deckMod, deckImeOverlap ->
                 LauncherDirection {
                     AgentDeckView(
                         runtime = runtime,
@@ -514,6 +514,7 @@ fun HomeScreen(
                             }
                         },
                         modifier = deckMod,
+                        imeOverlapPx = deckImeOverlap,
                     )
                 }
             },

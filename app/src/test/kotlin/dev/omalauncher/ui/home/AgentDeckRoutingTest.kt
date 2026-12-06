@@ -235,7 +235,7 @@ class AgentDeckRoutingTest {
         assertEquals("01:05", formatElapsedMmSs(65_000L))
     }
 
-    @Test fun assistantRepliesNeverMergeAcrossToolSteps() {
+    @Test fun assistantRepliesStayCohesiveAcrossToolSteps() {
         val proj = AgentChatProjection(clock = { 1_000L })
         proj.onUserPrompt("Проверь заметки")
         proj.onText("Сверюсь с заметками.")
@@ -243,10 +243,12 @@ class AgentDeckRoutingTest {
         proj.onText("Готово, ")
         proj.onText("вот итог.")
         val assistants = proj.state.messages.filter { it.role == Role.ASSISTANT }
-        assertEquals(2, assistants.size)
-        assertEquals("Сверюсь с заметками.", assistants[0].text)
-        assertEquals("Готово, вот итог.", assistants[1].text)
-        assertEquals(1, assistants[1].parts.filterIsInstance<ToolPart>().size)
+        assertEquals(1, assistants.size)
+        assertEquals("Готово, вот итог.", assistants[0].text)
+        assertEquals(1, assistants[0].parts.filterIsInstance<ToolPart>().size)
+        val chronology = proj.messageChronology[assistants[0].id].orEmpty()
+        assertEquals(2, chronology.size)
+        assertEquals(dev.omalauncher.voice.DeckTurnLogEntry.InterimNote("Сверюсь с заметками."), chronology[0])
     }
 
     @Test fun mascotActivityClassifierMapsGeneralDomainsWithEmoji() {
@@ -636,7 +638,7 @@ class AgentDeckRoutingTest {
         assertEquals("tc-9", upd.callId)
         assertEquals("14G free", upd.output)
         assertTrue(upd.done)
-        assertEquals(listOf("/root/out.png"), upd.images)
+        assertTrue(upd.images.isEmpty())
 
         val parsed =
             parseDeckMarkdownSegments(
@@ -670,11 +672,18 @@ class AgentDeckRoutingTest {
             resolveTurnHeaderMode(toolsCount = 0, isRunningTurn = true, hasRunningTools = false, durationMs = null, hasBubbleContent = false),
         )
         assertEquals(
-            DeckTurnHeaderMode.WorkingTools(3),
-            resolveTurnHeaderMode(toolsCount = 3, isRunningTurn = true, hasRunningTools = true, durationMs = null, hasBubbleContent = false),
+            DeckTurnHeaderMode.WorkingTools(3, activeLabel = "read App.kt"),
+            resolveTurnHeaderMode(
+                toolsCount = 3,
+                isRunningTurn = true,
+                hasRunningTools = true,
+                durationMs = null,
+                hasBubbleContent = false,
+                activeToolLabel = "read App.kt",
+            ),
         )
         assertEquals(
-            DeckTurnHeaderMode.Done(durationMs = 2_400L, toolsCount = 0),
+            DeckTurnHeaderMode.None,
             resolveTurnHeaderMode(toolsCount = 0, isRunningTurn = false, hasRunningTools = false, durationMs = 2_400L, hasBubbleContent = true),
         )
         assertEquals(
@@ -685,30 +694,78 @@ class AgentDeckRoutingTest {
             DeckTurnHeaderMode.None,
             resolveTurnHeaderMode(toolsCount = 0, isRunningTurn = false, hasRunningTools = false, durationMs = null, hasBubbleContent = true),
         )
+        assertEquals(0 to 0, selectVisibleChronologyRange(totalCount = 6, showAll = false))
+        assertEquals(37 to 37, selectVisibleChronologyRange(totalCount = 45, showAll = false))
+        assertEquals(0 to 0, selectVisibleChronologyRange(totalCount = 45, showAll = true))
         assertEquals(222f, computeImeViewportDeltaPx(1252, 1030), 0.01f)
         assertEquals(-222f, computeImeViewportDeltaPx(1030, 1252), 0.01f)
         assertEquals(0f, computeImeViewportDeltaPx(0, 1252), 0.01f)
     }
 
     @Test
+    fun imeOverlapGeometryTracksOpenMidEndReversalAndReadingHistory() {
+        assertEquals(0, computeDeckImeOverlapPx(baseHeightPx = 1200, visualHeightPx = 1200))
+        assertEquals(320, computeDeckImeOverlapPx(baseHeightPx = 1200, visualHeightPx = 880))
+        assertEquals(0, computeDeckImeOverlapPx(baseHeightPx = 800, visualHeightPx = 900))
+
+        assertEquals(180f, computeImeOverlapScrollDeltaPx(0, 180, followingBottom = true, canScrollForward = true), 0.01f)
+        assertEquals(140f, computeImeOverlapScrollDeltaPx(180, 320, followingBottom = true, canScrollForward = true), 0.01f)
+        assertEquals(-120f, computeImeOverlapScrollDeltaPx(320, 200, followingBottom = true, canScrollForward = true), 0.01f)
+        assertEquals(0f, computeImeOverlapScrollDeltaPx(200, 0, followingBottom = true, canScrollForward = false), 0.01f)
+        assertEquals(150f, computeImeOverlapScrollDeltaPx(200, 350, followingBottom = true, canScrollForward = false), 0.01f)
+
+        assertEquals(0f, computeImeOverlapScrollDeltaPx(0, 320, followingBottom = false, canScrollForward = true), 0.01f)
+        assertEquals(0f, computeImeOverlapScrollDeltaPx(320, 0, followingBottom = false, canScrollForward = true), 0.01f)
+
+        assertEquals(0f, computeNextImeVisualShiftPx(currentShiftPx = 0f, overlapPx = 0f, followingBottom = true), 0.01f)
+        assertEquals(320f, computeNextImeVisualShiftPx(currentShiftPx = 0f, overlapPx = 320f, followingBottom = true), 0.01f)
+        assertEquals(200f, computeNextImeVisualShiftPx(currentShiftPx = 320f, overlapPx = 200f, followingBottom = true), 0.01f)
+        assertEquals(0f, computeNextImeVisualShiftPx(currentShiftPx = 0f, overlapPx = 320f, followingBottom = false), 0.01f)
+        assertEquals(320f, computeNextImeVisualShiftPx(currentShiftPx = 320f, overlapPx = 320f, followingBottom = false), 0.01f)
+        assertEquals(180f, computeNextImeVisualShiftPx(currentShiftPx = 320f, overlapPx = 180f, followingBottom = false), 0.01f)
+    }
+
+    @Test
     fun imageCarouselGroupingAndGalleryHelpersWork() {
         val fileImgs =
             listOf(
-                DeckImageItem("file:///a.png", "A"),
-                DeckImageItem("file:///b.png", "B"),
-                DeckImageItem("file:///a.png", "Dup"),
+                DeckImageItem("file:///root/look/a.png", "a.png"),
+                DeckImageItem("file:///root/look/b.png", "Кроссовки"),
+                DeckImageItem("file:///root/look/a.png", "a.png"),
             )
         val segs =
             parseDeckMarkdownSegments(
-                "![C](https://img.test/c.png)\nТекст посередине\n![D](/root/d.png)\n![E](/root/e.png)",
+                "### Вариант 1\n![Куртка](/root/look/a.png)\nТекст посередине и [ссылка](https://img.test/ref.jpg)\n![Образ 2](/root/dir1/same.jpg)\nПодпись 2\n![Образ 3](/root/dir2/same.jpg)\n![Образ 4](https://img.test/d.png)",
             )
         val blocks = groupDeckRenderBlocks(fileImgs, segs)
-        assertEquals(3, blocks.size)
-        val firstImgs = (blocks[0] as DeckRenderBlock.Images).items
-        assertEquals(listOf("file:///a.png", "file:///b.png", "https://img.test/c.png"), firstImgs.map { it.source })
-        assertEquals(DeckRenderBlock.Markdown("Текст посередине"), blocks[1])
-        val secondImgs = (blocks[2] as DeckRenderBlock.Images).items
-        assertEquals(listOf("/root/d.png", "/root/e.png"), secondImgs.map { it.source })
+        assertEquals(2, blocks.size)
+        val markdown = (blocks[0] as DeckRenderBlock.Markdown).text
+        assertTrue(markdown.contains("### Вариант 1"))
+        assertTrue(markdown.contains("Текст посередине и [ссылка](https://img.test/ref.jpg)"))
+        assertTrue(markdown.contains("Подпись 2"))
+        val imgs = (blocks[1] as DeckRenderBlock.Images).items
+        assertEquals(
+            listOf(
+                "file:///root/look/a.png",
+                "file:///root/look/b.png",
+                "/root/dir1/same.jpg",
+                "/root/dir2/same.jpg",
+                "https://img.test/d.png",
+            ),
+            imgs.map { it.source },
+        )
+        assertEquals("Куртка", imgs[0].alt)
+        assertEquals("Кроссовки", imgs[1].alt)
+        assertEquals("Образ 2", imgs[2].alt)
+        assertEquals("Образ 3", imgs[3].alt)
+
+        val single = groupDeckRenderBlocks(emptyList(), parseDeckMarkdownSegments("Итог\n![Только одно](/root/one.jpg)"))
+        assertEquals(2, single.size)
+        assertEquals(1, (single[1] as DeckRenderBlock.Images).items.size)
+
+        val plainText = groupDeckRenderBlocks(emptyList(), parseDeckMarkdownSegments("Просто [файл](https://example.com/photo.jpg)"))
+        assertEquals(1, plainText.size)
+        assertTrue(plainText[0] is DeckRenderBlock.Markdown)
 
         assertEquals(0, clampGalleryIndex(-2, 4))
         assertEquals(3, clampGalleryIndex(9, 4))

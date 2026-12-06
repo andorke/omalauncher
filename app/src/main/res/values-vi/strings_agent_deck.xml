@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">Tiếp tục</string>
     <string name="deck_queue_send_now">Ngay</string>
     <string name="deck_link_missing">Không tìm thấy tệp</string>
+    <string name="deck_jump_to_bottom">Xuống mới nhất</string>
+    <string name="deck_tools_show_less">Hiện gần đây</string>
+    <string name="deck_interim_note">Ghi chú tiến độ</string>
 </resources>

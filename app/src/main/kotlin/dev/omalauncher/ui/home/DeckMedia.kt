@@ -128,22 +128,30 @@ internal sealed interface DeckRenderBlock {
 internal fun groupDeckRenderBlocks(
     fileImages: List<DeckImageItem>,
     segments: List<DeckContentSegment>,
+    canonicalKey: (String) -> String = { it.trim().removePrefix("file://") },
 ): List<DeckRenderBlock> {
-    val out = ArrayList<DeckRenderBlock>()
-    val pending = ArrayList<DeckImageItem>()
-    val seenSources = HashSet<String>()
+    val textChunks = ArrayList<String>()
+    val images = ArrayList<DeckImageItem>()
+    val indexByKey = HashMap<String, Int>()
 
     fun addImg(item: DeckImageItem) {
-        val key = item.source.trim()
-        if (key.isEmpty() || !seenSources.add(key)) return
-        pending += item.copy(source = key)
-    }
-
-    fun flushImages() {
-        if (pending.isNotEmpty()) {
-            out += DeckRenderBlock.Images(pending.toList())
-            pending.clear()
+        val cleanSource = item.source.trim()
+        if (cleanSource.isEmpty()) return
+        val key = canonicalKey(cleanSource).ifBlank { cleanSource }
+        val existingIdx = indexByKey[key]
+        if (existingIdx != null) {
+            val existing = images[existingIdx]
+            val incomingAlt = item.alt.trim()
+            val existingAlt = existing.alt.trim()
+            val existingIsFilename = existingAlt.isEmpty() || existingAlt == existing.source.substringAfterLast('/')
+            val incomingIsBetter = incomingAlt.isNotEmpty() && incomingAlt != cleanSource.substringAfterLast('/')
+            if (existingIsFilename && incomingIsBetter) {
+                images[existingIdx] = existing.copy(alt = incomingAlt)
+            }
+            return
         }
+        indexByKey[key] = images.size
+        images += item.copy(source = cleanSource, alt = item.alt.trim())
     }
 
     for (img in fileImages) addImg(img)
@@ -151,12 +159,18 @@ internal fun groupDeckRenderBlocks(
         when (seg) {
             is DeckContentSegment.Image -> addImg(DeckImageItem(seg.source, seg.alt))
             is DeckContentSegment.Markdown -> {
-                flushImages()
-                out += DeckRenderBlock.Markdown(seg.text)
+                val trimmed = seg.text.trim()
+                if (trimmed.isNotEmpty()) textChunks += trimmed
             }
         }
     }
-    flushImages()
+    val out = ArrayList<DeckRenderBlock>(2)
+    if (textChunks.isNotEmpty()) {
+        out += DeckRenderBlock.Markdown(textChunks.joinToString("\n\n"))
+    }
+    if (images.isNotEmpty()) {
+        out += DeckRenderBlock.Images(images.toList())
+    }
     return out
 }
 

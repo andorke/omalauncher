@@ -263,4 +263,7 @@
     <string name="deck_queue_resume">Продовжити</string>
     <string name="deck_queue_send_now">Зараз</string>
     <string name="deck_link_missing">Файл не знайдено</string>
+    <string name="deck_jump_to_bottom">До останнього</string>
+    <string name="deck_tools_show_less">Показати останні</string>
+    <string name="deck_interim_note">Під час роботи</string>
 </resources>

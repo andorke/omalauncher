@@ -268,6 +268,11 @@ internal fun computeDeckHeightPx(
     return bounded.coerceAtLeast(minDeckPx)
 }
 
+internal fun computeDeckImeOverlapPx(
+    baseHeightPx: Int,
+    visualHeightPx: Int,
+): Int = (baseHeightPx - visualHeightPx).coerceAtLeast(0)
+
 @Composable
 internal fun HomeGrid(
     pager: PagerState,
@@ -300,7 +305,7 @@ internal fun HomeGrid(
     deckMode: AgentDeckMode = AgentDeckMode.Split,
     imeBottomPx: () -> Int = { 0 },
     promptBarPx: Int = 0,
-    deckSlot: (@Composable (Modifier) -> Unit)? = null,
+    deckSlot: (@Composable (Modifier, () -> Int) -> Unit)? = null,
     folderLift: MutableFloatState? = null,
 ) {
     val haptics = LocalHapticFeedback.current
@@ -385,6 +390,9 @@ internal fun HomeGrid(
                     null
                 }
             computeDeckHeightPx(animatedBaseDeckHeight.value.roundToInt(), maxAboveKeyboardPx, minDeckPx)
+        }
+        val deckImeOverlapProvider: () -> Int = {
+            computeDeckImeOverlapPx(animatedBaseDeckHeight.value.roundToInt(), deckHeightProvider())
         }
         val deckRectProvider: (() -> IntRect)? =
             if (deckPage != null && deckSlot != null && deckGrid != null) {
@@ -800,12 +808,12 @@ internal fun HomeGrid(
                                         val deckW = (width - pad.left - pad.right).coerceAtLeast(1)
                                         Box(
                                             Modifier.layout { measurable, _ ->
-                                                val h = deckHeightProvider().coerceAtLeast(1)
+                                                val h = animatedBaseDeckHeight.value.roundToInt().coerceAtLeast(1)
                                                 val placeable = measurable.measure(Constraints.fixed(deckW, h))
                                                 layout(deckW, h) { placeable.place(pad.left, pad.top) }
                                             },
                                         ) {
-                                            deckSlot(Modifier.fillMaxSize())
+                                            deckSlot(Modifier.fillMaxSize(), deckImeOverlapProvider)
                                         }
                                     }
                                 }

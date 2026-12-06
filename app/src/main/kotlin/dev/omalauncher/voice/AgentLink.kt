@@ -1,5 +1,6 @@
 package dev.omalauncher.voice
 
+import android.os.Handler
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.widgets.WidgetEngine
@@ -348,7 +349,7 @@ class ClaudeLink(
                     val input = it.optJSONObject("input") ?: JSONObject()
                     val sub = !ev.isNull("parent_tool_use_id")
                     val filePath = input.optString("file_path").takeIf { p -> p.isNotEmpty() }
-                    val images = if (name in setOf("Read", "Write")) listOfNotNull(filePath?.takeIf(::isImage)) else emptyList()
+                    val images = if (name in setOf("Read", "Write")) listOfNotNull(filePath?.takeIf(::isBuiltinPreviewImage)) else emptyList()
                     val detail = input.firstString("command", "file_path", "pattern", "query", "url", "description")
                     val callId = it.optString("id").takeIf { id -> id.isNotEmpty() }
                     val rawJson = input.takeIf { obj -> obj.length() > 0 }?.toString()
@@ -426,8 +427,15 @@ abstract class RpcLink(
     write: (String) -> Unit,
     private val jsonrpc: Boolean,
 ) : AgentLink(write) {
+    private class PendingCall(
+        val then: (JSONObject?, JSONObject?) -> List<LinkEvent>,
+        var cancelDeadline: (() -> Unit)? = null,
+    )
+
     private var nextId = 0
-    private val calls = HashMap<Int, (JSONObject?, JSONObject?) -> List<LinkEvent>>()
+    private val calls = HashMap<Int, PendingCall>()
+    private var scheduleDeadline: ((Long, Runnable) -> (() -> Unit))? = null
+    private var onRequestTimeout: ((String) -> Unit)? = null
     private var ready = false
     private var inFlight = false
     private val queue = ArrayDeque<String>()
@@ -439,6 +447,21 @@ abstract class RpcLink(
         id: Any?,
         params: JSONObject,
     ): List<LinkEvent>?
+
+    internal fun watchRequests(
+        schedule: (Long, Runnable) -> (() -> Unit),
+        onTimeout: (String) -> Unit,
+    ) {
+        scheduleDeadline = schedule
+        onRequestTimeout = onTimeout
+    }
+
+    internal fun stopPendingRequests() {
+        calls.values.forEach { it.cancelDeadline?.invoke() }
+        calls.clear()
+        ready = false
+        dropQueued()
+    }
 
     final override fun prompt(text: String) {
         queue.addLast(text)
@@ -469,8 +492,9 @@ abstract class RpcLink(
         val ev = runCatching { JSONObject(line) }.getOrNull() ?: return emptyList()
         val method = ev.optString("method")
         if (method.isEmpty() && ev.has("id")) {
-            val then = calls.remove(ev.optInt("id")) ?: return emptyList()
-            return then(ev.optJSONObject("result"), ev.optJSONObject("error"))
+            val pending = calls.remove(ev.optInt("id")) ?: return emptyList()
+            pending.cancelDeadline?.invoke()
+            return pending.then(ev.optJSONObject("result"), ev.optJSONObject("error"))
         }
         val id = ev.opt("id")
         handle(method, id, ev.optJSONObject("params") ?: JSONObject())?.let { return it }
@@ -481,10 +505,19 @@ abstract class RpcLink(
     protected fun call(
         method: String,
         params: JSONObject,
+        timeoutMs: Long? = null,
         then: (JSONObject?, JSONObject?) -> List<LinkEvent>,
     ) {
         val id = ++nextId
-        calls[id] = then
+        val pending = PendingCall(then)
+        calls[id] = pending
+        if (timeoutMs != null) {
+            pending.cancelDeadline = scheduleDeadline?.invoke(timeoutMs, Runnable {
+                if (calls.remove(id) == null) return@Runnable
+                stopPendingRequests()
+                onRequestTimeout?.invoke(method)
+            })
+        }
         send(json("id" to id, "method" to method, "params" to params))
     }
 
@@ -499,6 +532,17 @@ abstract class RpcLink(
     ) = send(json("id" to id, "result" to result))
 
     private fun send(message: JSONObject) = write((if (jsonrpc) message.put("jsonrpc", "2.0") else message).toString())
+}
+
+internal fun CodexLink.watchRequests(main: Handler, onTimeout: (String) -> Unit) {
+    watchRequests(
+        schedule = { delayMs, task ->
+            main.postDelayed(task, delayMs)
+            val cancel: () -> Unit = { main.removeCallbacks(task) }
+            cancel
+        },
+        onTimeout = onTimeout,
+    )
 }
 
 /**
@@ -700,7 +744,7 @@ class AcpLink(
                     LinkEvent.Working,
                     LinkEvent.Step(
                         act = Steps.acpLabel(u),
-                        images = paths.filter(::isImage),
+                        images = paths.filter(::isBuiltinPreviewImage),
                         callId = callId,
                         detail = detail,
                         inputJson = inputJson,
@@ -717,7 +761,7 @@ class AcpLink(
                 val raw = u.optJSONObject("rawInput")?.takeIf { it.length() > 0 }
                 val detail = raw?.firstString("command", "cmd", "file_path", "path", "query", "pattern", "url")?.takeIf { it.isNotEmpty() }
                 val outputText = extractToolText(u.opt("rawOutput")) ?: extractAcpContentText(u.optJSONArray("content"))
-                val images = Steps.acpPaths(u).filter(::isImage)
+                val images = Steps.acpPaths(u).filter(::isBuiltinPreviewImage)
                 if (callId == null && title == null && detail == null && outputText == null && !done && images.isEmpty()) {
                     emptyList()
                 } else {
@@ -830,11 +874,12 @@ class CodexLink(
 
     override fun open(resume: String?): List<LinkEvent> {
         val info = json("name" to "omalauncher_voice", "title" to "Omalauncher Voice", "version" to "1")
-        call("initialize", json("clientInfo" to info)) { _, error ->
+        call("initialize", json("clientInfo" to info), REQUEST_TIMEOUT_MS) { _, error ->
             if (error != null) return@call listOf(LinkEvent.Failed(error.optString("message")))
             notify("initialized")
             if (resume != null) {
-                call("thread/resume", threadParams().put("threadId", resume)) { result, e ->
+                val params = threadParams().put("threadId", resume).put("excludeTurns", true)
+                call("thread/resume", params, REQUEST_TIMEOUT_MS) { result, e ->
                     if (e == null && started(result) != null) {
                         val telemetry = codexSessionTelemetry(result)?.let(::listOf).orEmpty()
                         return@call becomeReady() + telemetry
@@ -852,7 +897,7 @@ class CodexLink(
     private fun threadParams() = json("cwd" to cwd, "approvalPolicy" to "untrusted", "developerInstructions" to voicePrompt)
 
     private fun startThread() {
-        call("thread/start", threadParams()) { result, error ->
+        call("thread/start", threadParams(), REQUEST_TIMEOUT_MS) { result, error ->
             val id = started(result) ?: return@call listOf(LinkEvent.Failed(error?.optString("message").orEmpty()))
             val telemetry = codexSessionTelemetry(result)?.let(::listOf).orEmpty()
             listOf(LinkEvent.Session(id)) + becomeReady() + telemetry
@@ -872,7 +917,7 @@ class CodexLink(
         acts.clear()
         val params = json("threadId" to thread, "input" to JSONArray().put(json("type" to "text", "text" to text)))
         preferredEffort?.let { params.put("effort", it) }
-        call("turn/start", params) { result, error ->
+        call("turn/start", params, REQUEST_TIMEOUT_MS) { result, error ->
             if (error != null) return@call ended(LinkEvent.Done(error = error.optString("message")))
             turn = result?.optJSONObject("turn")?.optString("id")
             emptyList()
@@ -940,7 +985,8 @@ class CodexLink(
                 } else {
                     val itemId = item.optString("id").takeIf { it.isNotEmpty() }
                     if (itemId != null) acts[itemId] = act
-                    val images = if (item.optString("type") == "imageView") listOf(item.optString("path")) else emptyList()
+                    val itemPath = item.optString("path").takeIf { it.isNotEmpty() }
+                    val images = if (item.optString("type") == "imageView") listOfNotNull(itemPath?.takeIf(::isBuiltinPreviewImage)) else emptyList()
                     val (detail, location, inputJson) = codexItemMeta(item)
                     listOf(
                         LinkEvent.Working,
@@ -1045,6 +1091,8 @@ class CodexLink(
         }
 
     companion object {
+        private const val REQUEST_TIMEOUT_MS = 60_000L
+
         /** The command inside Codex's shell wrapper: `/bin/bash -lc 'ls -la'` is `ls -la`. */
         fun unwrap(command: String): String {
             val m = Regex("^(?:\\S*/)?(?:ba|z)?sh -l?c (.+)$", RegexOption.DOT_MATCHES_ALL).find(command.trim()) ?: return command.trim()
@@ -1192,7 +1240,7 @@ class PiLink(
                 val args = ev.optJSONObject("args") ?: JSONObject()
                 val rawPath = args.optString("path")
                 val path = rawPath.let { if (it.isEmpty() || it.startsWith('/')) it else "${Proot.GUEST_HOME}/$it" }
-                val images = if (ev.optString("toolName") in setOf("read", "write") && isImage(path)) listOf(path) else emptyList()
+                val images = if (ev.optString("toolName") in setOf("read", "write") && isBuiltinPreviewImage(path)) listOf(path) else emptyList()
                 val callId = ev.optString("toolCallId").takeIf { it.isNotEmpty() }
                 val detail = args.firstString("command", "path", "pattern", "query", "url")
                 val inputJson = args.takeIf { it.length() > 0 }?.toString()
@@ -1333,6 +1381,14 @@ object Steps {
 }
 
 fun isImage(path: String?) = path != null && Regex("\\.(png|jpe?g|webp|gif)$", RegexOption.IGNORE_CASE).containsMatchIn(path)
+
+internal fun isBuiltinPreviewImage(path: String?): Boolean {
+    if (!isImage(path)) return false
+    val normalized = path!!.replace('\\', '/')
+    return normalized.contains("/.config/omalauncher/widgets/.preview/") ||
+        normalized.startsWith(".config/omalauncher/widgets/.preview/") ||
+        normalized.startsWith("~/.config/omalauncher/widgets/.preview/")
+}
 
 internal fun fileName(path: String) = path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
 

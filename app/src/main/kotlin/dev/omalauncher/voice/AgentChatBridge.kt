@@ -28,6 +28,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
+sealed interface DeckTurnLogEntry {
+    data class Step(val toolId: String) : DeckTurnLogEntry
+
+    data class InterimNote(val text: String) : DeckTurnLogEntry
+}
+
 class AgentChatProjection(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -36,6 +42,8 @@ class AgentChatProjection(
 
     val messageDurationsMs = mutableStateMapOf<String, Long>()
     val messagePlans = mutableStateMapOf<String, List<PlanStep>>()
+    val messageChronology = mutableStateMapOf<String, List<DeckTurnLogEntry>>()
+    val systemNoteMessageIds = mutableStateMapOf<String, Boolean>()
 
     private var seq = 0
     private var activeAssistantId: String? = null
@@ -51,45 +59,75 @@ class AgentChatProjection(
             return
         }
         val built = ArrayList<Message>(entries.size)
-        val pendingTools = ArrayList<Part>()
+        val pendingUserParts = ArrayList<Part>()
+        var pendingUserHasText = false
+        var pendingUserAt = 0L
+        val pendingAssistantParts = ArrayList<Part>()
+        val pendingAssistantChronology = ArrayList<DeckTurnLogEntry>()
+        var pendingAssistantAt = 0L
+        val hydratedChronology = HashMap<String, List<DeckTurnLogEntry>>()
+        val hydratedSystemNotes = HashMap<String, Boolean>()
         var t = clock() - entries.size * 1000L
-        fun flushPendingTools(at: Long) {
-            if (pendingTools.isEmpty()) return
-            built += Message(nextId("a"), Role.ASSISTANT, pendingTools.toList(), createdAt = at)
-            pendingTools.clear()
+
+        fun flushPendingUser() {
+            if (pendingUserParts.isEmpty()) return
+            built += Message(nextId("u"), Role.USER, pendingUserParts.toList(), createdAt = pendingUserAt)
+            pendingUserParts.clear()
+            pendingUserHasText = false
         }
+
+        fun flushPendingAssistant() {
+            if (pendingAssistantParts.isEmpty()) return
+            val id = nextId("a")
+            built += Message(id, Role.ASSISTANT, pendingAssistantParts.toList(), createdAt = pendingAssistantAt)
+            if (pendingAssistantChronology.isNotEmpty()) {
+                hydratedChronology[id] = pendingAssistantChronology.toList()
+            }
+            pendingAssistantParts.clear()
+            pendingAssistantChronology.clear()
+        }
+
         for (e in entries) {
             t += 1000L
             when (e.who) {
                 "you" -> {
-                    flushPendingTools(t - 1L)
-                    built += Message(nextId("u"), Role.USER, listOf(TextPart(nextId("p"), e.text)), createdAt = t)
+                    flushPendingAssistant()
+                    if (pendingUserHasText) flushPendingUser()
+                    if (pendingUserParts.isEmpty()) pendingUserAt = t
+                    pendingUserParts += TextPart(nextId("p"), e.text)
+                    pendingUserHasText = true
                 }
                 "you-image" -> {
-                    flushPendingTools(t - 1L)
+                    flushPendingAssistant()
+                    if (pendingUserHasText) flushPendingUser()
+                    if (pendingUserParts.isEmpty()) pendingUserAt = t
                     val file = e.text.substringBefore('|')
-                    built += Message(nextId("u"), Role.USER, listOf(FilePart(nextId("f"), "image/png", "file://$file", file.substringAfterLast('/'))), createdAt = t)
+                    pendingUserParts += FilePart(nextId("f"), "image/png", "file://$file", file.substringAfterLast('/'))
                 }
                 "you-file" -> {
-                    flushPendingTools(t - 1L)
+                    flushPendingAssistant()
+                    if (pendingUserHasText) flushPendingUser()
                     val segs = e.text.split('|')
                     val host = segs.getOrNull(0).orEmpty()
                     val mime = segs.getOrNull(2).orEmpty().ifBlank { "application/octet-stream" }
                     val name = segs.getOrNull(3).orEmpty().ifBlank { host.substringAfterLast('/') }
                     if (host.isNotEmpty()) {
-                        built += Message(nextId("u"), Role.USER, listOf(FilePart(nextId("f"), mime, "file://$host", name)), createdAt = t)
+                        if (pendingUserParts.isEmpty()) pendingUserAt = t
+                        pendingUserParts += FilePart(nextId("f"), mime, "file://$host", name)
                     }
                 }
                 "image" -> {
+                    flushPendingUser()
+                    if (pendingAssistantParts.isEmpty()) pendingAssistantAt = t
                     val file = e.text.substringBefore('|')
                     val name = e.text.substringAfterLast('|').substringAfterLast('/')
-                    val parts = pendingTools.toList() + FilePart(nextId("f"), "image/png", "file://$file", name)
-                    pendingTools.clear()
-                    built += Message(nextId("a"), Role.ASSISTANT, parts, createdAt = t)
+                    pendingAssistantParts += FilePart(nextId("f"), "image/png", "file://$file", name)
                 }
                 "note" -> {
                     val trimmed = e.text.trim()
                     if (trimmed.startsWith("✓ ") || trimmed.startsWith("✗ ")) {
+                        flushPendingUser()
+                        if (pendingAssistantParts.isEmpty()) pendingAssistantAt = t
                         val failed = trimmed.startsWith("✗ ")
                         val label = trimmed.substring(2).trim().ifEmpty { trimmed }
                         val id = nextId("tool")
@@ -105,22 +143,27 @@ class AgentChatProjection(
                                     t,
                                 )
                                 .reduce(if (failed) ChatEvent.ToolError(id, label) else ChatEvent.ToolOutput(id, ""), t)
-                        pendingTools += tmp.parts
-                    } else {
-                        flushPendingTools(t - 1L)
-                        built += Message(nextId("a"), Role.ASSISTANT, listOf(TextPart(nextId("p"), "> ${e.text}")), createdAt = t)
+                        pendingAssistantParts += tmp.parts
+                        pendingAssistantChronology += DeckTurnLogEntry.Step(id)
+                    } else if (trimmed.isNotEmpty()) {
+                        flushPendingUser()
+                        flushPendingAssistant()
+                        val noteId = nextId("sys")
+                        built += Message(noteId, Role.ASSISTANT, listOf(TextPart(nextId("p"), trimmed)), createdAt = t)
+                        hydratedSystemNotes[noteId] = true
                     }
                 }
                 else -> {
                     if (e.text.isNotBlank()) {
-                        val parts = pendingTools.toList() + TextPart(nextId("p"), e.text)
-                        pendingTools.clear()
-                        built += Message(nextId("a"), Role.ASSISTANT, parts, createdAt = t)
+                        flushPendingUser()
+                        if (pendingAssistantParts.isEmpty()) pendingAssistantAt = t
+                        pendingAssistantParts += TextPart(nextId("p"), e.text)
                     }
                 }
             }
         }
-        flushPendingTools(t)
+        flushPendingUser()
+        flushPendingAssistant()
         activeAssistantId = null
         activeTextId = null
         activeReasoningId = null
@@ -129,6 +172,10 @@ class AgentChatProjection(
         messageStartedAtMs.clear()
         messageDurationsMs.clear()
         messagePlans.clear()
+        messageChronology.clear()
+        messageChronology.putAll(hydratedChronology)
+        systemNoteMessageIds.clear()
+        systemNoteMessageIds.putAll(hydratedSystemNotes)
         state = ChatState(messages = built, status = ChatStatus.READY)
     }
 
@@ -205,9 +252,6 @@ class AgentChatProjection(
         now: Long = clock(),
     ) {
         if (chunk.isEmpty()) return
-        if (activeTextId == null && activeAssistantHasVisibleText()) {
-            detachActiveAssistant(now)
-        }
         ensureActiveAssistant(now)
         closeReasoning(now)
         completeRunningTool(now)
@@ -226,12 +270,10 @@ class AgentChatProjection(
         location: String? = null,
         now: Long = clock(),
     ) {
-        if (activeAssistantHasVisibleText()) {
-            detachActiveAssistant(now)
-        }
         ensureActiveAssistant(now)
         closeReasoning(now)
         closeText(now)
+        archiveActiveTextIntoChronology()
         completeRunningTool(now)
         val id = nextId("tool")
         activeToolId = id
@@ -260,6 +302,9 @@ class AgentChatProjection(
             ),
             now,
         )
+        activeAssistantId?.let { aid ->
+            appendChronology(aid, DeckTurnLogEntry.Step(id))
+        }
         state = state.copy(status = ChatStatus.STREAMING)
     }
 
@@ -461,8 +506,11 @@ class AgentChatProjection(
         text: String,
         now: Long = clock(),
     ) {
-        if (text.isBlank()) return
-        state = state.copy(messages = state.messages + Message(nextId("a"), Role.ASSISTANT, listOf(TextPart(nextId("p"), "> $text")), createdAt = now))
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val id = nextId("sys")
+        systemNoteMessageIds[id] = true
+        state = state.copy(messages = state.messages + Message(id, Role.ASSISTANT, listOf(TextPart(nextId("p"), trimmed)), createdAt = now))
     }
 
     fun onDone(
@@ -496,24 +544,33 @@ class AgentChatProjection(
         messageStartedAtMs.clear()
         messageDurationsMs.clear()
         messagePlans.clear()
+        messageChronology.clear()
+        systemNoteMessageIds.clear()
         state = ChatState()
     }
 
     fun lastUserPrompt(): String? = state.messages.lastOrNull { it.role == Role.USER }?.text?.takeIf { it.isNotBlank() }
 
-    private fun activeAssistantHasVisibleText(): Boolean {
-        val id = activeAssistantId ?: return false
-        val msg = state.messages.lastOrNull { it.id == id } ?: return false
-        return msg.parts.any { (it is TextPart && it.text.isNotBlank()) || it is FilePart }
+    private fun appendChronology(
+        messageId: String,
+        entry: DeckTurnLogEntry,
+    ) {
+        messageChronology[messageId] = messageChronology[messageId].orEmpty() + entry
     }
 
-    private fun detachActiveAssistant(now: Long) {
-        val prevId = activeAssistantId
-        closeReasoning(now)
-        closeText(now)
-        completeRunningTool(now)
-        if (prevId != null) recordMessageDuration(prevId, now)
-        activeAssistantId = null
+    private fun archiveActiveTextIntoChronology() {
+        val aid = activeAssistantId ?: return
+        val msgs = state.messages.toMutableList()
+        val idx = msgs.indexOfLast { it.id == aid }
+        if (idx < 0) return
+        val msg = msgs[idx]
+        val interimTexts = msg.parts.filterIsInstance<TextPart>().map { it.text.trim() }.filter { it.isNotEmpty() }
+        if (interimTexts.isEmpty()) return
+        val remainingParts = msg.parts.filterNot { it is TextPart }
+        msgs[idx] = msg.copy(parts = remainingParts)
+        val combined = interimTexts.joinToString("\n\n")
+        appendChronology(aid, DeckTurnLogEntry.InterimNote(combined))
+        state = state.copy(messages = msgs)
     }
 
     private fun ensureActiveAssistant(now: Long) {
@@ -584,6 +641,22 @@ class AgentChatProjection(
                                 }
                             },
                     )
+                val hasFinalVisible =
+                    finished.parts.any { p ->
+                        (p is TextPart && p.text.isNotBlank()) ||
+                            p is FilePart ||
+                            (p is ToolPart && p.state == ToolState.APPROVAL_REQUESTED)
+                    }
+                if (!hasFinalVisible) {
+                    val log = messageChronology[aid].orEmpty()
+                    val lastNoteIdx = log.indexOfLast { it is DeckTurnLogEntry.InterimNote }
+                    if (lastNoteIdx >= 0) {
+                        val restored = (log[lastNoteIdx] as DeckTurnLogEntry.InterimNote).text
+                        val updatedLog = log.toMutableList().apply { removeAt(lastNoteIdx) }
+                        if (updatedLog.isEmpty()) messageChronology.remove(aid) else messageChronology[aid] = updatedLog
+                        finished = finished.copy(parts = finished.parts + TextPart(nextId("p"), restored))
+                    }
+                }
                 val existingPlan = messagePlans[aid]
                 if (existingPlan != null && markRunningAsError) {
                     messagePlans[aid] =
@@ -591,7 +664,7 @@ class AgentChatProjection(
                             if (step.status == PlanStepStatus.InProgress) step.copy(status = PlanStepStatus.Failed) else step
                         }
                 }
-                if (finished.parts.isEmpty() && existingPlan.isNullOrEmpty() && error == null) {
+                if (finished.parts.isEmpty() && existingPlan.isNullOrEmpty() && messageChronology[aid].isNullOrEmpty() && error == null) {
                     msgs.removeAt(idx)
                     messageStartedAtMs.remove(aid)
                 } else {
