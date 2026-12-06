@@ -26,7 +26,6 @@ object MotionSpecs {
     val FolderMorphSpring: SpringSpec<Float> = spring(dampingRatio = 0.72f, stiffness = 400f)
     val FolderCloseSpring: SpringSpec<Float> = spring(dampingRatio = 0.90f, stiffness = 480f)
     val FolderCloseSpec: FiniteAnimationSpec<Float> = tween(210, easing = CubicBezierEasing(0.30f, 0f, 0.18f, 1f))
-    val FolderSwitchOutSpec: FiniteAnimationSpec<Float> = tween(155, easing = CubicBezierEasing(0.40f, 0f, 1f, 1f))
     val PressReboundSpring: SpringSpec<Float> = spring(dampingRatio = 0.56f, stiffness = 580f)
     val CascadeSpring: SpringSpec<Float> = spring(dampingRatio = 0.74f, stiffness = 540f)
     val MessagePopSpring: SpringSpec<Float> = spring(dampingRatio = 0.76f, stiffness = 480f)

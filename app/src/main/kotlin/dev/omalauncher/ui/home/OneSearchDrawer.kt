@@ -31,11 +31,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +76,7 @@ import dev.omalauncher.widgets.lang.Bool
 import dev.omalauncher.widgets.lang.Obj
 import dev.omalauncher.widgets.lang.Str
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
@@ -245,8 +248,7 @@ internal fun OneSearchDrawer(
     val pull = rememberDrawerPull(state)
     val modes = runtime.widgets.services.modes
     val panels = runtime.widgets.services.panels
-    val modesVal by modes.updates().collectAsState(initial = modes.value())
-    val modesObj = modesVal as? Obj
+    var modesObj by remember(modes) { mutableStateOf<Obj?>(null) }
     val torchOn = (modesObj?.fields?.get("torch") as? Bool)?.v == true
     val wifiOn = (modesObj?.fields?.get("wifi") as? Bool)?.v == true
     val btOn = (modesObj?.fields?.get("bluetooth") as? Bool)?.v == true
@@ -254,7 +256,20 @@ internal fun OneSearchDrawer(
 
     var workTab by remember { mutableStateOf(false) }
     var menuHit by remember { mutableStateOf<AppHit?>(null) }
-    val apps = allApps(runtime)
+    LaunchedEffect(modes) {
+        modesObj = withContext(Dispatchers.IO) { modes.value() as? Obj }
+    }
+    LaunchedEffect(modes, hidden) {
+        snapshotFlow { !hidden() }.collectLatest { visible ->
+            if (!visible) {
+                menuHit = null
+            } else {
+                modesObj = withContext(Dispatchers.IO) { modes.value() as? Obj }
+                modes.updates().collect { v -> modesObj = v as? Obj }
+            }
+        }
+    }
+    val apps by remember(runtime) { derivedStateOf(structuralEqualityPolicy()) { allApps(runtime) } }
     val hasWork = remember(apps) { apps.any { it.profileKind == "work" } }
     val query = state.query
     val searching = query.isNotBlank()
@@ -278,6 +293,7 @@ internal fun OneSearchDrawer(
                 .filter { if (hasWork) (it.profileKind == "work") == workTab else true }
                 .take(5)
         }
+    val appRows = remember(filtered, searching) { if (searching) emptyList() else filtered.chunked(4) }
     val topAndroid = (filtered.firstOrNull() as? AppHit.Android)?.app
     val topShortcuts by produceState<List<OfferedShortcut>>(emptyList(), topAndroid, searching) {
         value =
@@ -286,11 +302,6 @@ internal fun OneSearchDrawer(
             } else {
                 emptyList()
             }
-    }
-
-    LaunchedEffect(hidden()) {
-        if (!hidden()) runtime.refreshApps()
-        if (hidden()) menuHit = null
     }
 
     fun launchHit(
@@ -442,8 +453,7 @@ internal fun OneSearchDrawer(
                     }
                 }
 
-                val rows = filtered.chunked(4)
-                items(rows, key = { row -> "grid-" + row.joinToString("|") { it.key } }) { row ->
+                items(appRows, key = { row -> "grid-" + row.joinToString("|") { it.key } }) { row ->
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),

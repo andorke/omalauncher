@@ -335,15 +335,16 @@ internal fun recentApps(
 
 @Composable
 internal fun rememberDrawerPull(state: LauncherState): NestedScrollConnection {
-    val screenHeight = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    return remember(state, screenHeight) {
+    val fling = with(LocalDensity.current) { 420.dp.toPx() }
+    return remember(state, fling) {
         object : NestedScrollConnection {
             override fun onPreScroll(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (source != NestedScrollSource.UserInput || available.y >= 0f || state.drawer.value >= 1f) return Offset.Zero
-                state.dragBy(-available.y / screenHeight)
+                if (source != NestedScrollSource.UserInput || !state.drawerDragging || available.y == 0f) return Offset.Zero
+                if (available.y < 0f && state.drawerProgress >= 1f) return Offset.Zero
+                state.dragDrawerBy(available.y)
                 return Offset(0f, available.y)
             }
 
@@ -353,13 +354,13 @@ internal fun rememberDrawerPull(state: LauncherState): NestedScrollConnection {
                 source: NestedScrollSource,
             ): Offset {
                 if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
-                state.dragBy(-available.y / screenHeight)
+                state.dragDrawerBy(available.y)
                 return Offset(0f, available.y)
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (state.drawer.value >= 1f) return Velocity.Zero
-                state.settle(available.y)
+                if (!state.drawerDragging) return Velocity.Zero
+                state.settleDrawer(available.y, fling)
                 return available
             }
         }

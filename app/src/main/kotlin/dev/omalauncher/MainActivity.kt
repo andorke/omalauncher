@@ -154,9 +154,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val folderOpen = state.homeFolderOpen || state.dockFolderOpen
+        val folderOpen = state.folders.hasVisible
         val nothingOpen =
-            state.drawer.value == 0f && state.pulled == null && !state.homeMenuOpen && state.shared == null &&
+            state.drawerProgress == 0f && state.pulled == null && !state.homeMenuOpen && state.shared == null &&
                 state.sharing == null && state.nativeWidgetPicker == null && runtime.widgets.openScreen == null && state.editing == null && !folderOpen
         if (!away && nothingOpen && intent.hasCategory(Intent.CATEGORY_HOME)) state.onHomeAgain()
         if (!away && folderOpen) state.closeFolders()

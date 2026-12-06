@@ -48,7 +48,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -226,7 +225,7 @@ internal fun PromptBar(
     val text = state.query
     var focused by remember { mutableStateOf(false) }
     var drawerOwnsInput by remember { mutableStateOf(false) }
-    val panelShown by remember(state) { derivedStateOf { state.drawer.value > 0.01f } }
+    val panelShown = state.drawerBarActive
     val deckDirect = state.agentDeckActive && !panelShown
     val agent = runtime.agents.default
     val deckAgent =
@@ -250,7 +249,7 @@ internal fun PromptBar(
         p: String,
         preferDeck: Boolean,
     ) {
-        val isDeckDirect = preferDeck || (state.agentDeckActive && state.drawer.value <= 0.01f)
+        val isDeckDirect = preferDeck || (state.agentDeckActive && !state.drawerShown)
         if (isDeckDirect) {
             val activeTab = runtime.agentHub.activeTab
             if (activeTab == null || runtime.agents.installed.none { it.bin == activeTab.bin }) {
@@ -384,7 +383,7 @@ internal fun PromptBar(
         }
     }
 
-    fun drawer() = if (state.drawer.value > 0.01f) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
+    fun drawer() = if (state.drawerShown) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
 
     fun submit() {
         val current = state.query
@@ -464,13 +463,12 @@ internal fun PromptBar(
         }
         state.promptRequest = null
     }
-    LaunchedEffect(panelShown, state.drawerClosing) {
-        // Focusing the field can raise the soft keyboard.
-        if (panelShown && !state.drawerClosing && !speech.listening) {
+    LaunchedEffect(state.drawerInputActive) {
+        if (state.drawerInputActive && !speech.listening) {
             drawerOwnsInput = true
             focus.requestFocus()
             if (runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it) }?.second?.program?.keyboard != false) keyboard?.show() else keyboard?.hide()
-        } else if (drawerOwnsInput) {
+        } else if (!state.drawerInputActive && drawerOwnsInput) {
             drawerOwnsInput = false
             focusManager.clearFocus()
             keyboard?.hide()
@@ -666,7 +664,7 @@ internal fun PromptBar(
                                 AppsGridGlyph(scheme.primary.copy(alpha = 0.88f))
                             }
                         } else {
-                            AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                            AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
                         }
                         BasicTextField(
                             value = shown,
@@ -754,7 +752,7 @@ internal fun PromptBar(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (!deckDirect) {
-                        AgentName(runtime, state.agentDeckActive, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
+                        AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
                     } else {
                         Spacer(Modifier.width(10.dp))
                     }

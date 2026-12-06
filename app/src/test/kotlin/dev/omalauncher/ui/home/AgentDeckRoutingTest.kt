@@ -477,6 +477,19 @@ class AgentDeckRoutingTest {
         assertEquals(keysBefore[2], keysAfter[1])
     }
 
+    @Test fun addingAnAppToADockFolderAppendsOnceAndKeepsTheRest() {
+        val raw = """{"folders":[{"name":"A","apps":[{"key":"a/.A|","label":"Alpha"}]},{"name":"B","apps":[{"key":"b/.B|","label":"Beta"}]}]}"""
+        val added = addDockFolderAppJson(raw, 1, "c/.C|5", "Gamma")
+        assertNotNull(added)
+        val parsed = parseDockFolders(added!!)
+        assertEquals(listOf("Alpha"), parsed[0].apps.map { it.label })
+        assertEquals(listOf("Beta", "Gamma"), parsed[1].apps.map { it.label })
+        assertEquals("B", parsed[1].name)
+        assertNull(addDockFolderAppJson(added, 1, "c/.C|5", "Gamma"))
+        assertNull(addDockFolderAppJson(raw, 2, "c/.C|5", "Gamma"))
+        assertNull(addDockFolderAppJson("", 0, "c/.C|5", "Gamma"))
+    }
+
     @Test fun goose3DWorkScenesAndThanosCausalDustSnapTimeline() {
         assertEquals(Goose3DWorkScene.CodeLaptop, resolveGoose3DWorkScene(GooseState.Edit, MascotActivityKind.Coding))
         assertEquals(Goose3DWorkScene.Calendar, resolveGoose3DWorkScene(GooseState.Read, MascotActivityKind.Calendar))
@@ -585,31 +598,6 @@ class AgentDeckRoutingTest {
         hub.sendPrompt("test", bin = "agy")
         assertEquals(listOf(true), seenChanged)
         assertEquals(d2, tab.promptHash)
-    }
-
-    @Test fun dockFolderHostSwitchesFoldersSmoothlyWithoutDroppingActive() {
-        val host = DockFolderHost()
-        val f1 = DockFolder(0, "dock:0", "Work", listOf(DockApp("a/.A", "A")))
-        val f2 = DockFolder(1, "dock:1", "Media", listOf(DockApp("b/.B", "B")))
-        val r1 = Rect(0f, 100f, 50f, 150f)
-        val r2 = Rect(60f, 100f, 110f, 150f)
-
-        host.open(f1, r1)
-        host.markOpened(checkNotNull(host.active))
-        assertEquals(setOf("dock:0"), host.hiddenFolderKeys())
-
-        host.switchTo(f2, r2)
-        assertEquals("dock:1", host.active?.folder?.key)
-        assertEquals(FolderPhase.Opening, host.active?.phase)
-        assertTrue(host.active?.handover == true)
-        assertEquals("dock:0", host.exiting?.folder?.key)
-        assertEquals(FolderPhase.Closing, host.exiting?.phase)
-        assertEquals(setOf("dock:0", "dock:1"), host.hiddenFolderKeys())
-
-        host.markClosed(checkNotNull(host.exiting))
-        assertNull(host.exiting)
-        assertEquals("dock:1", host.active?.folder?.key)
-        assertEquals(setOf("dock:1"), host.hiddenFolderKeys())
     }
 
     @Test fun goosePetrPersonaToolDetailsAndInlineMarkdownImages() {

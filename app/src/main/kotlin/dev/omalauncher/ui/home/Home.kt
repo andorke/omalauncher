@@ -3,6 +3,8 @@ package dev.omalauncher.ui.home
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import android.app.WallpaperManager
@@ -38,6 +40,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.imeAnimationSource
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -48,6 +51,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.padding
@@ -122,7 +127,8 @@ fun HomeScreen(
 ) {
     val engine = runtime.widgets
     val linuxState = linuxPhase(runtime)
-    val arrange = remember { Arrange() }
+    val arrange = state.arrange
+    val haptics = LocalHapticFeedback.current
     val screen =
         when {
             coverScreen() -> Screen.COVER
@@ -131,7 +137,6 @@ fun HomeScreen(
         }
     SideEffect { engine.show(screen) }
     val per = if (showsTwoPages(windowSize())) 2 else 1
-    val nativeGridUnobscured = WindowInsets.ime.getBottom(LocalDensity.current) == 0
     val pageNumbers =
         pagerPages(
             engine.pages,
@@ -164,20 +169,9 @@ fun HomeScreen(
         }
     }
     val terminals = runtime.terminals
-    val editing = state.editing != null || arrange.folder != null
+    val editing = state.editing != null || state.folders.hasOpen
     SideEffect {
         terminals.editing = editing
-        state.homeFolderOpen = arrange.folder != null
-        state.closeHomeFolder = {
-            arrange.handoverClosing = false
-            arrange.naming = false
-            arrange.folder = null
-        }
-        state.closeHomeFolderHandover = {
-            arrange.handoverClosing = true
-            arrange.naming = false
-            arrange.folder = null
-        }
     }
     // A BackHandler composed later takes Back first.
     BackHandler(enabled = terminals.locked) { terminals.unlock() }
@@ -185,12 +179,7 @@ fun HomeScreen(
     val page = terminals.browser
     BackHandler(enabled = page != null && page.canGoBack) { page?.back() }
     BackHandler(enabled = state.homeMenuOpen) { state.homeMenuOpen = false }
-    BackHandler(enabled = arrange.folder != null && !state.homeMenuOpen) { arrange.folder = null }
-    // After the folder's, so back puts down an app selected in it before closing it.
     BackHandler(enabled = state.editing != null && !state.homeMenuOpen) { state.editing = null }
-    LaunchedEffect(arrange.folder) {
-        if (arrange.folder == null && engine.shortcuts.items.any { it.key == state.editing && it.folder != null }) state.editing = null
-    }
     LaunchedEffect(engine) {
         engine.launcherAction = { action ->
             when (action) {
@@ -226,7 +215,7 @@ fun HomeScreen(
         if (screen == shownScreen) return@LaunchedEffect
         shownScreen = screen
         state.editing = null
-        arrange.folder = null
+        state.folders.dismiss()
         arrange.drop()
         showPage = lastPage[screen] ?: homePage()
     }
@@ -258,20 +247,21 @@ fun HomeScreen(
     }
     val fullSlots = slots.map { it.all(::full) }
     val homePageNum = homePage()
-    val drawerShown by remember(state) { androidx.compose.runtime.derivedStateOf { state.drawer.value > 0.01f } }
     val deckActive =
         isAgentDeckActive(
             deckEnabled = LauncherStyle.agentDeck,
             faceShowing = faceShowing,
             activePage = engine.activePage,
             homePage = homePageNum,
-            panelShown = drawerShown,
+            panelShown = false,
         )
     var deckMode by remember { mutableStateOf(AgentDeckMode.fromId(LauncherStyle.agentDeckMode)) }
     LaunchedEffect(LauncherStyle.agentDeckMode) { deckMode = AgentDeckMode.fromId(LauncherStyle.agentDeckMode) }
     LaunchedEffect(runtime.agents.installed) { runtime.agentHub.syncInstalled(runtime.agents.installed) }
     LaunchedEffect(deckActive, state.homeCovered) { runtime.glance.setVisible(deckActive && !state.homeCovered) }
-    BackHandler(enabled = deckActive && deckMode == AgentDeckMode.Full) { deckMode = AgentDeckMode.Split }
+    BackHandler(enabled = deckActive && deckMode == AgentDeckMode.Full) {
+        if (state.drawerShown) state.close() else deckMode = AgentDeckMode.Split
+    }
     SideEffect {
         state.faceShowing = faceShowing
         state.agentDeckActive = deckActive
@@ -305,7 +295,7 @@ fun HomeScreen(
     val typing = terminals.active != null
     LaunchedEffect(typing) { if (!typing) terminals.keyboard?.hide() }
     DisposableEffect(state) {
-        state.onHomeAgain = { if (arrange.folder != null) arrange.folder = null else state.requestedPage = homePage() }
+        state.onHomeAgain = { if (state.folders.hasOpen) state.folders.dismiss() else state.requestedPage = homePage() }
         onDispose { state.onHomeAgain = {} }
     }
     LaunchedEffect(state.requestedPage) {
@@ -337,6 +327,13 @@ fun HomeScreen(
     val ime = WindowInsets.ime
     @OptIn(ExperimentalLayoutApi::class)
     val imeTarget = WindowInsets.imeAnimationTarget
+    @OptIn(ExperimentalLayoutApi::class)
+    val imeSource = WindowInsets.imeAnimationSource
+    val deckMeasureIme = remember(ime, imeSource, imeTarget, density) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            deckMeasuredImeBottom(ime.getBottom(density), imeSource.getBottom(density), imeTarget.getBottom(density))
+        }
+    }
     val statusBar = WindowInsets.statusBars.union(WindowInsets.displayCutout)
     // Android: Back with the soft keyboard up only reaches the keyboard app, which closes itself. Hiding it again while a
     // back swipe still drives its animation leaves home taking no touches.
@@ -373,7 +370,7 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .homeSwipe(runtime, state, enabled = !terminals.typing && state.editing == null && arrange.folder == null && !terminals.locked)
+            .homeSwipe(runtime, state, enabled = !terminals.typing && state.editing == null && !state.folders.hasOpen && !terminals.locked)
             .graphicsLayer {
                 if (terminals.active == null) {
                     translationY = 0f
@@ -426,7 +423,6 @@ fun HomeScreen(
             itemsOn = engine::itemsOn,
             layout = engine.layout,
             arrange = arrange,
-            folderTargets = state.folderTapTargets,
             modifier =
                 Modifier
                     .weight(1f)
@@ -458,7 +454,7 @@ fun HomeScreen(
                 val app = (item as? Shortcut)?.component?.let { runtime.androidApps.pinned(it, item.profile) }
                 val (menu, offered) =
                     offeredShortcuts(item.key) {
-                        app?.let { shortcutMenu(runtime, it, page = { item.page }, onOpen = { arrange.folder = null }) }
+                        app?.let { shortcutMenu(runtime, it, page = { item.page }, onOpen = { state.folders.dismiss() }) }
                     }
                 if (offered != null) LauncherDirection { Column {
                     if (menu != null && offered.isNotEmpty()) {
@@ -498,9 +494,10 @@ fun HomeScreen(
             per = per,
             deckPage = homePageNum.takeIf { LauncherStyle.agentDeck && !turned && per == 1 },
             deckMode = deckMode,
-            imeBottomPx = { if (deckActive && !terminals.typing) ime.getBottom(density) else 0 },
+            imeBottomPx = { if (deckActive && !state.drawerShown && !terminals.typing) ime.getBottom(density) else 0 },
+            measureImeBottomPx = { if (deckActive && !state.drawerShown && !terminals.typing) deckMeasureIme.value else 0 },
             promptBarPx = with(density) { barRoom.roundToPx() },
-            deckSlot = { deckMod ->
+            deckSlot = { deckMod, imeHeightDelta ->
                 LauncherDirection {
                     AgentDeckView(
                         runtime = runtime,
@@ -515,6 +512,7 @@ fun HomeScreen(
                             }
                         },
                         modifier = deckMod,
+                        imeHeightDelta = imeHeightDelta,
                     )
                 }
             },
@@ -563,9 +561,31 @@ fun HomeScreen(
                 showPage = page
             },
             onGroup = { app, target -> engine.shortcuts.group(app, target) },
-            onReorder = { app, before -> engine.shortcuts.moveBefore(app.key, before) },
-            onRenameFolder = { folder, name -> engine.shortcuts.rename(folder.key, name) },
-            onGeometry = { if (nativeGridUnobscured) runtime.nativeWidgets.captureGrid() },
+            onGeometry = { if (ime.getBottom(density) == 0) runtime.nativeWidgets.captureGrid() },
+            homeFolderBounds = state.homeFolderBounds,
+            hiddenFolderKeys = { state.folders.hiddenKeys() },
+            folderOpen = { state.folders.hasOpen },
+            dockTargetAt = { position, item -> state.dockTargetFor(position, item) },
+            onDockDrop = { app, source, folderKey -> state.dropIntoDock(app, source, folderKey) },
+            onDockDropHomeCell = { source, app, page, drop ->
+                val comp = app.component
+                if (comp != null) {
+                    val created = engine.shortcuts.addShortcut(comp, app.profile, app.label, page)
+                    engine.layout.set(created.key, drop)
+                    state.removeDockSource(source)
+                    showPage = page
+                }
+            },
+            onDockDropHomeGroup = { source, app, page, target ->
+                val comp = app.component
+                if (comp != null) {
+                    val created = engine.shortcuts.addShortcut(comp, app.profile, app.label, page)
+                    engine.shortcuts.group(created, target)
+                    state.removeDockSource(source)
+                    showPage = page
+                }
+            },
+            onBridge = { state.gridBridge = it },
             folderLift = folderLift,
         )
         }
@@ -696,6 +716,7 @@ private fun HomeTile(
     val terminals = runtime.terminals
     val density = LocalDensity.current
     val view = LocalView.current
+    val haptics = LocalHapticFeedback.current
     val open: () -> Unit =
         when (item) {
             is WidgetItem -> { -> engine.tap(item.spec) }
@@ -704,11 +725,14 @@ private fun HomeTile(
                 runtime.open(item, anchorView = view)
             }
             is Folder -> { ->
-                arrange.handoverOpening = arrange.folder != null || state.dockFolderOpen
-                state.closeDockFolderHandover()
-                state.editing = null
-                arrange.naming = false
-                arrange.folder = item.key
+                val anchor = state.homeFolderBounds[item.key] ?: state.gridBridge?.folderAnchor?.invoke(item.key)
+                if (
+                    folderTapResultWithHaptic(state.folders, HomeFolderRef(item.key), anchor, item) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } == FolderTapResult.Opened
+                ) {
+                    state.editing = null
+                }
             }
         }
     var keyed by remember(item.key) { mutableStateOf(false) }

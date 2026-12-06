@@ -72,6 +72,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,14 +92,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -375,6 +378,7 @@ fun AgentDeckView(
     onOpenAgents: () -> Unit,
     onSwipeDownShade: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    imeHeightDelta: () -> Int = { 0 },
 ) {
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
@@ -395,6 +399,7 @@ fun AgentDeckView(
         )
 
     var smartspaceOpen by remember { mutableStateOf(false) }
+    val heightDelta by rememberUpdatedState(imeHeightDelta)
 
     Box(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -412,18 +417,27 @@ fun AgentDeckView(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .drawWithContent {
-                            drawContent()
+                        .drawWithCache {
                             val stroke = 1.15.dp.toPx()
                             val half = stroke * 0.5f
-                            val r = 18.dp.toPx()
-                            drawRoundRect(
-                                color = borderColor.value,
-                                topLeft = Offset(half, half),
-                                size = Size(size.width - stroke, size.height - stroke),
-                                cornerRadius = CornerRadius(r, r),
-                                style = Stroke(stroke),
-                            )
+                            val radius = CornerRadius(18.dp.toPx())
+                            val border = Stroke(stroke)
+                            val clip = Path()
+                            onDrawWithContent {
+                                val bottom = (size.height + heightDelta()).coerceAtLeast(stroke)
+                                if (bottom < size.height) {
+                                    clip.reset()
+                                    clip.addRoundRect(RoundRect(0f, 0f, size.width, bottom, radius))
+                                    clipPath(clip) { this@onDrawWithContent.drawContent() }
+                                } else drawContent()
+                                drawRoundRect(
+                                    color = borderColor.value,
+                                    topLeft = Offset(half, half),
+                                    size = Size((size.width - stroke).coerceAtLeast(0f), bottom - stroke),
+                                    cornerRadius = radius,
+                                    style = border,
+                                )
+                            }
                         },
                 shape = RoundedCornerShape(18.dp),
                 color = deckFill,
@@ -459,10 +473,7 @@ fun AgentDeckView(
             var gooseSquareBounds by remember { mutableStateOf(Rect.Zero) }
             val chatViewport = remember {
                 {
-                    val viewport = gooseChatViewport(gooseSquareBounds, Size(deckSize.width.toFloat(), deckSize.height.toFloat()))
-                    val coords = deckCoords
-                    if (viewport != null && coords?.isAttached == true) viewport.copy(origin = coords.localToRoot(gooseSquareBounds.center))
-                    else viewport
+                    gooseChatViewport(gooseSquareBounds, Size(deckSize.width.toFloat(), (deckSize.height + heightDelta()).toFloat()))
                 }
             }
             val gaze = remember { DeckGazeState() }
@@ -578,11 +589,12 @@ fun AgentDeckView(
                     poked = false
                     gaze.x.floatValue = 0f
                     gaze.y.floatValue = 0f
-                    snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(active.gooseState, timeSec = 0f))
+                    val awake = active.gooseState.awakeForTransition()
+                    snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(awake, timeSec = 0f))
                     snapElapsedState.floatValue = 0f
                     snapQuoteVisible = false
                     snapWordVisible = false
-                    snapSeed = gooseProjection.capture()
+                    snapSeed = if (awake == active.gooseState) gooseProjection.capture() else null
                     snapHold2d = true
                     snapRewinding = false
                     snapContactFired = false
@@ -722,6 +734,7 @@ fun AgentDeckView(
                             onExpandGallery = handleExpandGallery,
                             onCopyText = handleCopyText,
                             onMessageLongPress = handleMessageLongPress,
+                            imeHeightDelta = heightDelta,
                         )
                     }
                 }
@@ -751,6 +764,10 @@ fun AgentDeckView(
                         val dim = maxOf(eggBackdrop.value, gooseProjection.stageDim.floatValue, snapDim)
                         if (dim > 0f) drawRect(Color(0xFF06070B).copy(alpha = dim))
                     }
+                }
+
+                Canvas(Modifier.fillMaxSize().zIndex(1.7f)) {
+                    if (deckMotionVisible) gooseProjection.returnPortal.value?.let { drawGooseReturnPortals(it, front = false) }
                 }
 
                 FloatingDeckOverlay(
@@ -783,7 +800,7 @@ fun AgentDeckView(
                         }
                     },
                     onPoke = {
-                        if (snapActive) return@FloatingDeckOverlay
+                        if (snapActive || gooseProjection.stageActive.value) return@FloatingDeckOverlay
                         if (is3d) {
                             popover = DeckPopover.None
                             poked = false
@@ -820,6 +837,10 @@ fun AgentDeckView(
                     onToggleFull = toggleFull,
                     modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
                 )
+
+                Canvas(Modifier.fillMaxSize().zIndex(2.5f)) {
+                    if (deckMotionVisible) gooseProjection.returnPortal.value?.let { drawGooseReturnPortals(it, front = true) }
+                }
 
                 if (snapActive) {
                     val snapSpherePool = remember { ArrayList<ProjectedSphere>(280) }
@@ -2495,6 +2516,7 @@ private fun AgentTabFeed(
     onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onCopyText: (String) -> Unit,
     onMessageLongPress: (Message) -> Unit,
+    imeHeightDelta: () -> Int,
 ) {
     val scheme = MaterialTheme.colorScheme
     val dotField = LocalDotField.current
@@ -2592,7 +2614,12 @@ private fun AgentTabFeed(
             }
         }
 
-    Box(Modifier.fillMaxSize().nestedScroll(shadeConnection)) {
+    Box(
+        Modifier.fillMaxSize().graphicsLayer {
+            val shift = if (surfaceState == DeckSurfaceState.NoAgents || surfaceState is DeckSurfaceState.Empty) .5f else 1f
+            translationY = imeHeightDelta() * shift
+        }.nestedScroll(shadeConnection),
+    ) {
         when (surfaceState) {
             DeckSurfaceState.NoAgents ->
                 Box(

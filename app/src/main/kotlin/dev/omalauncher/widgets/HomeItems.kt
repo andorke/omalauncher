@@ -8,6 +8,7 @@ import dev.omalauncher.appwidgets.NativeWidgetRecord
 import dev.omalauncher.apps.AndroidApp
 import dev.omalauncher.apps.AndroidShortcut
 import dev.omalauncher.apps.ShortcutRef
+import dev.omalauncher.apps.androidAppKey
 import androidx.compose.runtime.mutableStateListOf
 import dev.omalauncher.linux.LinuxApp
 import dev.omalauncher.upgrade.Versioned
@@ -224,6 +225,17 @@ class Shortcuts(
         app: AndroidApp,
         page: Int,
     ) = add(Shortcut("app:" + app.key, page, app.label, component = app.component, profile = app.profile))
+
+    fun addShortcut(
+        component: ComponentName,
+        profile: Long?,
+        label: String,
+        page: Int,
+    ): Shortcut {
+        val shortcut = Shortcut("app:" + androidAppKey(component, profile), page, label, component = component, profile = profile)
+        add(shortcut)
+        return shortcut
+    }
 
     fun addLinux(
         app: LinuxApp,

@@ -108,7 +108,7 @@ internal val LocalFolderLabelAlpha = compositionLocalOf<() -> Float> { { 1f } }
 
 internal val LocalFolderBadgeBounds = compositionLocalOf<MutableMap<String, Rect>?> { null }
 
-internal val LocalHiddenFolderKey = compositionLocalOf<() -> String?> { { null } }
+internal val LocalHiddenFolderKeys = compositionLocalOf<() -> Set<String>> { { emptySet() } }
 
 @Composable
 fun FolderTile(
@@ -122,16 +122,15 @@ fun FolderTile(
 ) {
     val spoken = folder.name?.let { stringResource(R.string.home_folder_named, it) } ?: stringResource(R.string.home_folder)
     val badgeBounds = LocalFolderBadgeBounds.current
-    val hiddenFolderKey = LocalHiddenFolderKey.current
+    val hiddenFolderKeys = LocalHiddenFolderKeys.current
     BoxWithConstraints(
         modifier
-            .then(folderTapTarget("grid:${folder.key}", LocalFolderTapTargets.current, onTap))
             .graphicsLayer {
-                alpha = if (hiddenFolderKey() == folder.key) 0f else 1f
+                alpha = if (folder.key in hiddenFolderKeys()) 0f else 1f
             }
             .tileFrame(focused)
             .clearAndSetSemantics { contentDescription = spoken }
-            .tactilePress(onTap = onTap, hapticOnTap = true)
+            .tactilePress(onTap = onTap)
             .padding(4.dp),
     ) {
         val showLabel = showsLabel()
@@ -301,20 +300,6 @@ internal class FolderGeometry(
 
 internal enum class FolderPhase { Opening, Open, Closing }
 
-internal sealed interface FolderOverlayState {
-    data object Closed : FolderOverlayState
-
-    data class Active(
-        val folder: Folder,
-        val geometry: FolderGeometry,
-        val anchorRect: Rect?,
-        val phase: FolderPhase,
-        val handoverClose: Boolean = false,
-        val handoverOpen: Boolean = false,
-        val id: Any = Any(),
-    ) : FolderOverlayState
-}
-
 internal fun folderPreviewSlotRect(
     anchor: Rect,
     index: Int,
@@ -426,12 +411,10 @@ internal fun FolderPanel(
     anchorRect: Rect? = null,
     phase: FolderPhase = FolderPhase.Opening,
     liftProgress: MutableFloatState? = null,
+    drawScrim: Boolean = true,
+    onProgress: ((Float) -> Unit)? = null,
     onOpened: () -> Unit = {},
     onClosed: () -> Unit = {},
-    drawScrim: Boolean = true,
-    holdLiftAtOne: Boolean = false,
-    fastClose: Boolean = false,
-    resetLiftOnDispose: Boolean = true,
 ) {
     val density = LocalDensity.current
     val ime = WindowInsets.ime
@@ -439,40 +422,46 @@ internal fun FolderPanel(
     val progress = remember(folder.key) { Animatable(0f) }
     val morphPath = remember { Path() }
     val liftProgressNow by rememberUpdatedState(liftProgress)
-    val resetLiftOnDisposeNow by rememberUpdatedState(resetLiftOnDispose)
-    val holdLiftNow by rememberUpdatedState(holdLiftAtOne)
-    val fastCloseNow by rememberUpdatedState(fastClose)
+    val onProgressNow by rememberUpdatedState(onProgress)
     LaunchedEffect(folder.key, phase) {
         when (phase) {
             FolderPhase.Opening -> {
-                if (holdLiftNow) liftProgressNow?.floatValue = 1f
                 progress.animateTo(1f, MotionSpecs.FolderMorphSpring) {
-                    liftProgressNow?.floatValue = if (holdLiftNow) 1f else value.coerceIn(0f, 1f)
+                    val v = value.coerceIn(0f, 1f)
+                    liftProgressNow?.floatValue = v
+                    onProgressNow?.invoke(v)
                 }
                 liftProgressNow?.floatValue = 1f
+                onProgressNow?.invoke(1f)
                 onOpened()
             }
             FolderPhase.Open -> {
                 if (progress.value < 0.99f) {
                     progress.animateTo(1f, MotionSpecs.FolderMorphSpring) {
-                        liftProgressNow?.floatValue = if (holdLiftNow) 1f else value.coerceIn(0f, 1f)
+                        val v = value.coerceIn(0f, 1f)
+                        liftProgressNow?.floatValue = v
+                        onProgressNow?.invoke(v)
                     }
                 }
                 liftProgressNow?.floatValue = 1f
+                onProgressNow?.invoke(1f)
             }
             FolderPhase.Closing -> {
-                val spec = if (fastCloseNow) MotionSpecs.FolderSwitchOutSpec else MotionSpecs.FolderCloseSpec
-                progress.animateTo(0f, spec) {
-                    liftProgressNow?.floatValue = value.coerceIn(0f, 1f)
+                progress.animateTo(0f, MotionSpecs.FolderCloseSpec) {
+                    val v = value.coerceIn(0f, 1f)
+                    liftProgressNow?.floatValue = v
+                    onProgressNow?.invoke(v)
                 }
                 liftProgressNow?.floatValue = 0f
+                onProgressNow?.invoke(0f)
                 onClosed()
             }
         }
     }
     DisposableEffect(folder.key) {
         onDispose {
-            if (resetLiftOnDisposeNow) liftProgressNow?.floatValue = 0f
+            liftProgressNow?.floatValue = 0f
+            onProgressNow?.invoke(0f)
         }
     }
     BackHandler(enabled = naming) { onNamed() }
@@ -506,9 +495,8 @@ internal fun FolderPanel(
                 val raw = progress.value.coerceAtLeast(0f)
                 val c = raw.coerceIn(0f, 1f)
                 val bounce = folderContainerBounceScale(raw)
-                val scrimFactor = if (holdLiftAtOne && !closing) 1f else c
-                val scrimA = scrimMaxAlpha * scrimFactor
-                if (drawScrim && scrimA > 0.005f) drawRect(scrimColor.copy(alpha = scrimA))
+                val scrimA = if (drawScrim) scrimMaxAlpha * c else 0f
+                if (scrimA > 0.005f) drawRect(scrimColor.copy(alpha = scrimA))
                 val imeBottom = if (naming) ime.getBottom(density) else 0
                 val imeLift =
                     if (imeBottom > 0) {

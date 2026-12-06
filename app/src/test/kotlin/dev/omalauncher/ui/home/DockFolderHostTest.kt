@@ -8,39 +8,47 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DockFolderHostTest {
-    @Test fun oldCloseCannotFinishAReopenedFolder() {
-        val first = DockFolder(0, "first", "", emptyList())
-        val second = DockFolder(1, "second", "", emptyList())
-        val host = DockFolderHost()
-        host.open(first, null)
-        val old = checkNotNull(host.active)
-        host.switchTo(second, null)
-        host.switchTo(first, null)
-        host.dismiss()
-        host.markClosed(old)
-        assertEquals(first.key, host.active?.folder?.key)
-        host.markClosed(checkNotNull(host.active))
-        assertNull(host.active)
+    @Test fun tapOnAnotherFolderOnlyClosesTheCurrentOneAndAClosingOneYieldsToTheNext() {
+        val first = DockFolderRef(0, "dock:0")
+        val second = DockFolderRef(1, "dock:1")
+        val session = FolderSession()
+        assertEquals(FolderTapResult.Opened, session.tap(first, null))
+        assertEquals(FolderTapResult.Dismissed, session.tap(second, null))
+        val closing = session.closing.single()
+        assertEquals(FolderPhase.Closing, closing.phase)
+        assertEquals(first.key, closing.ref.key)
+        assertEquals(FolderTapResult.Opened, session.tap(second, null))
+        assertEquals(second.key, session.active?.ref?.key)
+        assertEquals(FolderPhase.Opening, session.active?.phase)
+        session.markClosed(closing.id)
+        assertEquals(second.key, session.active?.ref?.key)
+        assertEquals(FolderPhase.Opening, session.active?.phase)
     }
 
-    @Test fun launchClosesBothPanelsWithoutWaitingForAFrame() {
-        val first = DockFolder(0, "first", "", emptyList())
-        val second = DockFolder(1, "second", "", emptyList())
-        val host = DockFolderHost()
-        host.open(first, null)
-        host.switchTo(second, null)
-        host.startNaming()
-        assertTrue(host.naming)
-        assertTrue(host.hiddenFolderKeys().size == 2)
+    @Test fun aFolderInEitherLocationBlocksTheOtherUntilItIsClosing() {
+        val state = LauncherState()
+        assertEquals(FolderTapResult.Opened, state.folders.tap(HomeFolderRef("folder:1"), null))
+        assertEquals(FolderTapResult.Dismissed, state.folders.tap(DockFolderRef(0, "dock:0"), null))
+        assertNull(state.folders.active)
+        assertEquals(1, state.folders.closing.size)
+        assertEquals(FolderTapResult.Opened, state.folders.tap(DockFolderRef(0, "dock:0"), null))
+        assertEquals("dock:0", state.folders.active?.ref?.key)
+    }
+
+    @Test fun launchClosesThePanelWithoutWaitingForAFrame() {
+        val first = DockFolderRef(0, "dock:0")
+        val session = FolderSession()
+        session.tap(first, null)
+        session.startNaming()
+        assertTrue(session.naming)
+        assertEquals(setOf(first.key), session.hiddenKeys())
 
         val lift = mutableFloatStateOf(1f)
-        host.closeAfterLaunch(lift)
+        session.closeAfterLaunch(lift)
 
         assertEquals(0f, lift.floatValue, 0f)
-
-        assertNull(host.active)
-        assertNull(host.exiting)
-        assertFalse(host.naming)
-        assertTrue(host.hiddenFolderKeys().isEmpty())
+        assertNull(session.active)
+        assertFalse(session.naming)
+        assertTrue(session.hiddenKeys().isEmpty())
     }
 }
