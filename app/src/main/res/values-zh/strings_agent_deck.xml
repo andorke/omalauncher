@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">来源</string>
     <string name="assistant_tasks_next_step_label">下一步</string>
     <string name="assistant_tasks_stale_notice">任务状态已变更；已显示当前状态。</string>
+    <string name="assistant_tasks_chip_idle">任务</string>
+    <string name="assistant_tasks_action_new">新建任务</string>
+    <string name="assistant_tasks_action_scan">扫描来源</string>
+    <string name="assistant_tasks_scanning">扫描中…</string>
+    <string name="assistant_tasks_goal_hint">需要持续跟进什么？</string>
+    <string name="assistant_tasks_constraints_hint">限制条件（可选）</string>
+    <string name="assistant_tasks_action_save">保存</string>
+    <string name="assistant_tasks_add_file_hint">文件路径（如 Documents/notes.md）</string>
+    <string name="assistant_tasks_action_add_file">添加文件</string>
+    <string name="assistant_tasks_task_bg_toggle">允许后台运行</string>
+    <string name="assistant_tasks_blocked_reason">受阻：%1$s</string>
 </resources>

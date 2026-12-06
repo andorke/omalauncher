@@ -105,6 +105,9 @@ class TaskCoordinator(
     var uiState by mutableStateOf(store.load())
         private set
 
+    var busyOperation by mutableStateOf(false)
+        private set
+
     val tasksBridge: AssistantTasksBridge =
         AssistantTasksBridge(
             stateProvider = { store.snapshot() },
@@ -321,43 +324,62 @@ class TaskCoordinator(
         return (res as? StoreUpdateResult.Applied)?.value
     }
 
+    fun addFileSource(relativePath: String): TaskSource? {
+        val normalized = relativePath.trim().trimStart('/')
+        if (normalized.isEmpty() || ".." in normalized.split('/')) return null
+        val sourceId = "file:$normalized"
+        val label = normalized.substringAfterLast('/').ifBlank { normalized }
+        return registerSource(
+            sourceId = sourceId,
+            type = TaskSourceType.FILE,
+            reference = normalized,
+            label = label,
+            enabled = true,
+        )
+    }
+
     suspend fun scanPermittedSources(sourceIds: Set<String>? = null): DiscoveryOutcome {
-        val now = clock()
-        val state = store.snapshot()
-        val targets =
-            state.sources.values.filter { src ->
-                src.enabled &&
-                    src.availability != TaskSourceAvailability.REVOKED &&
-                    (sourceIds == null || src.sourceId in sourceIds)
-            }
-        val allNewRecords = ArrayList<SourceRecord>()
-        val sourceUpdates = HashMap<String, TaskSource>()
-        for (src in targets) {
-            when (val read = sourceReader.read(src, now)) {
-                is SourceReadOutcome.Available -> {
-                    sourceUpdates[src.sourceId] = read.source
-                    allNewRecords += read.newRecords
+        busyOperation = true
+        return try {
+            val now = clock()
+            val state = store.snapshot()
+            val targets =
+                state.sources.values.filter { src ->
+                    src.enabled &&
+                        src.availability != TaskSourceAvailability.REVOKED &&
+                        (sourceIds == null || src.sourceId in sourceIds)
                 }
-                is SourceReadOutcome.Unavailable -> {
-                    sourceUpdates[src.sourceId] = read.source
+            val allNewRecords = ArrayList<SourceRecord>()
+            val sourceUpdates = HashMap<String, TaskSource>()
+            for (src in targets) {
+                when (val read = sourceReader.read(src, now)) {
+                    is SourceReadOutcome.Available -> {
+                        sourceUpdates[src.sourceId] = read.source
+                        allNewRecords += read.newRecords
+                    }
+                    is SourceReadOutcome.Unavailable -> {
+                        sourceUpdates[src.sourceId] = read.source
+                    }
+                    is SourceReadOutcome.NotPermitted -> Unit
                 }
-                is SourceReadOutcome.NotPermitted -> Unit
             }
+            if (sourceUpdates.isNotEmpty()) {
+                val res = store.updateState { s -> s.copy(sources = s.sources + sourceUpdates) }
+                syncUiState(res)
+            }
+            if (allNewRecords.isEmpty()) {
+                return DiscoveryOutcome(emptyList(), emptyList(), RunAccounting())
+            }
+            val freshState = store.snapshot()
+            val discoveryOutcome = discovery.discover(freshState, allNewRecords, now)
+            for (discovered in discoveryOutcome.acceptedOrUpdatedTasks) {
+                val res = store.upsertTaskFromBasis(discovered, now)
+                syncUiState(res)
+            }
+            discoveryOutcome
+        } finally {
+            busyOperation = false
         }
-        if (sourceUpdates.isNotEmpty()) {
-            val res = store.updateState { s -> s.copy(sources = s.sources + sourceUpdates) }
-            syncUiState(res)
-        }
-        if (allNewRecords.isEmpty()) {
-            return DiscoveryOutcome(emptyList(), emptyList(), RunAccounting())
-        }
-        val freshState = store.snapshot()
-        val discoveryOutcome = discovery.discover(freshState, allNewRecords, now)
-        for (discovered in discoveryOutcome.acceptedOrUpdatedTasks) {
-            val res = store.upsertTaskFromBasis(discovered, now)
-            syncUiState(res)
-        }
-        return discoveryOutcome
     }
 
     fun acceptCandidate(

@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">المصدر</string>
     <string name="assistant_tasks_next_step_label">الخطوة التالية</string>
     <string name="assistant_tasks_stale_notice">تغيرت حالة المهمة؛ يتم عرض الحالة الحالية.</string>
+    <string name="assistant_tasks_chip_idle">المهام</string>
+    <string name="assistant_tasks_action_new">مهمة جديدة</string>
+    <string name="assistant_tasks_action_scan">فحص المصادر</string>
+    <string name="assistant_tasks_scanning">جارٍ الفحص…</string>
+    <string name="assistant_tasks_goal_hint">ما الذي يجب متابعته؟</string>
+    <string name="assistant_tasks_constraints_hint">قيود (اختياري)</string>
+    <string name="assistant_tasks_action_save">حفظ</string>
+    <string name="assistant_tasks_add_file_hint">مسار الملف (مثل Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">إضافة ملف</string>
+    <string name="assistant_tasks_task_bg_toggle">السماح بالخلفية</string>
+    <string name="assistant_tasks_blocked_reason">متعثر: %1$s</string>
 </resources>

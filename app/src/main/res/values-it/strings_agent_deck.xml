@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">Origine</string>
     <string name="assistant_tasks_next_step_label">Prossimo passo</string>
     <string name="assistant_tasks_stale_notice">Lo stato è cambiato; mostrato lo stato attuale.</string>
+    <string name="assistant_tasks_chip_idle">Attività</string>
+    <string name="assistant_tasks_action_new">Nuova attività</string>
+    <string name="assistant_tasks_action_scan">Analizza origini</string>
+    <string name="assistant_tasks_scanning">Analisi…</string>
+    <string name="assistant_tasks_goal_hint">Cosa vuoi tenere seguito?</string>
+    <string name="assistant_tasks_constraints_hint">Vincoli (opzionale)</string>
+    <string name="assistant_tasks_action_save">Salva</string>
+    <string name="assistant_tasks_add_file_hint">Percorso file (es. Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">Aggiungi file</string>
+    <string name="assistant_tasks_task_bg_toggle">Consenti background</string>
+    <string name="assistant_tasks_blocked_reason">Bloccata: %1$s</string>
 </resources>

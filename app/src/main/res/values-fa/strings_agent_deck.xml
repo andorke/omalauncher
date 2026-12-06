@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">منبع</string>
     <string name="assistant_tasks_next_step_label">گام بعدی</string>
     <string name="assistant_tasks_stale_notice">وضعیت کار تغییر کرده است؛ وضعیت فعلی نمایش داده می‌شود.</string>
+    <string name="assistant_tasks_chip_idle">کارها</string>
+    <string name="assistant_tasks_action_new">کار جدید</string>
+    <string name="assistant_tasks_action_scan">بررسی منابع</string>
+    <string name="assistant_tasks_scanning">در حال بررسی…</string>
+    <string name="assistant_tasks_goal_hint">چه کاری باید پیگیری شود؟</string>
+    <string name="assistant_tasks_constraints_hint">محدودیت‌ها (اختیاری)</string>
+    <string name="assistant_tasks_action_save">ذخیره</string>
+    <string name="assistant_tasks_add_file_hint">مسیر فایل (مثلاً Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">افزودن فایل</string>
+    <string name="assistant_tasks_task_bg_toggle">اجازه پس‌زمینه</string>
+    <string name="assistant_tasks_blocked_reason">مسدود: %1$s</string>
 </resources>

@@ -190,4 +190,16 @@ class AssistantTaskActionsTest {
         assertTrue(coordinator.deleteTask(task.taskId))
         assertFalse(task.taskId in coordinator.store.snapshot().tasks)
     }
+
+    @Test
+    fun addFileSourceValidatesPathAndKeepsBackgroundOff() {
+        assertTrue(coordinator.addFileSource("../etc/passwd") == null)
+        assertTrue(coordinator.addFileSource("   ") == null)
+        val added = coordinator.addFileSource("Documents/trip-plan.md")
+        assertNotNull(added)
+        assertEquals("file:Documents/trip-plan.md", added!!.sourceId)
+        assertEquals("trip-plan.md", added.label)
+        assertTrue(added.enabled)
+        assertFalse(coordinator.store.snapshot().settings.backgroundEnabled)
+    }
 }

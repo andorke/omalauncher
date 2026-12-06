@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">Nguồn</string>
     <string name="assistant_tasks_next_step_label">Bước tiếp theo</string>
     <string name="assistant_tasks_stale_notice">Trạng thái tác vụ đã đổi; đang hiển thị trạng thái hiện tại.</string>
+    <string name="assistant_tasks_chip_idle">Tác vụ</string>
+    <string name="assistant_tasks_action_new">Tác vụ mới</string>
+    <string name="assistant_tasks_action_scan">Quét nguồn</string>
+    <string name="assistant_tasks_scanning">Đang quét…</string>
+    <string name="assistant_tasks_goal_hint">Cần theo dõi việc gì?</string>
+    <string name="assistant_tasks_constraints_hint">Ràng buộc (tùy chọn)</string>
+    <string name="assistant_tasks_action_save">Lưu</string>
+    <string name="assistant_tasks_add_file_hint">Đường dẫn tệp (vd. Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">Thêm tệp</string>
+    <string name="assistant_tasks_task_bg_toggle">Cho phép chạy nền</string>
+    <string name="assistant_tasks_blocked_reason">Bị chặn: %1$s</string>
 </resources>

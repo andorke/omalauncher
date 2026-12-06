@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">ソース</string>
     <string name="assistant_tasks_next_step_label">次のステップ</string>
     <string name="assistant_tasks_stale_notice">タスクの状態が更新されました。現在の状態を表示しています。</string>
+    <string name="assistant_tasks_chip_idle">タスク</string>
+    <string name="assistant_tasks_action_new">新規タスク</string>
+    <string name="assistant_tasks_action_scan">ソースをスキャン</string>
+    <string name="assistant_tasks_scanning">スキャン中…</string>
+    <string name="assistant_tasks_goal_hint">何を追跡しますか？</string>
+    <string name="assistant_tasks_constraints_hint">制約（任意）</string>
+    <string name="assistant_tasks_action_save">保存</string>
+    <string name="assistant_tasks_add_file_hint">ファイルパス（例: Documents/notes.md）</string>
+    <string name="assistant_tasks_action_add_file">ファイルを追加</string>
+    <string name="assistant_tasks_task_bg_toggle">バックグラウンド許可</string>
+    <string name="assistant_tasks_blocked_reason">停止: %1$s</string>
 </resources>

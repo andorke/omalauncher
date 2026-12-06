@@ -461,14 +461,15 @@ fun AgentDeckView(
                         onOpenSmartspace = { smartspaceOpen = !smartspaceOpen },
                     )
                 }
-                if (readyHelp.visible || assistantState.tasks.isNotEmpty()) {
-                    ReadyHelpIndicatorChip(
-                        summary = readyHelp,
-                        totalTasks = assistantState.tasks.size,
-                        onClick = { tasksSheetOpen = true },
-                        modifier = Modifier.padding(end = 6.dp),
-                    )
-                }
+                ReadyHelpIndicatorChip(
+                    summary = readyHelp,
+                    totalTasks = assistantState.tasks.size,
+                    onClick = {
+                        runtime.syncAssistantSources()
+                        tasksSheetOpen = true
+                    },
+                    modifier = Modifier.padding(end = 6.dp),
+                )
             }
 
             Surface(
@@ -1170,6 +1171,8 @@ fun AgentDeckView(
                 coordinator = runtime.assistantTasks,
                 linuxAvailable = runtime.linuxRunning,
                 onContinueTask = { id -> runtime.continueAssistantTask(id) },
+                onScanSources = { runtime.scanAssistantSources() },
+                onAddFileSource = { path -> runtime.addAssistantFileSource(path) },
                 onDismiss = { tasksSheetOpen = false },
             )
         }

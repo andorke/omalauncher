@@ -172,4 +172,71 @@ class TaskDiscoveryTest {
             assertTrue(out.acceptedOrUpdatedTasks.isEmpty())
             assertTrue(out.accounting.contextBytes <= 200)
         }
+
+    @Test
+    fun snapshotDiscoveryClientEnforcesSnapshotOnlyProfileAndSkipsUnverifiedBackends() =
+        runBlocking {
+            val dir = kotlin.io.path.createTempDirectory("snapshot-discovery-test").toFile()
+            try {
+                var calls = 0
+                var sawToolDenied = false
+                var sawSnapshotProfile = false
+                val clientUnverified =
+                    SnapshotDiscoveryModelClient(
+                        transport = { _, _, _, _ ->
+                            calls++
+                            TaskTransportResult("{\"proposals\":[]}")
+                        },
+                        sandboxBaseDir = dir,
+                        environmentProvider = {
+                            EnvironmentAvailability(
+                                linuxReady = true,
+                                networkAvailable = true,
+                                userAgentBusy = false,
+                                verifiedBackgroundBin = null,
+                                unverifiedReason = "unverified_backend_protocol:agy",
+                            )
+                        },
+                    )
+                val snapshot =
+                    DiscoverySnapshot(
+                        items = listOf(DiscoverySnapshotItem("chat:claude", "e1", "you", "Find tickets to Rome", 1000L, "fp1")),
+                        totalBytes = 20,
+                        truncated = false,
+                    )
+                val skipped = clientUnverified.analyze(snapshot)
+                assertEquals(0, calls)
+                assertEquals(SnapshotDiscoveryModelClient.EMPTY_PROPOSALS, skipped.rawJson)
+
+                val clientVerified =
+                    SnapshotDiscoveryModelClient(
+                        transport = { cap, _, _, cb ->
+                            calls++
+                            sawSnapshotProfile = cap.profile == TaskExecutionProfile.SNAPSHOT_ONLY && cap.mcpDisabled
+                            sawToolDenied = cb.onOperation(ProtocolToolRequest(toolName = "Bash")) is PolicyVerdict.Deny
+                            cb.onTelemetry(55L, 25L, 0.002)
+                            TaskTransportResult("Here is JSON:\n{\"proposals\":[]}")
+                        },
+                        sandboxBaseDir = dir,
+                        environmentProvider = {
+                            EnvironmentAvailability(
+                                linuxReady = true,
+                                networkAvailable = true,
+                                userAgentBusy = false,
+                                verifiedBackgroundBin = "claude",
+                                verifiedBackgroundVersion = "1.2.0",
+                            )
+                        },
+                    )
+                val res = clientVerified.analyze(snapshot)
+                assertEquals(1, calls)
+                assertTrue(sawSnapshotProfile)
+                assertTrue(sawToolDenied)
+                assertEquals("{\"proposals\":[]}", res.rawJson)
+                assertEquals(55L, res.accounting.providerInputTokens)
+                assertEquals(25L, res.accounting.providerOutputTokens)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
 }

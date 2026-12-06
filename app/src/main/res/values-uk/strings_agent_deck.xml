@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">Джерело</string>
     <string name="assistant_tasks_next_step_label">Наступний крок</string>
     <string name="assistant_tasks_stale_notice">Стан справи змінився; показано актуальний статус.</string>
+    <string name="assistant_tasks_chip_idle">Справи</string>
+    <string name="assistant_tasks_action_new">Нова справа</string>
+    <string name="assistant_tasks_action_scan">Сканувати</string>
+    <string name="assistant_tasks_scanning">Сканування…</string>
+    <string name="assistant_tasks_goal_hint">Що потрібно довести до результату?</string>
+    <string name="assistant_tasks_constraints_hint">Обмеження (необов’язково)</string>
+    <string name="assistant_tasks_action_save">Зберегти</string>
+    <string name="assistant_tasks_add_file_hint">Шлях до файлу (напр. Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">Додати файл</string>
+    <string name="assistant_tasks_task_bg_toggle">Дозволити фон</string>
+    <string name="assistant_tasks_blocked_reason">Перешкода: %1$s</string>
 </resources>

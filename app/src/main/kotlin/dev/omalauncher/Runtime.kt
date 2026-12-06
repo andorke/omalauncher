@@ -58,10 +58,10 @@ import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.assistant.AgentHubChatProvider
 import dev.omalauncher.assistant.AssistantTaskStore
-import dev.omalauncher.assistant.DiscoveryModelResponse
 import dev.omalauncher.assistant.EnvironmentAvailability
 import dev.omalauncher.assistant.PhoneFolderFileProvider
 import dev.omalauncher.assistant.ProotTaskExecutionTransport
+import dev.omalauncher.assistant.SnapshotDiscoveryModelClient
 import dev.omalauncher.assistant.SourceIndexStore
 import dev.omalauncher.assistant.TaskArtifactStore
 import dev.omalauncher.assistant.TaskCoordinator
@@ -70,6 +70,7 @@ import dev.omalauncher.assistant.TaskExecutionProfile
 import dev.omalauncher.assistant.TaskRunPolicy
 import dev.omalauncher.assistant.TaskRunner
 import dev.omalauncher.assistant.TaskSourceReader
+import dev.omalauncher.assistant.TaskSourceType
 import dev.omalauncher.assistant.TaskWakeScheduler
 import dev.omalauncher.assistant.WorkManagerTaskWakeBackend
 import dev.omalauncher.system.postNotification
@@ -195,8 +196,15 @@ class Runtime(
                     chatProvider = AgentHubChatProvider({ if (agentHubLazy.isInitialized()) agentHub else null }, File(context.filesDir, "voice")),
                     fileProvider = PhoneFolderFileProvider({ phoneFolders }, { uri -> context.contentResolver.openInputStream(uri) }),
                 )
-            val discovery = TaskDiscovery { DiscoveryModelResponse("{\"proposals\":[]}") }
             val transport = ProotTaskExecutionTransport(AgentConnectionFactory(proot, dispatchOnMain = false))
+            val discovery =
+                TaskDiscovery(
+                    SnapshotDiscoveryModelClient(
+                        transport = transport,
+                        sandboxBaseDir = dir,
+                        environmentProvider = ::currentAssistantEnvironment,
+                    ),
+                )
             val runner = TaskRunner(artifacts, transport)
             val wake = TaskWakeScheduler(WorkManagerTaskWakeBackend(context))
             TaskCoordinator(
@@ -845,16 +853,50 @@ class Runtime(
 
     fun continueAssistantTask(taskId: String) {
         if (!linux) return
+        val task = assistantTasks.store.snapshot().tasks[taskId] ?: return
         val env = currentAssistantEnvironment()
         val bin = env.verifiedBackgroundBin ?: agents.installed.firstOrNull()?.bin ?: return
         val version = env.verifiedBackgroundVersion
+        val profile =
+            if (task.scope.allowWebResearch) {
+                TaskExecutionProfile.RESTRICTED_RESEARCH
+            } else {
+                TaskExecutionProfile.SNAPSHOT_ONLY
+            }
         scope.launch(Dispatchers.IO) {
             assistantTasks.continueTaskManually(
                 taskId = taskId,
                 agentBin = bin,
                 agentVersion = version,
-                profile = TaskExecutionProfile.SNAPSHOT_ONLY,
+                profile = profile,
             )
+        }
+    }
+
+    fun syncAssistantSources() {
+        val bins =
+            if (agentHubLazy.isInitialized()) {
+                agentHub.tabs.map { it.bin to it.label }
+            } else {
+                agents.installed.map { it.bin to it.name }
+            }
+        for ((bin, label) in bins) {
+            assistantTasks.registerSource(
+                sourceId = "chat:$bin",
+                type = TaskSourceType.CHAT_SESSION,
+                reference = bin,
+                label = label,
+                enabled = false,
+            )
+        }
+    }
+
+    fun addAssistantFileSource(relativePath: String): Boolean = assistantTasks.addFileSource(relativePath) != null
+
+    fun scanAssistantSources() {
+        if (!linux) return
+        scope.launch(Dispatchers.IO) {
+            assistantTasks.scanPermittedSources()
         }
     }
 

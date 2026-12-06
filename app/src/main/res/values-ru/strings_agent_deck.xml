@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">Источник</string>
     <string name="assistant_tasks_next_step_label">Следующий шаг</string>
     <string name="assistant_tasks_stale_notice">Состояние дела изменилось; показан актуальный статус.</string>
+    <string name="assistant_tasks_chip_idle">Дела</string>
+    <string name="assistant_tasks_action_new">Новое дело</string>
+    <string name="assistant_tasks_action_scan">Сканировать</string>
+    <string name="assistant_tasks_scanning">Сканирую…</string>
+    <string name="assistant_tasks_goal_hint">Что нужно довести до результата?</string>
+    <string name="assistant_tasks_constraints_hint">Ограничения (необязательно)</string>
+    <string name="assistant_tasks_action_save">Сохранить</string>
+    <string name="assistant_tasks_add_file_hint">Путь к файлу (например, Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">Добавить файл</string>
+    <string name="assistant_tasks_task_bg_toggle">Разрешить фон</string>
+    <string name="assistant_tasks_blocked_reason">Препятствие: %1$s</string>
 </resources>

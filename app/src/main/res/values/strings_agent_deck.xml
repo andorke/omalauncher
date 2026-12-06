@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">Source</string>
     <string name="assistant_tasks_next_step_label">Next step</string>
     <string name="assistant_tasks_stale_notice">Task state changed; showing current status.</string>
+    <string name="assistant_tasks_chip_idle">Tasks</string>
+    <string name="assistant_tasks_action_new">New task</string>
+    <string name="assistant_tasks_action_scan">Scan sources</string>
+    <string name="assistant_tasks_scanning">Scanning…</string>
+    <string name="assistant_tasks_goal_hint">What should stay tracked?</string>
+    <string name="assistant_tasks_constraints_hint">Constraints (optional)</string>
+    <string name="assistant_tasks_action_save">Save</string>
+    <string name="assistant_tasks_add_file_hint">Folder/file path (e.g. Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">Add file</string>
+    <string name="assistant_tasks_task_bg_toggle">Allow background</string>
+    <string name="assistant_tasks_blocked_reason">Blocked: %1$s</string>
 </resources>

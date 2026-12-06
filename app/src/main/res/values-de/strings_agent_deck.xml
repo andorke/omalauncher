@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">Quelle</string>
     <string name="assistant_tasks_next_step_label">Nächster Schritt</string>
     <string name="assistant_tasks_stale_notice">Aufgabenstatus hat sich geändert; aktueller Stand wird gezeigt.</string>
+    <string name="assistant_tasks_chip_idle">Aufgaben</string>
+    <string name="assistant_tasks_action_new">Neue Aufgabe</string>
+    <string name="assistant_tasks_action_scan">Quellen prüfen</string>
+    <string name="assistant_tasks_scanning">Prüfe…</string>
+    <string name="assistant_tasks_goal_hint">Was soll verfolgt werden?</string>
+    <string name="assistant_tasks_constraints_hint">Einschränkungen (optional)</string>
+    <string name="assistant_tasks_action_save">Speichern</string>
+    <string name="assistant_tasks_add_file_hint">Ordner/Dateipfad (z. B. Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">Datei hinzufügen</string>
+    <string name="assistant_tasks_task_bg_toggle">Hintergrund erlauben</string>
+    <string name="assistant_tasks_blocked_reason">Blockiert: %1$s</string>
 </resources>

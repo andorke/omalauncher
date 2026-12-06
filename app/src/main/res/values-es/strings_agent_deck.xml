@@ -306,4 +306,15 @@
     <string name="assistant_tasks_origin_label">Fuente</string>
     <string name="assistant_tasks_next_step_label">Siguiente paso</string>
     <string name="assistant_tasks_stale_notice">El estado cambió; se muestra el estado actual.</string>
+    <string name="assistant_tasks_chip_idle">Tareas</string>
+    <string name="assistant_tasks_action_new">Nueva tarea</string>
+    <string name="assistant_tasks_action_scan">Analizar fuentes</string>
+    <string name="assistant_tasks_scanning">Analizando…</string>
+    <string name="assistant_tasks_goal_hint">¿Qué conviene seguir?</string>
+    <string name="assistant_tasks_constraints_hint">Restricciones (opcional)</string>
+    <string name="assistant_tasks_action_save">Guardar</string>
+    <string name="assistant_tasks_add_file_hint">Ruta de archivo (p. ej. Documents/notes.md)</string>
+    <string name="assistant_tasks_action_add_file">Añadir archivo</string>
+    <string name="assistant_tasks_task_bg_toggle">Permitir segundo plano</string>
+    <string name="assistant_tasks_blocked_reason">Bloqueada: %1$s</string>
 </resources>
