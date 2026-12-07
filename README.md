@@ -87,7 +87,11 @@ omalauncher get Camera/IMG_1.jpg .          # copy from one into Linux
 omalauncher put report.pdf Documents        # and back
 omalauncher pick              # Android's file picker; what you pick is copied to ~/Downloads
 omalauncher devices          # the other phones and Omarchy computers that sync with this one
-omalauncher version           # the launcher's version and the commands it has
+omalauncher tasks list       # JSON summary of active watches and tasks
+omalauncher tasks show <id>  # JSON details and last result of one watch/task
+omalauncher tasks watch <goal> [constraints]  # register a background watch from chat
+omalauncher tasks pause|resume|stop <id>      # control a saved watch from chat
+omalauncher version          # the launcher's version and the commands it has
 ```
 
 It prints JSON and only uses what the launcher was already allowed: it never
@@ -96,6 +100,34 @@ yet, no AirPods connected), 2 wrong arguments, 3 the launcher isn't allowed
 it, 4 the launcher isn't running or didn't answer. `omalauncher --help` has the details. The
 coding agents are told about it, so you can ask one to tell you when a long
 task is done. `phone`, its name before 0.20, still works.
+
+### Assistant tasks (opt-in background follow-through)
+
+Background watches are created naturally from normal agent chat (e.g. ask the
+agent to keep checking something periodically — it calls `omalauncher tasks watch`,
+`list`, `pause`, `resume`, `stop`), and appear as a compact indicator in AgentDeck
+only when something is actively watched, needs a one-tap background opt-in, or has
+a ready result. Empty-chat prompts stay untouched.
+
+- **Off by default**: both background follow-through and task notifications start
+  disabled on fresh installs and upgrades. Existing chats, queues, `USER_PROMPT.md`,
+  and normal agent settings are preserved untouched.
+- **Explicit sources and read-only CLI**: only explicitly connected chats or
+  selected files are read; revoking a source clears its quotes from working
+  context and stops dependent runs. Normal agents can inspect saved tasks read-only
+  via `omalauncher tasks list` and `omalauncher tasks show <id>`.
+- **Restricted background runs & Android constraints**: when opted in, background
+  runs use an isolated restricted profile (verified `claude` or `codex` only;
+  ACP/unverified agents stay manual-only) with strict budgets (1 active run,
+  up to 3 per rolling 24h, 180s / 16 ops, quiet hours 22:00–09:00). WorkManager
+  schedules hourly best-effort checks subject to Android Doze/battery limits and
+  adds no new Google Play permissions.
+- **Stop, offline reading, and rollback**: disable background follow-through in
+  the task sheet to immediately cancel scheduled jobs and active background runs.
+  Saved tasks and generated text artifacts (`files/assistant/`) live outside
+  `files/arch`, so they stay readable even if Linux is stopped or removed;
+  downgrading to an older APK leaves the folder intact, and an unknown future
+  schema opens read-only.
 
 ### Phone files
 

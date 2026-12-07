@@ -1,0 +1,220 @@
+package dev.omalauncher.assistant
+
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import kotlin.io.path.createTempDirectory
+
+class TaskWakeSchedulerTest {
+    private lateinit var tempDir: File
+    private var nowMs: Long = 1_000_000L
+
+    private class FakeWakeBackend : TaskWakeBackend {
+        var periodicCalls = 0
+        var lastIntervalMs = 0L
+        val coalescedReasons = ArrayList<String>()
+        var cancelCalls = 0
+
+        override fun schedulePeriodic(intervalMs: Long) {
+            periodicCalls++
+            lastIntervalMs = intervalMs
+        }
+
+        override fun requestCoalescedEvaluation(reason: String) {
+            coalescedReasons += reason
+        }
+
+        override fun cancelAll() {
+            cancelCalls++
+        }
+    }
+
+    @Before
+    fun setUp() {
+        tempDir = createTempDirectory("task-wake-test").toFile()
+        nowMs = 1_000_000L
+    }
+
+    @After
+    fun tearDown() {
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun periodicScheduleDeduplicatesAndCoalescesEventBurstsAndNeverRunsWhenOff() {
+        val backend = FakeWakeBackend()
+        val scheduler = TaskWakeScheduler(backend, clock = { nowMs }, minCoalesceGapMs = 10_000L)
+
+        assertFalse(scheduler.notifyEvent("foreground", backgroundEnabled = false, linuxAvailable = true))
+        assertEquals(0, backend.coalescedReasons.size)
+
+        scheduler.syncSchedule(backgroundEnabled = true, linuxAvailable = true)
+        scheduler.syncSchedule(backgroundEnabled = true, linuxAvailable = true)
+        assertEquals(1, backend.periodicCalls)
+        assertEquals(TaskSchedulePolicy.PERIODIC_INTERVAL_MS, backend.lastIntervalMs)
+
+        assertTrue(scheduler.notifyEvent("source_changed", backgroundEnabled = true, linuxAvailable = true))
+        nowMs += 2_000L
+        assertFalse(scheduler.notifyEvent("foreground", backgroundEnabled = true, linuxAvailable = true))
+        nowMs += 11_000L
+        assertTrue(scheduler.notifyEvent("turn_done", backgroundEnabled = true, linuxAvailable = true))
+        assertEquals(listOf("source_changed", "turn_done"), backend.coalescedReasons)
+
+        scheduler.syncSchedule(backgroundEnabled = false, linuxAvailable = true)
+        assertEquals(1, backend.cancelCalls)
+    }
+
+    @Test
+    fun gatingEnforcesBusyUser24hCapThreeNoProgressBackoffAndOfflineHonesty() =
+        runBlocking {
+            val backend = FakeWakeBackend()
+            val scheduler = TaskWakeScheduler(backend, clock = { nowMs })
+            val store = AssistantTaskStore(tempDir)
+            val index = SourceIndexStore(tempDir)
+            val artifacts = TaskArtifactStore(tempDir)
+            val reader = TaskSourceReader(index, { emptyList() }, { _, _ -> Result.success("") })
+            val discovery = TaskDiscovery { DiscoveryModelResponse("{\"proposals\":[]}") }
+            var runCalls = 0
+            val runner =
+                TaskRunner(
+                    artifactStore = artifacts,
+                    transport = { _, _, _, _ ->
+                        runCalls++
+                        TaskTransportResult("""{"summary":"No direct flights yet","claimedComplete":false,"noProgress":true}""")
+                    },
+                    clock = { nowMs },
+                )
+            val coordinator =
+                TaskCoordinator(
+                    store = store,
+                    sourceIndexStore = index,
+                    artifactStore = artifacts,
+                    sourceReader = reader,
+                    discovery = discovery,
+                    runner = runner,
+                    wakeScheduler = scheduler,
+                    sandboxBaseDir = tempDir,
+                    clock = { nowMs },
+                )
+
+            val task =
+                coordinator.createManualTask(
+                    title = "Tickets",
+                    goal = "Find direct tickets under 300 EUR",
+                    criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, "Direct ticket", requiredKeywords = listOf("direct")),
+                    allowWebResearch = true,
+                    allowBackground = true,
+                )!!
+            coordinator.setBackgroundEnabled(true, linuxAvailable = true)
+
+            val busyEnv = EnvironmentAvailability(linuxReady = true, networkAvailable = true, userAgentBusy = true, verifiedBackgroundBin = "claude", verifiedBackgroundVersion = "1.2.0")
+            val busyTick = coordinator.evaluateBackgroundTick(busyEnv, systemNotificationsAllowed = false)
+            assertTrue(busyTick is BackgroundTickOutcome.Deferred)
+            assertEquals("user_agent_busy", (busyTick as BackgroundTickOutcome.Deferred).reason)
+            assertEquals(0, runCalls)
+
+            val offlineEnv = EnvironmentAvailability(linuxReady = true, networkAvailable = false, userAgentBusy = false, verifiedBackgroundBin = "claude", verifiedBackgroundVersion = "1.2.0")
+            val offlineTick = coordinator.evaluateBackgroundTick(offlineEnv, systemNotificationsAllowed = false)
+            assertTrue(offlineTick is BackgroundTickOutcome.Deferred)
+            assertEquals(TaskBlockReason.NETWORK_UNAVAILABLE, (offlineTick as BackgroundTickOutcome.Deferred).blockReason)
+            assertEquals(0, runCalls)
+
+            val readyEnv = EnvironmentAvailability(linuxReady = true, networkAvailable = true, userAgentBusy = false, verifiedBackgroundBin = "claude", verifiedBackgroundVersion = "1.2.0")
+            val first = coordinator.evaluateBackgroundTick(readyEnv, systemNotificationsAllowed = false)
+            assertTrue(first is BackgroundTickOutcome.Executed)
+            assertEquals(1, runCalls)
+            val after1 = coordinator.store.snapshot().tasks.getValue(task.taskId)
+            assertEquals(1, after1.noProgressCount)
+            assertEquals(nowMs + TaskSchedulePolicy.FIRST_NO_PROGRESS_DELAY_MS, after1.nextCheckAtMs)
+
+            nowMs += 30L * 60_000L
+            val tooEarly = coordinator.evaluateBackgroundTick(readyEnv, systemNotificationsAllowed = false)
+            assertTrue(tooEarly is BackgroundTickOutcome.Deferred)
+            assertEquals(1, runCalls)
+
+            nowMs += 31L * 60_000L
+            val second = coordinator.evaluateBackgroundTick(readyEnv, systemNotificationsAllowed = false)
+            assertTrue(second is BackgroundTickOutcome.Executed)
+            val after2 = coordinator.store.snapshot().tasks.getValue(task.taskId)
+            assertEquals(2, after2.noProgressCount)
+            assertEquals(nowMs + TaskSchedulePolicy.SECOND_NO_PROGRESS_DELAY_MS, after2.nextCheckAtMs)
+
+            nowMs += TaskSchedulePolicy.SECOND_NO_PROGRESS_DELAY_MS + 1000L
+            val third = coordinator.evaluateBackgroundTick(readyEnv, systemNotificationsAllowed = false)
+            assertTrue(third is BackgroundTickOutcome.Executed)
+            val after3 = coordinator.store.snapshot().tasks.getValue(task.taskId)
+            assertEquals(3, after3.noProgressCount)
+            assertEquals(TaskBlockReason.NO_PROGRESS_LIMIT, after3.blockReason)
+            assertNull(after3.nextCheckAtMs)
+
+            nowMs += 10L * 60L * 60_000L
+            val afterLimit = coordinator.evaluateBackgroundTick(readyEnv, systemNotificationsAllowed = false)
+            assertTrue(afterLimit is BackgroundTickOutcome.Deferred)
+            assertEquals(3, runCalls)
+
+            val task2 = coordinator.createManualTask("Task 2", "Second task", allowBackground = true)!!
+            val capReached = coordinator.evaluateBackgroundTick(readyEnv, systemNotificationsAllowed = false)
+            assertTrue(capReached is BackgroundTickOutcome.Deferred)
+            assertEquals("rolling_24h_budget_exhausted", (capReached as BackgroundTickOutcome.Deferred).reason)
+            assertEquals(3, runCalls)
+
+            nowMs += TaskSchedulePolicy.ROLLING_WINDOW_MS + 1000L
+            val noLinux = EnvironmentAvailability(linuxReady = false, networkAvailable = true, userAgentBusy = false, verifiedBackgroundBin = "claude", verifiedBackgroundVersion = "1.2.0")
+            val linuxDown = coordinator.evaluateBackgroundTick(noLinux, systemNotificationsAllowed = false)
+            assertTrue(linuxDown is BackgroundTickOutcome.Deferred)
+            assertEquals(TaskBlockReason.LINUX_UNAVAILABLE, (linuxDown as BackgroundTickOutcome.Deferred).blockReason)
+            assertEquals(TaskStatus.Blocked, coordinator.store.snapshot().tasks[task2.taskId]?.status)
+        }
+
+    @Test
+    fun overdueSignalsCoalesceIntoSingleEvaluationAndDeadlinePreventsInfiniteRetries() =
+        runBlocking {
+            val store = AssistantTaskStore(tempDir)
+            val index = SourceIndexStore(tempDir)
+            val artifacts = TaskArtifactStore(tempDir)
+            val reader = TaskSourceReader(index, { emptyList() }, { _, _ -> Result.success("") })
+            val discovery = TaskDiscovery { DiscoveryModelResponse("{\"proposals\":[]}") }
+            var calls = 0
+            val runner =
+                TaskRunner(
+                    artifactStore = artifacts,
+                    transport = { _, _, _, _ ->
+                        calls++
+                        TaskTransportResult("""{"summary":"Still checking","claimedComplete":false,"noProgress":true}""")
+                    },
+                    clock = { nowMs },
+                )
+            val coordinator =
+                TaskCoordinator(
+                    store = store,
+                    sourceIndexStore = index,
+                    artifactStore = artifacts,
+                    sourceReader = reader,
+                    discovery = discovery,
+                    runner = runner,
+                    sandboxBaseDir = tempDir,
+                    clock = { nowMs },
+                )
+            coordinator.setBackgroundEnabled(true)
+            val task =
+                coordinator.createManualTask(
+                    title = "Concert tickets",
+                    goal = "Find tickets before Friday",
+                    deadlineAtMs = nowMs + 10_000L,
+                    allowBackground = true,
+                )!!
+
+            nowMs += 50_000L
+            val env = EnvironmentAvailability(linuxReady = true, networkAvailable = true, userAgentBusy = false, verifiedBackgroundBin = "claude", verifiedBackgroundVersion = "1.2.0")
+            val res = coordinator.evaluateBackgroundTick(env, systemNotificationsAllowed = false)
+            assertTrue(res is BackgroundTickOutcome.Deferred)
+            assertEquals(0, calls)
+            assertEquals(TaskStatus.NeedsInput, coordinator.store.snapshot().tasks[task.taskId]?.status)
+        }
+}

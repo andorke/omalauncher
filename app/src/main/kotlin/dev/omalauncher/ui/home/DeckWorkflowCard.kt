@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,7 +52,7 @@ import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.PlanStepStatus
 
 internal fun summarizePlanProgress(steps: List<PlanStep>): Pair<Int, Int> {
-    val done = steps.count { it.status == PlanStepStatus.Completed }
+    val done = steps.count { it.status == PlanStepStatus.Completed || it.status == PlanStepStatus.Skipped }
     return done to steps.size
 }
 
@@ -74,8 +75,9 @@ internal fun DeckWorkflowStepperCard(
     if (steps.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val (done, total) = remember(steps) { summarizePlanProgress(steps) }
-    val allDone = total > 0 && done == total && !running
     val hasFailed = steps.any { it.status == PlanStepStatus.Failed }
+    val allDone = total > 0 && done == total && !running && !hasFailed
+    val activeStep = remember(steps) { steps.firstOrNull { it.status == PlanStepStatus.InProgress } }
     val progressTarget = if (total > 0) done.toFloat() / total.toFloat() else 0f
     val animatedProgress by animateFloatAsState(
         targetValue = progressTarget,
@@ -141,6 +143,14 @@ internal fun DeckWorkflowStepperCard(
                 }
                 PlanChevronGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
             }
+            if (!expanded && running && activeStep != null) {
+                BasicText(
+                    activeStep.detail?.takeIf { it.isNotBlank() } ?: activeStep.label,
+                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -185,6 +195,7 @@ internal fun DeckWorkflowStepperCard(
                             val labelColor =
                                 when (step.status) {
                                     PlanStepStatus.Completed -> scheme.onSurfaceVariant
+                                    PlanStepStatus.Skipped -> scheme.onSurfaceVariant.copy(alpha = 0.60f)
                                     PlanStepStatus.InProgress -> scheme.onSurface
                                     PlanStepStatus.Failed -> scheme.error
                                     PlanStepStatus.Pending -> scheme.onSurfaceVariant.copy(alpha = 0.78f)
@@ -197,6 +208,7 @@ internal fun DeckWorkflowStepperCard(
                                         fontSize = 11.5.sp,
                                         lineHeight = 15.5.sp,
                                         fontWeight = if (step.status == PlanStepStatus.InProgress) FontWeight.SemiBold else FontWeight.Normal,
+                                        textDecoration = if (step.status == PlanStepStatus.Skipped) TextDecoration.LineThrough else TextDecoration.None,
                                     ),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -239,6 +251,27 @@ private fun PlanStepBadge(
                     val h = size.height
                     drawLine(scheme.tertiary, Offset(w * 0.14f, h * 0.54f), Offset(w * 0.42f, h * 0.80f), 1.7.dp.toPx(), StrokeCap.Round)
                     drawLine(scheme.tertiary, Offset(w * 0.42f, h * 0.80f), Offset(w * 0.88f, h * 0.22f), 1.7.dp.toPx(), StrokeCap.Round)
+                }
+            }
+        PlanStepStatus.Skipped ->
+            Box(
+                Modifier
+                    .padding(top = 1.dp)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHighest)
+                    .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.7f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(Modifier.size(8.dp)) {
+                    val y = size.height * 0.5f
+                    drawLine(
+                        scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        Offset(size.width * 0.16f, y),
+                        Offset(size.width * 0.84f, y),
+                        1.5.dp.toPx(),
+                        StrokeCap.Round,
+                    )
                 }
             }
         PlanStepStatus.InProgress ->

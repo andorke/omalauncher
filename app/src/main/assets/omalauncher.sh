@@ -91,6 +91,16 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
        omalauncher-sync call <request>...
                                   a request to a device this phone follows, as
                                   JSON (omalauncher-sync --help lists them)
+       omalauncher tasks list     JSON summary of active watches and tasks
+       omalauncher tasks show <id>
+                                  JSON details and last result of one watch/task
+       omalauncher tasks watch <goal> [constraints]
+                                  registers a background watch (web research allowed;
+                                  global background toggle still controlled by user)
+       omalauncher tasks pause <id>
+       omalauncher tasks resume <id>
+       omalauncher tasks stop <id>
+                                  pauses, resumes, or stops a saved watch/task
        omalauncher version        {version, versionCode, commands}
 
 Words that start with - are kept for options; put -- before one meant as
@@ -199,6 +209,19 @@ case $1 in
     [ $# -eq 1 ] || set -- pick "$(absolute "$2")"
     ;;
   devices) [ $# -le 5 ] || usage ;;
+  tasks)
+    if [ "${2-}" = list ] && [ $# -eq 2 ]; then
+      :
+    elif [ "${2-}" = show ] && [ $# -eq 3 ] && [ -n "$3" ]; then
+      :
+    elif [ "${2-}" = watch ] && [ $# -ge 3 ] && [ $# -le 4 ] && [ -n "$3" ]; then
+      :
+    elif { [ "${2-}" = pause ] || [ "${2-}" = resume ] || [ "${2-}" = stop ]; } && [ $# -eq 3 ] && [ -n "$3" ]; then
+      :
+    else
+      usage
+    fi
+    ;;
   # A linked computer's request, from omalauncher-link (ComputerLink.kt); not for agents, so not in the usage.
   link) [ $# -ge 3 ] || usage ;;
   *) usage ;;

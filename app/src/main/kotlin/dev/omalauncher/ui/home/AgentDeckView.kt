@@ -440,17 +440,50 @@ fun AgentDeckView(
         )
 
     var smartspaceOpen by remember { mutableStateOf(false) }
+    var tasksSheetOpen by remember { mutableStateOf(false) }
+    val assistantState = runtime.assistantTasks.uiState
+    val readyHelp = remember(assistantState) { dev.omalauncher.assistant.TaskDelivery.readyHelpSummary(assistantState, System.currentTimeMillis()) }
+    val visibleTaskCount =
+        remember(assistantState) {
+            val now = System.currentTimeMillis()
+            assistantState.tasks.values.count { dev.omalauncher.assistant.TaskDelivery.isCardVisible(it, assistantState.presentations[it.taskId], now) }
+        }
+    val needsBackgroundOptIn =
+        remember(assistantState) {
+            !assistantState.settings.backgroundEnabled &&
+                assistantState.tasks.values.any { !it.isTerminal && it.scope.allowBackground }
+        }
 
     Box(modifier = modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            CompactGlanceRow(
-                glance = glance,
-                expanded = smartspaceOpen,
-                onOpenSmartspace = { smartspaceOpen = !smartspaceOpen },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    CompactGlanceRow(
+                        glance = glance,
+                        expanded = smartspaceOpen,
+                        onOpenSmartspace = { smartspaceOpen = !smartspaceOpen },
+                    )
+                }
+                if (readyHelp.visible || visibleTaskCount > 0 || needsBackgroundOptIn) {
+                    ReadyHelpIndicatorChip(
+                        summary = readyHelp,
+                        totalTasks = visibleTaskCount,
+                        needsBackgroundOptIn = needsBackgroundOptIn,
+                        onClick = {
+                            runtime.syncAssistantSources()
+                            tasksSheetOpen = true
+                        },
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
+            }
 
             Surface(
                 modifier =
@@ -1125,6 +1158,34 @@ fun AgentDeckView(
                 glance = glance,
                 active = active,
                 onDismiss = { smartspaceOpen = false },
+            )
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = tasksSheetOpen,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(130)),
+            modifier = Modifier.fillMaxSize().zIndex(7.5f),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.28f))
+                    .pointerInput(Unit) { detectTapGestures { tasksSheetOpen = false } },
+            )
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = tasksSheetOpen,
+            enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 500f), initialScale = 0.93f) + fadeIn(tween(150)),
+            exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp, start = 6.dp, end = 6.dp).zIndex(8.5f),
+        ) {
+            AssistantTaskSheet(
+                coordinator = runtime.assistantTasks,
+                linuxAvailable = runtime.linuxRunning,
+                onContinueTask = { id -> runtime.continueAssistantTask(id) },
+                onEnableBackgroundAndCheck = { runtime.enableAssistantBackgroundAndCheck() },
+                onDismiss = { tasksSheetOpen = false },
             )
         }
     }

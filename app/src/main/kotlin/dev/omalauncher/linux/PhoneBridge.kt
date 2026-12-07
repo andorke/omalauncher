@@ -88,6 +88,7 @@ class PhoneBridge(
     private val proxyBridge: () -> ProxyBridge,
     private val scope: CoroutineScope,
     private val styleStore: () -> StyleStore? = { null },
+    private val assistantTasks: () -> dev.omalauncher.assistant.AssistantTasksBridge? = { null },
 ) {
     private val inbox = File(proot.runtimeDir, "phone")
     private val phoneControl = PhoneControlHost(context)
@@ -161,6 +162,7 @@ class PhoneBridge(
                     "pick" -> pick(args.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: Proot.GUEST_DOWNLOADS)
                     "link" -> link().handle(args.drop(1), deviceSync())
                     "devices" -> link().devices(args.drop(1), deviceSync())
+                    "tasks" -> assistantTasks()?.handle(args.drop(1)) ?: Answer.Error("tasks bridge unavailable")
                     else -> Answer.Usage("unknown command '${args[0]}'")
                 }
             } catch (e: Exception) {
@@ -689,6 +691,7 @@ class PhoneBridge(
                 "put",
                 "pick",
                 "devices",
+                "tasks",
                 "version",
             )
         const val NO_NOTIFICATIONS = "the launcher may not post notifications; turn them on in its settings (permissions), or the \"agents and scripts\" ones in Android's"

@@ -778,6 +778,14 @@ class AgentDeckRoutingTest {
         assertEquals(3 to 3, summarizePlanProgress(doneSteps))
         assertFalse(defaultPlanExpanded(running = false, steps = doneSteps))
 
+        val skippedDone =
+            listOf(
+                dev.omalauncher.voice.PlanStep("1", "Capture", dev.omalauncher.voice.PlanStepStatus.Completed),
+                dev.omalauncher.voice.PlanStep("2", "Optional", dev.omalauncher.voice.PlanStepStatus.Skipped),
+            )
+        assertEquals(2 to 2, summarizePlanProgress(skippedDone))
+        assertFalse(defaultPlanExpanded(running = false, steps = skippedDone))
+
         assertTrue(resolvePromptCanSend("", attachmentCount = 1, listening = false, enterHint = "Send"))
         assertFalse(resolvePromptCanSend("", attachmentCount = 0, listening = false, enterHint = "Send"))
         assertFalse(resolvePromptCanSend("hello", attachmentCount = 1, listening = true, enterHint = "Send"))
@@ -816,5 +824,82 @@ class AgentDeckRoutingTest {
         assertEquals(0f, computeImeViewportDeltaPx(1030, 1252, canScrollForward = false), 0.01f)
         assertEquals(-222f, computeImeViewportDeltaPx(1030, 1252, canScrollForward = true), 0.01f)
         assertEquals(222f, computeImeViewportDeltaPx(1252, 1030, canScrollForward = false), 0.01f)
+    }
+
+    @Test
+    fun readyHelpIndicatorPreservesActiveConversationQueueAndEmptyChatSuggestions() {
+        val dir = kotlin.io.path.createTempDirectory("deck-ready-help").toFile()
+        try {
+            val store = dev.omalauncher.assistant.AssistantTaskStore(dir)
+            val index = dev.omalauncher.assistant.SourceIndexStore(dir)
+            val artifacts = dev.omalauncher.assistant.TaskArtifactStore(dir)
+            val reader = dev.omalauncher.assistant.TaskSourceReader(index, { emptyList() }, { _, _ -> Result.success("") })
+            val discovery = dev.omalauncher.assistant.TaskDiscovery { dev.omalauncher.assistant.DiscoveryModelResponse("{\"proposals\":[]}") }
+            val runner = dev.omalauncher.assistant.TaskRunner(artifacts, { _, _, _, _ -> dev.omalauncher.assistant.TaskTransportResult("") })
+            val coordinator = dev.omalauncher.assistant.TaskCoordinator(store, index, artifacts, reader, discovery, runner, sandboxBaseDir = dir, clock = { 1000L })
+
+            val hub =
+                dev.omalauncher.voice.AgentHub(
+                    initialSpecs =
+                        listOf(
+                            dev.omalauncher.voice.AgentTabSpec("agy", "agy", "ACP", "/root"),
+                            dev.omalauncher.voice.AgentTabSpec("claude", "claude", "STREAM", "/root"),
+                        ),
+                    launcher = { _, _, _ ->
+                        object : dev.omalauncher.voice.AgentSessionHandle {
+                            override fun sendPrompt(text: String) = Unit
+                            override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = true
+                            override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                            override fun sendCancel() = Unit
+                            override fun close() = Unit
+                        }
+                    },
+                )
+            hub.sendPrompt("First prompt", speakReplies = false, bin = "agy")
+            hub.sendPrompt("Queued prompt", speakReplies = false, bin = "agy")
+            assertEquals("agy", hub.activeBin)
+            assertEquals(1, hub.tab("agy")?.queue?.size)
+
+            val task = coordinator.createManualTask("Ready draft", "Draft summary")!!
+            val written =
+                artifacts.writeArtifact(task.taskId, "r1", "draft.md", dev.omalauncher.assistant.ArtifactKind.MARKDOWN, "# Draft", nowMs = 1000L) as
+                    dev.omalauncher.assistant.ArtifactWriteResult.Written
+            store.updateState { s ->
+                val done =
+                    task.copy(
+                        status = dev.omalauncher.assistant.TaskStatus.Completed,
+                        result =
+                            dev.omalauncher.assistant.TaskResult(
+                                resultRevision = 1L,
+                                summary = "Draft ready",
+                                artifacts = listOf(written.ref),
+                                completionEvidence =
+                                    dev.omalauncher.assistant.CompletionEvidence(
+                                        dev.omalauncher.assistant.CompletionEvidenceKind.ARTIFACT_VERIFIED,
+                                        "ok",
+                                        written.ref.artifactId,
+                                        1000L,
+                                    ),
+                                producedAtMs = 1000L,
+                            ),
+                    )
+                s.copy(tasks = s.tasks + (done.taskId to done))
+            }
+            val summary = coordinator.readyHelpSummary()
+            assertTrue(summary.visible)
+            assertEquals(1, summary.readyCount)
+
+            val opened = coordinator.handleCardAction(dev.omalauncher.assistant.TaskCardAction.OpenResult(task.taskId, task.revision))
+            assertTrue(opened is dev.omalauncher.assistant.CardActionOutcome.ResultOpened)
+            assertEquals("agy", hub.activeBin)
+            assertEquals(1, hub.tab("agy")?.queue?.size)
+            assertTrue(hub.tab("agy")?.busy == true)
+
+            val deckSource = java.io.File("src/main/kotlin/dev/omalauncher/ui/home/AgentDeckView.kt").readText()
+            assertTrue("QUICK_PROMPTS must stay intact", "private val QUICK_PROMPTS =" in deckSource)
+            assertTrue("CleanEmptyStage must stay intact", "private fun CleanEmptyStage(" in deckSource)
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

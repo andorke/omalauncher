@@ -64,7 +64,9 @@ class AgentChatProjection(
         var pendingUserAt = 0L
         val pendingAssistantParts = ArrayList<Part>()
         val pendingAssistantChronology = ArrayList<DeckTurnLogEntry>()
+        var pendingAssistantPlan: List<PlanStep> = emptyList()
         var pendingAssistantAt = 0L
+        val hydratedPlans = HashMap<String, List<PlanStep>>()
         val hydratedChronology = HashMap<String, List<DeckTurnLogEntry>>()
         val hydratedSystemNotes = HashMap<String, Boolean>()
         var t = clock() - entries.size * 1000L
@@ -77,14 +79,18 @@ class AgentChatProjection(
         }
 
         fun flushPendingAssistant() {
-            if (pendingAssistantParts.isEmpty()) return
+            if (pendingAssistantParts.isEmpty() && pendingAssistantPlan.isEmpty()) return
             val id = nextId("a")
             built += Message(id, Role.ASSISTANT, pendingAssistantParts.toList(), createdAt = pendingAssistantAt)
+            if (pendingAssistantPlan.isNotEmpty()) {
+                hydratedPlans[id] = pendingAssistantPlan
+            }
             if (pendingAssistantChronology.isNotEmpty()) {
                 hydratedChronology[id] = pendingAssistantChronology.toList()
             }
             pendingAssistantParts.clear()
             pendingAssistantChronology.clear()
+            pendingAssistantPlan = emptyList()
         }
 
         for (e in entries) {
@@ -118,16 +124,24 @@ class AgentChatProjection(
                 }
                 "image" -> {
                     flushPendingUser()
-                    if (pendingAssistantParts.isEmpty()) pendingAssistantAt = t
+                    if (pendingAssistantParts.isEmpty() && pendingAssistantPlan.isEmpty()) pendingAssistantAt = t
                     val file = e.text.substringBefore('|')
                     val name = e.text.substringAfterLast('|').substringAfterLast('/')
                     pendingAssistantParts += FilePart(nextId("f"), "image/png", "file://$file", name)
+                }
+                "plan" -> {
+                    val parsed = decodePlanSteps(e.text)
+                    if (parsed.isNotEmpty()) {
+                        flushPendingUser()
+                        if (pendingAssistantParts.isEmpty() && pendingAssistantPlan.isEmpty()) pendingAssistantAt = t
+                        pendingAssistantPlan = parsed
+                    }
                 }
                 "note" -> {
                     val trimmed = e.text.trim()
                     if (trimmed.startsWith("✓ ") || trimmed.startsWith("✗ ")) {
                         flushPendingUser()
-                        if (pendingAssistantParts.isEmpty()) pendingAssistantAt = t
+                        if (pendingAssistantParts.isEmpty() && pendingAssistantPlan.isEmpty()) pendingAssistantAt = t
                         val failed = trimmed.startsWith("✗ ")
                         val label = trimmed.substring(2).trim().ifEmpty { trimmed }
                         val id = nextId("tool")
@@ -156,7 +170,7 @@ class AgentChatProjection(
                 else -> {
                     if (e.text.isNotBlank()) {
                         flushPendingUser()
-                        if (pendingAssistantParts.isEmpty()) pendingAssistantAt = t
+                        if (pendingAssistantParts.isEmpty() && pendingAssistantPlan.isEmpty()) pendingAssistantAt = t
                         pendingAssistantParts += TextPart(nextId("p"), e.text)
                     }
                 }
@@ -172,6 +186,7 @@ class AgentChatProjection(
         messageStartedAtMs.clear()
         messageDurationsMs.clear()
         messagePlans.clear()
+        messagePlans.putAll(hydratedPlans)
         messageChronology.clear()
         messageChronology.putAll(hydratedChronology)
         systemNoteMessageIds.clear()

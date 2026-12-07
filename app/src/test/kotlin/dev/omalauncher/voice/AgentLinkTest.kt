@@ -645,4 +645,171 @@ class AgentLinkTest {
             ).filterIsInstance<LinkEvent.Step>().single()
         assertEquals(listOf(previewPath), codexPreview.images)
     }
+
+    @Test fun parsesAgyUpdateStepsToolCallWithoutNoisySteps() {
+        val acp = AcpLink(write = {}, serve = "agy acp")
+        val started =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"call_1","name":"update_steps","kind":"other","title":"Run update_steps","rawInput":{"steps":[{"title":"Read code","status":"done"},{"title":"Patch parser","status":"in_progress"},{"title":"Skip lint","status":"skipped"},{"title":"Deploy","status":"pending"}]}}}}""",
+            )
+        assertTrue(started.filterIsInstance<LinkEvent.Step>().isEmpty())
+        val plan1 = started.filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(
+            listOf(
+                PlanStep("step-0", "Read code", PlanStepStatus.Completed),
+                PlanStep("step-1", "Patch parser", PlanStepStatus.InProgress),
+                PlanStep("step-2", "Skip lint", PlanStepStatus.Skipped),
+                PlanStep("step-3", "Deploy", PlanStepStatus.Pending),
+            ),
+            plan1.steps,
+        )
+
+        val completed =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_1","status":"completed"}}}""",
+            )
+        assertTrue(completed.isEmpty())
+
+        val streamedStart =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"call_2","name":"update_steps","title":"Run update_steps","rawInput":{}}}}""",
+            )
+        assertEquals(listOf(LinkEvent.Working), streamedStart)
+        val streamedUpdate =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"call_2","status":"completed","args":{"steps":[{"title":"Read code","status":"done"},{"title":"Patch parser","status":"failed"}]}}}}""",
+            )
+        assertTrue(streamedUpdate.filterIsInstance<LinkEvent.StepUpdate>().isEmpty())
+        val plan2 = streamedUpdate.filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(PlanStepStatus.Failed, plan2.steps[1].status)
+
+        val nonPlanTool =
+            acp.read(
+                """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"call_3","name":"read_file","kind":"read","title":"Read plan.md","rawInput":{"path":"/root/plan.md","items":[{"title":"Not a plan","status":"done"}]}}}}""",
+            )
+        assertTrue(nonPlanTool.filterIsInstance<LinkEvent.PlanUpdate>().isEmpty())
+        assertEquals(1, nonPlanTool.filterIsInstance<LinkEvent.Step>().size)
+
+        val perm =
+            acp.read(
+                """{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"toolCall":{"name":"update_steps","kind":"other","title":"Run update_steps","rawInput":{}},"options":[{"optionId":"a","kind":"allow_once"}]}}""",
+            ).filterIsInstance<LinkEvent.Ask>().single()
+        assertEquals(Act.Verb.Plan, perm.act.verb)
+    }
+
+    @Test fun tracksClaudeTaskCreateRekeyUpdateDeleteAndAllowedTools() {
+        val claude = ClaudeLink(write = {})
+        val cmd = claude.command(null)
+        for (tool in listOf("TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet")) {
+            assertTrue("expected $tool in $cmd", cmd.contains(tool))
+        }
+
+        val createEvents =
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-c1","name":"TaskCreate","input":{"subject":"Inspect protocol","activeForm":"Inspecting protocol"}}]}}""",
+            )
+        assertTrue(createEvents.filterIsInstance<LinkEvent.Step>().isEmpty())
+        val createdPlan = createEvents.filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(listOf(PlanStep("1", "Inspect protocol", PlanStepStatus.Pending, "Inspecting protocol")), createdPlan.steps)
+
+        val rekeyEvents =
+            claude.read(
+                """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-c1","content":"Task #42 created successfully: Inspect protocol"}]}}""",
+            )
+        assertTrue(rekeyEvents.filterIsInstance<LinkEvent.StepUpdate>().isEmpty())
+        val rekeyedPlan = rekeyEvents.filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals("42", rekeyedPlan.steps.single().id)
+
+        val secondCreate =
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-c2","name":"TaskCreate","input":{"subject":"Run tests"}}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(listOf("42", "43"), secondCreate.steps.map { it.id })
+
+        val jsonRekey =
+            claude.read(
+                """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-c2","content":"{\"id\":\"99\"}"}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(listOf("42", "99"), jsonRekey.steps.map { it.id })
+
+        val updated =
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-u1","name":"TaskUpdate","input":{"taskId":"42","status":"in_progress"}}]}}""",
+            )
+        assertTrue(updated.filterIsInstance<LinkEvent.Step>().isEmpty())
+        assertEquals(PlanStepStatus.InProgress, updated.filterIsInstance<LinkEvent.PlanUpdate>().single().steps[0].status)
+
+        val deleted =
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-u2","name":"TaskUpdate","input":{"taskId":"99","status":"deleted"}}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(listOf("42"), deleted.steps.map { it.id })
+
+        val done =
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-u3","name":"TaskUpdate","input":{"taskId":"42","status":"completed"}}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(PlanStepStatus.Completed, done.steps.single().status)
+
+        assertTrue(
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-list","name":"TaskList","input":{}}]}}""",
+            ).isEmpty(),
+        )
+        assertTrue(
+            claude.read(
+                """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu-list","content":"[]"}]}}""",
+            ).isEmpty(),
+        )
+
+        claude.prompt("next task")
+        val fresh =
+            claude.read(
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu-c3","name":"TaskCreate","input":{"subject":"Fresh step"}}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(listOf(PlanStep("1", "Fresh step", PlanStepStatus.Pending)), fresh.steps)
+    }
+
+    @Test fun parsesCodexPlanEventsMarkdownAndToolCalls() {
+        val codex = CodexLink(write = {})
+        val withExplanation =
+            codex.read(
+                """{"method":"turn/plan/updated","params":{"explanation":"Checking build output","plan":[{"step":"Compile","status":"completed"},{"step":"Run unit tests","status":"inProgress"}]}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals("Checking build output", withExplanation.steps[1].detail)
+
+        val legacyEvent =
+            codex.read(
+                """{"method":"codex/event/plan_update","params":{"msg":{"explanation":"Legacy format","plan":[{"step":"One","status":"completed"},{"step":"Two","status":"pending"}]}}}""",
+            ).filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(2, legacyEvent.steps.size)
+        assertEquals("Legacy format", legacyEvent.steps[0].detail)
+
+        val mdCompleted =
+            codex.read(
+                """{"method":"item/completed","params":{"item":{"id":"plan-1","type":"plan","text":"- [x] Read logs\n- [ ] Fix crash\n- [-] Skip old path"}}}""",
+            )
+        assertTrue(mdCompleted.filterIsInstance<LinkEvent.StepUpdate>().isEmpty())
+        val mdPlan = mdCompleted.filterIsInstance<LinkEvent.PlanUpdate>().single()
+        assertEquals(
+            listOf(
+                PlanStep("step-0", "Read logs", PlanStepStatus.Completed),
+                PlanStep("step-1", "Fix crash", PlanStepStatus.Pending),
+                PlanStep("step-2", "Skip old path", PlanStepStatus.Skipped),
+            ),
+            mdPlan.steps,
+        )
+
+        val dynStart =
+            codex.read(
+                """{"method":"item/started","params":{"item":{"id":"dyn-1","type":"dynamicToolCall","tool":"update_plan","arguments":{"explanation":"Via tool","plan":[{"step":"A","status":"in_progress"}]}}}}""",
+            )
+        assertTrue(dynStart.filterIsInstance<LinkEvent.Step>().isEmpty())
+        assertEquals("Via tool", dynStart.filterIsInstance<LinkEvent.PlanUpdate>().single().steps.single().detail)
+        val dynEnd =
+            codex.read(
+                """{"method":"item/completed","params":{"item":{"id":"dyn-1","type":"dynamicToolCall","tool":"update_plan","status":"completed"}}}""",
+            )
+        assertTrue(dynEnd.filterIsInstance<LinkEvent.StepUpdate>().isEmpty())
+    }
 }
