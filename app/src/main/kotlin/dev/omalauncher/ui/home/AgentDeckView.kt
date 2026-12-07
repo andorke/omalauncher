@@ -1,6 +1,7 @@
 package dev.omalauncher.ui.home
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -14,10 +15,14 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -172,6 +177,7 @@ import dev.omalauncher.voice.AgentUsageTracker
 import dev.omalauncher.voice.ApprovalMode
 import dev.omalauncher.voice.DeckTurnLogEntry
 import dev.omalauncher.voice.PlanStep
+import dev.omalauncher.voice.PlanStepStatus
 import dev.omalauncher.voice.UsageQuotaState
 import dev.omalauncher.voice.VoiceSession
 import kotlinx.coroutines.CancellationException
@@ -471,7 +477,23 @@ fun AgentDeckView(
                         onOpenSmartspace = { smartspaceOpen = !smartspaceOpen },
                     )
                 }
-                if (readyHelp.visible || visibleTaskCount > 0 || needsBackgroundOptIn) {
+                AnimatedVisibility(
+                    visible = readyHelp.visible || visibleTaskCount > 0 || needsBackgroundOptIn,
+                    enter =
+                        fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                            scaleIn(spring(dampingRatio = 0.82f, stiffness = 480f), initialScale = 0.88f) +
+                            expandHorizontally(
+                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
+                                expandFrom = Alignment.End,
+                            ),
+                    exit =
+                        fadeOut(tween(110)) +
+                            scaleOut(tween(110), targetScale = 0.90f) +
+                            shrinkHorizontally(
+                                animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+                                shrinkTowards = Alignment.End,
+                            ),
+                ) {
                     ReadyHelpIndicatorChip(
                         summary = readyHelp,
                         totalTasks = visibleTaskCount,
@@ -1176,8 +1198,14 @@ fun AgentDeckView(
         }
         androidx.compose.animation.AnimatedVisibility(
             visible = tasksSheetOpen,
-            enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 500f), initialScale = 0.93f) + fadeIn(tween(150)),
-            exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
+            enter =
+                slideInVertically(spring(dampingRatio = 0.84f, stiffness = 460f)) { -it / 12 } +
+                    scaleIn(spring(dampingRatio = 0.82f, stiffness = 480f), initialScale = 0.95f) +
+                    fadeIn(tween(160, easing = FastOutSlowInEasing)),
+            exit =
+                slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { -it / 16 } +
+                    scaleOut(tween(120), targetScale = 0.96f) +
+                    fadeOut(tween(110)),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp, start = 6.dp, end = 6.dp).zIndex(8.5f),
         ) {
             AssistantTaskSheet(
@@ -2883,7 +2911,13 @@ private fun CleanConversation(
         tabBusy &&
             !hasPendingApprovalOrInput &&
             (lastMessage?.role != Role.ASSISTANT || isSystemNote(lastMessage.id))
-    val tailKey = (lastMessage?.id.orEmpty() to (lastMessage?.text?.length ?: 0)) to (state.messages.size to needsTrailingTyping)
+    val lastAssistantPlan = lastAssistantId?.let { planForMessage(it) }
+    val tailKey =
+        Triple(
+            lastMessage?.id.orEmpty() to (lastMessage?.text?.length ?: 0),
+            state.messages.size to needsTrailingTyping,
+            lastAssistantPlan?.size to lastAssistantPlan?.count { it.status == PlanStepStatus.Completed || it.status == PlanStepStatus.Skipped },
+        )
     var hasUnreadBelow by remember(tabBin) { mutableStateOf(false) }
     var lastSeenTailKey by remember(tabBin) { mutableStateOf(tailKey) }
     val showJumpButton by remember(stick, listState) {
@@ -3049,6 +3083,12 @@ private fun CleanConversation(
                                         } else {
                                             null
                                         },
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = tween(150, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(110),
+                                            placementSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+                                        ),
                                 )
                             }
                             if (isGroupOpen) {
@@ -3131,6 +3171,11 @@ private fun CleanConversation(
                                                     onCopyText = onCopyText,
                                                     modifier =
                                                         Modifier
+                                                            .animateItem(
+                                                                fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                                                fadeOutSpec = tween(110),
+                                                                placementSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+                                                            )
                                                             .widthIn(max = 324.dp)
                                                             .padding(start = 2.dp),
                                                 )
@@ -3141,6 +3186,11 @@ private fun CleanConversation(
                                                 text = entry.text,
                                                 modifier =
                                                     Modifier
+                                                        .animateItem(
+                                                            fadeInSpec = tween(160, easing = FastOutSlowInEasing),
+                                                            fadeOutSpec = tween(110),
+                                                            placementSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+                                                        )
                                                         .widthIn(max = 324.dp)
                                                         .padding(start = 2.dp),
                                             )
@@ -3157,6 +3207,12 @@ private fun CleanConversation(
                                     running = isRunningTurn,
                                     expanded = planExpanded,
                                     onToggle = { planExpandedOverrides[msg.id] = !planExpanded },
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = tween(180, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(120),
+                                            placementSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                                        ),
                                 )
                             }
                         }
@@ -3171,6 +3227,12 @@ private fun CleanConversation(
                                     onLongPress = {
                                         if (msg.text.isNotBlank()) onMessageLongPress(msg)
                                     },
+                                    modifier =
+                                        Modifier.animateItem(
+                                            fadeInSpec = tween(140, easing = FastOutSlowInEasing),
+                                            fadeOutSpec = tween(100),
+                                            placementSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+                                        ),
                                 )
                             }
                         }
@@ -3967,14 +4029,22 @@ private fun ToolStepCard(
             isRunning -> scheme.primary
             else -> scheme.tertiary
         }
-    val borderCol =
-        when {
-            isError -> scheme.error.copy(alpha = 0.50f)
-            open -> scheme.primary.copy(alpha = 0.45f)
-            else -> scheme.outlineVariant
-        }
-    val cardShape = RoundedCornerShape(14.dp)
-    val cardBg = lerp(scheme.surfaceContainerLow, scheme.surfaceContainerHigh, if (open) 0.50f else 0.22f)
+    val borderCol by animateColorAsState(
+        targetValue =
+            when {
+                isError -> scheme.error.copy(alpha = 0.50f)
+                open -> scheme.primary.copy(alpha = 0.45f)
+                else -> scheme.outlineVariant
+            },
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "toolStepBorder",
+    )
+    val cardShape = remember { RoundedCornerShape(14.dp) }
+    val cardBg by animateColorAsState(
+        targetValue = lerp(scheme.surfaceContainerLow, scheme.surfaceContainerHigh, if (open) 0.50f else 0.22f),
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "toolStepBg",
+    )
 
     Column(
         modifier
@@ -4030,20 +4100,23 @@ private fun ToolStepCard(
             ChevronDownGlyph(color = scheme.onSurfaceVariant, flipped = open)
         }
 
-        if (open) {
-            val detailReveal = remember(tool.id) { Animatable(0f) }
-            LaunchedEffect(tool.id) {
-                detailReveal.animateTo(1f, tween(140, easing = FastOutSlowInEasing))
-            }
+        AnimatedVisibility(
+            visible = open,
+            enter =
+                expandVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(tween(150, easing = FastOutSlowInEasing)),
+            exit =
+                shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(tween(110)),
+        ) {
             val inputLines = remember(tool.input) { formatToolInputLines(tool.input) }
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .graphicsLayer {
-                        val p = detailReveal.value
-                        alpha = p
-                        translationY = (1f - p) * -4.dp.toPx()
-                    }
                     .padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -4276,16 +4349,21 @@ private fun ChevronDownGlyph(
     color: Color,
     flipped: Boolean,
 ) {
-    Canvas(Modifier.size(10.dp)) {
+    val rotationState =
+        animateFloatAsState(
+            targetValue = if (flipped) 180f else 0f,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+            label = "chevronRotation",
+        )
+    Canvas(
+        Modifier
+            .size(10.dp)
+            .graphicsLayer { rotationZ = rotationState.value },
+    ) {
         val u = size.width / 10f
         val s = 1.6f * u
-        if (flipped) {
-            drawLine(color, Offset(2f * u, 6.5f * u), Offset(5f * u, 3.5f * u), s, StrokeCap.Round)
-            drawLine(color, Offset(5f * u, 3.5f * u), Offset(8f * u, 6.5f * u), s, StrokeCap.Round)
-        } else {
-            drawLine(color, Offset(2f * u, 3.5f * u), Offset(5f * u, 6.5f * u), s, StrokeCap.Round)
-            drawLine(color, Offset(5f * u, 6.5f * u), Offset(8f * u, 3.5f * u), s, StrokeCap.Round)
-        }
+        drawLine(color, Offset(2f * u, 3.5f * u), Offset(5f * u, 6.5f * u), s, StrokeCap.Round)
+        drawLine(color, Offset(5f * u, 6.5f * u), Offset(8f * u, 3.5f * u), s, StrokeCap.Round)
     }
 }
 

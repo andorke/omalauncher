@@ -1,5 +1,15 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +57,10 @@ import dev.omalauncher.assistant.TaskCoordinator
 import dev.omalauncher.assistant.TaskDelivery
 import dev.omalauncher.assistant.TaskStatus
 
+private val SheetCardShape = RoundedCornerShape(18.dp)
+private val SheetInnerShape = RoundedCornerShape(12.dp)
+private val TaskCardShape = RoundedCornerShape(14.dp)
+
 @Composable
 fun ReadyHelpIndicatorChip(
     summary: ReadyHelpSummary,
@@ -64,8 +79,16 @@ fun ReadyHelpIndicatorChip(
         }
     val cd = stringResource(R.string.assistant_tasks_badge_cd)
     val highlight = summary.totalActionable > 0 || needsBackgroundOptIn
-    val bg = if (highlight) scheme.primaryContainer else scheme.surfaceContainerHigh
-    val fg = if (highlight) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val bg by animateColorAsState(
+        targetValue = if (highlight) scheme.primaryContainer else scheme.surfaceContainerHigh,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "readyHelpChipBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (highlight) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "readyHelpChipFg",
+    )
     Box(
         modifier =
             modifier
@@ -74,6 +97,7 @@ fun ReadyHelpIndicatorChip(
                 .background(bg)
                 .border(1.dp, scheme.outlineVariant, CircleShape)
                 .clickable(onClick = onClick)
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -99,7 +123,7 @@ fun AssistantTaskSheet(
 ) {
     val state = coordinator.uiState
     val scheme = MaterialTheme.colorScheme
-    val nowMs = System.currentTimeMillis()
+    val nowMs = remember(state) { System.currentTimeMillis() }
     var openedResultText by remember { mutableStateOf<Pair<String, String>?>(null) }
     var noticeRes by remember { mutableStateOf<Int?>(null) }
 
@@ -120,7 +144,7 @@ fun AssistantTaskSheet(
             modifier
                 .fillMaxWidth()
                 .heightIn(max = 500.dp),
-        shape = RoundedCornerShape(18.dp),
+        shape = SheetCardShape,
         color = scheme.surfaceContainerHigh,
         tonalElevation = 4.dp,
     ) {
@@ -158,12 +182,16 @@ fun AssistantTaskSheet(
                 }
             }
 
-            if (needsBackgroundOptIn) {
+            AnimatedVisibility(
+                visible = needsBackgroundOptIn,
+                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 460f), expandFrom = Alignment.Top) + fadeIn(tween(150)),
+                exit = shrinkVertically(spring(dampingRatio = 0.90f, stiffness = 500f), shrinkTowards = Alignment.Top) + fadeOut(tween(110)),
+            ) {
                 Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(SheetInnerShape)
                             .background(scheme.primaryContainer)
                             .clickable(onClick = onEnableBackgroundAndCheck)
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -188,31 +216,43 @@ fun AssistantTaskSheet(
                 )
             }
 
-            noticeRes?.let { resId ->
-                BasicText(
-                    text = stringResource(resId),
-                    style = TextStyle(color = scheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                )
+            AnimatedVisibility(
+                visible = noticeRes != null,
+                enter = expandVertically(spring(dampingRatio = 0.88f, stiffness = 480f), expandFrom = Alignment.Top) + fadeIn(tween(140)),
+                exit = shrinkVertically(spring(dampingRatio = 0.90f, stiffness = 500f), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
+            ) {
+                noticeRes?.let { resId ->
+                    BasicText(
+                        text = stringResource(resId),
+                        style = TextStyle(color = scheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium),
+                    )
+                }
             }
 
-            openedResultText?.let { (title, text) ->
-                Column(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(scheme.surfaceContainer)
-                            .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    BasicText(
-                        text = title,
-                        style = TextStyle(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                    )
-                    BasicText(
-                        text = text,
-                        style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
-                    )
+            AnimatedVisibility(
+                visible = openedResultText != null,
+                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 460f), expandFrom = Alignment.Top) + fadeIn(tween(150)),
+                exit = shrinkVertically(spring(dampingRatio = 0.90f, stiffness = 500f), shrinkTowards = Alignment.Top) + fadeOut(tween(110)),
+            ) {
+                openedResultText?.let { (title, text) ->
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(SheetInnerShape)
+                                .background(scheme.surfaceContainer)
+                                .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        BasicText(
+                            text = title,
+                            style = TextStyle(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        )
+                        BasicText(
+                            text = text,
+                            style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
+                        )
+                    }
                 }
             }
 
@@ -223,7 +263,8 @@ fun AssistantTaskSheet(
                 )
             } else {
                 for (task in visibleTasks) {
-                    TaskItemCard(
+                    key(task.taskId) {
+                        TaskItemCard(
                         task = task,
                         linuxAvailable = linuxAvailable,
                         onAccept = { coordinator.acceptCandidate(task.taskId, allowWebResearch = true, allowBackground = true) },
@@ -265,7 +306,8 @@ fun AssistantTaskSheet(
                         onDelete = { coordinator.deleteTask(task.taskId) },
                         onLater = { coordinator.snoozeCard(task.taskId) },
                         onHideCard = { coordinator.hideCard(task.taskId) },
-                    )
+                        )
+                    }
                 }
             }
 
@@ -312,9 +354,10 @@ private fun TaskItemCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(TaskCardShape)
                 .background(scheme.surfaceContainer)
-                .border(1.dp, scheme.outlineVariant, RoundedCornerShape(14.dp))
+                .border(1.dp, scheme.outlineVariant, TaskCardShape)
+                .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f))
                 .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

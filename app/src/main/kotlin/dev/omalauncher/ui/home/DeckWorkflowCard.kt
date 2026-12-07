@@ -1,6 +1,8 @@
 package dev.omalauncher.ui.home
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,6 +12,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,13 +37,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,6 +62,8 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.PlanStepStatus
+
+private val PlanCardShape = RoundedCornerShape(15.dp)
 
 internal fun summarizePlanProgress(steps: List<PlanStep>): Pair<Int, Int> {
     val done = steps.count { it.status == PlanStepStatus.Completed || it.status == PlanStepStatus.Skipped }
@@ -75,32 +89,47 @@ internal fun DeckWorkflowStepperCard(
     if (steps.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val (done, total) = remember(steps) { summarizePlanProgress(steps) }
-    val hasFailed = steps.any { it.status == PlanStepStatus.Failed }
+    val hasFailed = remember(steps) { steps.any { it.status == PlanStepStatus.Failed } }
+    val hasInProgress = remember(steps) { steps.any { it.status == PlanStepStatus.InProgress } }
     val allDone = total > 0 && done == total && !running && !hasFailed
     val activeStep = remember(steps) { steps.firstOrNull { it.status == PlanStepStatus.InProgress } }
     val progressTarget = if (total > 0) done.toFloat() / total.toFloat() else 0f
-    val animatedProgress by animateFloatAsState(
-        targetValue = progressTarget,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
-        label = "planProgress",
-    )
-    val accentCol =
+    val animatedProgressState =
+        animateFloatAsState(
+            targetValue = progressTarget,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+            label = "planProgress",
+        )
+    val accentTarget =
         when {
             hasFailed -> scheme.error
             allDone -> scheme.tertiary
             else -> scheme.primary
         }
-    val shape = RoundedCornerShape(15.dp)
-    val bg = lerp(scheme.surfaceContainerLow, scheme.primaryContainer, if (running) 0.14f else 0.08f)
-    val borderCol = lerp(scheme.outlineVariant, accentCol, if (running || hasFailed) 0.48f else 0.30f)
+    val accentCol by animateColorAsState(
+        targetValue = accentTarget,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "planAccent",
+    )
+    val bg by animateColorAsState(
+        targetValue = lerp(scheme.surfaceContainerLow, scheme.primaryContainer, if (running) 0.14f else 0.08f),
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "planBg",
+    )
+    val borderCol by animateColorAsState(
+        targetValue = lerp(scheme.outlineVariant, accentTarget, if (running || hasFailed) 0.48f else 0.30f),
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "planBorder",
+    )
+    val pulseState = rememberSharedPlanPulse(active = running || hasInProgress)
 
     Column(
         modifier
             .widthIn(max = 324.dp)
             .fillMaxWidth()
-            .clip(shape)
+            .clip(PlanCardShape)
             .background(bg)
-            .border(1.dp, borderCol, shape),
+            .border(1.dp, borderCol, PlanCardShape),
     ) {
         Column(
             Modifier
@@ -119,7 +148,7 @@ internal fun DeckWorkflowStepperCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (running) {
-                        PlanPulseDot(accentCol)
+                        PlanPulseDot(color = accentCol, pulseState = pulseState)
                     } else {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(accentCol))
                     }
@@ -143,197 +172,286 @@ internal fun DeckWorkflowStepperCard(
                 }
                 PlanChevronGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
             }
-            if (!expanded && running && activeStep != null) {
-                BasicText(
-                    activeStep.detail?.takeIf { it.isNotBlank() } ?: activeStep.label,
-                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(CircleShape)
-                    .background(scheme.outlineVariant.copy(alpha = 0.45f)),
+            AnimatedVisibility(
+                visible = !expanded && running && activeStep != null,
+                enter =
+                    expandVertically(
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
+                        expandFrom = Alignment.Top,
+                    ) + fadeIn(tween(150, easing = FastOutSlowInEasing)),
+                exit =
+                    shrinkVertically(
+                        animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+                        shrinkTowards = Alignment.Top,
+                    ) + fadeOut(tween(100)),
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(animatedProgress.coerceIn(0.02f, 1f))
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(accentCol),
-                )
+                val preview = activeStep?.detail?.takeIf { it.isNotBlank() } ?: activeStep?.label.orEmpty()
+                if (preview.isNotEmpty()) {
+                    BasicText(
+                        preview,
+                        style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            PlanProgressBar(
+                progressState = animatedProgressState,
+                trackColor = scheme.outlineVariant.copy(alpha = 0.45f),
+                fillColor = accentCol,
+            )
         }
 
-        if (expanded) {
-            val reveal = remember { Animatable(0f) }
-            LaunchedEffect(Unit) {
-                reveal.animateTo(1f, tween(150, easing = FastOutSlowInEasing))
-            }
+        AnimatedVisibility(
+            visible = expanded,
+            enter =
+                expandVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(tween(160, easing = FastOutSlowInEasing)),
+            exit =
+                shrinkVertically(
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(tween(110)),
+        ) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .graphicsLayer {
-                        val p = reveal.value
-                        alpha = p
-                        translationY = (1f - p) * -4.dp.toPx()
-                    }
                     .padding(start = 11.dp, end = 11.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 for ((idx, step) in steps.withIndex()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PlanStepBadge(index = idx + 1, status = step.status)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            val labelColor =
-                                when (step.status) {
-                                    PlanStepStatus.Completed -> scheme.onSurfaceVariant
-                                    PlanStepStatus.Skipped -> scheme.onSurfaceVariant.copy(alpha = 0.60f)
-                                    PlanStepStatus.InProgress -> scheme.onSurface
-                                    PlanStepStatus.Failed -> scheme.error
-                                    PlanStepStatus.Pending -> scheme.onSurfaceVariant.copy(alpha = 0.78f)
-                                }
-                            BasicText(
-                                step.label,
-                                style =
-                                    Mono.copy(
-                                        color = labelColor,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.5.sp,
-                                        fontWeight = if (step.status == PlanStepStatus.InProgress) FontWeight.SemiBold else FontWeight.Normal,
-                                        textDecoration = if (step.status == PlanStepStatus.Skipped) TextDecoration.LineThrough else TextDecoration.None,
-                                    ),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val detail = step.detail
-                            if (step.status == PlanStepStatus.InProgress && !detail.isNullOrBlank()) {
-                                BasicText(
-                                    detail,
-                                    style = MonoCode.copy(color = scheme.primary, fontSize = 10.sp),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                    key(step.id, idx) {
+                        PlanStepRow(
+                            index = idx + 1,
+                            step = step,
+                            pulseState = pulseState,
+                        )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PlanStepRow(
+    index: Int,
+    step: PlanStep,
+    pulseState: State<Float>?,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val labelTarget =
+        when (step.status) {
+            PlanStepStatus.Completed -> scheme.onSurfaceVariant
+            PlanStepStatus.Skipped -> scheme.onSurfaceVariant.copy(alpha = 0.60f)
+            PlanStepStatus.InProgress -> scheme.onSurface
+            PlanStepStatus.Failed -> scheme.error
+            PlanStepStatus.Pending -> scheme.onSurfaceVariant.copy(alpha = 0.78f)
+        }
+    val labelColor by animateColorAsState(
+        targetValue = labelTarget,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "planStepLabel",
+    )
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PlanStepBadge(index = index, status = step.status, pulseState = pulseState)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            BasicText(
+                step.label,
+                style =
+                    Mono.copy(
+                        color = labelColor,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.5.sp,
+                        fontWeight = if (step.status == PlanStepStatus.InProgress) FontWeight.SemiBold else FontWeight.Normal,
+                        textDecoration = if (step.status == PlanStepStatus.Skipped) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val detail = step.detail
+            AnimatedVisibility(
+                visible = step.status == PlanStepStatus.InProgress && !detail.isNullOrBlank(),
+                enter =
+                    expandVertically(
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 500f),
+                        expandFrom = Alignment.Top,
+                    ) + fadeIn(tween(140)),
+                exit =
+                    shrinkVertically(
+                        animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+                        shrinkTowards = Alignment.Top,
+                    ) + fadeOut(tween(100)),
+            ) {
+                if (!detail.isNullOrBlank()) {
+                    BasicText(
+                        detail,
+                        style = MonoCode.copy(color = scheme.primary, fontSize = 10.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanProgressBar(
+    progressState: State<Float>,
+    trackColor: Color,
+    fillColor: Color,
+) {
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            .height(3.dp),
+    ) {
+        val radius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = radius,
+        )
+        val fraction = progressState.value.coerceIn(0.02f, 1f)
+        val fillW = (size.width * fraction).coerceAtLeast(size.height)
+        drawRoundRect(
+            color = fillColor,
+            topLeft = Offset.Zero,
+            size = Size(fillW, size.height),
+            cornerRadius = radius,
+        )
+    }
+}
+
+@Composable
+private fun rememberSharedPlanPulse(active: Boolean): State<Float>? {
+    if (!active) return null
+    val infinite = rememberInfiniteTransition(label = "planPulse")
+    return infinite.animateFloat(
+        initialValue = 0.34f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(680, easing = LinearEasing), RepeatMode.Reverse),
+        label = "planPulseAlpha",
+    )
 }
 
 @Composable
 private fun PlanStepBadge(
     index: Int,
     status: PlanStepStatus,
+    pulseState: State<Float>?,
 ) {
     val scheme = MaterialTheme.colorScheme
-    when (status) {
-        PlanStepStatus.Completed ->
-            Box(
-                Modifier
-                    .padding(top = 1.dp)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(scheme.tertiary.copy(alpha = 0.20f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(9.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    drawLine(scheme.tertiary, Offset(w * 0.14f, h * 0.54f), Offset(w * 0.42f, h * 0.80f), 1.7.dp.toPx(), StrokeCap.Round)
-                    drawLine(scheme.tertiary, Offset(w * 0.42f, h * 0.80f), Offset(w * 0.88f, h * 0.22f), 1.7.dp.toPx(), StrokeCap.Round)
+    AnimatedContent(
+        targetState = status,
+        transitionSpec = {
+            (fadeIn(tween(140, easing = FastOutSlowInEasing)) + scaleIn(tween(140, easing = FastOutSlowInEasing), initialScale = 0.78f)) togetherWith
+                (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.84f))
+        },
+        label = "planStepBadge",
+    ) { current ->
+        when (current) {
+            PlanStepStatus.Completed ->
+                Box(
+                    Modifier
+                        .padding(top = 1.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(scheme.tertiary.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(9.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        drawLine(scheme.tertiary, Offset(w * 0.14f, h * 0.54f), Offset(w * 0.42f, h * 0.80f), 1.7.dp.toPx(), StrokeCap.Round)
+                        drawLine(scheme.tertiary, Offset(w * 0.42f, h * 0.80f), Offset(w * 0.88f, h * 0.22f), 1.7.dp.toPx(), StrokeCap.Round)
+                    }
                 }
-            }
-        PlanStepStatus.Skipped ->
-            Box(
-                Modifier
-                    .padding(top = 1.dp)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHighest)
-                    .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.7f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(8.dp)) {
-                    val y = size.height * 0.5f
-                    drawLine(
-                        scheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        Offset(size.width * 0.16f, y),
-                        Offset(size.width * 0.84f, y),
-                        1.5.dp.toPx(),
-                        StrokeCap.Round,
+            PlanStepStatus.Skipped ->
+                Box(
+                    Modifier
+                        .padding(top = 1.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHighest)
+                        .border(0.8.dp, scheme.outlineVariant.copy(alpha = 0.7f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(8.dp)) {
+                        val y = size.height * 0.5f
+                        drawLine(
+                            scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            Offset(size.width * 0.16f, y),
+                            Offset(size.width * 0.84f, y),
+                            1.5.dp.toPx(),
+                            StrokeCap.Round,
+                        )
+                    }
+                }
+            PlanStepStatus.InProgress ->
+                Box(
+                    Modifier
+                        .padding(top = 1.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primary.copy(alpha = 0.20f))
+                        .border(1.dp, scheme.primary.copy(alpha = 0.55f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlanPulseDot(color = scheme.primary, pulseState = pulseState)
+                }
+            PlanStepStatus.Failed ->
+                Box(
+                    Modifier
+                        .padding(top = 1.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(scheme.error.copy(alpha = 0.20f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.size(8.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val s = 1.6.dp.toPx()
+                        drawLine(scheme.error, Offset(w * 0.2f, h * 0.2f), Offset(w * 0.8f, h * 0.8f), s, StrokeCap.Round)
+                        drawLine(scheme.error, Offset(w * 0.8f, h * 0.2f), Offset(w * 0.2f, h * 0.8f), s, StrokeCap.Round)
+                    }
+                }
+            PlanStepStatus.Pending ->
+                Box(
+                    Modifier
+                        .padding(top = 1.dp)
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(scheme.surfaceContainerHighest)
+                        .border(0.8.dp, scheme.outlineVariant, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(
+                        index.toString(),
+                        style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
                     )
                 }
-            }
-        PlanStepStatus.InProgress ->
-            Box(
-                Modifier
-                    .padding(top = 1.dp)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primary.copy(alpha = 0.20f))
-                    .border(1.dp, scheme.primary.copy(alpha = 0.55f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                PlanPulseDot(scheme.primary)
-            }
-        PlanStepStatus.Failed ->
-            Box(
-                Modifier
-                    .padding(top = 1.dp)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(scheme.error.copy(alpha = 0.20f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Canvas(Modifier.size(8.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val s = 1.6.dp.toPx()
-                    drawLine(scheme.error, Offset(w * 0.2f, h * 0.2f), Offset(w * 0.8f, h * 0.8f), s, StrokeCap.Round)
-                    drawLine(scheme.error, Offset(w * 0.8f, h * 0.2f), Offset(w * 0.2f, h * 0.8f), s, StrokeCap.Round)
-                }
-            }
-        PlanStepStatus.Pending ->
-            Box(
-                Modifier
-                    .padding(top = 1.dp)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(scheme.surfaceContainerHighest)
-                    .border(0.8.dp, scheme.outlineVariant, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    index.toString(),
-                    style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                )
-            }
+        }
     }
 }
 
 @Composable
-private fun PlanPulseDot(color: Color) {
-    val infinite = rememberInfiniteTransition(label = "planDot")
-    val pulse =
-        infinite.animateFloat(
-            initialValue = 0.32f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(680, easing = LinearEasing), RepeatMode.Reverse),
-            label = "planDotPulse",
-        )
+private fun PlanPulseDot(
+    color: Color,
+    pulseState: State<Float>?,
+) {
     Canvas(Modifier.size(6.dp)) {
-        val p = pulse.value
+        val p = pulseState?.value ?: 1f
         val c = Offset(size.width * 0.5f, size.height * 0.5f)
         drawCircle(color = color.copy(alpha = 0.28f * p), radius = size.minDimension * 0.5f, center = c)
         drawCircle(color = color.copy(alpha = p), radius = size.minDimension * 0.32f, center = c)
@@ -345,15 +463,20 @@ private fun PlanChevronGlyph(
     color: Color,
     flipped: Boolean,
 ) {
-    Canvas(Modifier.size(10.dp)) {
+    val rotationState =
+        animateFloatAsState(
+            targetValue = if (flipped) 180f else 0f,
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+            label = "planChevron",
+        )
+    Canvas(
+        Modifier
+            .size(10.dp)
+            .graphicsLayer { rotationZ = rotationState.value },
+    ) {
         val u = size.width / 10f
         val s = 1.6f * u
-        if (flipped) {
-            drawLine(color, Offset(2f * u, 6.5f * u), Offset(5f * u, 3.5f * u), s, StrokeCap.Round)
-            drawLine(color, Offset(5f * u, 3.5f * u), Offset(8f * u, 6.5f * u), s, StrokeCap.Round)
-        } else {
-            drawLine(color, Offset(2f * u, 3.5f * u), Offset(5f * u, 6.5f * u), s, StrokeCap.Round)
-            drawLine(color, Offset(5f * u, 6.5f * u), Offset(8f * u, 3.5f * u), s, StrokeCap.Round)
-        }
+        drawLine(color, Offset(2f * u, 3.5f * u), Offset(5f * u, 6.5f * u), s, StrokeCap.Round)
+        drawLine(color, Offset(5f * u, 6.5f * u), Offset(8f * u, 3.5f * u), s, StrokeCap.Round)
     }
 }
