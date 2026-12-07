@@ -12,10 +12,13 @@ import dev.omalauncher.widgets.lang.Value
 class AssistantTasksBridge(
     private val stateProvider: () -> AssistantState,
     private val artifactReader: (TaskArtifactRef) -> String? = { null },
-    private val onCreateTask: ((goal: String, constraints: List<String>) -> AssistantTask?)? = null,
+    private val onWatch: ((goal: String, constraints: List<String>) -> AssistantTask?)? = null,
+    private val onPause: ((taskId: String) -> AssistantTask?)? = null,
+    private val onResume: ((taskId: String) -> AssistantTask?)? = null,
+    private val onStop: ((taskId: String) -> AssistantTask?)? = null,
 ) {
     internal fun handle(args: List<String>): PhoneBridge.Answer {
-        if (args.isEmpty()) return PhoneBridge.Answer.Usage("tasks list | tasks show <id> | tasks add <goal> [constraints]")
+        if (args.isEmpty()) return PhoneBridge.Answer.Usage("tasks list | show <id> | watch <goal> [constraints] | pause <id> | resume <id> | stop <id>")
         return when (args[0]) {
             "list" -> {
                 if (args.size != 1) return PhoneBridge.Answer.Usage("tasks list")
@@ -26,39 +29,73 @@ class AssistantTasksBridge(
                 if (args.size != 2 || id.isEmpty()) return PhoneBridge.Answer.Usage("tasks show <id>")
                 showTask(id)
             }
-            "add" -> {
+            "watch" -> {
                 val goal = args.getOrNull(1)?.trim().orEmpty()
-                if (args.size !in 2..3 || goal.isEmpty()) return PhoneBridge.Answer.Usage("tasks add <goal> [constraints]")
+                if (args.size !in 2..3 || goal.isEmpty()) return PhoneBridge.Answer.Usage("tasks watch <goal> [constraints]")
                 val constraints =
                     args.getOrNull(2)
                         ?.split(',', ';')
                         ?.map { it.trim() }
                         ?.filter { it.isNotEmpty() }
                         .orEmpty()
-                addTask(goal, constraints)
+                watchTask(goal, constraints)
             }
-            else -> PhoneBridge.Answer.Usage("tasks supports list, show <id>, and add <goal> [constraints]")
+            "pause" -> {
+                val id = args.getOrNull(1)?.trim().orEmpty()
+                if (args.size != 2 || id.isEmpty()) return PhoneBridge.Answer.Usage("tasks pause <id>")
+                mutateLifecycle(id, onPause)
+            }
+            "resume" -> {
+                val id = args.getOrNull(1)?.trim().orEmpty()
+                if (args.size != 2 || id.isEmpty()) return PhoneBridge.Answer.Usage("tasks resume <id>")
+                mutateLifecycle(id, onResume)
+            }
+            "stop" -> {
+                val id = args.getOrNull(1)?.trim().orEmpty()
+                if (args.size != 2 || id.isEmpty()) return PhoneBridge.Answer.Usage("tasks stop <id>")
+                mutateLifecycle(id, onStop)
+            }
+            else -> PhoneBridge.Answer.Usage("tasks supports list, show <id>, watch <goal> [constraints], pause <id>, resume <id>, stop <id>")
         }
     }
 
-    private fun addTask(
+    private fun watchTask(
         goal: String,
         constraints: List<String>,
     ): PhoneBridge.Answer {
-        val creator = onCreateTask ?: return PhoneBridge.Answer.Denied("task creation unavailable")
-        val created = creator(goal, constraints) ?: return PhoneBridge.Answer.Error("cannot create task")
+        val creator = onWatch ?: return PhoneBridge.Answer.Denied("watch unavailable")
+        val created = creator(goal, constraints) ?: return PhoneBridge.Answer.Error("cannot create watch")
         val state = stateProvider()
         val payload =
             Obj(
                 linkedMapOf(
-                    "created" to Bool(true),
+                    "watching" to Bool(true),
                     "id" to Str(created.taskId),
                     "title" to Str(created.title),
                     "goal" to Str(created.goal),
                     "status" to Str(created.status.name),
                     "constraints" to Lst(created.constraints.map(::Str)),
                     "allowBackground" to Bool(created.scope.allowBackground),
+                    "allowWebResearch" to Bool(created.scope.allowWebResearch),
                     "backgroundEnabled" to Bool(state.settings.backgroundEnabled),
+                    "needsBackgroundToggle" to Bool(!state.settings.backgroundEnabled),
+                ),
+            )
+        return PhoneBridge.Answer.Ok(payload)
+    }
+
+    private fun mutateLifecycle(
+        taskId: String,
+        action: ((String) -> AssistantTask?)?,
+    ): PhoneBridge.Answer {
+        val fn = action ?: return PhoneBridge.Answer.Denied("task control unavailable")
+        val updated = fn(taskId) ?: return PhoneBridge.Answer.Error("task not found: $taskId")
+        val payload =
+            Obj(
+                linkedMapOf(
+                    "id" to Str(updated.taskId),
+                    "title" to Str(updated.title),
+                    "status" to Str(updated.status.name),
                 ),
             )
         return PhoneBridge.Answer.Ok(payload)

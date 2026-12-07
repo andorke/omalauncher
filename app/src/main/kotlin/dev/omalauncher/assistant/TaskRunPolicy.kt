@@ -113,6 +113,17 @@ object TaskRunPolicy {
                         TaskExecutionProfile.RESTRICTED_RESEARCH ->
                             if (allowWebResearch) "Read,WebSearch,WebFetch" else "Read"
                     }
+                val permissionArgs =
+                    when (profile) {
+                        TaskExecutionProfile.SNAPSHOT_ONLY ->
+                            "--permission-mode dontAsk --permission-prompt-tool stdio"
+                        TaskExecutionProfile.RESTRICTED_RESEARCH ->
+                            if (allowWebResearch) {
+                                "--allowedTools ${shellQuote("WebSearch,WebFetch")} --permission-mode default --permission-prompt-tool stdio"
+                            } else {
+                                "--permission-mode default --permission-prompt-tool stdio"
+                            }
+                    }
                 val command =
                     "cd ${shellQuote(cleanSandbox)} && exec claude -p " +
                         "--input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
@@ -120,7 +131,7 @@ object TaskRunPolicy {
                         "--tools ${shellQuote(toolsArg)} " +
                         "--disallowedTools ${shellQuote(disallowed.sorted().joinToString(","))} " +
                         "--strict-mcp-config --mcp-config ${shellQuote("{\"mcpServers\":{}}")} " +
-                        "--permission-mode dontAsk --permission-prompt-tool stdio"
+                        permissionArgs
                 BackendCapability.Verified(
                     bin = cleanBin,
                     version = version,

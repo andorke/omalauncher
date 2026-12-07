@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
@@ -45,28 +44,28 @@ import dev.omalauncher.assistant.TaskBlockReason
 import dev.omalauncher.assistant.TaskCardAction
 import dev.omalauncher.assistant.TaskCoordinator
 import dev.omalauncher.assistant.TaskDelivery
-import dev.omalauncher.assistant.TaskSource
-import dev.omalauncher.assistant.TaskSourceAvailability
 import dev.omalauncher.assistant.TaskStatus
 
 @Composable
 fun ReadyHelpIndicatorChip(
     summary: ReadyHelpSummary,
     totalTasks: Int,
+    needsBackgroundOptIn: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val count = if (summary.totalActionable > 0) summary.totalActionable else totalTasks
     val label =
-        if (count > 0) {
-            stringResource(R.string.assistant_tasks_badge, count)
-        } else {
-            stringResource(R.string.assistant_tasks_chip_idle)
+        when {
+            needsBackgroundOptIn -> stringResource(R.string.assistant_tasks_enable_bg_cta)
+            count > 0 -> stringResource(R.string.assistant_tasks_badge, count)
+            else -> stringResource(R.string.assistant_tasks_chip_idle)
         }
     val cd = stringResource(R.string.assistant_tasks_badge_cd)
-    val bg = if (summary.totalActionable > 0) scheme.primaryContainer else scheme.surfaceContainerHigh
-    val fg = if (summary.totalActionable > 0) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val highlight = summary.totalActionable > 0 || needsBackgroundOptIn
+    val bg = if (highlight) scheme.primaryContainer else scheme.surfaceContainerHigh
+    val fg = if (highlight) scheme.onPrimaryContainer else scheme.onSurfaceVariant
     Box(
         modifier =
             modifier
@@ -94,21 +93,15 @@ fun AssistantTaskSheet(
     coordinator: TaskCoordinator,
     linuxAvailable: Boolean,
     onContinueTask: (String) -> Unit,
-    onScanSources: () -> Unit,
-    onAddFileSource: (String) -> Boolean,
+    onEnableBackgroundAndCheck: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state = coordinator.uiState
-    val busy = coordinator.busyOperation
     val scheme = MaterialTheme.colorScheme
     val nowMs = System.currentTimeMillis()
     var openedResultText by remember { mutableStateOf<Pair<String, String>?>(null) }
     var noticeRes by remember { mutableStateOf<Int?>(null) }
-    var createOpen by remember { mutableStateOf(false) }
-    var newGoal by remember { mutableStateOf("") }
-    var newConstraints by remember { mutableStateOf("") }
-    var newFilePath by remember { mutableStateOf("") }
 
     val visibleTasks =
         remember(state, nowMs) {
@@ -116,14 +109,17 @@ fun AssistantTaskSheet(
                 .filter { TaskDelivery.isCardVisible(it, state.presentations[it.taskId], nowMs) }
                 .sortedWith(compareBy<AssistantTask>({ it.isTerminal }, { it.status == TaskStatus.Paused }, { -it.updatedAtMs }))
         }
-    val sources = remember(state) { state.sources.values.sortedBy { it.label.lowercase() } }
-    val hasEnabledSources = remember(sources) { sources.any { it.enabled && it.availability != TaskSourceAvailability.REVOKED } }
+    val needsBackgroundOptIn =
+        remember(state) {
+            !state.settings.backgroundEnabled &&
+                state.tasks.values.any { !it.isTerminal && it.scope.allowBackground }
+        }
 
     Surface(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(max = 540.dp),
+                .heightIn(max = 500.dp),
         shape = RoundedCornerShape(18.dp),
         color = scheme.surfaceContainerHigh,
         tonalElevation = 4.dp,
@@ -145,74 +141,42 @@ fun AssistantTaskSheet(
                     text = stringResource(R.string.assistant_tasks_title),
                     style = TextStyle(color = scheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ActionPill(stringResource(R.string.assistant_tasks_action_new)) { createOpen = !createOpen }
-                    if (linuxAvailable && hasEnabledSources) {
-                        ActionPill(
-                            if (busy) stringResource(R.string.assistant_tasks_scanning) else stringResource(R.string.assistant_tasks_action_scan),
-                        ) {
-                            if (!busy) onScanSources()
-                        }
-                    }
-                    val closeCd = stringResource(R.string.assistant_tasks_close_cd)
-                    Box(
-                        modifier =
-                            Modifier
-                                .semantics { contentDescription = closeCd }
-                                .clip(CircleShape)
-                                .background(scheme.surfaceContainerHighest)
-                                .clickable(onClick = onDismiss)
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        BasicText(
-                            text = stringResource(R.string.assistant_tasks_action_cancel),
-                            style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
-                        )
-                    }
+                val closeCd = stringResource(R.string.assistant_tasks_close_cd)
+                Box(
+                    modifier =
+                        Modifier
+                            .semantics { contentDescription = closeCd }
+                            .clip(CircleShape)
+                            .background(scheme.surfaceContainerHighest)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    BasicText(
+                        text = stringResource(R.string.assistant_tasks_action_cancel),
+                        style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
+                    )
                 }
             }
 
-            if (createOpen) {
-                Column(
+            if (needsBackgroundOptIn) {
+                Box(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(scheme.surfaceContainer)
-                            .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .background(scheme.primaryContainer)
+                            .clickable(onClick = onEnableBackgroundAndCheck)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
-                    OutlinedTextField(
-                        value = newGoal,
-                        onValueChange = { newGoal = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { BasicText(stringResource(R.string.assistant_tasks_goal_hint), style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 11.sp)) },
-                    )
-                    OutlinedTextField(
-                        value = newConstraints,
-                        onValueChange = { newConstraints = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { BasicText(stringResource(R.string.assistant_tasks_constraints_hint), style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 11.sp)) },
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ActionPill(stringResource(R.string.assistant_tasks_action_save)) {
-                            val goalText = newGoal.trim()
-                            if (goalText.isNotEmpty()) {
-                                val cons = newConstraints.split(',').map { it.trim() }.filter { it.isNotEmpty() }
-                                coordinator.createManualTask(
-                                    title = goalText.take(64),
-                                    goal = goalText,
-                                    constraints = cons,
-                                    sourceIds = sources.filter { it.enabled }.map { it.sourceId }.toSet(),
-                                    allowBackground = false,
-                                )
-                                newGoal = ""
-                                newConstraints = ""
-                                createOpen = false
-                            }
-                        }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        BasicText(
+                            text = stringResource(R.string.assistant_tasks_enable_bg_cta),
+                            style = TextStyle(color = scheme.onPrimaryContainer, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        )
+                        BasicText(
+                            text = stringResource(R.string.assistant_tasks_background_hint),
+                            style = TextStyle(color = scheme.onPrimaryContainer, fontSize = 11.sp),
+                        )
                     }
                 }
             }
@@ -262,7 +226,7 @@ fun AssistantTaskSheet(
                     TaskItemCard(
                         task = task,
                         linuxAvailable = linuxAvailable,
-                        onAccept = { coordinator.acceptCandidate(task.taskId) },
+                        onAccept = { coordinator.acceptCandidate(task.taskId, allowWebResearch = true, allowBackground = true) },
                         onOpenResult = {
                             when (val outcome = coordinator.handleCardAction(TaskCardAction.OpenResult(task.taskId, task.revision))) {
                                 is CardActionOutcome.ResultOpened -> {
@@ -282,7 +246,7 @@ fun AssistantTaskSheet(
                                 else -> Unit
                             }
                         },
-                        onContinue = {
+                        onCheckNow = {
                             when (coordinator.handleCardAction(TaskCardAction.ContinueTask(task.taskId, task.revision))) {
                                 is CardActionOutcome.ReadyToContinue -> {
                                     noticeRes = null
@@ -301,41 +265,6 @@ fun AssistantTaskSheet(
                         onDelete = { coordinator.deleteTask(task.taskId) },
                         onLater = { coordinator.snoozeCard(task.taskId) },
                         onHideCard = { coordinator.hideCard(task.taskId) },
-                        onToggleTaskBackground = { allowed -> coordinator.setTaskBackgroundAllowed(task.taskId, allowed) },
-                    )
-                }
-            }
-
-            BasicText(
-                text = stringResource(R.string.assistant_tasks_sources_heading),
-                style = TextStyle(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = newFilePath,
-                    onValueChange = { newFilePath = it },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    label = { BasicText(stringResource(R.string.assistant_tasks_add_file_hint), style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 11.sp)) },
-                )
-                ActionPill(stringResource(R.string.assistant_tasks_action_add_file)) {
-                    if (onAddFileSource(newFilePath)) newFilePath = ""
-                }
-            }
-            if (sources.isEmpty()) {
-                BasicText(
-                    text = stringResource(R.string.assistant_tasks_sources_empty),
-                    style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
-                )
-            } else {
-                for (source in sources) {
-                    SourceToggleRow(
-                        source = source,
-                        onToggle = { enabled -> coordinator.setSourceEnabled(source.sourceId, enabled) },
                     )
                 }
             }
@@ -348,7 +277,9 @@ fun AssistantTaskSheet(
                 title = stringResource(R.string.assistant_tasks_background_toggle),
                 hint = stringResource(R.string.assistant_tasks_background_hint),
                 checked = state.settings.backgroundEnabled,
-                onCheckedChange = { enabled -> coordinator.setBackgroundEnabled(enabled, linuxAvailable) },
+                onCheckedChange = { enabled ->
+                    if (enabled) onEnableBackgroundAndCheck() else coordinator.setBackgroundEnabled(false, linuxAvailable)
+                },
             )
             SettingToggleRow(
                 title = stringResource(R.string.assistant_tasks_notifications_toggle),
@@ -367,7 +298,7 @@ private fun TaskItemCard(
     linuxAvailable: Boolean,
     onAccept: () -> Unit,
     onOpenResult: () -> Unit,
-    onContinue: () -> Unit,
+    onCheckNow: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onDone: () -> Unit,
@@ -375,7 +306,6 @@ private fun TaskItemCard(
     onDelete: () -> Unit,
     onLater: () -> Unit,
     onHideCard: () -> Unit,
-    onToggleTaskBackground: (Boolean) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(
@@ -405,11 +335,11 @@ private fun TaskItemCard(
                 style = TextStyle(color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
             )
         }
-        task.sourceRefs.firstOrNull()?.quote?.takeIf { it.isNotBlank() }?.let { quote ->
+        task.result?.summary?.takeIf { it.isNotBlank() }?.let { summary ->
             BasicText(
-                text = "${stringResource(R.string.assistant_tasks_origin_label)}: $quote",
-                style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 11.sp),
-                maxLines = 2,
+                text = summary,
+                style = TextStyle(color = scheme.onSurface, fontSize = 12.sp),
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -422,31 +352,6 @@ private fun TaskItemCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val stepText = task.questionForUser?.takeIf { it.isNotBlank() } ?: task.nextStep
-        if (stepText.isNotBlank()) {
-            BasicText(
-                text = "${stringResource(R.string.assistant_tasks_next_step_label)}: $stepText",
-                style = TextStyle(color = scheme.onSurface, fontSize = 12.sp),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (task.isAccepted) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    text = stringResource(R.string.assistant_tasks_task_bg_toggle),
-                    style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 11.sp),
-                )
-                Switch(
-                    checked = task.scope.allowBackground,
-                    onCheckedChange = onToggleTaskBackground,
-                )
-            }
-        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -458,7 +363,7 @@ private fun TaskItemCard(
                 ActionPill(stringResource(R.string.assistant_tasks_action_open_result), onOpenResult)
             }
             if (task.isAccepted && task.status != TaskStatus.Paused && linuxAvailable) {
-                ActionPill(stringResource(R.string.assistant_tasks_action_continue), onContinue)
+                ActionPill(stringResource(R.string.assistant_tasks_action_check_now), onCheckNow)
             }
             if (task.status == TaskStatus.Paused) {
                 ActionPill(stringResource(R.string.assistant_tasks_action_resume), onResume)
@@ -493,46 +398,6 @@ private fun ActionPill(
         BasicText(
             text = label,
             style = TextStyle(color = scheme.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-        )
-    }
-}
-
-@Composable
-private fun SourceToggleRow(
-    source: TaskSource,
-    onToggle: (Boolean) -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val statusText =
-        when {
-            source.availability == TaskSourceAvailability.REVOKED -> stringResource(R.string.assistant_tasks_source_revoked)
-            source.availability == TaskSourceAvailability.UNAVAILABLE -> stringResource(R.string.assistant_tasks_source_unavailable)
-            source.enabled -> stringResource(R.string.assistant_tasks_source_on)
-            else -> stringResource(R.string.assistant_tasks_source_off)
-        }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BasicText(
-                text = source.label,
-                style = TextStyle(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium),
-            )
-            BasicText(
-                text =
-                    if (source.incompleteCoverage) {
-                        "$statusText · ${stringResource(R.string.assistant_tasks_source_incomplete)}"
-                    } else {
-                        statusText
-                    },
-                style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 11.sp),
-            )
-        }
-        Switch(
-            checked = source.enabled && source.availability != TaskSourceAvailability.REVOKED,
-            onCheckedChange = onToggle,
         )
     }
 }

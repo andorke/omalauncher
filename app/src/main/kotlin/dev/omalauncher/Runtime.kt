@@ -196,7 +196,11 @@ class Runtime(
                     chatProvider = AgentHubChatProvider({ if (agentHubLazy.isInitialized()) agentHub else null }, File(context.filesDir, "voice")),
                     fileProvider = PhoneFolderFileProvider({ phoneFolders }, { uri -> context.contentResolver.openInputStream(uri) }),
                 )
-            val transport = ProotTaskExecutionTransport(AgentConnectionFactory(proot, dispatchOnMain = false))
+            val transport =
+                ProotTaskExecutionTransport(
+                    connectionFactory = AgentConnectionFactory(proot, dispatchOnMain = false),
+                    awaitProxyReady = { bin -> proxyBridge.awaitReadyForBin(bin) },
+                )
             val discovery =
                 TaskDiscovery(
                     SnapshotDiscoveryModelClient(
@@ -586,6 +590,9 @@ class Runtime(
         widgets.linuxChanged(true)
         computerLink.linuxChanged(true)
         deviceSync.linuxChanged(true)
+        if (assistantTasks.store.snapshot().settings.backgroundEnabled) {
+            assistantTasks.setBackgroundEnabled(true, linuxAvailable = true)
+        }
         refreshApps()
         withContext(Dispatchers.IO) { updates.load() }
         scope.launch {
@@ -892,6 +899,15 @@ class Runtime(
     }
 
     fun addAssistantFileSource(relativePath: String): Boolean = assistantTasks.addFileSource(relativePath) != null
+
+    fun enableAssistantBackgroundAndCheck() {
+        assistantTasks.setBackgroundEnabled(true, linuxAvailable = linux)
+        if (linux) {
+            scope.launch(Dispatchers.IO) {
+                runAssistantBackgroundTick()
+            }
+        }
+    }
 
     fun scanAssistantSources() {
         if (!linux) return

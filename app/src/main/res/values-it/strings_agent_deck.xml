@@ -318,4 +318,6 @@
     <string name="assistant_tasks_task_bg_toggle">Consenti background</string>
     <string name="assistant_tasks_blocked_reason">Bloccata: %1$s</string>
     <string name="assistant_tasks_created_note">Attività salvata: %1$s</string>
+    <string name="assistant_tasks_enable_bg_cta">Attiva background</string>
+    <string name="assistant_tasks_action_check_now">Controlla ora</string>
 </resources>

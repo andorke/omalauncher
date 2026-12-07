@@ -318,4 +318,6 @@
     <string name="assistant_tasks_task_bg_toggle">バックグラウンド許可</string>
     <string name="assistant_tasks_blocked_reason">停止: %1$s</string>
     <string name="assistant_tasks_created_note">タスクを保存しました: %1$s</string>
+    <string name="assistant_tasks_enable_bg_cta">バックグラウンドを有効化</string>
+    <string name="assistant_tasks_action_check_now">今すぐ確認</string>
 </resources>

@@ -87,9 +87,10 @@ omalauncher get Camera/IMG_1.jpg .          # copy from one into Linux
 omalauncher put report.pdf Documents        # and back
 omalauncher pick              # Android's file picker; what you pick is copied to ~/Downloads
 omalauncher devices          # the other phones and Omarchy computers that sync with this one
-omalauncher tasks list       # read-only summary of saved assistant tasks
-omalauncher tasks show <id>  # read-only details of one saved task within connected sources
-omalauncher tasks add <goal> [constraints]  # save a new task from chat (background stays off)
+omalauncher tasks list       # JSON summary of active watches and tasks
+omalauncher tasks show <id>  # JSON details and last result of one watch/task
+omalauncher tasks watch <goal> [constraints]  # register a background watch from chat
+omalauncher tasks pause|resume|stop <id>      # control a saved watch from chat
 omalauncher version          # the launcher's version and the commands it has
 ```
 
@@ -102,10 +103,11 @@ task is done. `phone`, its name before 0.20, still works.
 
 ### Assistant tasks (opt-in background follow-through)
 
-Long-running tasks can be created directly by text from the prompt bar
-(`дело: ...`, `/task ...`, `создай дело ...`) or from a normal agent chat via
-`omalauncher tasks add`, and managed via the compact **Tasks** indicator in
-AgentDeck without replacing the active conversation, queue, or empty-chat prompts.
+Background watches are created naturally from normal agent chat (e.g. ask the
+agent to keep checking something periodically — it calls `omalauncher tasks watch`,
+`list`, `pause`, `resume`, `stop`), and appear as a compact indicator in AgentDeck
+only when something is actively watched, needs a one-tap background opt-in, or has
+a ready result. Empty-chat prompts stay untouched.
 
 - **Off by default**: both background follow-through and task notifications start
   disabled on fresh installs and upgrades. Existing chats, queues, `USER_PROMPT.md`,

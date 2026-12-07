@@ -318,4 +318,6 @@
     <string name="assistant_tasks_task_bg_toggle">اجازه پس‌زمینه</string>
     <string name="assistant_tasks_blocked_reason">مسدود: %1$s</string>
     <string name="assistant_tasks_created_note">کار ذخیره شد: %1$s</string>
+    <string name="assistant_tasks_enable_bg_cta">فعال کردن پس‌زمینه</string>
+    <string name="assistant_tasks_action_check_now">بررسی الان</string>
 </resources>

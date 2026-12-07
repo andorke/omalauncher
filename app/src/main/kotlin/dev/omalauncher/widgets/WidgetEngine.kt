@@ -1202,10 +1202,17 @@ class WidgetEngine(
             `omalauncher shell <cmd>` (в foss-сборке через Shizuku), `omalauncher proxy [status|restart]` (статус и перезапуск
             мобильного SSH-прокси из `~/.config/omalauncher/proxy.json`) (при наличии разрешений).
             `omalauncher notify <title> [text]` показывает уведомление на телефоне; `omalauncher share <file>...` открывает
-            системное меню «Поделиться»; `omalauncher tasks list` и `omalauncher tasks show <id>` возвращают JSON со
-            статусами и результатами сохранённых дел ассистента, а `omalauncher tasks add <goal> [constraints]`
-            сохраняет новое дело по просьбе пользователя в чате (без включения фона и изменения прав);
-            `omalauncher version` печатает версию лаунчера и список доступных команд.
+            системное меню «Поделиться»; `omalauncher version` печатает версию лаунчера и список доступных команд.
+
+            ## Фоновые наблюдения (`omalauncher tasks`)
+
+            Когда пользователь в обычном разговоре просит периодически проверять что-то («посматривай иногда…»,
+            «проверяй раз в…», «следи за…», «как появится — скажи»), вызывай `omalauncher tasks watch "<цель и что
+            считать найденным>" ["<ограничения>"]`. Если в JSON-ответе `needsBackgroundToggle: true`, коротко напиши
+            пользователю, что наблюдение сохранено и для автопроверки нужно один раз нажать «Включить фон» на плашке
+            сверху. На вопросы «за чем ты следишь / что проверяешь» вызывай `omalauncher tasks list` и
+            `omalauncher tasks show <id>`. На просьбы остановить или поставить на паузу вызывай
+            `omalauncher tasks pause <id>`, `omalauncher tasks resume <id>` или `omalauncher tasks stop <id>`.
 
             ## Другие устройства
 

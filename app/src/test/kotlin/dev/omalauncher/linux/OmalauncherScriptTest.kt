@@ -172,14 +172,22 @@ class OmalauncherScriptTest {
         assertEquals("{\"readOnly\":true,\"id\":\"t1\"}\n", showRun.out)
         assertEquals(listOf("tasks", "show", "t1"), received)
 
-        answer = { "ok\n{\"created\":true,\"id\":\"t2\"}" }
-        val addRun = run("tasks", "add", "Find tickets", "direct")
-        assertEquals(0, addRun.code)
-        assertEquals("{\"created\":true,\"id\":\"t2\"}\n", addRun.out)
-        assertEquals(listOf("tasks", "add", "Find tickets", "direct"), received)
+        answer = { "ok\n{\"watching\":true,\"id\":\"t2\"}" }
+        val watchRun = run("tasks", "watch", "Find tickets", "direct")
+        assertEquals(0, watchRun.code)
+        assertEquals("{\"watching\":true,\"id\":\"t2\"}\n", watchRun.out)
+        assertEquals(listOf("tasks", "watch", "Find tickets", "direct"), received)
+
+        answer = { "ok\n{\"id\":\"t2\",\"status\":\"Paused\"}" }
+        assertEquals(0, run("tasks", "pause", "t2").code)
+        assertEquals(listOf("tasks", "pause", "t2"), received)
+        assertEquals(0, run("tasks", "resume", "t2").code)
+        assertEquals(listOf("tasks", "resume", "t2"), received)
+        assertEquals(0, run("tasks", "stop", "t2").code)
+        assertEquals(listOf("tasks", "stop", "t2"), received)
 
         received = null
-        for (bad in listOf(arrayOf("tasks"), arrayOf("tasks", "list", "extra"), arrayOf("tasks", "show"), arrayOf("tasks", "add"), arrayOf("tasks", "delete", "t1"), arrayOf("tasks", "enable"))) {
+        for (bad in listOf(arrayOf("tasks"), arrayOf("tasks", "list", "extra"), arrayOf("tasks", "show"), arrayOf("tasks", "watch"), arrayOf("tasks", "pause"), arrayOf("tasks", "stop"), arrayOf("tasks", "delete", "t1"), arrayOf("tasks", "enable"))) {
             assertEquals(bad.joinToString(" "), 2, run(*bad).code)
         }
         assertEquals(null, received)

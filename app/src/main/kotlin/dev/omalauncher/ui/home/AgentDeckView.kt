@@ -443,6 +443,16 @@ fun AgentDeckView(
     var tasksSheetOpen by remember { mutableStateOf(false) }
     val assistantState = runtime.assistantTasks.uiState
     val readyHelp = remember(assistantState) { dev.omalauncher.assistant.TaskDelivery.readyHelpSummary(assistantState, System.currentTimeMillis()) }
+    val visibleTaskCount =
+        remember(assistantState) {
+            val now = System.currentTimeMillis()
+            assistantState.tasks.values.count { dev.omalauncher.assistant.TaskDelivery.isCardVisible(it, assistantState.presentations[it.taskId], now) }
+        }
+    val needsBackgroundOptIn =
+        remember(assistantState) {
+            !assistantState.settings.backgroundEnabled &&
+                assistantState.tasks.values.any { !it.isTerminal && it.scope.allowBackground }
+        }
 
     Box(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -461,15 +471,18 @@ fun AgentDeckView(
                         onOpenSmartspace = { smartspaceOpen = !smartspaceOpen },
                     )
                 }
-                ReadyHelpIndicatorChip(
-                    summary = readyHelp,
-                    totalTasks = assistantState.tasks.size,
-                    onClick = {
-                        runtime.syncAssistantSources()
-                        tasksSheetOpen = true
-                    },
-                    modifier = Modifier.padding(end = 6.dp),
-                )
+                if (readyHelp.visible || visibleTaskCount > 0 || needsBackgroundOptIn) {
+                    ReadyHelpIndicatorChip(
+                        summary = readyHelp,
+                        totalTasks = visibleTaskCount,
+                        needsBackgroundOptIn = needsBackgroundOptIn,
+                        onClick = {
+                            runtime.syncAssistantSources()
+                            tasksSheetOpen = true
+                        },
+                        modifier = Modifier.padding(end = 6.dp),
+                    )
+                }
             }
 
             Surface(
@@ -1171,8 +1184,7 @@ fun AgentDeckView(
                 coordinator = runtime.assistantTasks,
                 linuxAvailable = runtime.linuxRunning,
                 onContinueTask = { id -> runtime.continueAssistantTask(id) },
-                onScanSources = { runtime.scanAssistantSources() },
-                onAddFileSource = { path -> runtime.addAssistantFileSource(path) },
+                onEnableBackgroundAndCheck = { runtime.enableAssistantBackgroundAndCheck() },
                 onDismiss = { tasksSheetOpen = false },
             )
         }

@@ -112,14 +112,23 @@ class TaskCoordinator(
         AssistantTasksBridge(
             stateProvider = { store.snapshot() },
             artifactReader = { ref -> artifactStore.readArtifactText(ref) },
-            onCreateTask = { goal, constraints ->
+            onWatch = { goal, constraints ->
                 createManualTask(
                     title = goal.take(64),
                     goal = goal,
                     constraints = constraints,
-                    allowBackground = false,
-                )
+                    criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
+                    nextStep = goal,
+                    allowWebResearch = true,
+                    allowDraftCreation = true,
+                    allowBackground = true,
+                )?.also {
+                    onEventTrigger("watch_added", linuxAvailable = true)
+                }
             },
+            onPause = { id -> pauseTask(id) },
+            onResume = { id -> resumeTask(id) },
+            onStop = { id -> cancelTask(id) },
         )
 
     fun refreshState(): AssistantState {

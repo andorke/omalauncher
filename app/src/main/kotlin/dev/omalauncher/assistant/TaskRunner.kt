@@ -1,5 +1,7 @@
 package dev.omalauncher.assistant
 
+import dev.omalauncher.linux.ProxyReadiness
+import dev.omalauncher.voice.Act
 import dev.omalauncher.voice.AgentConnectionFactory
 import dev.omalauncher.voice.LinkEvent
 import kotlinx.coroutines.CompletableDeferred
@@ -410,6 +412,7 @@ class TaskRunner(
 
 class ProotTaskExecutionTransport(
     private val connectionFactory: AgentConnectionFactory,
+    private val awaitProxyReady: suspend (bin: String) -> ProxyReadiness = { ProxyReadiness.NotRequired },
 ) : TaskExecutionTransport {
     override suspend fun execute(
         capability: BackendCapability.Verified,
@@ -417,6 +420,10 @@ class ProotTaskExecutionTransport(
         timeoutMs: Long,
         callbacks: TaskExecutionCallbacks,
     ): TaskTransportResult {
+        when (val proxy = awaitProxyReady(capability.bin)) {
+            is ProxyReadiness.Unavailable -> return TaskTransportResult("", error = "proxy_unavailable:${proxy.reason}")
+            else -> Unit
+        }
         val done = CompletableDeferred<TaskTransportResult>()
         val output = StringBuilder()
         var handleRef: dev.omalauncher.voice.AgentSessionHandle? = null
@@ -453,24 +460,18 @@ class ProotTaskExecutionTransport(
                                 }
                             }
                             is LinkEvent.Ask -> {
-                                val verdict =
-                                    callbacks.onOperation(
-                                        ProtocolToolRequest(
-                                            toolName = ev.act.verb.name,
-                                            method = ev.act.what,
-                                            targetPath = ev.act.what.takeIf { it.startsWith("/") },
-                                        ),
-                                    )
-                                handleRef?.sendAnswer(ev.id, allow = verdict is PolicyVerdict.Allow, always = false, instead = (verdict as? PolicyVerdict.Deny)?.reason)
+                                val req = toProtocolRequest(ev.act)
+                                val verdict = callbacks.onOperation(req)
+                                handleRef?.sendAnswer(
+                                    ev.id,
+                                    allow = verdict is PolicyVerdict.Allow,
+                                    always = false,
+                                    instead = (verdict as? PolicyVerdict.Deny)?.reason,
+                                )
                             }
                             is LinkEvent.Step -> {
-                                val verdict =
-                                    callbacks.onOperation(
-                                        ProtocolToolRequest(
-                                            toolName = ev.act.verb.name,
-                                            method = ev.act.what,
-                                        ),
-                                    )
+                                val req = toProtocolRequest(ev.act)
+                                val verdict = callbacks.onOperation(req)
                                 if (verdict is PolicyVerdict.Deny) {
                                     handleRef?.sendCancel()
                                     done.complete(TaskTransportResult(output.toString(), error = verdict.reason, cancelled = true))
@@ -503,4 +504,23 @@ class ProotTaskExecutionTransport(
             handle.close()
         }
     }
+
+    private fun toProtocolRequest(act: Act): ProtocolToolRequest =
+        when (act.verb) {
+            Act.Verb.SearchWeb ->
+                ProtocolToolRequest(
+                    toolName = if (act.what.startsWith("http://", ignoreCase = true) || act.what.startsWith("https://", ignoreCase = true)) "WebFetch" else "WebSearch",
+                    targetUrl = act.what.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) },
+                )
+            Act.Verb.Read ->
+                ProtocolToolRequest(
+                    toolName = "Read",
+                    targetPath = act.what.takeIf { it.isNotBlank() },
+                )
+            else ->
+                ProtocolToolRequest(
+                    toolName = act.verb.name,
+                    method = act.what,
+                )
+        }
 }

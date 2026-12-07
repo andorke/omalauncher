@@ -318,4 +318,6 @@
     <string name="assistant_tasks_task_bg_toggle">Permitir segundo plano</string>
     <string name="assistant_tasks_blocked_reason">Bloqueada: %1$s</string>
     <string name="assistant_tasks_created_note">Tarefa salva: %1$s</string>
+    <string name="assistant_tasks_enable_bg_cta">Ativar segundo plano</string>
+    <string name="assistant_tasks_action_check_now">Verificar agora</string>
 </resources>

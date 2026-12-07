@@ -86,46 +86,94 @@ class AssistantTasksBridgeTest {
         val showMissing = bridge.handle(listOf("show", "no-such-id"))
         assertTrue(showMissing is PhoneBridge.Answer.Error)
 
-        for (mutating in listOf(listOf("create", "x"), listOf("delete", "t-visible"), listOf("enable-background"), listOf("pause", "t-visible"), emptyList())) {
-            assertTrue("expected usage error for $mutating", bridge.handle(mutating) is PhoneBridge.Answer.Usage)
+        for (invalid in listOf(listOf("create", "x"), listOf("delete", "t-visible"), listOf("enable-background"), emptyList())) {
+            assertTrue("expected usage error for $invalid", bridge.handle(invalid) is PhoneBridge.Answer.Usage)
         }
     }
 
     @Test
-    fun addSubcommandCreatesTaskWithoutEnablingBackground() {
-        var createdGoal: String? = null
-        var createdConstraints: List<String> = emptyList()
+    fun watchPauseResumeAndStopSubcommandsWorkWithoutEnablingGlobalBackground() {
+        var currentStatus = TaskStatus.Ready
         val bridge =
             AssistantTasksBridge(
                 stateProvider = { AssistantState(settings = AssistantSettings(backgroundEnabled = false)) },
-                onCreateTask = { goal, constraints ->
-                    createdGoal = goal
-                    createdConstraints = constraints
+                onWatch = { goal, constraints ->
                     AssistantTask(
-                        taskId = "task-added",
+                        taskId = "watch-1",
                         origin = TaskLifecycleOrigin.MANUAL_CREATED,
-                        basisHash = "bh-added",
+                        basisHash = "bh-watch-1",
                         sourceRefs = emptyList(),
                         title = goal.take(64),
                         goal = goal,
                         constraints = constraints,
-                        criterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, goal),
+                        criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
                         nextStep = goal,
                         status = TaskStatus.Ready,
-                        scope = TaskScope(allowBackground = false),
+                        scope = TaskScope(allowWebResearch = true, allowBackground = true),
+                        createdAtMs = 1000L,
+                        updatedAtMs = 1000L,
+                    )
+                },
+                onPause = {
+                    currentStatus = TaskStatus.Paused
+                    AssistantTask(
+                        taskId = it,
+                        origin = TaskLifecycleOrigin.MANUAL_CREATED,
+                        basisHash = "bh",
+                        sourceRefs = emptyList(),
+                        title = "Watch",
+                        goal = "Watch",
+                        criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, "Watch"),
+                        nextStep = "Watch",
+                        status = currentStatus,
+                        createdAtMs = 1000L,
+                        updatedAtMs = 1000L,
+                    )
+                },
+                onResume = {
+                    currentStatus = TaskStatus.Ready
+                    AssistantTask(
+                        taskId = it,
+                        origin = TaskLifecycleOrigin.MANUAL_CREATED,
+                        basisHash = "bh",
+                        sourceRefs = emptyList(),
+                        title = "Watch",
+                        goal = "Watch",
+                        criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, "Watch"),
+                        nextStep = "Watch",
+                        status = currentStatus,
+                        createdAtMs = 1000L,
+                        updatedAtMs = 1000L,
+                    )
+                },
+                onStop = {
+                    currentStatus = TaskStatus.Cancelled
+                    AssistantTask(
+                        taskId = it,
+                        origin = TaskLifecycleOrigin.MANUAL_CREATED,
+                        basisHash = "bh",
+                        sourceRefs = emptyList(),
+                        title = "Watch",
+                        goal = "Watch",
+                        criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, "Watch"),
+                        nextStep = "Watch",
+                        status = currentStatus,
                         createdAtMs = 1000L,
                         updatedAtMs = 1000L,
                     )
                 },
             )
-        val ans = bridge.handle(listOf("add", "Find direct tickets", "direct, under 300 EUR"))
-        assertTrue(ans is PhoneBridge.Answer.Ok)
-        val json = JSONObject(ans.text.substringAfter('\n'))
-        assertTrue(json.getBoolean("created"))
-        assertEquals("task-added", json.getString("id"))
-        assertFalse(json.getBoolean("allowBackground"))
-        assertFalse(json.getBoolean("backgroundEnabled"))
-        assertEquals("Find direct tickets", createdGoal)
-        assertEquals(listOf("direct", "under 300 EUR"), createdConstraints)
+        val watchAns = bridge.handle(listOf("watch", "Find direct tickets", "direct, under 300 EUR"))
+        assertTrue(watchAns is PhoneBridge.Answer.Ok)
+        val watchJson = JSONObject(watchAns.text.substringAfter('\n'))
+        assertTrue(watchJson.getBoolean("watching"))
+        assertTrue(watchJson.getBoolean("allowWebResearch"))
+        assertTrue(watchJson.getBoolean("allowBackground"))
+        assertFalse(watchJson.getBoolean("backgroundEnabled"))
+        assertTrue(watchJson.getBoolean("needsBackgroundToggle"))
+
+        assertEquals("Paused", JSONObject(bridge.handle(listOf("pause", "watch-1")).text.substringAfter('\n')).getString("status"))
+        assertEquals("Ready", JSONObject(bridge.handle(listOf("resume", "watch-1")).text.substringAfter('\n')).getString("status"))
+        assertEquals("Cancelled", JSONObject(bridge.handle(listOf("stop", "watch-1")).text.substringAfter('\n')).getString("status"))
     }
 }
