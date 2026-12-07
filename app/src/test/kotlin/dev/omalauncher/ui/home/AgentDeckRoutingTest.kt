@@ -778,6 +778,14 @@ class AgentDeckRoutingTest {
         assertEquals(3 to 3, summarizePlanProgress(doneSteps))
         assertFalse(defaultPlanExpanded(running = false, steps = doneSteps))
 
+        val skippedDone =
+            listOf(
+                dev.omalauncher.voice.PlanStep("1", "Capture", dev.omalauncher.voice.PlanStepStatus.Completed),
+                dev.omalauncher.voice.PlanStep("2", "Optional", dev.omalauncher.voice.PlanStepStatus.Skipped),
+            )
+        assertEquals(2 to 2, summarizePlanProgress(skippedDone))
+        assertFalse(defaultPlanExpanded(running = false, steps = skippedDone))
+
         assertTrue(resolvePromptCanSend("", attachmentCount = 1, listening = false, enterHint = "Send"))
         assertFalse(resolvePromptCanSend("", attachmentCount = 0, listening = false, enterHint = "Send"))
         assertFalse(resolvePromptCanSend("hello", attachmentCount = 1, listening = true, enterHint = "Send"))

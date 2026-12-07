@@ -322,4 +322,26 @@ class AgentChatBridgeTest {
 
         assertEquals("Второй вопрос", proj.state.messages[3].text)
     }
+
+    @Test
+    fun hydratesPersistedPlansAcrossRestarts() {
+        val proj = AgentChatProjection { 8000L }
+        val steps =
+            listOf(
+                PlanStep("step-0", "Read protocol", PlanStepStatus.Completed),
+                PlanStep("step-1", "Skip legacy", PlanStepStatus.Skipped),
+                PlanStep("step-2", "Verify on device", PlanStepStatus.Completed, "Testing live"),
+            )
+        proj.hydrateFromTranscript(
+            listOf(
+                VoiceSession.Entry("you", "Почини план"),
+                VoiceSession.Entry("plan", encodePlanSteps(steps)),
+                VoiceSession.Entry("agent", "Готово."),
+            ),
+        )
+        assertEquals(2, proj.state.messages.size)
+        val assistant = proj.state.messages[1]
+        assertEquals("Готово.", assistant.text)
+        assertEquals(steps, proj.messagePlans[assistant.id])
+    }
 }

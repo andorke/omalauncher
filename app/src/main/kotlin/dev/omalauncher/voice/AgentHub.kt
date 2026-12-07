@@ -48,11 +48,15 @@ internal fun isReadingDiff(step: LinkEvent.Step): Boolean {
     return gitDiffCommand.containsMatchIn(command.orEmpty().ifEmpty { step.act.what })
 }
 
+private fun isPlanStepTerminalSuccess(status: PlanStepStatus): Boolean =
+    status == PlanStepStatus.Completed || status == PlanStepStatus.Skipped
+
 internal fun goosePlanCompleted(previous: List<PlanStep>, current: List<PlanStep>): Boolean =
     previous.isNotEmpty() &&
         previous.size == current.size &&
-        previous.any { it.status != PlanStepStatus.Completed } &&
-        current.all { done -> done.status == PlanStepStatus.Completed && previous.any { it.id == done.id && it.label == done.label } }
+        previous.any { !isPlanStepTerminalSuccess(it.status) } &&
+        current.any { it.status == PlanStepStatus.Completed } &&
+        current.all { done -> isPlanStepTerminalSuccess(done.status) && previous.any { it.id == done.id && it.label == done.label } }
 
 enum class ApprovalMode(val id: String) {
     Auto("auto"),
@@ -1009,6 +1013,10 @@ class AgentHub(
                     }
                     t.lastGoosePlan = e.steps
                     t.chat.onPlanUpdate(e.steps)
+                    e.steps.firstOrNull { it.status == PlanStepStatus.InProgress }?.label?.takeIf { it.isNotBlank() }?.let {
+                        t.statusDetail = it
+                    }
+                    upsertTurnPlan(t, e.steps)
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.gooseState = GooseState.Plan
                     }
@@ -1054,6 +1062,7 @@ class AgentHub(
                     t.keptEarly = false
                     flushReply(t)
                     val chatErr = e.error?.let { VoiceSession.failure(it, said).take(200) }
+                    if (e.error != null) markTurnPlanFailed(t)
                     t.chat.onDone(error = chatErr, cancelled = e.cancelled)
                     saveSession(t, busy = t.busy)
                     if (e.error != null) {
@@ -1105,6 +1114,7 @@ class AgentHub(
                     if (t.queue.isNotEmpty()) t.queuePaused = true
                     closeTab(t)
                     val msg = e.message.ifEmpty { "failed" }
+                    markTurnPlanFailed(t)
                     t.notice = msg
                     t.chat.onFailed(msg)
                     t.gooseState = GooseState.Failed
@@ -1209,6 +1219,42 @@ class AgentHub(
         }
         t.reply = ""
         t.afterTool = false
+    }
+
+    private fun upsertTurnPlan(
+        t: AgentTab,
+        steps: List<PlanStep>,
+    ) {
+        if (steps.isEmpty()) return
+        val entry = VoiceSession.Entry("plan", encodePlanSteps(steps))
+        for (idx in t.transcript.lastIndex downTo 0) {
+            val who = t.transcript[idx].who
+            if (who == "you" || who == "you-image" || who == "you-file") break
+            if (who == "plan") {
+                t.transcript[idx] = entry
+                saveTranscript(t)
+                return
+            }
+        }
+        t.transcript += entry
+        saveTranscript(t)
+    }
+
+    private fun markTurnPlanFailed(t: AgentTab) {
+        for (idx in t.transcript.lastIndex downTo 0) {
+            val who = t.transcript[idx].who
+            if (who == "you" || who == "you-image" || who == "you-file") break
+            if (who == "plan") {
+                val parsed = decodePlanSteps(t.transcript[idx].text)
+                if (parsed.any { it.status == PlanStepStatus.InProgress }) {
+                    val updated = parsed.map { if (it.status == PlanStepStatus.InProgress) it.copy(status = PlanStepStatus.Failed) else it }
+                    t.transcript[idx] = VoiceSession.Entry("plan", encodePlanSteps(updated))
+                    t.lastGoosePlan = updated
+                    saveTranscript(t)
+                }
+                return
+            }
+        }
     }
 
     private fun loadPersistedIfEmpty(t: AgentTab) {

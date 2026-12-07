@@ -111,6 +111,19 @@ class GooseMotionTest {
         assertFalse(goosePlanCompleted(done, done))
         assertFalse(goosePlanCompleted(draft, listOf(done[0].copy(label = "Publish"))))
         assertFalse(goosePlanCompleted(emptyList(), done))
+
+        val withSkippedBefore =
+            listOf(
+                PlanStep("0", "Validate", PlanStepStatus.Completed),
+                PlanStep("1", "Optional", PlanStepStatus.Pending),
+            )
+        val withSkippedAfter =
+            listOf(
+                PlanStep("0", "Validate", PlanStepStatus.Completed),
+                PlanStep("1", "Optional", PlanStepStatus.Skipped),
+            )
+        assertTrue(goosePlanCompleted(withSkippedBefore, withSkippedAfter))
+        assertFalse(goosePlanCompleted(draft, listOf(draft[0].copy(status = PlanStepStatus.Skipped))))
     }
 
     @Test fun theDiffCueUsesObservedReadsAndGitCommands() {

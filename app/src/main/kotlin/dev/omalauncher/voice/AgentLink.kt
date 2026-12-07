@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
-enum class PlanStepStatus { Pending, InProgress, Completed, Failed }
+enum class PlanStepStatus { Pending, InProgress, Completed, Skipped, Failed }
 
 data class PlanStep(
     val id: String,
@@ -165,7 +165,8 @@ const val VOICE_PROMPT =
         "Pixel 10 Pro), не словами. Чат рендерит Markdown и картинки `![описание](URL или путь)` — используй по делу, " +
         "без простыней и тяжёлых таблиц. Инструменты вызывай молча, без «сейчас проверю». Учитывай ослышки голоса " +
         "(«ома лаунчер»/«дома лаунчер» → `omalauncher`, «шизуку»/«звук» → `Shizuku`, названия агентов) — молча " +
-        "понимай смысл и действуй. При отказе не обходи его."
+        "понимай смысл и действуй. При отказе не обходи его. Для многошаговых задач (от 3 шагов) веди встроенный план " +
+        "через инструмент шагов/плана (update_steps, TaskCreate/TaskUpdate, update_plan) и отмечай прогресс по мере выполнения."
 
 fun composeVoicePrompt(
     base: String = VOICE_PROMPT,
@@ -265,6 +266,10 @@ class ClaudeLink(
 
     private var session: String? = null
     private val asked = HashMap<String, JSONObject>()
+    private val taskPlan = LinkedHashMap<String, PlanStep>()
+    private val pendingTaskCreateCalls = HashMap<String, String>()
+    private val planToolUseIds = HashSet<String>()
+    private var nextTaskOrdinal = 1
 
     override fun command(resume: String?) = command(resume, null)
 
@@ -274,7 +279,7 @@ class ClaudeLink(
     ): String {
         val cleanEffort = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
         return "exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
-            "--append-system-prompt ${shellQuote(voicePrompt)} --allowedTools Read,Glob,Grep,WebSearch,WebFetch " +
+            "--append-system-prompt ${shellQuote(voicePrompt)} --allowedTools Read,Glob,Grep,WebSearch,WebFetch,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet " +
             "--permission-prompt-tool stdio" +
             (cleanEffort?.let { " --effort ${shellQuote(it)}" } ?: "") +
             (resume?.let { " --resume ${shellQuote(it)}" } ?: "")
@@ -282,13 +287,25 @@ class ClaudeLink(
 
     override fun open(resume: String?): List<LinkEvent> {
         session = resume
+        taskPlan.clear()
+        pendingTaskCreateCalls.clear()
+        planToolUseIds.clear()
+        nextTaskOrdinal = 1
         // As the Agent SDK opens a session.
         send(json("type" to "control_request", "request_id" to "init", "request" to json("subtype" to "initialize")))
         // Claude Code says nothing until the first prompt.
         return listOf(LinkEvent.Ready)
     }
 
-    override fun prompt(text: String) = send(json("type" to "user", "message" to json("role" to "user", "content" to text)))
+    override fun prompt(text: String) {
+        pendingTaskCreateCalls.clear()
+        planToolUseIds.clear()
+        if (taskPlan.isNotEmpty() && taskPlan.values.all { it.status == PlanStepStatus.Completed || it.status == PlanStepStatus.Skipped || it.status == PlanStepStatus.Failed }) {
+            taskPlan.clear()
+            nextTaskOrdinal = 1
+        }
+        send(json("type" to "user", "message" to json("role" to "user", "content" to text)))
+    }
 
     override fun cancel() = send(json("type" to "control_request", "request_id" to "stop${System.nanoTime()}", "request" to json("subtype" to "interrupt")))
 
@@ -353,9 +370,8 @@ class ClaudeLink(
                     val detail = input.firstString("command", "file_path", "pattern", "query", "url", "description")
                     val callId = it.optString("id").takeIf { id -> id.isNotEmpty() }
                     val rawJson = input.takeIf { obj -> obj.length() > 0 }?.toString()
-                    if (name == "TodoWrite") {
-                        val parsed = parsePlanEntries(input.optJSONArray("todos"))
-                        if (parsed.isNotEmpty()) out += LinkEvent.PlanUpdate(parsed)
+                    if (!sub && handleClaudePlanTool(name, input, callId, out)) {
+                        return@forEach
                     }
                     out += LinkEvent.Step(Steps.label(name, input), images, sub, callId = callId, detail = detail, inputJson = rawJson, location = filePath)
                 }
@@ -364,6 +380,10 @@ class ClaudeLink(
                     val callId = it.optString("tool_use_id").takeIf { id -> id.isNotEmpty() }
                     val rawContent = extractToolText(it.opt("content"))
                     val isErr = it.optBoolean("is_error")
+                    if (callId != null && callId in planToolUseIds) {
+                        handleClaudePlanToolResult(callId, rawContent, isErr, out)
+                        return@forEach
+                    }
                     out +=
                         LinkEvent.StepUpdate(
                             callId = callId,
@@ -419,6 +439,128 @@ class ClaudeLink(
             }
         }
         return out
+    }
+
+    private fun handleClaudePlanTool(
+        name: String,
+        input: JSONObject,
+        callId: String?,
+        out: MutableList<LinkEvent>,
+    ): Boolean {
+        when (name) {
+            "TodoWrite" -> {
+                callId?.let { planToolUseIds += it }
+                val parsed = extractPlanStepsFromObject(input)
+                if (parsed.isNotEmpty()) {
+                    taskPlan.clear()
+                    parsed.forEach { step -> taskPlan[step.id] = step }
+                    out += LinkEvent.PlanUpdate(parsed)
+                }
+                return true
+            }
+            "TaskCreate" -> {
+                callId?.let { planToolUseIds += it }
+                val subject =
+                    input.optString("subject").trim()
+                        .ifEmpty { input.optString("title").trim() }
+                        .ifEmpty { input.optString("description").trim().lineSequence().firstOrNull()?.trim().orEmpty() }
+                if (subject.isNotEmpty()) {
+                    val explicitId = input.optString("taskId").trim().ifEmpty { input.optString("id").trim() }
+                    val id = explicitId.ifEmpty { (nextTaskOrdinal++).toString() }
+                    val detail = input.optString("activeForm").trim().takeIf { it.isNotEmpty() && it != subject }
+                    val status = if (input.has("status")) parsePlanStatus(input.optString("status")) else PlanStepStatus.Pending
+                    taskPlan[id] = PlanStep(id = id, label = subject, status = status, detail = detail)
+                    if (explicitId.isEmpty() && callId != null) {
+                        pendingTaskCreateCalls[callId] = id
+                    }
+                    out += LinkEvent.PlanUpdate(taskPlan.values.toList())
+                }
+                return true
+            }
+            "TaskUpdate" -> {
+                callId?.let { planToolUseIds += it }
+                val taskId = input.optString("taskId").trim().ifEmpty { input.optString("id").trim() }
+                val rawStatus = input.optString("status").trim().lowercase()
+                if (rawStatus in setOf("deleted", "delete", "removed")) {
+                    if (taskId.isNotEmpty() && taskPlan.remove(taskId) != null && taskPlan.isNotEmpty()) {
+                        out += LinkEvent.PlanUpdate(taskPlan.values.toList())
+                    }
+                    return true
+                }
+                if (taskId.isNotEmpty()) {
+                    val prev = taskPlan[taskId]
+                    val subject =
+                        input.optString("subject").trim()
+                            .ifEmpty { input.optString("title").trim() }
+                            .ifEmpty { prev?.label.orEmpty() }
+                    if (subject.isNotEmpty()) {
+                        val status = if (rawStatus.isNotEmpty()) parsePlanStatus(rawStatus) else (prev?.status ?: PlanStepStatus.Pending)
+                        val detail =
+                            input.optString("activeForm").trim().takeIf { it.isNotEmpty() && it != subject }
+                                ?: prev?.detail?.takeIf { it != subject }
+                        taskPlan[taskId] = PlanStep(id = taskId, label = subject, status = status, detail = detail)
+                        out += LinkEvent.PlanUpdate(taskPlan.values.toList())
+                    }
+                }
+                return true
+            }
+            "TaskList", "TaskGet" -> {
+                callId?.let { planToolUseIds += it }
+                return true
+            }
+            else -> {
+                if (isPlanToolName(name)) {
+                    callId?.let { planToolUseIds += it }
+                    val parsed = extractPlanStepsFromObject(input)
+                    if (parsed.isNotEmpty()) {
+                        taskPlan.clear()
+                        parsed.forEach { step -> taskPlan[step.id] = step }
+                        out += LinkEvent.PlanUpdate(parsed)
+                    }
+                    return true
+                }
+                return false
+            }
+        }
+    }
+
+    private fun handleClaudePlanToolResult(
+        callId: String,
+        rawContent: String?,
+        isErr: Boolean,
+        out: MutableList<LinkEvent>,
+    ) {
+        val localId = pendingTaskCreateCalls.remove(callId) ?: return
+        if (isErr || rawContent.isNullOrBlank()) return
+        val actualId = extractCreatedTaskId(rawContent) ?: return
+        val numeric = actualId.toIntOrNull()
+        if (numeric != null && numeric >= nextTaskOrdinal) {
+            nextTaskOrdinal = numeric + 1
+        }
+        if (actualId == localId || !taskPlan.containsKey(localId)) return
+        val reordered = LinkedHashMap<String, PlanStep>(taskPlan.size)
+        val existingActual = taskPlan[actualId]
+        for ((k, v) in taskPlan) {
+            when (k) {
+                localId -> {
+                    val merged =
+                        if (existingActual != null) {
+                            existingActual.copy(
+                                label = existingActual.label.ifEmpty { v.label },
+                                detail = existingActual.detail ?: v.detail,
+                            )
+                        } else {
+                            v.copy(id = actualId)
+                        }
+                    reordered[actualId] = merged
+                }
+                actualId -> Unit
+                else -> reordered[k] = v
+            }
+        }
+        taskPlan.clear()
+        taskPlan.putAll(reordered)
+        out += LinkEvent.PlanUpdate(taskPlan.values.toList())
     }
 }
 
@@ -565,6 +707,7 @@ class AcpLink(
     private var initialEffort: String? = null
     private var pendingEffort: String? = null
     private val asked = HashMap<String, Pair<Any, JSONArray>>()
+    private val planCallIds = HashSet<String>()
 
     /** Questions waiting for an answer: the request, the form's one field, and whether it takes a list. */
     private val questions = HashMap<String, Triple<Any, String, Boolean>>()
@@ -575,6 +718,7 @@ class AcpLink(
         session = resume
         primed = resume != null
         promptUpdated = false
+        planCallIds.clear()
         val fs = json("readTextFile" to false, "writeTextFile" to false)
         // Forms, for questions: without them Hermes asks as a permission request, its choices as "allow" options.
         val capabilities = json("fs" to fs, "terminal" to false, "elicitation" to json("form" to JSONObject()))
@@ -682,6 +826,7 @@ class AcpLink(
     }
 
     override fun startTurn(text: String) {
+        planCallIds.clear()
         val said =
             when {
                 primed -> text
@@ -696,6 +841,7 @@ class AcpLink(
     }
 
     override fun cancel() {
+        planCallIds.clear()
         dropQueued()
         session?.let { notify("session/cancel", json("sessionId" to it)) }
     }
@@ -735,51 +881,72 @@ class AcpLink(
                     ?.takeUnless { NOTICE.matches(it) }
                     ?.let { listOf(LinkEvent.Text(it)) } ?: emptyList()
             "tool_call" -> {
-                val raw = u.optJSONObject("rawInput")
-                val paths = Steps.acpPaths(u)
                 val callId = u.optString("toolCallId").takeIf { it.isNotEmpty() }
-                val detail = raw?.firstString("command", "cmd", "file_path", "path", "query", "pattern", "url").orEmpty().ifEmpty { u.optString("title").trim() }
-                val inputJson = raw?.takeIf { it.length() > 0 }?.toString()
-                listOf(
-                    LinkEvent.Working,
-                    LinkEvent.Step(
-                        act = Steps.acpLabel(u),
-                        images = paths.filter(::isBuiltinPreviewImage),
-                        callId = callId,
-                        detail = detail,
-                        inputJson = inputJson,
-                        location = paths.firstOrNull(),
-                    ),
-                )
-            }
-            "tool_call_update" -> {
-                val callId = u.optString("toolCallId").takeIf { it.isNotEmpty() }
-                val status = u.optString("status").lowercase()
-                val failed = status in setOf("failed", "error", "cancelled")
-                val done = failed || status == "completed"
-                val title = u.optString("title").trim().takeIf { it.isNotEmpty() }
-                val raw = u.optJSONObject("rawInput")?.takeIf { it.length() > 0 }
-                val detail = raw?.firstString("command", "cmd", "file_path", "path", "query", "pattern", "url")?.takeIf { it.isNotEmpty() }
-                val outputText = extractToolText(u.opt("rawOutput")) ?: extractAcpContentText(u.optJSONArray("content"))
-                val images = Steps.acpPaths(u).filter(::isBuiltinPreviewImage)
-                if (callId == null && title == null && detail == null && outputText == null && !done && images.isEmpty()) {
-                    emptyList()
+                val toolName = u.optString("name")
+                val title = u.optString("title").trim()
+                val kind = u.optString("kind").lowercase()
+                if (kind == "plan" || isPlanToolName(toolName, title)) {
+                    callId?.let { planCallIds += it }
+                    val parsed = extractPlanStepsFromObject(u)
+                    if (parsed.isNotEmpty()) {
+                        listOf(LinkEvent.Working, LinkEvent.PlanUpdate(parsed))
+                    } else {
+                        listOf(LinkEvent.Working)
+                    }
                 } else {
+                    val raw = u.optJSONObject("rawInput")
+                    val paths = Steps.acpPaths(u)
+                    val detail = raw?.firstString("command", "cmd", "file_path", "path", "query", "pattern", "url").orEmpty().ifEmpty { title }
+                    val inputJson = raw?.takeIf { it.length() > 0 }?.toString()
                     listOf(
-                        LinkEvent.StepUpdate(
+                        LinkEvent.Working,
+                        LinkEvent.Step(
+                            act = Steps.acpLabel(u),
+                            images = paths.filter(::isBuiltinPreviewImage),
                             callId = callId,
-                            title = title,
                             detail = detail,
-                            inputJson = raw?.toString(),
-                            output = if (!failed) outputText else null,
-                            error = if (failed) (outputText?.ifBlank { status } ?: status) else null,
-                            done = done,
-                            images = images,
+                            inputJson = inputJson,
+                            location = paths.firstOrNull(),
                         ),
                     )
                 }
             }
-            "plan" -> parsePlanEntries(u.optJSONArray("entries")).takeIf { it.isNotEmpty() }?.let { listOf(LinkEvent.PlanUpdate(it)) } ?: emptyList()
+            "tool_call_update" -> {
+                val callId = u.optString("toolCallId").takeIf { it.isNotEmpty() }
+                val toolName = u.optString("name")
+                val title = u.optString("title").trim().takeIf { it.isNotEmpty() }
+                val kind = u.optString("kind").lowercase()
+                if ((callId != null && callId in planCallIds) || kind == "plan" || isPlanToolName(toolName, title.orEmpty())) {
+                    callId?.let { planCallIds += it }
+                    val parsed = extractPlanStepsFromObject(u)
+                    if (parsed.isNotEmpty()) listOf(LinkEvent.PlanUpdate(parsed)) else emptyList()
+                } else {
+                    val status = u.optString("status").lowercase()
+                    val failed = status in setOf("failed", "error", "cancelled")
+                    val done = failed || status == "completed"
+                    val raw = u.optJSONObject("rawInput")?.takeIf { it.length() > 0 }
+                    val detail = raw?.firstString("command", "cmd", "file_path", "path", "query", "pattern", "url")?.takeIf { it.isNotEmpty() }
+                    val outputText = extractToolText(u.opt("rawOutput")) ?: extractAcpContentText(u.optJSONArray("content"))
+                    val images = Steps.acpPaths(u).filter(::isBuiltinPreviewImage)
+                    if (callId == null && title == null && detail == null && outputText == null && !done && images.isEmpty()) {
+                        emptyList()
+                    } else {
+                        listOf(
+                            LinkEvent.StepUpdate(
+                                callId = callId,
+                                title = title,
+                                detail = detail,
+                                inputJson = raw?.toString(),
+                                output = if (!failed) outputText else null,
+                                error = if (failed) (outputText?.ifBlank { status } ?: status) else null,
+                                done = done,
+                                images = images,
+                            ),
+                        )
+                    }
+                }
+            }
+            "plan" -> extractPlanStepsFromObject(u).takeIf { it.isNotEmpty() }?.let { listOf(LinkEvent.PlanUpdate(it)) } ?: emptyList()
             "agent_thought_chunk" -> listOf(LinkEvent.Thinking)
             "usage_update" -> acpUsage(u)?.let { listOf(it) } ?: emptyList()
             "session_info_update" -> acpSessionInfo(u)?.let { listOf(it) } ?: emptyList()
@@ -867,12 +1034,14 @@ class CodexLink(
 
     /** Codex's approval of a file change only names the item. */
     private val acts = HashMap<String, Act>()
+    private val planItemIds = HashSet<String>()
 
     private var message: String? = null
 
     override fun command(resume: String?) = "exec codex app-server"
 
     override fun open(resume: String?): List<LinkEvent> {
+        planItemIds.clear()
         val info = json("name" to "omalauncher_voice", "title" to "Omalauncher Voice", "version" to "1")
         call("initialize", json("clientInfo" to info), REQUEST_TIMEOUT_MS) { _, error ->
             if (error != null) return@call listOf(LinkEvent.Failed(error.optString("message")))
@@ -915,6 +1084,7 @@ class CodexLink(
     override fun startTurn(text: String) {
         message = null
         acts.clear()
+        planItemIds.clear()
         val params = json("threadId" to thread, "input" to JSONArray().put(json("type" to "text", "text" to text)))
         preferredEffort?.let { params.put("effort", it) }
         call("turn/start", params, REQUEST_TIMEOUT_MS) { result, error ->
@@ -969,21 +1139,36 @@ class CodexLink(
                 listOf(LinkEvent.Text(gap + params.optString("delta")))
             }
             "turn/plan/updated" ->
-                parsePlanEntries(params.optJSONArray("plan") ?: params.optJSONArray("entries"))
+                applyPlanExplanation(extractPlanStepsFromObject(params), params.optString("explanation"))
                     .takeIf { it.isNotEmpty() }
                     ?.let { listOf(LinkEvent.PlanUpdate(it)) } ?: emptyList()
+            "codex/event/plan_update" -> {
+                val body = params.optJSONObject("msg") ?: params
+                applyPlanExplanation(extractPlanStepsFromObject(body), body.optString("explanation"))
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { listOf(LinkEvent.PlanUpdate(it)) } ?: emptyList()
+            }
             "item/started" -> {
                 val item = params.optJSONObject("item")
+                val itemId = item?.optString("id")?.takeIf { it.isNotEmpty() }
                 val itemType = item?.optString("type").orEmpty()
                 if (item != null && itemType in setOf("plan", "todo_list")) {
-                    val parsed = parsePlanEntries(item.optJSONArray("plan") ?: item.optJSONArray("items") ?: item.optJSONArray("entries"))
-                    if (parsed.isNotEmpty()) return listOf(LinkEvent.Working, LinkEvent.PlanUpdate(parsed))
+                    itemId?.let { planItemIds += it }
+                    val parsed = extractPlanStepsFromObject(item).ifEmpty { parseMarkdownPlan(item.optString("text")) }
+                    return if (parsed.isNotEmpty()) listOf(LinkEvent.Working, LinkEvent.PlanUpdate(parsed)) else listOf(LinkEvent.Working)
+                }
+                if (item != null && itemType in setOf("mcpToolCall", "dynamicToolCall")) {
+                    val toolName = item.optString("tool").ifEmpty { item.optString("name") }
+                    if (isPlanToolName(toolName)) {
+                        itemId?.let { planItemIds += it }
+                        val parsed = applyPlanExplanation(extractPlanStepsFromObject(item), item.optJSONObject("arguments")?.optString("explanation"))
+                        return if (parsed.isNotEmpty()) listOf(LinkEvent.Working, LinkEvent.PlanUpdate(parsed)) else listOf(LinkEvent.Working)
+                    }
                 }
                 val act = item?.let(::act)
                 if (item == null || act == null) {
                     emptyList()
                 } else {
-                    val itemId = item.optString("id").takeIf { it.isNotEmpty() }
                     if (itemId != null) acts[itemId] = act
                     val itemPath = item.optString("path").takeIf { it.isNotEmpty() }
                     val images = if (item.optString("type") == "imageView") listOfNotNull(itemPath?.takeIf(::isBuiltinPreviewImage)) else emptyList()
@@ -1003,8 +1188,18 @@ class CodexLink(
             }
             "item/completed" -> {
                 val item = params.optJSONObject("item") ?: return emptyList()
-                val itemId = item.optString("id").takeIf { it.isNotEmpty() } ?: return emptyList()
-                if (item.optString("type") !in setOf("commandExecution", "fileChange", "webSearch", "imageView", "mcpToolCall", "dynamicToolCall")) {
+                val itemId = item.optString("id").takeIf { it.isNotEmpty() }
+                val itemType = item.optString("type")
+                if (itemType in setOf("plan", "todo_list") || (itemId != null && itemId in planItemIds)) {
+                    val parsed =
+                        applyPlanExplanation(
+                            extractPlanStepsFromObject(item).ifEmpty { parseMarkdownPlan(item.optString("text")) },
+                            item.optJSONObject("arguments")?.optString("explanation"),
+                        )
+                    return if (parsed.isNotEmpty()) listOf(LinkEvent.PlanUpdate(parsed)) else emptyList()
+                }
+                if (itemId == null) return emptyList()
+                if (itemType !in setOf("commandExecution", "fileChange", "webSearch", "imageView", "mcpToolCall", "dynamicToolCall")) {
                     return emptyList()
                 }
                 val output =
@@ -1086,7 +1281,10 @@ class CodexLink(
             }
             "webSearch" -> Act(Act.Verb.SearchWeb, item.optString("query").take(50))
             "imageView" -> Act(Act.Verb.Read, fileName(item.optString("path")))
-            "mcpToolCall", "dynamicToolCall" -> Act(Act.Verb.Tool, item.optString("tool").take(60))
+            "mcpToolCall", "dynamicToolCall" -> {
+                val tool = item.optString("tool").ifEmpty { item.optString("name") }
+                if (isPlanToolName(tool)) Act(Act.Verb.Plan) else Act(Act.Verb.Tool, tool.take(60))
+            }
             else -> null
         }
 
@@ -1328,8 +1526,8 @@ object Steps {
             "WebSearch" -> Act(Act.Verb.SearchWeb, input.optString("query").take(50))
             "WebFetch" -> Act(Act.Verb.Read, input.optString("url").substringAfter("://").substringBefore('/'))
             "Task" -> Act(Act.Verb.Subtask, input.optString("description").take(50))
-            "TodoWrite" -> Act(Act.Verb.Plan)
-            else -> Act(Act.Verb.Tool, name.lowercase())
+            "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "update_steps", "update_plan" -> Act(Act.Verb.Plan)
+            else -> if (isPlanToolName(name)) Act(Act.Verb.Plan) else Act(Act.Verb.Tool, name.lowercase())
         }
 
     /** Hermes names an edit only in its diffs. */
@@ -1342,10 +1540,12 @@ object Steps {
 
     fun acpLabel(u: JSONObject): Act {
         val kind = u.optString("kind")
+        val name = u.optString("name")
         val title = u.optString("title").trim()
         val raw = u.optJSONObject("rawInput") ?: JSONObject()
         val path = acpPaths(u).firstOrNull()
         return when {
+            kind == "plan" || isPlanToolName(name, title) -> Act(Act.Verb.Plan)
             // omp's title is the command as typed: "$ ls".
             kind == "execute" -> Act(Act.Verb.Run, raw.optString("description").ifEmpty { title.removePrefix("$ ").ifEmpty { raw.optString("command") } }.take(60))
             kind in setOf("read", "edit", "delete") && path != null ->
@@ -1694,6 +1894,180 @@ internal fun codexRateLimits(params: JSONObject): LinkEvent.Telemetry? {
     )
 }
 
+private val PLAN_TOOL_NAMES =
+    setOf(
+        "updatesteps",
+        "updateplan",
+        "todowrite",
+        "writetodos",
+        "taskcreate",
+        "taskupdate",
+        "tasklist",
+        "taskget",
+        "setplan",
+        "planupdate",
+    )
+
+private val PLAN_ARRAY_KEYS = listOf("entries", "steps", "plan", "todos", "items")
+private val PLAN_NESTED_KEYS = listOf("rawInput", "args", "input", "arguments", "data", "payload", "toolInput", "plan")
+private val TASK_ID_HASH_REGEX = Regex("""(?i)\btask\s*#\s*([a-z0-9_-]+)""")
+private val TASK_ID_NUM_REGEX = Regex("""(?i)\btask\s+(\d+)\b""")
+private val TASK_ID_KV_REGEX = Regex("""(?i)\b(?:task_?id|id)\s*[:=]\s*["']?([a-z0-9_-]+)["']?""")
+private val MARKDOWN_CHECKBOX_REGEX = Regex("""^\s*(?:[-*+]|\d+[.)])\s+\[([ xX\-~])]\s+(.+?)\s*$""")
+private val MARKDOWN_NUMBERED_REGEX = Regex("""^\s*\d+[.)]\s+(.+?)\s*$""")
+
+private fun normalizeToolToken(raw: String): String =
+    raw.trim().lowercase().replace(Regex("[^a-z0-9]"), "")
+
+internal fun isPlanToolName(
+    name: String,
+    title: String = "",
+): Boolean {
+    val baseName = name.substringAfterLast("__").substringAfterLast(':').substringAfterLast('/').substringAfterLast('.')
+    if (normalizeToolToken(baseName) in PLAN_TOOL_NAMES) return true
+    val cleanTitle = title.trim().lowercase()
+    if (cleanTitle.isEmpty()) return false
+    val stripped = cleanTitle.removePrefix("run ").removePrefix("call ").removePrefix("tool ").trim()
+    val baseTitle = stripped.substringAfterLast("__").substringAfterLast(':').substringAfterLast('/').substringAfterLast('.')
+    return normalizeToolToken(baseTitle) in PLAN_TOOL_NAMES
+}
+
+internal fun parsePlanStatus(raw: String): PlanStepStatus =
+    when (raw.trim().lowercase()) {
+        "completed", "done", "success", "finished" -> PlanStepStatus.Completed
+        "skipped", "skip", "omitted" -> PlanStepStatus.Skipped
+        "in_progress", "inprogress", "running", "active", "working", "started" -> PlanStepStatus.InProgress
+        "failed", "error", "cancelled", "canceled" -> PlanStepStatus.Failed
+        else -> PlanStepStatus.Pending
+    }
+
+private fun extractPlanStepsFromObject(
+    obj: JSONObject?,
+    depth: Int = 0,
+): List<PlanStep> {
+    if (obj == null || depth > 2) return emptyList()
+    for (key in PLAN_ARRAY_KEYS) {
+        val arr = obj.optJSONArray(key)
+        if (arr != null) {
+            val parsed = parsePlanEntries(arr)
+            if (parsed.isNotEmpty()) return parsed
+        }
+    }
+    for (key in PLAN_NESTED_KEYS) {
+        when (val nested = obj.opt(key)) {
+            is JSONObject -> {
+                val parsed = extractPlanStepsFromObject(nested, depth + 1)
+                if (parsed.isNotEmpty()) return parsed
+            }
+            is JSONArray -> {
+                val parsed = parsePlanEntries(nested)
+                if (parsed.isNotEmpty()) return parsed
+            }
+            is String -> {
+                val trimmed = nested.trim()
+                if (trimmed.startsWith("{")) {
+                    val parsed = extractPlanStepsFromObject(runCatching { JSONObject(trimmed) }.getOrNull(), depth + 1)
+                    if (parsed.isNotEmpty()) return parsed
+                } else if (trimmed.startsWith("[")) {
+                    val parsed = parsePlanEntries(runCatching { JSONArray(trimmed) }.getOrNull())
+                    if (parsed.isNotEmpty()) return parsed
+                }
+            }
+        }
+    }
+    return emptyList()
+}
+
+private fun applyPlanExplanation(
+    steps: List<PlanStep>,
+    explanation: String?,
+): List<PlanStep> {
+    val clean = explanation?.trim()?.takeIf { it.isNotEmpty() } ?: return steps
+    if (steps.isEmpty()) return steps
+    val targetIdx = steps.indexOfFirst { it.status == PlanStepStatus.InProgress }.takeIf { it >= 0 } ?: 0
+    val target = steps[targetIdx]
+    if (!target.detail.isNullOrBlank() || target.label == clean) return steps
+    return steps.mapIndexed { idx, step -> if (idx == targetIdx) step.copy(detail = clean) else step }
+}
+
+internal fun extractCreatedTaskId(rawContent: String): String? {
+    val trimmed = rawContent.trim()
+    if (trimmed.isEmpty()) return null
+    if (trimmed.startsWith("{")) {
+        runCatching { JSONObject(trimmed) }.getOrNull()?.let { obj ->
+            val direct = obj.optString("taskId").trim().ifEmpty { obj.optString("id").trim() }
+            if (direct.isNotEmpty()) return direct
+            val nested = obj.optJSONObject("task")
+            val nestedId = nested?.optString("taskId")?.trim().orEmpty().ifEmpty { nested?.optString("id")?.trim().orEmpty() }
+            if (nestedId.isNotEmpty()) return nestedId
+        }
+    }
+    TASK_ID_HASH_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
+    TASK_ID_NUM_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
+    TASK_ID_KV_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.takeIf { it.isNotEmpty() }?.let { return it }
+    return null
+}
+
+internal fun parseMarkdownPlan(text: String): List<PlanStep> {
+    if (text.isBlank()) return emptyList()
+    val checkboxSteps = ArrayList<PlanStep>()
+    val numberedSteps = ArrayList<PlanStep>()
+    for (line in text.lineSequence()) {
+        val cb = MARKDOWN_CHECKBOX_REGEX.matchEntire(line)
+        if (cb != null) {
+            val status =
+                when (cb.groupValues[1].lowercase()) {
+                    "x" -> PlanStepStatus.Completed
+                    "-", "~" -> PlanStepStatus.Skipped
+                    else -> PlanStepStatus.Pending
+                }
+            val label = cleanPlanLabel(cb.groupValues[2])
+            if (label.isNotEmpty()) {
+                checkboxSteps += PlanStep(id = "step-${checkboxSteps.size}", label = label, status = status)
+            }
+            continue
+        }
+        val num = MARKDOWN_NUMBERED_REGEX.matchEntire(line)
+        if (num != null) {
+            val label = cleanPlanLabel(num.groupValues[1])
+            if (label.isNotEmpty()) {
+                numberedSteps += PlanStep(id = "step-${numberedSteps.size}", label = label, status = PlanStepStatus.Pending)
+            }
+        }
+    }
+    return when {
+        checkboxSteps.isNotEmpty() -> checkboxSteps.take(20)
+        numberedSteps.size >= 2 -> numberedSteps.take(20)
+        else -> emptyList()
+    }
+}
+
+private fun cleanPlanLabel(raw: String): String {
+    var s = raw.trim()
+    if (s.length > 4 && s.startsWith("**") && s.endsWith("**")) {
+        s = s.substring(2, s.length - 2).trim()
+    }
+    return s
+}
+
+internal fun encodePlanSteps(steps: List<PlanStep>): String {
+    val arr = JSONArray()
+    for (step in steps) {
+        val obj =
+            json(
+                "id" to step.id,
+                "label" to step.label,
+                "status" to step.status.name.lowercase(),
+            )
+        step.detail?.takeIf { it.isNotBlank() }?.let { obj.put("detail", it) }
+        arr.put(obj)
+    }
+    return arr.toString()
+}
+
+internal fun decodePlanSteps(raw: String): List<PlanStep> =
+    runCatching { parsePlanEntries(JSONArray(raw)) }.getOrDefault(emptyList())
+
 private fun parsePlanEntries(arr: JSONArray?): List<PlanStep> {
     if (arr == null || arr.length() == 0) return emptyList()
     val out = ArrayList<PlanStep>(arr.length())
@@ -1703,21 +2077,16 @@ private fun parsePlanEntries(arr: JSONArray?): List<PlanStep> {
             o.optString("content").trim()
                 .ifEmpty { o.optString("step").trim() }
                 .ifEmpty { o.optString("title").trim() }
+                .ifEmpty { o.optString("subject").trim() }
+                .ifEmpty { o.optString("label").trim() }
                 .ifEmpty { o.optString("text").trim() }
         if (label.isEmpty()) continue
-        val rawStatus = o.optString("status").trim().lowercase()
-        val status =
-            when (rawStatus) {
-                "completed", "done", "success" -> PlanStepStatus.Completed
-                "in_progress", "inprogress", "running", "active" -> PlanStepStatus.InProgress
-                "failed", "error", "cancelled", "canceled" -> PlanStepStatus.Failed
-                else -> PlanStepStatus.Pending
-            }
+        val status = parsePlanStatus(o.optString("status"))
         val detail =
             o.optString("activeForm").trim()
                 .ifEmpty { o.optString("detail").trim() }
                 .takeIf { it.isNotEmpty() && it != label }
-        val id = o.optString("id").trim().ifEmpty { "step-$i" }
+        val id = o.optString("id").trim().ifEmpty { o.optString("taskId").trim() }.ifEmpty { "step-$i" }
         out += PlanStep(id = id, label = label, status = status, detail = detail)
     }
     return out
