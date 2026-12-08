@@ -19,6 +19,61 @@ class HomeFileTest {
         assertEquals(TilePage(emptyList()), decoded.layout.pages.first())
     }
 
+    @Test fun versionThreeRoundTripsLeftTilePageBeforeAnEmptyHomePage() {
+        val left = HomeLayout(
+            5,
+            listOf(
+                TilePage(listOf(NativeWidgetTile("android-widget:weather", Cell(0, 0, 5, 2)), WidgetTile("clock.owl", Cell(0, 2, 2, 2)))),
+                TilePage(emptyList(), home = true),
+                TilePage(listOf(WidgetTile("60-owl.owl", Cell(0, 0, 5, 2)))),
+            ),
+        )
+        val cover = HomeLayout(
+            4,
+            listOf(
+                TilePage(listOf(NativeWidgetTile("android-widget:weather", Cell(0, 0, 4, 2)))),
+                TilePage(emptyList(), home = true),
+            ),
+        )
+        val unfolded = HomeLayout(
+            10,
+            listOf(
+                TilePage(listOf(WidgetTile("clock.owl", Cell(0, 0, 4, 2)))),
+                TilePage(listOf(WidgetTile("60-owl.owl", Cell(0, 0, 6, 2))), home = true),
+            ),
+        )
+        val text = Toml.write(HomeFile.encode(emptyMap(), left, mapOf(Screen.COVER to cover, Screen.UNFOLDED to unfolded)), HomeFile.HEADER)
+        val decoded = HomeFile.decode(Toml.parse(text), 5) { if (it == Screen.UNFOLDED) 10 else 5 }
+        assertEquals(emptyList<String>(), decoded.problems)
+        assertEquals(left, decoded.layout)
+        assertEquals(cover, decoded.screens[Screen.COVER])
+        assertEquals(unfolded, decoded.screens[Screen.UNFOLDED])
+        assertEquals(listOf(0, 1, 2), HomeFile.numbers(decoded.layout.pages))
+        assertEquals(listOf(0, 1), HomeFile.numbers(decoded.screens.getValue(Screen.COVER).pages))
+        assertEquals(listOf(0, 1), HomeFile.numbers(decoded.screens.getValue(Screen.UNFOLDED).pages))
+    }
+
+    @Test fun validatesHomeMarkerTypeAndDuplicates() {
+        val text =
+            """
+            version = 3
+            [[page]]
+            home = "yes"
+            tiles = [ { widget = "a.owl" } ]
+            [[page]]
+            home = true
+            tiles = [ { widget = "b.owl" } ]
+            [[page]]
+            home = true
+            tiles = [ { widget = "c.owl" } ]
+            """.trimIndent()
+        val decoded = HomeFile.decode(Toml.parse(text), 5)
+        assertEquals(listOf(0, 1, 2), HomeFile.numbers(decoded.layout.pages))
+        val problems = decoded.problems.joinToString("\n")
+        assertTrue(problems, "page 1: home takes true or false" in problems)
+        assertTrue(problems, "page 3: home is already set on an earlier page" in problems)
+    }
+
     @Test fun nativeWidgetsAndLegacyTilesRoundTripAcrossScreens() {
         val layout = HomeLayout(5, listOf(TilePage(listOf(WidgetTile("clock.owl", Cell(0, 0, 2, 1)), AppTile("example", Cell(2, 0, 1, 1)), NativeWidgetTile("android-widget:one", Cell(0, 1, 5, 2))))))
         val cover = HomeLayout(3, listOf(TilePage(listOf(NativeWidgetTile("android-widget:one", Cell(0, 0, 3, 2))))))

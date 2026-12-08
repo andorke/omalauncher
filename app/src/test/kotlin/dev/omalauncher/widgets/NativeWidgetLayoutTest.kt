@@ -18,6 +18,22 @@ class NativeWidgetLayoutTest {
         assertEquals(setOf(2), homeItemsByPage(listOf(native), false).keys)
     }
 
+    @Test fun placingAnyTileOnTheLeftPageKeepsAnEmptyHomePage() {
+        val leftNative = native.copy(page = 0)
+        val leftApp = Shortcut("app:left", 0, "Left")
+        for (keepHome in listOf(false, true)) {
+            val nativePages = homeItemsByPage(listOf(leftNative), keepHome)
+            assertEquals(setOf(0, 1), nativePages.keys)
+            assertEquals(listOf(leftNative), nativePages[0])
+            assertTrue(nativePages.getValue(1).isEmpty())
+
+            val appPages = homeItemsByPage(listOf(leftApp), keepHome)
+            assertEquals(setOf(0, 1), appPages.keys)
+            assertEquals(listOf(leftApp), appPages[0])
+            assertTrue(appPages.getValue(1).isEmpty())
+        }
+    }
+
     @Test fun ordinaryAppsAndFoldersKeepTheirPagesBesideNativeWidgets() {
         val app = Shortcut("app:example", 1, "Example")
         val folder = Folder("folder:one", 3, listOf(app))

@@ -10,13 +10,16 @@ home follows your edits within a second. A widget's `page:`, `order:` and
 `size:` only place it the first time; after that, move it here.
 
 ```toml
-version = 1
+version = 3
 columns = 6   # the grid the cells are on; home.columns in ../style/style.toml sets the grid
 
-[[page]]                  # left of page 1: a face fills its page
-face = "terminal.owl"
+[[page]]                  # left of page 1: a face, or tiles on a grid page
+tiles = [
+  { widget = "10-today.owl", x = 0, y = 0, w = 6, h = 3 },
+]
 
-[[page]]                  # page 1, where home opens by default: the first page of tiles
+[[page]]                  # page 1, where home opens by default (home = true when tiles sit left of it)
+home = true
 tiles = [
   { widget = "50-memory.owl", x = 0, y = 0, w = 3, h = 4 },
   { app = "org.mozilla.firefox", x = 3, y = 0 },
@@ -25,11 +28,12 @@ tiles = [
 ]
 ```
 
-- Pages are `[[page]]` blocks in order: move a block to move the page. The
-  first one with tiles is page 1; faces before it are left of it.
-  Home opens on page 1 and returns to it when Home is pressed with nothing
-  open; `home.home-page` in ../style/style.toml picks another (0 is the face
-  left of page 1).
+- Pages are `[[page]]` blocks in order: move a block to move the page. Set
+  `home = true` on a `[[page]]` to mark page 1 when tile pages sit left of it;
+  otherwise the first page with tiles is page 1 and faces before it are left
+  of it. Home opens on page 1 and returns to it when Home is pressed with
+  nothing open; `home.home-page` in ../style/style.toml picks another (0 is the
+  page left of page 1).
 - `x` and `y` count cells from the top left; `w` and `h` are a widget's size.
   Apps and folders are one cell. A tile off the grid or on top of one before it
   takes the first free spot instead.

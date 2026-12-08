@@ -52,7 +52,7 @@ data class NativeWidgetItem(
 
 internal fun homeItemsByPage(items: List<HomeItem>, keepHome: Boolean): Map<Int, List<HomeItem>> =
     items.groupBy { it.page }.toMutableMap().apply {
-        if (keepHome && items.any { it is NativeWidgetItem }) putIfAbsent(1, emptyList())
+        if ((keepHome && items.any { it is NativeWidgetItem }) || items.any { it.page <= FACE_PAGE && !it.isFace }) putIfAbsent(1, emptyList())
     }
 
 data class Shortcut(

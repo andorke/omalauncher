@@ -28,11 +28,12 @@ face "morning" {
 ```
 
 - **Where it goes.** `page: 0` (the default) is the page just left of page 1; `-1`, `-2`, ... go further
-  left. Home opens on page 1, and an empty page always waits left of the leftmost one, inviting a new
-  face there: only faces go left of page 1, never tiles. One whose place is taken goes to that empty
-  page instead. A face can also take a page right of page 1 (`page: 3`) if no tiles are there.
-  `home.empty-page-left = false` in style.toml hides this empty page, and `home.empty-page-right = false`
-  the one after the last page of tiles (which still comes while a tile is carried, to drop it on); a face added from the store
+  left. Home opens on page 1. Pages left of page 1 can hold ordinary widget/app tiles on a grid as well as
+  faces; when a face's target page is already taken (by tiles or another face), it moves left to a page of
+  its own so tiles never share a page with a face. A face can also take a page right of page 1 (`page: 3`)
+  if no tiles are there. `home.empty-page-left = false` in style.toml hides the empty grid page left of
+  page 1 (or left of the leftmost face), and `home.empty-page-right = false` hides the one after the last
+  page of tiles (which still comes while a tile is carried, to drop it on); a face added from the store
   still goes left of the leftmost page.
 - **The screen.** It fills the whole screen: the recent apps strip and the bar slide away with the tile
   pages (swipe up for the app drawer, which brings the bar back). The status bar stays, over the face,

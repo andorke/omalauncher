@@ -26,7 +26,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.zIndex
 import dev.omalauncher.widgets.Cell
-import dev.omalauncher.widgets.isFacePage
+import dev.omalauncher.widgets.FACE_PAGE
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.Shortcut
 import dev.omalauncher.widgets.HomeItem
@@ -301,7 +301,6 @@ internal fun HomeGrid(
     render: @Composable (HomeItem, Modifier, Boolean) -> Unit,
     actions: @Composable (HomeItem) -> Unit,
     onLongPressEmpty: () -> Unit,
-    feed: @Composable (Int) -> Unit,
     invite: @Composable () -> Unit,
     onNoRoom: (HomeItem) -> Unit,
     onMove: (HomeItem, Int) -> Unit,
@@ -542,11 +541,12 @@ internal fun HomeGrid(
                                     val under = others.lastOrNull { (o, r) -> g.rect(o, r).has(at) }
                                     val groups = item is Shortcut && (under?.first is Shortcut || under?.first is Folder)
                                     val target = under?.takeIf { item !is NativeWidgetItem && it.first !is NativeWidgetItem && (groups || (!inFolder && !item.isFace && !it.first.isFace)) }
-                                    val onlyFaces = isFacePage(page) && !item.isFace
+                                    val pageItems = latestItemsOn(page).filter { it.key != item.key }
+                                    val faceConflict = (pageItems.any { it.isFace } && !item.isFace) || (item.isFace && pageItems.any { !it.isFace })
                                     arrange.grouping = groups
-                                    arrange.swapWith = target?.first?.key
+                                    arrange.swapWith = if (faceConflict) null else target?.first?.key
                                     arrange.preview =
-                                        if (onlyFaces) {
+                                        if (faceConflict) {
                                             null
                                         } else if (under != null) {
                                             target?.second
@@ -814,7 +814,7 @@ internal fun HomeGrid(
                                 val isDeckHere = deckPage != null && deckSlot != null && deckGrid != null && page == deckPage && !full(page)
                                 Box(Modifier.width(with(density) { g.width.toDp() }).fillMaxHeight()) {
                                     if (!isDeckHere || deckMode != AgentDeckMode.Full) {
-                                        TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen(), selected, tile, actions, onNoRoom, feed, invite)
+                                        TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen(), selected, tile, actions, onNoRoom, invite)
                                     }
                                     if (isDeckHere) {
                                         val deckW = (width - pad.left - pad.right).coerceAtLeast(1)
@@ -916,7 +916,6 @@ private fun TiledPage(
     render: @Composable (HomeItem, Modifier, Boolean) -> Unit,
     actions: @Composable (HomeItem) -> Unit,
     onNoRoom: (HomeItem) -> Unit,
-    feed: @Composable (Int) -> Unit,
     invite: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -943,19 +942,17 @@ private fun TiledPage(
                 }
             }
         }
-        if (isFacePage(page) && carried == null && items.isEmpty()) {
-            feed(page)
-        } else if (items.none { it.key != carried } && (carried != null || LauncherStyle.emptyPageRight || page == 1)) {
-            if (carried == null && !isFacePage(page)) {
-                invite()
-            } else {
+        if (items.none { it.key != carried }) {
+            if (carried != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     BasicText(
-                        stringResource(if (isFacePage(page) && arrange.carry?.item?.isFace != true) R.string.home_drop_face_only else R.string.home_drop_here),
+                        stringResource(R.string.home_drop_here),
                         Modifier.background(Palette.background.copy(alpha = 0.8f)).padding(horizontal = 12.dp, vertical = 6.dp),
                         style = Mono,
                     )
                 }
+            } else if (page > FACE_PAGE && (LauncherStyle.emptyPageRight || page == 1)) {
+                invite()
             }
         }
         if (carried != null) DropPreview(page, grid, arrange)

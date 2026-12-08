@@ -38,6 +38,24 @@ const val FACE_PAGE = 0
 
 fun isFacePage(page: Int) = page <= FACE_PAGE
 
+internal fun arrangedPageNumbers(
+    order: List<Int>,
+    isFace: (Int) -> Boolean,
+): List<Int> {
+    if (order.isEmpty()) return emptyList()
+    val home =
+        order.indexOfFirst { it == 1 && !isFace(it) }.takeIf { it >= 0 }
+            ?: order.indexOfFirst { it >= 1 && !isFace(it) }.takeIf { it >= 0 }
+            ?: order.indexOfFirst { !isFace(it) }.takeIf { it >= 0 }
+            ?: order.size
+    return order.indices.map { it - home + 1 }
+}
+
+internal fun shouldArrangePagesOnLoad(
+    pages: List<Int>,
+    isFace: (Int) -> Boolean,
+): Boolean = (1 !in pages || isFace(1)) && pages.any { !isFace(it) }
+
 /** A saved layout that doesn't say its columns has this many. */
 const val CLASSIC_COLUMNS = 6
 

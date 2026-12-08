@@ -12,15 +12,11 @@
     <string name="home_create_app">app</string>
     <string name="home_create_panel">pannello</string>
 
-    <string name="home_face_invite_title">un widget a schermo intero tutto tuo</string>
-    <string name="home_face_invite_text">Puoi riempire questa pagina con un widget a schermo intero: un feed, una dashboard, una pagina iniziale, un gioco. Di’ cosa vuoi e %1$s lo crea qui.</string>
-    <string name="home_face_invite_text_no_agent">Puoi riempire questa pagina con un widget a schermo intero: un feed, una dashboard, una pagina iniziale, un gioco. Di’ cosa vuoi e un agente lo crea qui.</string>
     <string name="home_widget_invite_title">spazio per i widget</string>
     <string name="home_widget_invite_text">Ancora niente su questa pagina. Riempila di widget: un orologio, il meteo, una lista di cose da fare, i tuoi agenti al lavoro. Di’ cosa vuoi e %1$s lo crea.</string>
     <string name="home_widget_invite_text_no_agent">Ancora niente su questa pagina. Riempila di widget: un orologio, il meteo, una lista di cose da fare, i tuoi agenti al lavoro. Di’ cosa vuoi e un agente lo crea.</string>
 
     <string name="home_drop_here">rilascia qui</string>
-    <string name="home_drop_face_only">qui va solo un widget a schermo intero</string>
     <string name="home_lock_locked">schermo bloccato</string>
     <string name="home_lock_unlock">sblocca</string>
 

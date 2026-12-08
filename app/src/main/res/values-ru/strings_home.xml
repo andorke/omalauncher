@@ -12,15 +12,11 @@
     <string name="home_create_app">приложение</string>
     <string name="home_create_panel">панель</string>
 
-    <string name="home_face_invite_title">свой полноэкранный виджет</string>
-    <string name="home_face_invite_text">Эту страницу можно занять полноэкранным виджетом: лентой новостей, дашбордом, стартовой страницей, игрой. Опишите, что вам нужно, и %1$s соберёт его прямо здесь.</string>
-    <string name="home_face_invite_text_no_agent">Эту страницу можно занять полноэкранным виджетом: лентой новостей, дашбордом, стартовой страницей, игрой. Опишите, что вам нужно, и агент соберёт его прямо здесь.</string>
     <string name="home_widget_invite_title">место для виджетов</string>
     <string name="home_widget_invite_text">На этой странице пока пусто. Добавьте сюда виджеты: часы, погоду, список дел, работу ваших агентов. Опишите, что вам нужно, и %1$s их соберёт.</string>
     <string name="home_widget_invite_text_no_agent">На этой странице пока пусто. Добавьте сюда виджеты: часы, погоду, список дел, работу ваших агентов. Опишите, что вам нужно, и агент их соберёт.</string>
 
     <string name="home_drop_here">отпустите здесь</string>
-    <string name="home_drop_face_only">сюда можно положить только полноэкранный виджет</string>
     <string name="home_lock_locked">экран заблокирован</string>
     <string name="home_lock_unlock">разблокировать</string>
 

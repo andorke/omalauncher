@@ -42,7 +42,13 @@ fun newOwlCommand(
 ) = agentCommand(
     agentBin,
     "Прочитай README.md, затем спроси меня, что создать: ${kind.what()}. " +
-        (page?.let { "Он нужен для пустой страницы слева от моих главных страниц: задай ему page: $it. " } ?: "") +
+        (page?.let {
+            if (kind == OwlKind.Face) {
+                "Он нужен для пустой страницы слева от моих главных страниц: задай ему page: $it. "
+            } else {
+                "Он нужен для страницы сетки слева от главной: после создания размести его в ~/${HomeStore.GUEST_DIR}/${HomeStore.FILE} на странице перед страницей с home = true (см. docs/home.md). "
+            }
+        } ?: "") +
         "$DEPENDENCIES $CHECK",
 )
 

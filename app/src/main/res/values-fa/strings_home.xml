@@ -17,11 +17,6 @@
     <string name="home_create_app">برنامه</string>
     <string name="home_create_panel">پنل</string>
 
-    <!-- The empty page left of home's first, where a stock launcher has its news feed. A face is a full-screen widget, and the UI calls it that. -->
-    <string name="home_face_invite_title">ابزارک تمام‌صفحه خودتان</string>
-    <!-- %1$s is a coding agent's name, like "Claude Code". -->
-    <string name="home_face_invite_text">این صفحه مال شماست تا با یک ابزارک تمام‌صفحه آن را پر کنید: فید، داشبورد، صفحه شروع، بازی. بگویید چه می‌خواهید تا ⁨%1$s⁩ همین‌جا آن را بسازد.</string>
-    <string name="home_face_invite_text_no_agent">این صفحه مال شماست تا با یک ابزارک تمام‌صفحه آن را پر کنید: فید، داشبورد، صفحه شروع، بازی. بگویید چه می‌خواهید تا یک عامل همین‌جا آن را بسازد.</string>
     <!-- An empty page of home's tiles. -->
     <string name="home_widget_invite_title">جا برای ابزارک‌ها</string>
     <!-- %1$s is a coding agent's name, like "Claude Code". -->
@@ -30,7 +25,6 @@
 
     <!-- On an empty page while a tile is dragged. -->
     <string name="home_drop_here">اینجا رها کنید</string>
-    <string name="home_drop_face_only">اینجا فقط جای ابزارک تمام‌صفحه است</string>
     <!-- The cue over a locked home screen. -->
     <string name="home_lock_locked">صفحه قفل است</string>
     <string name="home_lock_unlock">باز کردن قفل</string>

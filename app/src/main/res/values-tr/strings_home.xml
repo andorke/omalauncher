@@ -12,15 +12,11 @@
     <string name="home_create_app">uygulama</string>
     <string name="home_create_panel">panel</string>
 
-    <string name="home_face_invite_title">sana özel bir tam ekran widget</string>
-    <string name="home_face_invite_text">Bu sayfayı bir tam ekran widget ile doldurabilirsin: bir akış, bir pano, bir başlangıç sayfası, bir oyun. Ne istediğini söyle, %1$s burada yapsın.</string>
-    <string name="home_face_invite_text_no_agent">Bu sayfayı bir tam ekran widget ile doldurabilirsin: bir akış, bir pano, bir başlangıç sayfası, bir oyun. Ne istediğini söyle, bir ajan burada yapsın.</string>
     <string name="home_widget_invite_title">widget’lara yer var</string>
     <string name="home_widget_invite_text">Bu sayfada henüz bir şey yok. Widget’larla doldur: bir saat, hava durumu, bir yapılacaklar listesi, çalışan ajanların. Ne istediğini söyle, %1$s yapsın.</string>
     <string name="home_widget_invite_text_no_agent">Bu sayfada henüz bir şey yok. Widget’larla doldur: bir saat, hava durumu, bir yapılacaklar listesi, çalışan ajanların. Ne istediğini söyle, bir ajan yapsın.</string>
 
     <string name="home_drop_here">buraya bırak</string>
-    <string name="home_drop_face_only">buraya yalnızca tam ekran widget girer</string>
     <string name="home_lock_locked">ekran kilitli</string>
     <string name="home_lock_unlock">kilidi aç</string>
 

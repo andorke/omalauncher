@@ -121,7 +121,7 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
         val preferred = previous?.takeIf { dimensions(provider, attempt.screen).fits(it, grid) }
             ?.let { cell -> previousPage?.let { NativeWidgetPlacement(it, cell) } }
         val placement = nativeWidgetPlacement(attempt.page, pages.keys.toList().ifEmpty { listOf(1) }, size, grid,
-            { page -> page <= 0 || pages[page].orEmpty().any { it.isFace } },
+            { page -> pages[page].orEmpty().any { it.isFace } },
             { page -> pages[page].orEmpty().filter { it.key != attempt.replacing && it.key != attempt.record.key }.mapNotNull { engine.layout.cell(it.key, attempt.screen) } + if (engine.layout.screen == attempt.screen) engine.layout.nativeReserved[page].orEmpty() else emptyList() },
             preferred,
         ) ?: return false

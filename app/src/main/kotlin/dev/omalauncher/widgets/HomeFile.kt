@@ -26,14 +26,18 @@ data class FolderTile(
     override val cell: Cell? = null,
 ) : Tile
 
-sealed interface PageEntry
+sealed interface PageEntry {
+    val home: Boolean
+}
 
 data class FacePage(
     val file: String,
+    override val home: Boolean = false,
 ) : PageEntry
 
 data class TilePage(
     val tiles: List<Tile>,
+    override val home: Boolean = false,
 ) : PageEntry
 
 data class HomeLayout(
@@ -43,10 +47,11 @@ data class HomeLayout(
 
 /** Agents and the user edit layout.toml too: keys it doesn't know at the top are kept, as in style.toml. */
 object HomeFile {
-    const val VERSION = 2
+    const val VERSION = 3
     private const val VERSION_KEY = "version"
     private const val COLUMNS = "columns"
     private const val PAGE = "page"
+    private const val HOME_KEY = "home"
 
     private fun columnsKey(screen: Screen) = if (screen == Screen.MAIN) COLUMNS else "${screen.key}.$COLUMNS"
 
@@ -60,8 +65,9 @@ object HomeFile {
     val HEADER =
         """
         |# Home's pages, left to right: a face, or tiles on a grid of `columns` columns (home.columns in
-        |# ../style/style.toml sets the grid). Moving things on the phone rewrites this file, and home
-        |# follows edits to it. A tile is { widget = "file.owl" }, { app = "…" } or { folder = "name", apps = [...] },
+        |# ../style/style.toml sets the grid). Set `home = true` on a [[page]] to mark page 1 when tile pages
+        |# sit left of it; otherwise the first page of tiles is page 1. Moving things on the phone rewrites this file,
+        |# and home follows edits to it. A tile is { widget = "file.owl" }, { app = "…" } or { folder = "name", apps = [...] },
         |# at x, y (cells from the top left) and w, h wide and tall; without x and y it takes the first free spot.
         |# A widget file left out stays where it is, and a new one goes by its own page:, order: and size:;
         |# an app left out comes off home. An app is a package, "pkg/activity" (with "@profile" for a work
@@ -87,7 +93,8 @@ object HomeFile {
      * page 1, where home opens, the ones before it 0, -1, ... and the rest 2, 3, ....
      */
     fun numbers(pages: List<PageEntry>): List<Int> {
-        val first = pages.indexOfFirst { it is TilePage }.let { if (it < 0) pages.size else it }
+        val explicit = pages.indexOfFirst { it.home }
+        val first = if (explicit >= 0) explicit else pages.indexOfFirst { it is TilePage }.let { if (it < 0) pages.size else it }
         return pages.indices.map { it - first + 1 }
     }
 
@@ -111,9 +118,12 @@ object HomeFile {
 
     private fun encodePages(layout: HomeLayout) =
         layout.pages.map { page ->
-            when (page) {
-                is FacePage -> linkedMapOf<String, Any>("face" to page.file)
-                is TilePage -> linkedMapOf<String, Any>("tiles" to page.tiles.map(::encodeTile))
+            LinkedHashMap<String, Any>().apply {
+                if (page.home) this[HOME_KEY] = true
+                when (page) {
+                    is FacePage -> this["face"] = page.file
+                    is TilePage -> this["tiles"] = page.tiles.map(::encodeTile)
+                }
             }
         }
 
@@ -171,16 +181,38 @@ object HomeFile {
                 else -> emptyList<Any>().also { problems += "$pageKey: write each page as [[$pageKey]]" }
             }
         val pages = ArrayList<PageEntry>()
+        val keepEmpty = (whole(table[VERSION_KEY] ?: 1.0) ?: 1) >= 2
+        var homeSeen = false
         raw.forEachIndexed { i, p ->
             val where = "$prefix${PAGE} ${i + 1}"
             if (p !is Map<*, *>) {
                 problems += "$where: write each page as [[$pageKey]]"
                 return@forEachIndexed
             }
-            for (k in p.keys) if (k != "face" && k != "tiles") problems += "$where: $k isn't a page's; a page has a face or tiles"
+            for (k in p.keys) if (k != "face" && k != "tiles" && k != HOME_KEY) problems += "$where: $k isn't a page's; a page has a face or tiles"
+            val home =
+                when (val h = p[HOME_KEY]) {
+                    null -> false
+                    is Boolean ->
+                        if (h && homeSeen) {
+                            problems += "$where: home is already set on an earlier page"
+                            false
+                        } else {
+                            if (h) homeSeen = true
+                            h
+                        }
+                    else -> false.also { problems += "$where: home takes true or false" }
+                }
+            var homeUsed = false
             val face = p["face"]
             if (face != null) {
-                if (face is String && face.isNotBlank()) pages += FacePage(face) else problems += "$where: face takes a widget file name in quotes"
+                if (face is String && face.isNotBlank()) {
+                    val mark = home && p["tiles"] == null
+                    pages += FacePage(face, home = mark)
+                    if (mark) homeUsed = true
+                } else {
+                    problems += "$where: face takes a widget file name in quotes"
+                }
             }
             val tiles = p["tiles"]
             if (tiles != null) {
@@ -189,7 +221,7 @@ object HomeFile {
                     problems += "$where: tiles takes a list, [ { widget = \"…\" }, … ]"
                 } else {
                     val decoded = tiles.mapIndexedNotNull { j, t -> tile(t, "$where, tile ${j + 1}", problems) }
-                    if (decoded.isNotEmpty() || (tiles.isEmpty() && whole(table[VERSION_KEY] ?: 1.0) == 2)) pages += TilePage(decoded)
+                    if (decoded.isNotEmpty() || (tiles.isEmpty() && keepEmpty)) pages += TilePage(decoded, home = home && !homeUsed)
                 }
             }
         }

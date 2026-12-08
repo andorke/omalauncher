@@ -1,6 +1,7 @@
 package dev.omalauncher.appwidgets
 
 import dev.omalauncher.widgets.Cell
+import dev.omalauncher.widgets.FACE_PAGE
 import kotlin.math.ceil
 
 data class NativeWidgetGrid(
@@ -82,10 +83,12 @@ fun nativeWidgetPlacement(
 ): NativeWidgetPlacement? {
     val (width, height) = size
     if (!grid.valid || width !in 1..grid.columns || height !in 1..grid.rows) return null
-    val ordered = pages.filter { it >= maxOf(1, source) }.sorted().ifEmpty { pages.filter { it >= 1 }.sorted() }
+    val start = if (source in pages || (source <= FACE_PAGE && !face(source))) listOf(source) else emptyList()
+    val after = pages.filter { it > source }.sorted()
+    val ordered = (start + after).ifEmpty { pages.filter { it >= 1 }.sorted() }
     val last = maxOf(1, (pages.maxOrNull() ?: 0) + 1)
     for (page in (ordered + last).distinct()) {
-        if (page in pages && face(page)) continue
+        if (face(page)) continue
         val taken = if (page in pages) occupied(page) else emptyList()
         preferred?.takeIf {
             it.page == page && it.cell.x >= 0 && it.cell.y >= 0 && it.cell.right <= grid.columns && it.cell.bottom <= grid.rows && taken.none(it.cell::overlaps)

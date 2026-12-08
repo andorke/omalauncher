@@ -104,8 +104,10 @@ class HomeStore(
     private fun snapshot(screen: Screen): HomeLayout {
         val pages = ArrayList<PageEntry>()
         val byPage = engine.itemsByPageOn(screen)
+        val markHome = byPage.keys.any { it <= FACE_PAGE && byPage.getValue(it).any { item -> !item.isFace } }
         for (page in byPage.keys.sorted()) {
             val items = byPage.getValue(page)
+            val isHome = markHome && page == 1
             for (item in items) if (item is WidgetItem && item.isFace) pages += FacePage(item.key)
             val tiles =
                 items
@@ -120,7 +122,7 @@ class HomeStore(
                             is Folder -> FolderTile(item.name, item.apps.map { fileKey(it.key) }, cell)
                         }
                     }
-            if (tiles.isNotEmpty() || items.isEmpty()) pages += TilePage(tiles)
+            if (tiles.isNotEmpty() || items.isEmpty()) pages += TilePage(tiles, home = isHome)
         }
         return HomeLayout(layout.columnsOf(screen), pages)
     }

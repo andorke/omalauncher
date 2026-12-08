@@ -17,7 +17,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import dev.omalauncher.widgets.FACE_PAGE
-import dev.omalauncher.widgets.isFacePage
 import dev.omalauncher.widgets.lang.OwlKind
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.HomeItem
@@ -137,6 +136,7 @@ fun HomeScreen(
         }
     SideEffect { engine.show(screen) }
     val per = if (showsTwoPages(windowSize())) 2 else 1
+    fun faceOn(page: Int?) = page?.let { engine.layout.owner(engine.itemsOn(it)) as? WidgetItem }?.takeIf { it.isFace }
     val pageNumbers =
         pagerPages(
             engine.pages,
@@ -144,9 +144,9 @@ fun HomeScreen(
             // Compose's pager: a page added before the one on screen would shift it under the finger.
             emptyPageLeft = LauncherStyle.emptyPageLeft,
             emptyPageRight = LauncherStyle.emptyPageRight || arrange.carry != null,
+            firstIsFace = faceOn(engine.pages.first()) != null,
         )
-    fun faceOn(page: Int?) = page?.let { engine.layout.owner(engine.itemsOn(it)) as? WidgetItem }?.takeIf { it.isFace }
-    fun full(page: Int?) = page != null && (isFacePage(page) || faceOn(page) != null)
+    fun full(page: Int?) = page != null && faceOn(page) != null
     val slots = if (engine.loaded) slotsOf(pageNumbers, per, ::full) else emptyList()
     fun slotOf(page: Int) = slots.indexOfFirst { page in it }
     fun homePage() = homePageIn(engine.pages, LauncherStyle.homePage)
@@ -233,7 +233,7 @@ fun HomeScreen(
         }
         engine.activePage = slots.getOrNull(pager.currentPage)?.first() ?: 1
         if (engine.layout.screen == shownScreen && showPage == null) lastPage[shownScreen] = engine.activePage
-        state.currentPage = engine.activePage.takeIf { it >= 1 && !full(it) } ?: 1
+        state.currentPage = engine.activePage.takeIf { !full(it) } ?: homePage().takeIf { !full(it) } ?: 1
     }
     val shown = slots.getOrElse(pager.currentPage) { listOf(1) }
     val faceTyping = shown.mapNotNull(::faceOn).any { f -> engine.instance(f.spec)?.let(terminals::typingIn) == true }
@@ -517,23 +517,6 @@ fun HomeScreen(
                 }
             },
             onLongPressEmpty = { state.homeMenuOpen = true },
-            feed = { page ->
-                val agent = runtime.agents.default?.name
-                LauncherDirection {
-                PageInvite(
-                    stringResource(R.string.home_face_invite_title),
-                    agent?.let { stringResource(R.string.home_face_invite_text, it) } ?: stringResource(R.string.home_face_invite_text_no_agent),
-                    agent,
-                    onBrowse = { state.show(SettingsPage.FaceStore) },
-                ) {
-                    if (linuxState == LinuxPhase.Installed) {
-                        state.withAgent(runtime, "New face") { newOwlCommand(it, OwlKind.Face, page) }
-                    } else {
-                        state.show(SettingsPage.Linux)
-                    }
-                }
-                }
-            },
             invite = {
                 val agent = runtime.agents.default?.name
                 LauncherDirection {
@@ -652,9 +635,11 @@ internal fun pagerPages(
     lastEmpty: Boolean,
     emptyPageLeft: Boolean,
     emptyPageRight: Boolean,
+    firstIsFace: Boolean = false,
 ): List<Int> {
-    val withFace = if (emptyPageLeft) listOf(minOf(pages.first(), FACE_PAGE + 1) - 1) + pages else pages
-    return if (!emptyPageRight || lastEmpty) withFace else withFace + (withFace.last() + 1)
+    val needLeft = emptyPageLeft && (pages.first() > FACE_PAGE || firstIsFace)
+    val withLeft = if (needLeft) listOf(minOf(pages.first(), FACE_PAGE + 1) - 1) + pages else pages
+    return if (!emptyPageRight || lastEmpty) withLeft else withLeft + (withLeft.last() + 1)
 }
 
 internal fun homePageIn(
@@ -676,6 +661,7 @@ internal fun slotsOf(
         slots +=
             when {
                 full(page) -> listOf(page)
+                page <= FACE_PAGE && (next == null || next > FACE_PAGE || full(next)) -> listOf(page)
                 next == null -> listOf(page, page + 1)
                 full(next) -> listOf(page)
                 else -> listOf(page, next).also { i++ }

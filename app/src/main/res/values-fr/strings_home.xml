@@ -12,15 +12,11 @@
     <string name="home_create_app">appli</string>
     <string name="home_create_panel">panneau</string>
 
-    <string name="home_face_invite_title">ton propre widget plein écran</string>
-    <string name="home_face_invite_text">Cette page est à toi : remplis-la avec un widget plein écran, comme un fil d’actu, un tableau de bord, une page de démarrage ou un jeu. Dis ce que tu veux et %1$s le construit ici.</string>
-    <string name="home_face_invite_text_no_agent">Cette page est à toi : remplis-la avec un widget plein écran, comme un fil d’actu, un tableau de bord, une page de démarrage ou un jeu. Dis ce que tu veux et un agent le construit ici.</string>
     <string name="home_widget_invite_title">de la place pour des widgets</string>
     <string name="home_widget_invite_text">Rien sur cette page pour l’instant. Remplis-la de widgets : une horloge, la météo, une liste de tâches, tes agents au travail. Dis ce que tu veux et %1$s le construit.</string>
     <string name="home_widget_invite_text_no_agent">Rien sur cette page pour l’instant. Remplis-la de widgets : une horloge, la météo, une liste de tâches, tes agents au travail. Dis ce que tu veux et un agent le construit.</string>
 
     <string name="home_drop_here">dépose ici</string>
-    <string name="home_drop_face_only">ici, seulement un widget plein écran</string>
     <string name="home_lock_locked">écran verrouillé</string>
     <string name="home_lock_unlock">déverrouiller</string>
 

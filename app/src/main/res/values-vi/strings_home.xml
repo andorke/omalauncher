@@ -17,11 +17,6 @@
     <string name="home_create_app">ứng dụng</string>
     <string name="home_create_panel">bảng</string>
 
-    <!-- The empty page left of home's first, where a stock launcher has its news feed. A face is a full-screen widget, and the UI calls it that. -->
-    <string name="home_face_invite_title">tiện ích toàn màn hình của riêng bạn</string>
-    <!-- %1$s is a coding agent's name, like "Claude Code". -->
-    <string name="home_face_invite_text">Trang này để bạn đặt một tiện ích toàn màn hình: bảng tin, bảng điều khiển, trang khởi đầu, trò chơi. Nói điều bạn muốn và %1$s sẽ tạo ở đây.</string>
-    <string name="home_face_invite_text_no_agent">Trang này để bạn đặt một tiện ích toàn màn hình: bảng tin, bảng điều khiển, trang khởi đầu, trò chơi. Nói điều bạn muốn và một tác nhân sẽ tạo ở đây.</string>
     <!-- An empty page of home's tiles. -->
     <string name="home_widget_invite_title">chỗ cho tiện ích</string>
     <!-- %1$s is a coding agent's name, like "Claude Code". -->
@@ -30,7 +25,6 @@
 
     <!-- On an empty page while a tile is dragged. -->
     <string name="home_drop_here">thả vào đây</string>
-    <string name="home_drop_face_only">chỉ tiện ích toàn màn hình mới đặt được ở đây</string>
     <!-- The cue over a locked home screen. -->
     <string name="home_lock_locked">màn hình đã khóa</string>
     <string name="home_lock_unlock">mở khóa</string>

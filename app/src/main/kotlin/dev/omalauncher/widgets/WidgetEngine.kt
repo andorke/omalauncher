@@ -359,9 +359,14 @@ class WidgetEngine(
 
     fun arrangePages(order: List<Int>) {
         if (!loaded || order.sorted() != pages) return
-        val first = order.indexOfFirst { p -> itemsOn(p).any { !it.isFace } }.let { if (it < 0) order.size else it }
-        val moves = order.mapIndexed { i, p -> itemsOn(p) to i - first + 1 }
+        val targets = arrangedPageNumbers(order, ::isFaceOnlyPage)
+        val moves = order.mapIndexed { i, p -> itemsOn(p) to targets[i] }
         for ((items, to) in moves) for (item in items) if (item.page != to) moveToPage(item, to)
+    }
+
+    private fun isFaceOnlyPage(page: Int): Boolean {
+        val items = itemsOn(page)
+        return items.isNotEmpty() && items.all { it.isFace }
     }
 
     fun removePage(page: Int) {
@@ -681,8 +686,7 @@ class WidgetEngine(
         if (!loaded) {
             runtime.drawOwlIcons(parsed.filter { it.kind == OwlKind.App })
             loaded = true
-            val first = pages.firstOrNull { p -> itemsOn(p).any { !it.isFace } }
-            if (first != null && first != 1) arrangePages(pages)
+            if (shouldArrangePagesOnLoad(pages, ::isFaceOnlyPage)) arrangePages(pages)
             val mainCols = runtime.style.style[Style.COLUMNS]
             val unfoldedCols = runtime.style.style[Style.UNFOLDED_COLUMNS]
             layout.initColumns(mainCols, unfoldedCols)

@@ -13,7 +13,27 @@ class PagerPagesTest {
     }
 
     @Test fun theFacePageGoesLeftOfTheLeftmostFace() {
-        assertEquals(listOf(-2, -1, 0, 1, 2), pagerPages(listOf(-1, 0, 1), lastEmpty = false, emptyPageLeft = true, emptyPageRight = true))
+        assertEquals(listOf(-2, -1, 0, 1, 2), pagerPages(listOf(-1, 0, 1), lastEmpty = false, emptyPageLeft = true, emptyPageRight = true, firstIsFace = true))
+    }
+
+    @Test fun aLeftTilePageDoesNotPrependAnotherEmptyLeftPage() {
+        assertEquals(listOf(0, 1, 2), pagerPages(listOf(0, 1), lastEmpty = false, emptyPageLeft = true, emptyPageRight = true, firstIsFace = false))
+        assertEquals(listOf(0, 1), pagerPages(listOf(0, 1), lastEmpty = true, emptyPageLeft = true, emptyPageRight = true, firstIsFace = false))
+        assertEquals(listOf(-1, 0, 1), pagerPages(listOf(0, 1), lastEmpty = true, emptyPageLeft = true, emptyPageRight = false, firstIsFace = true))
+    }
+
+    @Test fun twoPageSlotsKeepLeftPagesSeparateFromHome() {
+        assertEquals(listOf(listOf(0), listOf(1, 2)), slotsOf(listOf(0, 1, 2), per = 2) { false })
+        assertEquals(listOf(listOf(-1, 0), listOf(1, 2)), slotsOf(listOf(-1, 0, 1, 2), per = 2) { false })
+        assertEquals(listOf(listOf(0)), slotsOf(listOf(0), per = 2) { false })
+        assertEquals(listOf(listOf(1, 2)), slotsOf(listOf(1), per = 2) { false })
+    }
+
+    @Test fun barStaysVisibleOnLeftGridPageAndSlidesAwayOnlyForFaces() {
+        assertEquals(0f, barShift(listOf(false, false, false), 0f))
+        assertEquals(0f, barShift(listOf(false, false, false), 0.5f))
+        assertEquals(1f, barShift(listOf(true, false), 0f))
+        assertEquals(0.5f, barShift(listOf(true, false), 0.5f))
     }
 
     @Test fun withoutEitherOnlyHomesOwnPages() {

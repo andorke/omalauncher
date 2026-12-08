@@ -17,11 +17,6 @@
     <string name="home_create_app">تطبيق</string>
     <string name="home_create_panel">لوحة</string>
 
-    <!-- The empty page left of home's first, where a stock launcher has its news feed. A face is a full-screen widget, and the UI calls it that. -->
-    <string name="home_face_invite_title">أداة بملء الشاشة من صنعك</string>
-    <!-- %1$s is a coding agent's name, like "Claude Code". -->
-    <string name="home_face_invite_text">هذه الصفحة لك، املأها بأداة بملء الشاشة: موجز أخبار، لوحة معلومات، صفحة بداية، لعبة. قل ما تريد وسيبنيه ⁨%1$s⁩ هنا.</string>
-    <string name="home_face_invite_text_no_agent">هذه الصفحة لك، املأها بأداة بملء الشاشة: موجز أخبار، لوحة معلومات، صفحة بداية، لعبة. قل ما تريد وسيبنيه وكيل هنا.</string>
     <!-- An empty page of home's tiles. -->
     <string name="home_widget_invite_title">مساحة للأدوات</string>
     <!-- %1$s is a coding agent's name, like "Claude Code". -->
@@ -30,7 +25,6 @@
 
     <!-- On an empty page while a tile is dragged. -->
     <string name="home_drop_here">أفلت هنا</string>
-    <string name="home_drop_face_only">هذا المكان لأداة بملء الشاشة فقط</string>
     <!-- The cue over a locked home screen. -->
     <string name="home_lock_locked">الشاشة مقفلة</string>
     <string name="home_lock_unlock">فتح القفل</string>

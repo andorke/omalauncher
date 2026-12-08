@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
+import dev.omalauncher.widgets.FACE_PAGE
 import dev.omalauncher.widgets.lang.OwlKind
 import dev.omalauncher.widgets.newOwlCommand
 import kotlinx.coroutines.launch
@@ -97,7 +98,7 @@ fun HomeMenu(
                 FlowRow(Modifier.offset(x = (-8).dp)) {
                     val kinds: List<Triple<Int, String, (String) -> String>> =
                         listOf(
-                            Triple(R.string.home_create_widget, "widget") { newOwlCommand(it, OwlKind.Widget) },
+                            Triple(R.string.home_create_widget, "widget") { newOwlCommand(it, OwlKind.Widget, state.currentPage.takeIf { p -> p <= FACE_PAGE }) },
                             Triple(R.string.home_create_app, "app") { newOwlCommand(it, OwlKind.App) },
                             Triple(R.string.home_create_panel, "panel") { newOwlCommand(it, OwlKind.Panel) },
                         )

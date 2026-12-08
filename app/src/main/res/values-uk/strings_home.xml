@@ -12,15 +12,11 @@
     <string name="home_create_app">додаток</string>
     <string name="home_create_panel">панель</string>
 
-    <string name="home_face_invite_title">власний повноекранний віджет</string>
-    <string name="home_face_invite_text">Цю сторінку можна заповнити повноекранним віджетом: стрічкою новин, дашбордом, стартовою сторінкою, грою. Опишіть, що вам потрібно, і %1$s створить його тут.</string>
-    <string name="home_face_invite_text_no_agent">Цю сторінку можна заповнити повноекранним віджетом: стрічкою новин, дашбордом, стартовою сторінкою, грою. Опишіть, що вам потрібно, і агент створить його тут.</string>
     <string name="home_widget_invite_title">місце для віджетів</string>
     <string name="home_widget_invite_text">На цій сторінці поки порожньо. Додайте сюди віджети: годинник, погоду, список справ, роботу ваших агентів. Опишіть, що вам потрібно, і %1$s їх створить.</string>
     <string name="home_widget_invite_text_no_agent">На цій сторінці поки порожньо. Додайте сюди віджети: годинник, погоду, список справ, роботу ваших агентів. Опишіть, що вам потрібно, і агент їх створить.</string>
 
     <string name="home_drop_here">відпустіть тут</string>
-    <string name="home_drop_face_only">сюди можна покласти лише повноекранний віджет</string>
     <string name="home_lock_locked">екран заблоковано</string>
     <string name="home_lock_unlock">розблокувати</string>
 

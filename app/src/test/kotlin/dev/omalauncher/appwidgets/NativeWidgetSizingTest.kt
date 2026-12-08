@@ -43,4 +43,36 @@ class NativeWidgetSizingTest {
         assertEquals(previous, nativeWidgetPlacement(1, listOf(1), 2 to 2, grid, { false }, { emptyList() }, previous))
         assertEquals(NativeWidgetPlacement(1, Cell(0, 0, 2, 2)), nativeWidgetPlacement(1, listOf(1), 2 to 2, grid, { false }, { listOf(previous.cell) }, previous))
     }
+
+    @Test fun placementUsesEmptyAndPartiallyFilledLeftGridPage() {
+        assertEquals(NativeWidgetPlacement(0, Cell(0, 0, 2, 2)), nativeWidgetPlacement(0, listOf(1), 2 to 2, grid, { false }, { emptyList() }))
+        assertEquals(
+            NativeWidgetPlacement(0, Cell(2, 0, 2, 2)),
+            nativeWidgetPlacement(0, listOf(0, 1), 2 to 2, grid, { false }, { if (it == 0) listOf(Cell(0, 0, 2, 2)) else emptyList() }),
+        )
+    }
+
+    @Test fun fullOrFaceLeftPageFallsForwardToNextGridPage() {
+        val full = listOf(Cell(0, 0, 5, 6))
+        assertEquals(
+            NativeWidgetPlacement(1, Cell(0, 0, 2, 2)),
+            nativeWidgetPlacement(0, listOf(0, 1), 2 to 2, grid, { false }, { if (it == 0) full else emptyList() }),
+        )
+        assertEquals(
+            NativeWidgetPlacement(2, Cell(0, 0, 2, 2)),
+            nativeWidgetPlacement(0, listOf(0, 1), 2 to 2, grid, { false }, { full }),
+        )
+        assertEquals(
+            NativeWidgetPlacement(1, Cell(0, 0, 2, 2)),
+            nativeWidgetPlacement(0, listOf(0, 1), 2 to 2, grid, { it == 0 }, { emptyList() }),
+        )
+    }
+
+    @Test fun addingFromHomePageDoesNotPlaceBackOntoLeftPage() {
+        val full = listOf(Cell(0, 0, 5, 6))
+        assertEquals(
+            NativeWidgetPlacement(2, Cell(0, 0, 2, 2)),
+            nativeWidgetPlacement(1, listOf(0, 1), 2 to 2, grid, { false }, { if (it == 1) full else emptyList() }),
+        )
+    }
 }
