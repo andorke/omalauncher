@@ -1,5 +1,7 @@
 package dev.omalauncher.voice
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -28,17 +30,22 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
+@Immutable
 sealed interface DeckTurnLogEntry {
+    @Immutable
     data class Step(val toolId: String) : DeckTurnLogEntry
 
+    @Immutable
     data class InterimNote(val text: String) : DeckTurnLogEntry
 }
 
+@Immutable
 data class OpenUiBlockKey(
     val messageId: String,
     val blockIndex: Int,
 )
 
+@Stable
 class AgentChatProjection(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -255,9 +262,10 @@ class AgentChatProjection(
         if (activeReasoningId == null) {
             val id = nextId("r")
             activeReasoningId = id
-            reduceActive(ChatEvent.ReasoningDelta(id, ""), now)
+            reduceActive(ChatEvent.ReasoningDelta(id, ""), now, nextStatus = ChatStatus.STREAMING)
+        } else if (state.status != ChatStatus.STREAMING) {
+            state = state.copy(status = ChatStatus.STREAMING)
         }
-        state = state.copy(status = ChatStatus.STREAMING)
     }
 
     fun onPlanUpdate(
@@ -280,8 +288,12 @@ class AgentChatProjection(
         closeReasoning(now)
         completeRunningTool(now)
         val tid = activeTextId ?: nextId("t").also { activeTextId = it }
-        reduceActive(ChatEvent.TextDelta(tid, chunk), now)
-        state = state.copy(status = ChatStatus.STREAMING, error = null)
+        reduceActive(
+            event = ChatEvent.TextDelta(tid, chunk),
+            now = now,
+            nextStatus = ChatStatus.STREAMING,
+            clearError = true,
+        )
     }
 
     fun onStep(
@@ -325,11 +337,11 @@ class AgentChatProjection(
                 location = loc,
             ),
             now,
+            nextStatus = ChatStatus.STREAMING,
         )
         activeAssistantId?.let { aid ->
             appendChronology(aid, DeckTurnLogEntry.Step(id))
         }
-        state = state.copy(status = ChatStatus.STREAMING)
     }
 
     fun onStepUpdate(
@@ -735,13 +747,20 @@ class AgentChatProjection(
     private fun reduceActive(
         event: ChatEvent,
         now: Long,
+        nextStatus: ChatStatus? = null,
+        clearError: Boolean = false,
     ) {
         val aid = activeAssistantId ?: return
         val msgs = state.messages.toMutableList()
         val idx = msgs.indexOfLast { it.id == aid }
         if (idx < 0) return
         msgs[idx] = msgs[idx].reduce(event, now)
-        state = state.copy(messages = msgs)
+        state =
+            state.copy(
+                messages = msgs,
+                status = nextStatus ?: state.status,
+                error = if (clearError) null else state.error,
+            )
     }
 
     private fun nextId(prefix: String): String = "$prefix-${++seq}"

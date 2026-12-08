@@ -149,6 +149,49 @@ interface AgentHubListener {
     )
 }
 
+internal class DeckStreamCoalescer(
+    private val windowMs: Long = 33L,
+    private val schedule: (delayMs: Long, action: () -> Unit) -> () -> Unit,
+    private val onFlush: (String) -> Unit,
+) {
+    private val buffer = StringBuilder()
+    private var cancelPending: (() -> Unit)? = null
+
+    val hasPending: Boolean
+        get() = buffer.isNotEmpty()
+
+    fun append(chunk: String) {
+        if (chunk.isEmpty()) return
+        buffer.append(chunk)
+        if (windowMs <= 0L) {
+            flushNow()
+            return
+        }
+        if (cancelPending == null) {
+            cancelPending =
+                schedule(windowMs) {
+                    cancelPending = null
+                    flushNow()
+                }
+        }
+    }
+
+    fun flushNow() {
+        cancelPending?.invoke()
+        cancelPending = null
+        if (buffer.isEmpty()) return
+        val payload = buffer.toString()
+        buffer.setLength(0)
+        onFlush(payload)
+    }
+
+    fun clear() {
+        cancelPending?.invoke()
+        cancelPending = null
+        buffer.setLength(0)
+    }
+}
+
 class AgentTab(
     val bin: String,
     val label: String,
@@ -251,6 +294,7 @@ class AgentTab(
     internal var proxyWaitJob: Job? = null
     internal var lastQuotaRefreshMs: Long = 0L
     internal var promptHash: String? = null
+    internal var textCoalescer: DeckStreamCoalescer? = null
 
     val busy get() = turns > 0
 }
@@ -268,6 +312,12 @@ class AgentHub(
     private val proxyFastReady: (bin: String) -> Boolean = { true },
     private val awaitProxyReady: suspend (bin: String) -> ProxyReadiness = { ProxyReadiness.NotRequired },
     private val proxyScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val textCoalesceMs: Long = 0L,
+    private val scheduleMainDelayed: (delayMs: Long, action: () -> Unit) -> () -> Unit = { _, action ->
+        action()
+        val noop: () -> Unit = {}
+        noop
+    },
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -508,6 +558,7 @@ class AgentHub(
         refreshBranch(t)
         t.speakReplies = speakReplies
         t.notice = null
+        flushPendingText(t)
         if (t.reply.isNotBlank()) {
             t.transcript += VoiceSession.Entry("agent", t.reply.trim())
             t.reply = ""
@@ -789,6 +840,7 @@ class AgentHub(
     fun newSession(bin: String = activeBin) {
         val t = tab(bin) ?: return
         closeTab(t)
+        t.textCoalescer?.clear()
         t.transcript.clear()
         t.chat.reset()
         t.steps.clear()
@@ -858,6 +910,7 @@ class AgentHub(
         text: String,
     ) {
         val t = tab(bin) ?: return
+        flushPendingText(t)
         t.transcript += VoiceSession.Entry("note", text)
         t.chat.onNote(text)
         saveTranscript(t)
@@ -945,7 +998,7 @@ class AgentHub(
                     val d = e.text
                     t.afterTool = false
                     t.reply += d
-                    t.chat.onText(d)
+                    coalescerFor(t).append(d)
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.phase = VoiceSession.Phase.Working
                         t.gooseState = GooseState.Text
@@ -953,6 +1006,7 @@ class AgentHub(
                     listener?.onHubText(t.bin, d, t.speakReplies)
                 }
                 LinkEvent.Thinking -> {
+                    flushPendingText(t)
                     t.chat.onThinking()
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.phase = VoiceSession.Phase.Thinking
@@ -960,6 +1014,7 @@ class AgentHub(
                     }
                 }
                 LinkEvent.Working -> {
+                    flushPendingText(t)
                     if (t.reply.isNotBlank()) flushReply(t)
                     t.afterTool = true
                     if (t.phase != VoiceSession.Phase.Approval) {
@@ -971,6 +1026,7 @@ class AgentHub(
                     listener?.onHubWorking(t.bin, t.speakReplies)
                 }
                 is LinkEvent.Step -> {
+                    flushPendingText(t)
                     if (t.reply.isNotBlank()) flushReply(t)
                     t.lastAct = e.act
                     if ((e.callId == null || e.callId != t.lastDiffCallId) && isReadingDiff(e)) {
@@ -996,6 +1052,7 @@ class AgentHub(
                     for (img in e.images) captureGuestImage(t.bin, img)
                 }
                 is LinkEvent.StepUpdate -> {
+                    flushPendingText(t)
                     t.chat.onStepUpdate(
                         callId = e.callId,
                         title = e.title,
@@ -1008,6 +1065,7 @@ class AgentHub(
                     for (img in e.images) captureGuestImage(t.bin, img)
                 }
                 is LinkEvent.PlanUpdate -> {
+                    flushPendingText(t)
                     if (goosePlanCompleted(t.lastGoosePlan, e.steps)) {
                         t.gooseActions.tryEmit(GooseAction.PlanComplete)
                     }
@@ -1022,6 +1080,7 @@ class AgentHub(
                     }
                 }
                 is LinkEvent.Ask -> {
+                    flushPendingText(t)
                     if (t.reply.isNotBlank()) flushReply(t)
                     val label = stepFormatter(e.act)
                     val a = VoiceSession.Approval(e.id, e.act, label, label, e.detail.take(400), e.key)
@@ -1212,7 +1271,19 @@ class AgentHub(
             }
     }
 
+    private fun coalescerFor(t: AgentTab): DeckStreamCoalescer =
+        t.textCoalescer ?: DeckStreamCoalescer(
+            windowMs = textCoalesceMs,
+            schedule = scheduleMainDelayed,
+            onFlush = { batched -> t.chat.onText(batched) },
+        ).also { t.textCoalescer = it }
+
+    private fun flushPendingText(t: AgentTab) {
+        t.textCoalescer?.flushNow()
+    }
+
     private fun flushReply(t: AgentTab) {
+        flushPendingText(t)
         if (t.reply.isNotBlank()) {
             t.transcript += VoiceSession.Entry("agent", t.reply.trim())
             saveTranscript(t)
@@ -1482,6 +1553,7 @@ class AgentHub(
         private const val QUOTA_REFRESH_MIN_MS = 45_000L
         private const val QUOTA_RETRY_MIN_MS = 5_000L
         private const val CODEX_TAIL_BYTES = 65_536L
+        internal const val STREAM_COALESCE_WINDOW_MS = 33L
         val PREFERRED_BINS = listOf("agy", "codex", "opencode", "claude")
 
         fun protoFor(bin: String): String =
@@ -1554,6 +1626,13 @@ class AgentHub(
                 guestFileResolver = { path -> proot.guestFile(path) },
                 proxyFastReady = { bin -> proxyBridge?.isReadyOrNotRequired(bin) ?: true },
                 awaitProxyReady = { bin -> proxyBridge?.awaitReadyForBin(bin) ?: ProxyReadiness.NotRequired },
+                textCoalesceMs = STREAM_COALESCE_WINDOW_MS,
+                scheduleMainDelayed = { delayMs, action ->
+                    val runnable = Runnable(action)
+                    main.postDelayed(runnable, delayMs)
+                    val cancel: () -> Unit = { main.removeCallbacks(runnable) }
+                    cancel
+                },
             )
         }
 
