@@ -325,4 +325,6 @@
     <string name="deck_openui_confirm_run">%1$s çalıştırılsın mı?</string>
     <string name="deck_action_openui_source">OpenUI kaynağı</string>
     <string name="deck_action_copy_openui">OpenUI kopyala</string>
+    <string name="deck_openui_clear">Temizle</string>
+    <string name="deck_openui_expand">Genişlet</string>
 </resources>

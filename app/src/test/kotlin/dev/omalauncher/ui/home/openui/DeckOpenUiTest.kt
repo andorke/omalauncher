@@ -1,5 +1,7 @@
 package dev.omalauncher.ui.home.openui
 
+import androidx.compose.animation.core.SnapSpec
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.runtime.AbstractApplier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composition
@@ -45,8 +47,12 @@ import org.junit.Test
 private object ProbeHooks {
     val bindings = HashMap<String, OpenUIBinding<Int>>()
     val switches = HashMap<String, OpenUIBinding<Boolean>>()
+    val chips = HashMap<String, OpenUIBinding<List<String>>>()
+    val texts = HashMap<String, OpenUIBinding<String>>()
     val bodyRuns = HashMap<String, Int>()
     val lastCounterValues = HashMap<String, Int>()
+    var lastChips: List<String> = emptyList()
+    var lastText: String = ""
     var lastTotal: Int = -1
 
     fun hit(key: String) {
@@ -56,8 +62,12 @@ private object ProbeHooks {
     fun reset() {
         bindings.clear()
         switches.clear()
+        chips.clear()
+        texts.clear()
         bodyRuns.clear()
         lastCounterValues.clear()
+        lastChips = emptyList()
+        lastText = ""
         lastTotal = -1
     }
 }
@@ -98,10 +108,40 @@ fun ProbeTotal(value: Int) {
     ProbeHooks.lastTotal = value
 }
 
+@OpenUIComponent
+@Composable
+fun ProbeChips(
+    id: String,
+    tags: OpenUIBinding<List<String>>,
+) {
+    ProbeHooks.hit("ProbeChips:$id")
+    ProbeHooks.chips[id] = tags
+    ProbeHooks.lastChips = tags.value
+}
+
+@OpenUIComponent
+@Composable
+fun ProbeText(
+    id: String,
+    text: OpenUIBinding<String>,
+) {
+    ProbeHooks.hit("ProbeText:$id")
+    ProbeHooks.texts[id] = text
+    ProbeHooks.lastText = text.value
+}
+
 private val ProbeLibrary =
     OpenUILibrary(
         root = ProbeStackComponent,
-        components = listOf(ProbeStackComponent, ProbeCounterComponent, ProbeSwitchComponent, ProbeTotalComponent),
+        components =
+            listOf(
+                ProbeStackComponent,
+                ProbeCounterComponent,
+                ProbeSwitchComponent,
+                ProbeTotalComponent,
+                ProbeChipsComponent,
+                ProbeTextComponent,
+            ),
     )
 
 private class NoopApplier : AbstractApplier<Any?>(Unit) {
@@ -272,6 +312,7 @@ class DeckOpenUiTest {
     fun promptAndLibraryStayInSync() {
         val spec = JSONObject(DeckOpenUiLibrary.specJson)
         val components = spec.getJSONObject("components")
+        assertEquals(25, OPENUI_DECK_COMPONENT_NAMES.size)
         for (name in OPENUI_DECK_COMPONENT_NAMES) {
             assertTrue("missing component $name in library spec", components.has(name))
             assertTrue("missing component $name in OPENUI_DECK_PROMPT", OPENUI_DECK_PROMPT.contains(name))
@@ -353,6 +394,147 @@ class DeckOpenUiTest {
             assertTrue("scenario $idx had errors: $reported", reported.isEmpty())
         }
     }
+
+    @OptIn(OpenUIInternalApi::class)
+    @Test
+    fun allV2ComponentsParseWithoutErrorsAgainstDeckLibrary() {
+        val scenarios =
+            listOf(
+                """
+                ${'$'}tags = ["Сегодня 19:00", "У двери"]
+                ${'$'}note = "Код 42#"
+                root = Stack([cal, ch, inp, row])
+                cal = Callout("warn", "VPN активен", "Локальный ADB недоступен")
+                ch = ChipGroup(["Сегодня 19:00", "Без лука", "У двери"], ${'$'}tags, true)
+                inp = TextInput("Комментарий курьеру", ${'$'}note, "Код домофона")
+                row = ActionRow([b1, b2])
+                b1 = ActionButton("Отмена", Action([@Collapse("Отменено")]), "ghost")
+                b2 = ActionButton("Очистить", Action([@RunPhone("proxy", ["status"], false)]), "danger")
+                """.trimIndent(),
+                """
+                ${'$'}open = false
+                ${'$'}tab = 0
+                ${'$'}ship = "fast"
+                root = Stack([sp, acc, tp, o1, o2, ps])
+                sp = Sparkline([28, 24, 31, 19, 17, 22, 15, 14], "Пинг 24ч", "14 ms", "-22%", "ok")
+                acc = Accordion("Детали доставки", ${'$'}open, [k1], "3 позиции")
+                k1 = KeyVal("Доставка", "0 ₽", "ok")
+                tp = TabPanel(["Сводка", "Детали"], ${'$'}tab, [p1, p2])
+                p1 = KeyVal("Статус", "OK", "ok")
+                p2 = KeyVal("Сборка", "75 МБ")
+                o1 = OptionCard("Экспресс · 25 мин", ${'$'}ship, "fast", "Курьер рядом", "149 ₽")
+                o2 = OptionCard("Обычная · 50 мин", ${'$'}ship, "std", "От 800 ₽", "0 ₽")
+                ps = ProgressStepper(["Сборка APK", "Установка", "Проверка Shizuku"], 1)
+                """.trimIndent(),
+            )
+        for ((idx, src) in scenarios.withIndex()) {
+            var reported = emptyList<com.openui.lang.OpenUIError>()
+            val session =
+                OpenUISession(
+                    library = DeckOpenUiLibrary,
+                    onError = { reported = it },
+                    coroutineContext = Dispatchers.Unconfined,
+                )
+            session.replace(src, isStreaming = false)
+            assertFalse("v2 scenario $idx failed with errors: $reported", hasFatalOpenUiError(src, reported, false))
+            assertTrue("v2 scenario $idx had errors: $reported", reported.isEmpty())
+        }
+    }
+
+    @Test
+    fun motionTokensRespectSpatialEffectsSplitAndReducedMotion() {
+        val snappy = DeckOpenUiMotion.spatialSnappy<Float>(false) as SpringSpec<Float>
+        val standard = DeckOpenUiMotion.spatialStandard<Float>(false) as SpringSpec<Float>
+        val expressive = DeckOpenUiMotion.spatialExpressive<Float>(false) as SpringSpec<Float>
+        val effFast = DeckOpenUiMotion.effectsFast<Float>(false) as SpringSpec<Float>
+        val effStd = DeckOpenUiMotion.effectsStandard<Float>(false) as SpringSpec<Float>
+
+        assertTrue(snappy.dampingRatio < 1f)
+        assertTrue(standard.dampingRatio < 1f)
+        assertTrue(expressive.dampingRatio < 1f)
+        assertEquals(1.0f, effFast.dampingRatio)
+        assertEquals(1.0f, effStd.dampingRatio)
+
+        assertTrue(DeckOpenUiMotion.spatialSnappy<Float>(true) is SnapSpec<Float>)
+        assertTrue(DeckOpenUiMotion.spatialStandard<Float>(true) is SnapSpec<Float>)
+        assertTrue(DeckOpenUiMotion.spatialExpressive<Float>(true) is SnapSpec<Float>)
+        assertTrue(DeckOpenUiMotion.effectsFast<Float>(true) is SnapSpec<Float>)
+        assertTrue(DeckOpenUiMotion.effectsStandard<Float>(true) is SnapSpec<Float>)
+    }
+
+    @OptIn(OpenUIInternalApi::class)
+    @Test
+    fun updatingListAndStringBindingsRecomposesOnlyTargetLeaves() =
+        runBlocking(ImmediateFrameClock) {
+            ProbeHooks.reset()
+            val source =
+                """
+                ${'$'}tags = ["У двери"]
+                ${'$'}note = "42#"
+                ${'$'}door = true
+                root = ProbeStack([ch, tx, sw])
+                ch = ProbeChips("tags", ${'$'}tags)
+                tx = ProbeText("note", ${'$'}note)
+                sw = ProbeSwitch("door", ${'$'}door)
+                """.trimIndent()
+
+            val recomposer = Recomposer(coroutineContext)
+            val job = launch { recomposer.runRecomposeAndApplyChanges() }
+            val composition = Composition(NoopApplier(), recomposer)
+            try {
+                composition.setContent {
+                    OpenUIView(
+                        source = source,
+                        isStreaming = false,
+                        library = ProbeLibrary,
+                        content = { Content() },
+                    )
+                }
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+
+                assertEquals(listOf("У двери"), ProbeHooks.lastChips)
+                assertEquals("42#", ProbeHooks.lastText)
+                val before = ProbeHooks.bodyRuns.toMap()
+
+                ProbeHooks.chips.getValue("tags").value = listOf("У двери", "Без лука")
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+
+                val afterChips = ProbeHooks.bodyRuns.toMap()
+                assertEquals(listOf("У двери", "Без лука"), ProbeHooks.lastChips)
+                assertEquals((before["ProbeChips:tags"] ?: 0) + 1, afterChips["ProbeChips:tags"])
+                assertEquals(before["ProbeText:note"], afterChips["ProbeText:note"])
+                assertEquals(before["ProbeSwitch:door"], afterChips["ProbeSwitch:door"])
+                assertEquals(before["ProbeStack"], afterChips["ProbeStack"])
+
+                ProbeHooks.texts.getValue("note").value = "Домофон 12"
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+
+                val afterText = ProbeHooks.bodyRuns.toMap()
+                assertEquals("Домофон 12", ProbeHooks.lastText)
+                assertEquals((afterChips["ProbeText:note"] ?: 0) + 1, afterText["ProbeText:note"])
+                assertEquals(afterChips["ProbeChips:tags"], afterText["ProbeChips:tags"])
+                assertEquals(afterChips["ProbeSwitch:door"], afterText["ProbeSwitch:door"])
+            } finally {
+                composition.dispose()
+                recomposer.cancel()
+                job.cancel()
+            }
+        }
 
     @OptIn(OpenUIInternalApi::class)
     @Test

@@ -1,13 +1,22 @@
 package dev.omalauncher.ui.home.openui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +24,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,7 +52,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -67,19 +81,19 @@ import kotlin.math.roundToInt
 internal val LocalDeckOpenUiBusy = compositionLocalOf { false }
 
 @Composable
-private fun openUiWarnColor(): Color {
+internal fun openUiWarnColor(): Color {
     val light = MaterialTheme.colorScheme.surface.luminance() > 0.5f
     return if (light) Color(0xFFB45309) else Color(0xFFF5B95B)
 }
 
 @Composable
-private fun openUiToneColor(tone: String?): Color {
+internal fun openUiToneColor(tone: String?): Color {
     val scheme = MaterialTheme.colorScheme
     return when (tone?.lowercase(Locale.ROOT)) {
         "ok", "success", "positive" -> scheme.tertiary
         "warn", "warning" -> openUiWarnColor()
         "err", "error", "danger" -> scheme.error
-        "accent", "primary" -> scheme.primary
+        "accent", "primary", "info" -> scheme.primary
         "muted" -> scheme.onSurfaceVariant
         else -> scheme.onSurface
     }
@@ -116,7 +130,7 @@ fun Stack(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         children()
     }
@@ -138,18 +152,18 @@ fun ListRow(
     ) {
         Column(
             modifier = Modifier.weight(1f).padding(end = if (value != null) 8.dp else 0.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             BasicText(
                 title,
-                style = Mono.copy(color = scheme.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                style = Mono.copy(color = scheme.onSurface, fontSize = 12.6.sp, fontWeight = FontWeight.Medium),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 BasicText(
                     subtitle,
-                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp),
+                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -158,7 +172,7 @@ fun ListRow(
         if (!value.isNullOrBlank()) {
             BasicText(
                 value,
-                style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+                style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
             )
         }
@@ -188,7 +202,7 @@ fun KeyVal(
         )
         BasicText(
             value,
-            style = MonoCode.copy(color = openUiToneColor(tone), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
+            style = MonoCode.copy(color = openUiToneColor(tone), fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
             maxLines = 1,
         )
     }
@@ -206,7 +220,8 @@ fun MetricTile(
     val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
     val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
     val shape = RoundedCornerShape(11.dp)
-    val dotColor = if (status.isNullOrBlank()) null else openUiToneColor(status)
+    val statusTone = status?.takeIf { it.isNotBlank() }
+    val indicatorColor = statusTone?.let { openUiToneColor(it) }
 
     Column(
         modifier =
@@ -215,12 +230,12 @@ fun MetricTile(
                 .clip(shape)
                 .background(surfaceSub)
                 .border(1.dp, hairline, shape)
-                .padding(horizontal = 9.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         BasicText(
             label.uppercase(Locale.ROOT),
-            style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+            style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -228,12 +243,12 @@ fun MetricTile(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (dotColor != null) {
-                Box(Modifier.size(6.5.dp).clip(CircleShape).background(dotColor))
+            if (statusTone != null && indicatorColor != null) {
+                OpenUiStatusShape(status = statusTone, color = indicatorColor)
             }
             BasicText(
                 value,
-                style = Mono.copy(color = scheme.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold),
+                style = Mono.copy(color = scheme.onSurface, fontSize = 13.8.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -251,13 +266,13 @@ fun MetricGrid(
     val cols = columns.coerceIn(1, 3)
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         var i = 0
         while (i < children.size) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 for (c in 0 until cols) {
                     val idx = i + c
@@ -288,7 +303,11 @@ fun StepperRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
+    val haptic = LocalHapticFeedback.current
     val qty = value.value
+    var direction by remember { mutableIntStateOf(1) }
+    val minusInteraction = remember { MutableInteractionSource() }
+    val plusInteraction = remember { MutableInteractionSource() }
     val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
     val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
     val subText =
@@ -299,24 +318,24 @@ fun StepperRow(
         }
 
     Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(
             modifier = Modifier.weight(1f).padding(end = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             BasicText(
                 title,
-                style = Mono.copy(color = scheme.onSurface, fontSize = 12.2.sp, fontWeight = FontWeight.Medium),
+                style = Mono.copy(color = scheme.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (subText != null) {
                 BasicText(
                     subText,
-                    style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.8.sp),
+                    style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
                     maxLines = 1,
                 )
             }
@@ -334,37 +353,51 @@ fun StepperRow(
             Box(
                 modifier =
                     Modifier
-                        .size(24.dp)
+                        .size(34.dp)
+                        .openUiPressable(minusInteraction, enabled = !streaming && qty > min, pressedScale = 0.90f)
                         .clip(CircleShape)
-                        .clickable(enabled = !streaming && qty > min) {
+                        .clickable(
+                            interactionSource = minusInteraction,
+                            indication = null,
+                            enabled = !streaming && qty > min,
+                        ) {
+                            direction = -1
+                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                             value.value = (qty - 1).coerceAtLeast(min)
                         },
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(
                     "−",
-                    style = Mono.copy(color = if (qty > min) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.45f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    style = Mono.copy(color = if (qty > min) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.45f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 )
             }
-            BasicText(
-                qty.toString(),
-                modifier = Modifier.widthIn(min = 18.dp),
-                style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
-                maxLines = 1,
+            OpenUiOdometerText(
+                text = qty.toString(),
+                direction = direction,
+                modifier = Modifier.widthIn(min = 24.dp),
+                style = MonoCode.copy(color = scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
             )
             Box(
                 modifier =
                     Modifier
-                        .size(24.dp)
+                        .size(34.dp)
+                        .openUiPressable(plusInteraction, enabled = !streaming && qty < max, pressedScale = 0.90f)
                         .clip(CircleShape)
-                        .clickable(enabled = !streaming && qty < max) {
+                        .clickable(
+                            interactionSource = plusInteraction,
+                            indication = null,
+                            enabled = !streaming && qty < max,
+                        ) {
+                            direction = 1
+                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                             value.value = (qty + 1).coerceAtMost(max)
                         },
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(
                     "+",
-                    style = Mono.copy(color = if (qty < max) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.45f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                    style = Mono.copy(color = if (qty < max) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.45f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
                 )
             }
         }
@@ -380,66 +413,22 @@ fun SegmentedControl(
     modifier: Modifier = Modifier,
 ) {
     if (options.isEmpty()) return
-    val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
     val current = selected.value
-    val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
-    val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
-    val outerShape = RoundedCornerShape(11.dp)
-    val innerShape = RoundedCornerShape(8.dp)
-
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .clip(outerShape)
-                .background(surfaceSub)
-                .border(1.dp, hairline, outerShape)
-                .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        for (opt in options) {
-            val isSelected = opt == current
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) scheme.primary.copy(alpha = 0.22f) else Color.Transparent,
-                animationSpec = tween(150),
-                label = "segBg",
-            )
-            val borderCol by animateColorAsState(
-                targetValue = if (isSelected) scheme.primary.copy(alpha = 0.38f) else Color.Transparent,
-                animationSpec = tween(150),
-                label = "segBorder",
-            )
-            val fg by animateColorAsState(
-                targetValue = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
-                animationSpec = tween(150),
-                label = "segFg",
-            )
-            Box(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .clip(innerShape)
-                        .background(bg)
-                        .border(1.dp, borderCol, innerShape)
-                        .clickable(enabled = !streaming) {
-                            if (selected.value != opt) {
-                                selected.value = opt
-                                onChange?.invoke()
-                            }
-                        }
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    opt,
-                    style = Mono.copy(color = fg, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    val activeIdx = options.indexOf(current).let { if (it >= 0) it else 0 }
+    OpenUiSlidingTabBar(
+        options = options,
+        selectedIndex = activeIdx,
+        enabled = !streaming,
+        onSelect = { idx ->
+            val opt = options[idx]
+            if (selected.value != opt) {
+                selected.value = opt
+                onChange?.invoke()
             }
-        }
-    }
+        },
+        modifier = modifier,
+    )
 }
 
 @OpenUIComponent
@@ -452,44 +441,78 @@ fun SwitchRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
+    val reduced = LocalOpenUiReducedMotion.current
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     val isOn = checked.value
+    val isLight = scheme.surface.luminance() > 0.5f
+
     val trackColor by animateColorAsState(
-        targetValue = if (isOn) scheme.primary else scheme.onSurface.copy(alpha = 0.22f),
-        animationSpec = tween(160),
+        targetValue = if (isOn) scheme.primary else scheme.onSurface.copy(alpha = if (isLight) 0.20f else 0.24f),
+        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
         label = "swTrack",
     )
+    val trackBorder by animateColorAsState(
+        targetValue = if (isOn) scheme.primary else scheme.outlineVariant.copy(alpha = 0.55f),
+        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
+        label = "swTrackBorder",
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (pressed && !streaming && !reduced) 20.dp else 16.dp,
+        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
+        label = "swThumbW",
+    )
+    val targetOffset =
+        when {
+            !isOn -> 0.dp
+            pressed && !streaming && !reduced -> 14.dp
+            else -> 18.dp
+        }
     val thumbOffset by animateDpAsState(
-        targetValue = if (isOn) 14.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.8f, stiffness = 520f),
-        label = "swThumb",
+        targetValue = targetOffset,
+        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
+        label = "swThumbX",
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (isOn) scheme.onPrimary else if (isLight) scheme.surface else scheme.onSurface,
+        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
+        label = "swThumbC",
     )
 
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !streaming) {
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = !streaming,
+                ) {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                     checked.value = !isOn
                     onChange?.invoke()
                 }
-                .padding(vertical = 2.dp),
+                .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         BasicText(
             label,
             modifier = Modifier.weight(1f).padding(end = 10.dp),
-            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.8.sp),
+            style = Mono.copy(color = scheme.onSurface, fontSize = 12.sp),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         Box(
             modifier =
                 Modifier
-                    .size(width = 33.dp, height = 19.dp)
+                    .size(width = 42.dp, height = 24.dp)
                     .clip(CircleShape)
                     .background(trackColor)
+                    .border(1.dp, trackBorder, CircleShape)
                     .padding(3.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
@@ -497,9 +520,9 @@ fun SwitchRow(
                 modifier =
                     Modifier
                         .offset(x = thumbOffset)
-                        .size(13.dp)
+                        .size(width = thumbWidth, height = 16.dp)
                         .clip(CircleShape)
-                        .background(if (isOn) scheme.onPrimary else Color.White),
+                        .background(thumbColor),
             )
         }
     }
@@ -515,55 +538,74 @@ fun CheckRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
+    val reduced = LocalOpenUiReducedMotion.current
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     val isOn = checked.value
-    val shape = RoundedCornerShape(10.dp)
+    val shape = RoundedCornerShape(11.dp)
     val rowBg by animateColorAsState(
-        targetValue = if (isOn) scheme.primary.copy(alpha = 0.11f) else scheme.onSurface.copy(alpha = 0.055f),
-        animationSpec = tween(140),
+        targetValue = if (isOn) scheme.primary.copy(alpha = 0.12f) else scheme.onSurface.copy(alpha = 0.055f),
+        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
         label = "chkBg",
     )
     val rowBorder by animateColorAsState(
         targetValue = if (isOn) scheme.primary.copy(alpha = 0.38f) else Color.Transparent,
-        animationSpec = tween(140),
+        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
         label = "chkBorder",
     )
-    val boxShape = RoundedCornerShape(5.dp)
+    val checkProgress by animateFloatAsState(
+        targetValue = if (isOn) 1f else 0f,
+        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
+        label = "chkStroke",
+    )
+    val boxScale by animateFloatAsState(
+        targetValue = if (isOn) 1.04f else 1f,
+        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
+        label = "chkScale",
+    )
+    val boxShape = RoundedCornerShape(6.dp)
 
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .openUiPressable(interaction, enabled = !streaming)
                 .clip(shape)
                 .background(rowBg)
                 .border(1.dp, rowBorder, shape)
-                .clickable(enabled = !streaming) {
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = !streaming,
+                ) {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                     checked.value = !isOn
                     onChange?.invoke()
                 }
-                .padding(horizontal = 9.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
             modifier =
                 Modifier
-                    .size(16.dp)
+                    .size(18.dp)
+                    .graphicsLayer {
+                        scaleX = boxScale
+                        scaleY = boxScale
+                    }
                     .clip(boxShape)
                     .background(if (isOn) scheme.primary else Color.Transparent)
-                    .border(1.4.dp, if (isOn) scheme.primary else scheme.onSurfaceVariant, boxShape),
+                    .border(1.5.dp, if (isOn) scheme.primary else scheme.onSurfaceVariant, boxShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (isOn) {
-                BasicText(
-                    "✓",
-                    style = Mono.copy(color = scheme.onPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
-                )
-            }
+            OpenUiCheckGlyph(progress = checkProgress, color = scheme.onPrimary)
         }
         BasicText(
             label,
             modifier = Modifier.weight(1f),
-            style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.2.sp),
+            style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.5.sp),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -584,10 +626,12 @@ fun SliderRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
+    val haptic = LocalHapticFeedback.current
     val safeMin = min.toFloat()
     val safeMax = max.toFloat().coerceAtLeast(safeMin + 1f)
     val bound = value.value.toFloat().coerceIn(safeMin, safeMax)
     var dragging by remember { mutableStateOf<Float?>(null) }
+    var lastSnapped by remember { mutableStateOf(bound) }
     val shown = dragging ?: bound
     val stepsCount =
         if (step != null && step > 0.0) {
@@ -607,13 +651,13 @@ fun SliderRow(
         ) {
             BasicText(
                 label,
-                style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.4.sp),
+                style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.6.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             BasicText(
                 "${formatOpenUiNumber(shown.toDouble())}${suffix.orEmpty()}",
-                style = MonoCode.copy(color = scheme.primary, fontSize = 11.4.sp, fontWeight = FontWeight.SemiBold),
+                style = MonoCode.copy(color = scheme.primary, fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
             )
         }
@@ -627,6 +671,10 @@ fun SliderRow(
                     } else {
                         next.coerceIn(safeMin, safeMax)
                     }
+                if (step != null && step > 0.0 && abs(snapped - lastSnapped) > 0.001f) {
+                    lastSnapped = snapped
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                }
                 dragging = snapped
                 value.value = snapped.toDouble()
             },
@@ -643,7 +691,7 @@ fun SliderRow(
                     activeTrackColor = scheme.primary,
                     inactiveTrackColor = scheme.onSurface.copy(alpha = 0.14f),
                 ),
-            modifier = Modifier.fillMaxWidth().height(28.dp),
+            modifier = Modifier.fillMaxWidth().height(34.dp),
         )
     }
 }
@@ -666,51 +714,79 @@ fun BarChart(
     if (bars.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
+    val reduced = LocalOpenUiReducedMotion.current
+    val haptic = LocalHapticFeedback.current
     val maxVal = bars.maxOfOrNull { it.value }?.takeIf { it > 0.0 } ?: 1.0
     val peakIndex = bars.indices.maxByOrNull { bars[it].value } ?: 0
     val activeIdx = (selected.value ?: peakIndex).coerceIn(0, bars.lastIndex)
+    var revealedCount by remember(bars.size, reduced) { mutableIntStateOf(if (reduced) bars.size else 0) }
     val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
+
+    LaunchedEffect(bars.size, reduced) {
+        if (reduced) {
+            revealedCount = bars.size
+            return@LaunchedEffect
+        }
+        val stepMs = (210L / bars.size.coerceAtLeast(1)).coerceIn(18L, 35L)
+        for (i in 1..bars.size) {
+            revealedCount = i
+            delay(stepMs)
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(76.dp),
+            modifier = Modifier.fillMaxWidth().height(84.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
             bars.forEachIndexed { idx, point ->
                 val isSelected = idx == activeIdx
-                val ratio = (point.value / maxVal).toFloat().coerceIn(0.12f, 1f)
-                val targetHeight = (54f * ratio).dp
+                val ratio = (point.value / maxVal).toFloat().coerceIn(0.14f, 1f)
+                val targetHeight = if (idx < revealedCount) (58f * ratio).dp else 4.dp
                 val barHeight by animateDpAsState(
                     targetValue = targetHeight,
-                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                    animationSpec = DeckOpenUiMotion.spatialStandard(reduced),
                     label = "barH",
                 )
                 val barColor by animateColorAsState(
-                    targetValue = if (isSelected) scheme.primary else scheme.primary.copy(alpha = 0.30f),
-                    animationSpec = tween(150),
+                    targetValue = if (isSelected) scheme.primary else scheme.primary.copy(alpha = 0.28f),
+                    animationSpec = DeckOpenUiMotion.effectsFast(reduced),
                     label = "barC",
+                )
+                val barScale by animateFloatAsState(
+                    targetValue = if (isSelected && !reduced) 1.04f else 1f,
+                    animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
+                    label = "barS",
                 )
                 Column(
                     modifier =
                         Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(7.dp))
                             .clickable(enabled = !streaming) {
-                                if (selected.value != idx) selected.value = idx
+                                if (selected.value != idx) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                                    selected.value = idx
+                                }
                             },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Canvas(Modifier.fillMaxWidth().height(barHeight)) {
+                    Canvas(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(barHeight)
+                            .graphicsLayer { scaleX = barScale },
+                    ) {
                         drawRoundRect(
                             color = barColor,
                             topLeft = Offset.Zero,
                             size = Size(size.width, size.height),
-                            cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                            cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
                         )
                     }
                     BasicText(
@@ -718,7 +794,7 @@ fun BarChart(
                         style =
                             MonoCode.copy(
                                 color = if (isSelected) scheme.onSurface else scheme.onSurfaceVariant,
-                                fontSize = 9.5.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             ),
                         maxLines = 1,
@@ -727,31 +803,51 @@ fun BarChart(
             }
         }
 
-        val current = bars[activeIdx]
-        val captionLeft =
-            if (!current.detail.isNullOrBlank()) "${current.label} · ${current.detail}" else current.label
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(surfaceSub)
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            BasicText(
-                captionLeft,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            BasicText(
-                "${formatOpenUiNumber(current.value)}${suffix.orEmpty()}",
-                style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.4.sp, fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-            )
+        AnimatedContent(
+            targetState = activeIdx,
+            transitionSpec = {
+                if (reduced) {
+                    ContentTransform(fadeIn(DeckOpenUiMotion.effectsFast(true)), fadeOut(DeckOpenUiMotion.effectsFast(true)))
+                } else {
+                    val dir = if (targetState >= initialState) 1 else -1
+                    ContentTransform(
+                        targetContentEnter =
+                            slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> (w * 0.08f * dir).toInt() } +
+                                fadeIn(DeckOpenUiMotion.effectsFast(false)),
+                        initialContentExit =
+                            slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> (-w * 0.08f * dir).toInt() } +
+                                fadeOut(DeckOpenUiMotion.effectsFast(false)),
+                    )
+                }
+            },
+            label = "barCapSlide",
+        ) { idx ->
+            val current = bars[idx.coerceIn(0, bars.lastIndex)]
+            val captionLeft =
+                if (!current.detail.isNullOrBlank()) "${current.label} · ${current.detail}" else current.label
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(surfaceSub)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                BasicText(
+                    captionLeft,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.5.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                BasicText(
+                    "${formatOpenUiNumber(current.value)}${suffix.orEmpty()}",
+                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -765,10 +861,15 @@ fun ShareBar(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val pct = fraction.toFloat().coerceIn(0f, 1f)
+    val reduced = LocalOpenUiReducedMotion.current
+    val pct by animateFloatAsState(
+        targetValue = fraction.toFloat().coerceIn(0f, 1f),
+        animationSpec = DeckOpenUiMotion.spatialStandard(reduced),
+        label = "sharePct",
+    )
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -778,13 +879,13 @@ fun ShareBar(
             BasicText(
                 label,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
-                style = Mono.copy(color = scheme.onSurface, fontSize = 11.2.sp),
+                style = Mono.copy(color = scheme.onSurface, fontSize = 11.5.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             BasicText(
                 valueLabel,
-                style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.8.sp),
+                style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
                 maxLines = 1,
             )
         }
@@ -792,7 +893,7 @@ fun ShareBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(3.5.dp)
+                    .height(4.dp)
                     .clip(CircleShape)
                     .background(scheme.onSurface.copy(alpha = 0.08f)),
         ) {
@@ -800,9 +901,9 @@ fun ShareBar(
                 modifier =
                     Modifier
                         .fillMaxWidth(pct)
-                        .height(3.5.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(scheme.primary.copy(alpha = 0.74f)),
+                        .background(scheme.primary.copy(alpha = 0.78f)),
             )
         }
     }
@@ -818,9 +919,13 @@ fun TimerRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
+    val haptic = LocalHapticFeedback.current
     val isRunning = running.value
     val left = seconds.value
     val step = stepSeconds.coerceAtLeast(30)
+    val minusInteraction = remember { MutableInteractionSource() }
+    val plusInteraction = remember { MutableInteractionSource() }
+    val ctaInteraction = remember { MutableInteractionSource() }
     val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
     val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
 
@@ -838,7 +943,8 @@ fun TimerRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .padding(top = 4.dp),
+                .heightIn(min = 44.dp)
+                .padding(top = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -848,7 +954,7 @@ fun TimerRow(
         ) {
             BasicText(
                 formatOpenUiTimer(left),
-                style = MonoCode.copy(color = scheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                style = MonoCode.copy(color = scheme.onSurface, fontSize = 16.5.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
             )
             Row(
@@ -864,26 +970,38 @@ fun TimerRow(
                 Box(
                     modifier =
                         Modifier
-                            .size(24.dp)
+                            .size(34.dp)
+                            .openUiPressable(minusInteraction, enabled = !streaming && left > step, pressedScale = 0.90f)
                             .clip(CircleShape)
-                            .clickable(enabled = !streaming && left > step) {
+                            .clickable(
+                                interactionSource = minusInteraction,
+                                indication = null,
+                                enabled = !streaming && left > step,
+                            ) {
+                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                                 seconds.value = (left - step).coerceAtLeast(60)
                             },
                     contentAlignment = Alignment.Center,
                 ) {
-                    BasicText("−", style = Mono.copy(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+                    BasicText("−", style = Mono.copy(color = scheme.onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
                 }
                 Box(
                     modifier =
                         Modifier
-                            .size(24.dp)
+                            .size(34.dp)
+                            .openUiPressable(plusInteraction, enabled = !streaming && left < 7200, pressedScale = 0.90f)
                             .clip(CircleShape)
-                            .clickable(enabled = !streaming && left < 7200) {
+                            .clickable(
+                                interactionSource = plusInteraction,
+                                indication = null,
+                                enabled = !streaming && left < 7200,
+                            ) {
+                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                                 seconds.value = (left + step).coerceAtMost(7200)
                             },
                     contentAlignment = Alignment.Center,
                 ) {
-                    BasicText("+", style = Mono.copy(color = scheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+                    BasicText("+", style = Mono.copy(color = scheme.primary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold))
                 }
             }
         }
@@ -892,13 +1010,20 @@ fun TimerRow(
         Box(
             modifier =
                 Modifier
+                    .heightIn(min = 40.dp)
+                    .openUiPressable(ctaInteraction, enabled = !streaming)
                     .clip(btnShape)
                     .background(if (tonal) scheme.primary.copy(alpha = 0.16f) else scheme.primary)
                     .border(if (tonal) 1.dp else 0.dp, if (tonal) scheme.primary.copy(alpha = 0.36f) else Color.Transparent, btnShape)
-                    .clickable(enabled = !streaming) {
+                    .clickable(
+                        interactionSource = ctaInteraction,
+                        indication = null,
+                        enabled = !streaming,
+                    ) {
+                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                         running.value = !isRunning
                     }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center,
         ) {
             BasicText(
@@ -921,25 +1046,64 @@ fun ActionButton(
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
     val busy = LocalDeckOpenUiBusy.current
-    val tonal = emphasis.equals("tonal", ignoreCase = true)
-    val shape = RoundedCornerShape(11.dp)
+    val reduced = LocalOpenUiReducedMotion.current
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val kind = emphasis?.lowercase(Locale.ROOT)
     val enabled = !streaming && !busy && action != null
+    val cornerRadius by animateDpAsState(
+        targetValue = if (enabled && pressed && !reduced) 15.dp else 11.dp,
+        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
+        label = "btnRadius",
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+    val bg =
+        when (kind) {
+            "tonal" -> scheme.primary.copy(alpha = 0.16f)
+            "ghost" -> scheme.onSurface.copy(alpha = 0.055f)
+            "danger" -> scheme.error.copy(alpha = 0.14f)
+            else -> scheme.primary
+        }
+    val borderColor =
+        when (kind) {
+            "tonal" -> scheme.primary.copy(alpha = 0.36f)
+            "ghost" -> scheme.outlineVariant.copy(alpha = 0.48f)
+            "danger" -> scheme.error.copy(alpha = 0.38f)
+            else -> Color.Transparent
+        }
+    val fg =
+        when (kind) {
+            "tonal" -> scheme.primary
+            "ghost" -> scheme.onSurface
+            "danger" -> scheme.error
+            else -> scheme.onPrimary
+        }
 
     Box(
         modifier =
             modifier
                 .fillMaxWidth()
+                .heightIn(min = 40.dp)
+                .openUiPressable(interaction, enabled = enabled)
                 .alpha(if (busy) 0.72f else 1f)
                 .clip(shape)
-                .background(if (tonal) scheme.primary.copy(alpha = 0.16f) else scheme.primary)
-                .border(if (tonal) 1.dp else 0.dp, if (tonal) scheme.primary.copy(alpha = 0.36f) else Color.Transparent, shape)
-                .clickable(enabled = enabled) { action?.invoke() }
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .background(bg)
+                .border(if (borderColor != Color.Transparent) 1.dp else 0.dp, borderColor, shape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                ) {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                    action?.invoke()
+                }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(
             label,
-            style = Mono.copy(color = if (tonal) scheme.primary else scheme.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+            style = Mono.copy(color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -958,8 +1122,19 @@ fun ActionFooter(
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
     val busy = LocalDeckOpenUiBusy.current
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
     val btnShape = RoundedCornerShape(11.dp)
+    val enabled = !streaming && !busy && action != null
+    var lastValue by remember { mutableStateOf(value) }
+    var rollDir by remember { mutableIntStateOf(1) }
+    if (value != lastValue) {
+        val prevNum = lastValue.filter { it.isDigit() || it == '.' || it == '-' }.toDoubleOrNull()
+        val nextNum = value.filter { it.isDigit() || it == '.' || it == '-' }.toDoubleOrNull()
+        rollDir = if (prevNum != null && nextNum != null && nextNum < prevNum) -1 else 1
+        lastValue = value
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -978,25 +1153,33 @@ fun ActionFooter(
                 if (label.isNotBlank()) {
                     BasicText(
                         label,
-                        style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.sp),
+                        style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp),
                         maxLines = 1,
                     )
                 }
-                BasicText(
-                    value,
+                OpenUiOdometerText(
+                    text = value,
+                    direction = rollDir,
                     style = MonoCode.copy(color = scheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Box(
                 modifier =
                     Modifier
+                        .heightIn(min = 40.dp)
+                        .openUiPressable(interaction, enabled = enabled)
                         .alpha(if (busy) 0.72f else 1f)
                         .clip(btnShape)
                         .background(scheme.primary)
-                        .clickable(enabled = !streaming && !busy && action != null) { action?.invoke() }
-                        .padding(horizontal = 14.dp, vertical = 8.5.dp),
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            enabled = enabled,
+                        ) {
+                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                            action?.invoke()
+                        }
+                        .padding(horizontal = 15.dp, vertical = 9.5.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 BasicText(
