@@ -28,7 +28,7 @@ object VirtualDisplayCapture {
             buffer.rewind()
             full = Bitmap.createBitmap(stridePixels, height, Bitmap.Config.ARGB_8888)
             full.copyPixelsFromBuffer(buffer)
-            if (rowPadding == 0) {
+            if (stridePixels == width) {
                 val direct = full
                 full = null
                 direct

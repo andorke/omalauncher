@@ -44,27 +44,8 @@ class VirtualDisplayLauncher(
         return parseAnswer(shizuku.exec(cmd))
     }
 
-    private fun parseAnswer(answer: PhoneBridge.Answer): Result<String> {
-        if (answer !is PhoneBridge.Answer.Ok) {
-            return Result.failure(IllegalStateException(answer.text))
-        }
-        val jsonText = answer.text.substringAfter('\n', "")
-        val obj =
-            runCatching { JSONObject(jsonText) }.getOrElse {
-                return Result.failure(IllegalStateException("invalid shizuku response"))
-            }
-        val exitCode = obj.optInt("exitCode", -1)
-        val stdout = obj.optString("stdout", "")
-        val stderr = obj.optString("stderr", "")
-        val combined = listOf(stdout, stderr).filter { it.isNotBlank() }.joinToString("\n")
-        if (isAmError(exitCode, combined)) {
-            return Result.failure(IllegalStateException(combined.ifBlank { "am start exited with $exitCode" }))
-        }
-        return Result.success(combined.ifBlank { "started" })
-    }
-
     companion object {
-        private val DISALLOWED_SCHEMES = setOf("file", "content", "javascript", "data")
+        private val DISALLOWED_SCHEMES = setOf("file", "content", "javascript", "data", "intent", "blob", "about")
 
         fun isAmError(
             exitCode: Int,
@@ -79,6 +60,25 @@ class VirtualDisplayLauncher(
                     line.startsWith("android.util.androidexception") ||
                     line.startsWith("java.lang.")
             }
+        }
+
+        internal fun parseAnswer(answer: PhoneBridge.Answer): Result<String> {
+            if (answer !is PhoneBridge.Answer.Ok) {
+                return Result.failure(IllegalStateException(answer.text))
+            }
+            val jsonText = answer.text.substringAfter('\n', "")
+            val obj =
+                runCatching { JSONObject(jsonText) }.getOrElse {
+                    return Result.failure(IllegalStateException("invalid shizuku response"))
+                }
+            val exitCode = obj.optInt("exitCode", -1)
+            val stdout = obj.optString("stdout", "")
+            val stderr = obj.optString("stderr", "")
+            val combined = listOf(stdout, stderr).filter { it.isNotBlank() }.joinToString("\n")
+            if (isAmError(exitCode, combined)) {
+                return Result.failure(IllegalStateException(combined.ifBlank { "am start exited with $exitCode" }))
+            }
+            return Result.success(combined.ifBlank { "started" })
         }
 
         internal fun buildLaunchAppCommand(
@@ -101,7 +101,9 @@ class VirtualDisplayLauncher(
             val idx = url.indexOf(':')
             if (idx <= 0) return false
             val scheme = url.substring(0, idx).lowercase()
-            return scheme.all { it.isLetterOrDigit() || it in "+.-" } && scheme !in DISALLOWED_SCHEMES
+            return scheme[0].isLetter() &&
+                scheme.all { it.isLetterOrDigit() || it in "+.-" } &&
+                scheme !in DISALLOWED_SCHEMES
         }
     }
 }

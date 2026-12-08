@@ -6,13 +6,10 @@ import android.content.ServiceConnection
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.media.ImageReader
-import android.os.Build
 import android.os.IBinder
 import android.os.Looper
-import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
-import android.view.WindowManager
 import dev.omalauncher.BuildConfig
 import dev.omalauncher.system.ShizukuContract
 import dev.omalauncher.system.ShizukuHost
@@ -27,7 +24,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.roundToInt
 
 data class DisplaySpec(
     val width: Int,
@@ -58,13 +54,14 @@ class VirtualDisplayController(
 
     private var activeService: IVirtualScreenService? = null
     private var pendingBind: CompletableDeferred<IVirtualScreenService?>? = null
+    private var destroyed = false
 
     private val serviceArgs: Shizuku.UserServiceArgs by lazy {
         Shizuku.UserServiceArgs(ComponentName(context, VirtualScreenUserService::class.java))
             .daemon(false)
             .processNameSuffix(PROCESS_SUFFIX)
             .debuggable(BuildConfig.DEBUG)
-            .version(SERVICE_VERSION)
+            .version(BuildConfig.VERSION_CODE)
             .tag(SERVICE_TAG)
     }
 
@@ -75,11 +72,20 @@ class VirtualDisplayController(
                 binder: IBinder?,
             ) {
                 val svc = binder?.let { IVirtualScreenService.Stub.asInterface(it) }
+                var wasDestroyed = false
                 val deferred =
                     synchronized(stateLock) {
-                        if (svc != null) activeService = svc
+                        wasDestroyed = destroyed
+                        if (!wasDestroyed && svc != null) {
+                            activeService = svc
+                        }
                         pendingBind.also { pendingBind = null }
                     }
+                if (wasDestroyed) {
+                    deferred?.complete(null)
+                    runCatching { Shizuku.unbindUserService(serviceArgs, this, true) }
+                    return
+                }
                 deferred?.complete(svc)
             }
 
@@ -100,6 +106,9 @@ class VirtualDisplayController(
         }
 
     suspend fun create(): Result<Int> {
+        if (synchronized(stateLock) { destroyed }) {
+            return Result.failure(IllegalStateException("virtual display controller destroyed"))
+        }
         val myGen = generation.incrementAndGet()
         val state = shizuku.awaitState()
         if (state != ShizukuState.READY) {
@@ -121,7 +130,7 @@ class VirtualDisplayController(
 
         return withContext(Dispatchers.IO) {
             ioMutex.withLock {
-                if (generation.get() != myGen) {
+                if (generation.get() != myGen || synchronized(stateLock) { destroyed }) {
                     return@withLock Result.failure(CancellationException("virtual display creation superseded"))
                 }
                 closeCurrentDisplayLocked(service, evacuate = false)
@@ -144,15 +153,21 @@ class VirtualDisplayController(
                     runCatching { reader.close() }
                     return@withLock Result.failure(IllegalStateException("createDisplay returned invalid display id $createdId"))
                 }
-                synchronized(stateLock) {
-                    if (generation.get() != myGen) {
-                        runCatching { service.releaseDisplay(false) }
-                        runCatching { reader.close() }
-                        return@withLock Result.failure(CancellationException("virtual display creation superseded"))
+                val committed =
+                    synchronized(stateLock) {
+                        if (generation.get() != myGen || destroyed) {
+                            false
+                        } else {
+                            displayId = createdId
+                            displaySpec = spec
+                            imageReader = reader
+                            true
+                        }
                     }
-                    displayId = createdId
-                    displaySpec = spec
-                    imageReader = reader
+                if (!committed) {
+                    runCatching { service.releaseDisplay(false) }
+                    runCatching { reader.close() }
+                    return@withLock Result.failure(CancellationException("virtual display creation superseded"))
                 }
                 Result.success(createdId)
             }
@@ -191,21 +206,23 @@ class VirtualDisplayController(
 
     fun destroy() {
         generation.incrementAndGet()
-        cancelPendingBind()
-        val (svc, reader) =
+        val (svc, reader, pending) =
             synchronized(stateLock) {
+                destroyed = true
                 val currentSvc = activeService
                 val currentReader = imageReader
+                val currentPending = pendingBind
                 activeService = null
                 displayId = null
                 displaySpec = null
                 imageReader = null
-                currentSvc to currentReader
+                pendingBind = null
+                Triple(currentSvc, currentReader, currentPending)
             }
+        pending?.complete(null)
         runCatching { reader?.close() }
         val cleanup = {
             runCatching { svc?.releaseDisplay(false) }
-            runCatching { svc?.destroy() }
             runCatching { Shizuku.unbindUserService(serviceArgs, serviceConnection, true) }
             Unit
         }
@@ -251,7 +268,11 @@ class VirtualDisplayController(
     }
 
     private fun aliveService(): IVirtualScreenService? {
-        val svc = synchronized(stateLock) { activeService } ?: return null
+        val svc =
+            synchronized(stateLock) {
+                if (destroyed) return null
+                activeService
+            } ?: return null
         val alive =
             runCatching {
                 val binder = svc.asBinder()
@@ -269,18 +290,25 @@ class VirtualDisplayController(
     private suspend fun obtainService(expectedGen: Long): IVirtualScreenService? {
         aliveService()?.let { return it }
         val deferred = CompletableDeferred<IVirtualScreenService?>()
-        val previous =
+        var oldPending: CompletableDeferred<IVirtualScreenService?>? = null
+        var isDestroyed = false
+        val existing =
             synchronized(stateLock) {
-                val existing = activeService
-                if (existing != null) {
-                    existing
-                } else {
-                    pendingBind?.cancel()
-                    pendingBind = deferred
+                if (destroyed) {
+                    isDestroyed = true
                     null
+                } else {
+                    val active = activeService
+                    if (active == null) {
+                        oldPending = pendingBind
+                        pendingBind = deferred
+                    }
+                    active
                 }
             }
-        if (previous != null) return previous
+        oldPending?.complete(null)
+        if (isDestroyed) return null
+        if (existing != null) return existing
 
         val boundCall =
             runCatching {
@@ -290,18 +318,21 @@ class VirtualDisplayController(
             synchronized(stateLock) {
                 if (pendingBind === deferred) pendingBind = null
             }
-            deferred.cancel()
+            deferred.complete(null)
             return null
         }
 
         val service = withTimeoutOrNull(BIND_TIMEOUT_MS) { deferred.await() }
-        if (service == null || generation.get() != expectedGen) {
+        val isDestroyedNow =
             synchronized(stateLock) {
                 if (pendingBind === deferred) pendingBind = null
+                destroyed
             }
-            if (service == null) {
-                runCatching { Shizuku.unbindUserService(serviceArgs, serviceConnection, false) }
-            }
+        if (isDestroyedNow || generation.get() != expectedGen) {
+            return null
+        }
+        if (service == null) {
+            runCatching { Shizuku.unbindUserService(serviceArgs, serviceConnection, false) }
             return null
         }
         return service
@@ -309,7 +340,7 @@ class VirtualDisplayController(
 
     private fun cancelPendingBind() {
         val deferred = synchronized(stateLock) { pendingBind.also { pendingBind = null } }
-        deferred?.cancel()
+        deferred?.complete(null)
     }
 
     private fun invalidateDeadService(
@@ -327,31 +358,16 @@ class VirtualDisplayController(
     private fun resolveDisplaySpec(): DisplaySpec {
         val dm = context.getSystemService(DisplayManager::class.java)
         val d0 = dm?.getDisplay(Display.DEFAULT_DISPLAY)
-        val refresh = d0?.refreshRate?.takeIf { it > 0f } ?: DEFAULT_REFRESH_HZ
-        val fallbackMetrics = context.resources.displayMetrics
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val wm = context.getSystemService(WindowManager::class.java)
-            val bounds = wm?.maximumWindowMetrics?.bounds
-            val width = bounds?.width()?.takeIf { it > 0 } ?: fallbackMetrics.widthPixels.takeIf { it > 0 } ?: FALLBACK_WIDTH
-            val height = bounds?.height()?.takeIf { it > 0 } ?: fallbackMetrics.heightPixels.takeIf { it > 0 } ?: FALLBACK_HEIGHT
-            val displayCtx = d0?.let { runCatching { context.createDisplayContext(it) }.getOrNull() }
-            val density =
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && wm != null) {
-                    (wm.maximumWindowMetrics.density * DisplayMetrics.DENSITY_DEFAULT).roundToInt().takeIf { it > 0 }
-                } else {
-                    null
-                }
-                    ?: displayCtx?.resources?.displayMetrics?.densityDpi?.takeIf { it > 0 }
-                    ?: fallbackMetrics.densityDpi.takeIf { it > 0 }
-                    ?: FALLBACK_DPI
-            return DisplaySpec(width, height, density, refresh)
-        }
-        val metrics = DisplayMetrics()
-        @Suppress("DEPRECATION")
-        d0?.getRealMetrics(metrics)
-        val width = metrics.widthPixels.takeIf { it > 0 } ?: fallbackMetrics.widthPixels.takeIf { it > 0 } ?: FALLBACK_WIDTH
-        val height = metrics.heightPixels.takeIf { it > 0 } ?: fallbackMetrics.heightPixels.takeIf { it > 0 } ?: FALLBACK_HEIGHT
-        val density = metrics.densityDpi.takeIf { it > 0 } ?: fallbackMetrics.densityDpi.takeIf { it > 0 } ?: FALLBACK_DPI
+        val mode = d0?.mode
+        val refresh =
+            d0?.refreshRate?.takeIf { it > 0f }
+                ?: mode?.refreshRate?.takeIf { it > 0f }
+                ?: DEFAULT_REFRESH_HZ
+        val displayCtx = d0?.let { runCatching { context.createDisplayContext(it) }.getOrNull() }
+        val metrics = displayCtx?.resources?.displayMetrics ?: context.resources.displayMetrics
+        val width = mode?.physicalWidth?.takeIf { it > 0 } ?: metrics.widthPixels.takeIf { it > 0 } ?: FALLBACK_WIDTH
+        val height = mode?.physicalHeight?.takeIf { it > 0 } ?: metrics.heightPixels.takeIf { it > 0 } ?: FALLBACK_HEIGHT
+        val density = metrics.densityDpi.takeIf { it > 0 } ?: FALLBACK_DPI
         return DisplaySpec(width, height, density, refresh)
     }
 
@@ -359,7 +375,6 @@ class VirtualDisplayController(
         const val BIND_TIMEOUT_MS = 10_000L
         private const val PROCESS_SUFFIX = "vscreen"
         private const val SERVICE_TAG = "omalauncher-vscreen"
-        private const val SERVICE_VERSION = 1
         private const val MAX_IMAGES = 2
         private const val DEFAULT_REFRESH_HZ = 60f
         private const val FALLBACK_WIDTH = 1080

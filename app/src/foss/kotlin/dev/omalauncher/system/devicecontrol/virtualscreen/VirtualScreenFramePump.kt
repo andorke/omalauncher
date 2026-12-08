@@ -12,40 +12,59 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-class VirtualScreenFramePump(
-    private val controller: VirtualDisplayController,
+internal class FramePumpEngine<R : Any, F : Any>(
+    private val readerProvider: () -> R?,
+    private val captureFrame: (R) -> F?,
     private val scope: CoroutineScope,
+    private val activePollMs: Long = VirtualScreenFramePump.ACTIVE_POLL_MS,
+    private val idlePollMs: Long = VirtualScreenFramePump.IDLE_POLL_MS,
 ) {
+    private val stateLock = Any()
     private val captureLock = Any()
     private val wakeChannel = Channel<Unit>(Channel.CONFLATED)
-    private val _frames = MutableStateFlow<Bitmap?>(null)
-    val frames: StateFlow<Bitmap?> = _frames.asStateFlow()
+    private val _frames = MutableStateFlow<F?>(null)
+    val frames: StateFlow<F?> = _frames.asStateFlow()
 
     @Volatile
+    private var running = false
+
+    @Volatile
+    private var runToken = 0L
+
     private var pumpJob: Job? = null
 
     fun start() {
-        if (pumpJob?.isActive == true) return
-        pumpJob =
-            scope.launch(Dispatchers.IO) {
-                while (isActive) {
-                    pollOnce()
-                    val intervalMs =
-                        if (_frames.subscriptionCount.value > 0) {
-                            ACTIVE_POLL_MS
-                        } else {
-                            IDLE_POLL_MS
+        synchronized(stateLock) {
+            if (running && pumpJob?.isActive == true) return
+            running = true
+            val token = ++runToken
+            pumpJob =
+                scope.launch(Dispatchers.IO) {
+                    while (isActive && running && runToken == token) {
+                        pollOnce(expectedToken = token)
+                        val intervalMs =
+                            if (_frames.subscriptionCount.value > 0) {
+                                activePollMs
+                            } else {
+                                idlePollMs
+                            }
+                        withTimeoutOrNull(intervalMs) {
+                            wakeChannel.receive()
                         }
-                    withTimeoutOrNull(intervalMs) {
-                        wakeChannel.receive()
                     }
                 }
-            }
+        }
     }
 
     fun stop() {
-        pumpJob?.cancel()
-        pumpJob = null
+        val job: Job?
+        synchronized(stateLock) {
+            running = false
+            runToken++
+            job = pumpJob
+            pumpJob = null
+        }
+        job?.cancel()
         synchronized(captureLock) {
             _frames.value = null
         }
@@ -58,17 +77,57 @@ class VirtualScreenFramePump(
         wakeChannel.trySend(Unit)
     }
 
-    fun latest(): Bitmap? = _frames.value ?: pollOnce()
+    fun latest(): F? {
+        if (readerProvider() == null) {
+            synchronized(captureLock) {
+                _frames.value = null
+            }
+            return null
+        }
+        return _frames.value ?: pollOnce(expectedToken = null)
+    }
 
-    private fun pollOnce(): Bitmap? =
+    internal fun pollOnce(expectedToken: Long?): F? =
         synchronized(captureLock) {
-            val reader = controller.imageReader ?: return null
-            val captured = VirtualDisplayCapture.capture(reader)
+            if (expectedToken != null && (!running || runToken != expectedToken)) {
+                return null
+            }
+            val reader = readerProvider()
+            if (reader == null) {
+                _frames.value = null
+                return null
+            }
+            val captured = captureFrame(reader)
+            if (expectedToken != null && (!running || runToken != expectedToken)) {
+                return null
+            }
             if (captured != null) {
                 _frames.value = captured
             }
             _frames.value
         }
+}
+
+class VirtualScreenFramePump(
+    controller: VirtualDisplayController,
+    scope: CoroutineScope,
+) {
+    private val engine =
+        FramePumpEngine(
+            readerProvider = { controller.imageReader },
+            captureFrame = VirtualDisplayCapture::capture,
+            scope = scope,
+        )
+
+    val frames: StateFlow<Bitmap?> = engine.frames
+
+    fun start() = engine.start()
+
+    fun stop() = engine.stop()
+
+    fun invalidate() = engine.invalidate()
+
+    fun latest(): Bitmap? = engine.latest()
 
     companion object {
         const val ACTIVE_POLL_MS = 60L

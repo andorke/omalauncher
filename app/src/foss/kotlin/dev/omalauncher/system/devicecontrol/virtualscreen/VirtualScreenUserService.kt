@@ -64,14 +64,21 @@ object VirtualScreenFlags {
 class VirtualScreenUserService : IVirtualScreenService.Stub {
     private val baseContext: Context?
     private val displayLock = Any()
+    private val lifecycleLock = Any()
+    private val clipboardLock = Any()
     private var virtualDisplay: VirtualDisplay? = null
     private var displayId: Int = Display.INVALID_DISPLAY
+
+    @Volatile
+    private var cachedClipboardManager: ClipboardManager? = null
 
     private val shellContext: FakeShellContext by lazy { FakeShellContext(resolveContext()) }
 
     private val setDisplayIdMethod: Method? by lazy {
         runCatching {
-            InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+            InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType).apply {
+                isAccessible = true
+            }
         }.getOrNull()
     }
 
@@ -96,8 +103,8 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         if (surface == null || width <= 0 || height <= 0 || densityDpi <= 0) {
             return Display.INVALID_DISPLAY
         }
-        releaseDisplay(false)
-        return synchronized(displayLock) {
+        return synchronized(lifecycleLock) {
+            releaseDisplayLocked(false)
             val dm = buildDisplayManager(shellContext) ?: return@synchronized Display.INVALID_DISPLAY
             val d0Refresh =
                 runCatching {
@@ -127,26 +134,19 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                 runCatching { created.release() }
                 return@synchronized Display.INVALID_DISPLAY
             }
-            virtualDisplay = created
-            displayId = id
+            synchronized(displayLock) {
+                virtualDisplay = created
+                displayId = id
+            }
             configureDisplayPowerAndIme(id)
             id
         }
     }
 
     override fun releaseDisplay(evacuate: Boolean) {
-        val (vd, id) =
-            synchronized(displayLock) {
-                val currentVd = virtualDisplay
-                val currentId = displayId
-                virtualDisplay = null
-                displayId = Display.INVALID_DISPLAY
-                currentVd to currentId
-            }
-        if (id > Display.DEFAULT_DISPLAY) {
-            handleTasksOnDisplay(id, evacuate)
+        synchronized(lifecycleLock) {
+            releaseDisplayLocked(evacuate)
         }
-        runCatching { vd?.release() }
     }
 
     override fun tap(
@@ -237,7 +237,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
     override fun setClipboard(text: String?): Boolean {
         if (text == null) return false
         return runCatching {
-            val cm = resolveClipboardManager() ?: return false
+            val cm = clipboardManager() ?: return false
             cm.setPrimaryClip(ClipData.newPlainText(CLIPBOARD_LABEL, text))
             true
         }.onFailure { error ->
@@ -248,6 +248,21 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
     override fun destroy() {
         releaseDisplay(false)
         exitProcess(0)
+    }
+
+    private fun releaseDisplayLocked(evacuate: Boolean) {
+        val (vd, id) =
+            synchronized(displayLock) {
+                val currentVd = virtualDisplay
+                val currentId = displayId
+                virtualDisplay = null
+                displayId = Display.INVALID_DISPLAY
+                currentVd to currentId
+            }
+        if (id > Display.DEFAULT_DISPLAY) {
+            handleTasksOnDisplay(id, evacuate)
+        }
+        runCatching { vd?.release() }
     }
 
     private fun currentDisplayId(): Int = synchronized(displayLock) { displayId }
@@ -275,10 +290,20 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             runCatching {
                 val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
-                val dmg = dmgClass.getMethod("getInstance").invoke(null)
-                dmgClass
-                    .getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-                    .invoke(dmg, id, true)
+                val dmg = dmgClass.getMethod("getInstance").apply { isAccessible = true }.invoke(null)
+                val boolMethod =
+                    runCatching {
+                        dmgClass.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
+                    }.getOrNull()
+                if (boolMethod != null) {
+                    boolMethod.isAccessible = true
+                    boolMethod.invoke(dmg, id, true)
+                } else {
+                    val intMethod =
+                        dmgClass.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    intMethod.isAccessible = true
+                    intMethod.invoke(dmg, id, Display.STATE_ON)
+                }
             }.onFailure { error ->
                 Log.w(TAG, "requestDisplayPower failed", error)
             }
@@ -286,10 +311,16 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-                val wms = wmgClass.getMethod("getWindowManagerService").invoke(null)
-                wms?.javaClass
-                    ?.getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                    ?.invoke(wms, id, DISPLAY_IME_POLICY_HIDE)
+                val wms = wmgClass.getMethod("getWindowManagerService").apply { isAccessible = true }.invoke(null) ?: return@runCatching
+                val iwmClass = Class.forName("android.view.IWindowManager")
+                val method =
+                    iwmClass.getMethod(
+                        "setDisplayImePolicy",
+                        Int::class.javaPrimitiveType,
+                        Int::class.javaPrimitiveType,
+                    )
+                method.isAccessible = true
+                method.invoke(wms, id, DISPLAY_IME_POLICY_HIDE)
             }.onFailure { error ->
                 Log.w(TAG, "setDisplayImePolicy failed", error)
             }
@@ -302,32 +333,38 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
     ) {
         runCatching {
             val atmClass = Class.forName("android.app.ActivityTaskManager")
-            val service = atmClass.getMethod("getService").invoke(null) ?: return
-            val infos =
-                service.javaClass
-                    .getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
-                    .invoke(service, id) as? List<*>
-                    ?: return
+            val service = atmClass.getMethod("getService").apply { isAccessible = true }.invoke(null) ?: return
+            val iAtmClass = Class.forName("android.app.IActivityTaskManager")
+            val listMethod =
+                iAtmClass.getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
+            val infos = listMethod.invoke(service, id) as? List<*> ?: return
             val moveMethod =
                 if (evacuate) {
                     runCatching {
-                        service.javaClass.getMethod(
+                        iAtmClass.getMethod(
                             "moveRootTaskToDisplay",
                             Int::class.javaPrimitiveType,
                             Int::class.javaPrimitiveType,
-                        )
+                        ).apply {
+                            isAccessible = true
+                        }
                     }.getOrNull()
                 } else {
                     null
                 }
             val removeMethod =
                 runCatching {
-                    service.javaClass.getMethod("removeTask", Int::class.javaPrimitiveType)
+                    iAtmClass.getMethod("removeTask", Int::class.javaPrimitiveType).apply {
+                        isAccessible = true
+                    }
                 }.getOrNull()
+            val taskIdField = Class.forName("android.app.TaskInfo").getField("taskId").apply { isAccessible = true }
             val ordered = if (evacuate) infos.asReversed() else infos
             for (info in ordered) {
                 if (info == null) continue
-                val taskId = info.javaClass.getField("taskId").getInt(info)
+                val taskId = taskIdField.getInt(info)
                 if (evacuate && moveMethod != null) {
                     val moved = runCatching { moveMethod.invoke(service, taskId, Display.DEFAULT_DISPLAY) }.isSuccess
                     if (!moved) {
@@ -407,8 +444,11 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         val global =
             runCatching {
                 val cls = Class.forName("android.hardware.input.InputManagerGlobal")
-                val instance = cls.getMethod("getInstance").invoke(null) ?: return@runCatching null
-                val method = cls.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+                val instance = cls.getMethod("getInstance").apply { isAccessible = true }.invoke(null) ?: return@runCatching null
+                val method =
+                    cls.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType).apply {
+                        isAccessible = true
+                    }
                 instance to method
             }.getOrNull()
         if (global != null) return global
@@ -416,11 +456,21 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         return runCatching {
             val im =
                 shellContext.getSystemService(InputManager::class.java)
-                    ?: InputManager::class.java.getMethod("getInstance").invoke(null)
+                    ?: InputManager::class.java.getMethod("getInstance").apply { isAccessible = true }.invoke(null)
                     ?: return@runCatching null
-            val method = InputManager::class.java.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+            val method =
+                InputManager::class.java.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType).apply {
+                    isAccessible = true
+                }
             im to method
         }.getOrNull()
+    }
+
+    private fun clipboardManager(): ClipboardManager? {
+        cachedClipboardManager?.let { return it }
+        return synchronized(clipboardLock) {
+            cachedClipboardManager ?: resolveClipboardManager()?.also { cachedClipboardManager = it }
+        }
     }
 
     private fun resolveClipboardManager(): ClipboardManager? {
