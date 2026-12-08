@@ -1,6 +1,7 @@
 package dev.omalauncher.voice
 
 import android.os.Handler
+import androidx.compose.runtime.Immutable
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.widgets.WidgetEngine
@@ -11,6 +12,7 @@ import java.security.MessageDigest
 
 enum class PlanStepStatus { Pending, InProgress, Completed, Skipped, Failed }
 
+@Immutable
 data class PlanStep(
     val id: String,
     val label: String,

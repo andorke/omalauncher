@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -96,6 +97,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+@Immutable
 internal data class DeckImageItem(
     val source: String,
     val alt: String = "",
@@ -104,22 +106,27 @@ internal data class DeckImageItem(
     val pageKey: String get() = if (partId != null) "part:$partId" else "source:$source"
 }
 
+@Immutable
 internal data class DeckGallerySession(
     val items: List<DeckImageItem>,
     val initialIndex: Int,
 )
 
+@Immutable
 internal sealed interface DeckRenderBlock {
+    @Immutable
     data class Markdown(
         val text: String,
     ) : DeckRenderBlock
 
+    @Immutable
     data class OpenUi(
         val source: String,
         val blockIndex: Int,
         val closed: Boolean,
     ) : DeckRenderBlock
 
+    @Immutable
     data class Images(
         val items: List<DeckImageItem>,
     ) : DeckRenderBlock
@@ -221,6 +228,56 @@ private fun isClosingFence(
     markerChar: Char,
     markerLen: Int,
 ): Boolean = trimmed.length >= markerLen && trimmed.all { it == markerChar }
+
+internal fun splitFrozenMarkdownPrefix(markdown: String): Pair<List<String>, String> {
+    if (markdown.isEmpty()) return emptyList<String>() to ""
+    val lines = markdown.lines()
+    val completed = ArrayList<String>()
+    val current = StringBuilder()
+    var inFence = false
+    var fenceChar = '`'
+    var fenceLen = 3
+    var sawBlankOutsideFence = false
+
+    fun flushCurrentToCompleted() {
+        val text = current.toString().trimEnd()
+        current.setLength(0)
+        if (text.isNotBlank()) completed += text
+    }
+
+    for ((idx, line) in lines.withIndex()) {
+        val trimmed = line.trim()
+        if (inFence) {
+            if (current.isNotEmpty()) current.append('\n')
+            current.append(line)
+            if (isClosingFence(trimmed, fenceChar, fenceLen)) {
+                inFence = false
+            }
+            continue
+        }
+        if (trimmed.isEmpty() && idx < lines.lastIndex) {
+            if (current.isNotEmpty()) {
+                flushCurrentToCompleted()
+                sawBlankOutsideFence = true
+            }
+            continue
+        }
+        val match = OPEN_FENCE_RX.matchEntire(line)
+        if (match != null) {
+            val marker = match.groupValues[1]
+            inFence = true
+            fenceChar = marker[0]
+            fenceLen = marker.length
+        }
+        if (current.isNotEmpty()) current.append('\n')
+        current.append(line)
+    }
+
+    if (!sawBlankOutsideFence || completed.isEmpty()) {
+        return emptyList<String>() to markdown
+    }
+    return completed to current.toString()
+}
 
 internal fun extractOpenUiSources(markdown: String): List<String> =
     parseDeckMarkdownSegments(markdown)
@@ -494,7 +551,6 @@ private fun DeckImageFrame(
         shape = RoundedCornerShape(16.dp),
         color = scheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.32f)),
-        shadowElevation = 4.dp,
     ) {
         Box(Modifier.fillMaxSize()) {
             when (state) {
@@ -624,7 +680,7 @@ internal fun DeckImagePeekCarousel(
     modifier: Modifier = Modifier,
 ) {
     val first = items.firstOrNull() ?: return
-    val aspect = rememberSaveable { deckImageFrameAspect(DeckImageCache.dimensions(first.source)) }
+    val aspect = rememberSaveable(first.source) { deckImageFrameAspect(DeckImageCache.dimensions(first.source)) }
     val scheme = MaterialTheme.colorScheme
     val pagerState = rememberPagerState(pageCount = { items.size })
     val scope = rememberCoroutineScope()

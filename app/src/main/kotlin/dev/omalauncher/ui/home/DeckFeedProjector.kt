@@ -1,0 +1,660 @@
+package dev.omalauncher.ui.home
+
+import androidx.compose.runtime.Immutable
+import dev.ai.elements.core.chat.ChatState
+import dev.ai.elements.core.chat.InputRequest
+import dev.ai.elements.core.model.FilePart
+import dev.ai.elements.core.model.Message
+import dev.ai.elements.core.model.Role
+import dev.ai.elements.core.model.SourcePart
+import dev.ai.elements.core.model.TextPart
+import dev.ai.elements.core.model.ToolPart
+import dev.ai.elements.core.model.ToolState
+import dev.omalauncher.linux.Proot
+import dev.omalauncher.voice.DeckTurnLogEntry
+import dev.omalauncher.voice.PlanStep
+import dev.omalauncher.voice.PlanStepStatus
+
+@Immutable
+internal sealed interface DeckFeedItem {
+    val key: String
+    val contentType: String
+
+    @Immutable
+    data class UserTurn(
+        override val key: String,
+        val message: Message,
+        val imageItems: List<DeckImageItem>,
+        val docFiles: List<FilePart>,
+        val trimmedText: String,
+        val topGap: Boolean,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "user"
+    }
+
+    @Immutable
+    data class SystemNote(
+        override val key: String,
+        val text: String,
+        val topGap: Boolean,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "system-note"
+    }
+
+    @Immutable
+    data class TurnHeader(
+        override val key: String,
+        val messageId: String,
+        val mode: DeckTurnHeaderMode,
+        val expanded: Boolean,
+        val toggleable: Boolean,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "tool-header"
+    }
+
+    @Immutable
+    data class ToolsMore(
+        override val key: String,
+        val messageId: String,
+        val hiddenCount: Int,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "tool-more"
+    }
+
+    @Immutable
+    data class ToolsLess(
+        override val key: String,
+        val messageId: String,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "tool-more"
+    }
+
+    @Immutable
+    data class ToolStep(
+        override val key: String,
+        val cardKey: String,
+        val tool: ToolPart,
+        val open: Boolean,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "tool-step"
+    }
+
+    @Immutable
+    data class InterimNote(
+        override val key: String,
+        val text: String,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "interim-note"
+    }
+
+    @Immutable
+    data class WorkflowPlan(
+        override val key: String,
+        val messageId: String,
+        val steps: List<PlanStep>,
+        val running: Boolean,
+        val expanded: Boolean,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "workflow-plan"
+    }
+
+    @Immutable
+    data class AssistantBubble(
+        override val key: String,
+        val message: Message,
+        val sources: List<SourcePart>,
+        val docFiles: List<FilePart>,
+        val approvalParts: List<ToolPart>,
+        val renderBlocks: List<DeckRenderBlock>,
+        val isStreaming: Boolean,
+        val hasCopyableText: Boolean,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "assistant"
+    }
+
+    @Immutable
+    data object TrailingThinking : DeckFeedItem {
+        override val key: String = "tools-hdr-pending"
+        override val contentType: String = "tool-header"
+    }
+
+    @Immutable
+    data class InputPrompt(
+        override val key: String,
+        val request: InputRequest,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "input-request"
+    }
+
+    @Immutable
+    data class ErrorBanner(
+        val message: String,
+    ) : DeckFeedItem {
+        override val key: String = "chat-error"
+        override val contentType: String = "error"
+    }
+}
+
+@Immutable
+internal data class DeckFeedSnapshot(
+    val items: List<DeckFeedItem>,
+    val tailSignature: Long,
+)
+
+internal fun normalizeDeckImageKey(
+    source: String,
+    cwd: String = Proot.GUEST_HOME,
+): String {
+    val clean = source.trim().removeSurrounding("<", ">").trim()
+    if (clean.isEmpty()) return ""
+    if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+        return clean
+    }
+    val rawPath =
+        when {
+            clean.startsWith("file://", ignoreCase = true) -> clean.substring(7)
+            clean.startsWith("~/") -> "${Proot.GUEST_HOME}/${clean.substring(2)}"
+            clean == "~" -> Proot.GUEST_HOME
+            clean.startsWith("/") -> clean
+            else -> {
+                val base = cwd.trim().trimEnd('/').ifEmpty { Proot.GUEST_HOME }
+                "$base/$clean"
+            }
+        }
+    val normalized = normalizeUnixPath(rawPath)
+    return normalized.ifEmpty { clean }
+}
+
+private fun normalizeUnixPath(path: String): String {
+    val parts = ArrayList<String>(8)
+    var i = 0
+    val len = path.length
+    while (i < len) {
+        while (i < len && path[i] == '/') i++
+        if (i >= len) break
+        var j = i
+        while (j < len && path[j] != '/') j++
+        val seg = path.substring(i, j)
+        when (seg) {
+            "." -> Unit
+            ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
+            else -> parts += seg
+        }
+        i = j
+    }
+    return if (parts.isEmpty()) "/" else "/" + parts.joinToString("/")
+}
+
+internal class DeckFeedProjector {
+    private class CachedSlice(
+        val msg: Message,
+        val topGap: Boolean,
+        val isSystemNote: Boolean,
+        val isLastAssistant: Boolean,
+        val effectiveRunning: Boolean,
+        val durationMs: Long?,
+        val plan: List<PlanStep>,
+        val chronology: List<DeckTurnLogEntry>,
+        val groupOpen: Boolean,
+        val showAll: Boolean,
+        val planExpandedOverride: Boolean?,
+        val openToolCardStates: List<Boolean>,
+        val cwd: String,
+        val items: List<DeckFeedItem>,
+    )
+
+    private val sliceCache = HashMap<String, CachedSlice>()
+    private var cachedInputRequests: List<InputRequest> = emptyList()
+    private var cachedInputItems: List<DeckFeedItem.InputPrompt> = emptyList()
+    private var cachedError: String? = null
+    private var cachedErrorItem: DeckFeedItem.ErrorBanner? = null
+
+    var lastCacheHits: Int = 0
+        private set
+
+    var lastCacheMisses: Int = 0
+        private set
+
+    fun project(
+        state: ChatState,
+        tabBusy: Boolean,
+        hasPendingApprovalOrInput: Boolean,
+        cwd: String,
+        durationForMessage: (String) -> Long?,
+        planForMessage: (String) -> List<PlanStep>?,
+        chronologyForMessage: (String) -> List<DeckTurnLogEntry>?,
+        isSystemNote: (String) -> Boolean,
+        expandedToolGroups: Map<String, Boolean>,
+        showAllToolGroups: Map<String, Boolean>,
+        expandedToolCards: Map<String, Boolean>,
+        planExpandedOverrides: Map<String, Boolean>,
+    ): DeckFeedSnapshot {
+        val messages = state.messages
+        val lastMessage = messages.lastOrNull()
+        val lastAssistantId = messages.lastOrNull { it.role == Role.ASSISTANT && !isSystemNote(it.id) }?.id
+        val needsTrailingTyping =
+            tabBusy &&
+                !hasPendingApprovalOrInput &&
+                (lastMessage?.role != Role.ASSISTANT || isSystemNote(lastMessage.id))
+
+        val out = ArrayList<DeckFeedItem>(messages.size * 2 + 4)
+        val liveIds = HashSet<String>(messages.size * 2)
+        var hits = 0
+        var misses = 0
+
+        for (msgIndex in messages.indices) {
+            val msg = messages[msgIndex]
+            liveIds += msg.id
+            val topGap = msgIndex > 0
+            val sysNote = msg.role != Role.USER && isSystemNote(msg.id)
+
+            if (msg.role == Role.USER) {
+                val prev = sliceCache[msg.id]
+                if (prev != null && prev.msg === msg && prev.topGap == topGap) {
+                    out.addAll(prev.items)
+                    hits++
+                } else {
+                    val built = buildUserSlice(msg, topGap)
+                    sliceCache[msg.id] =
+                        CachedSlice(
+                            msg = msg,
+                            topGap = topGap,
+                            isSystemNote = false,
+                            isLastAssistant = false,
+                            effectiveRunning = false,
+                            durationMs = null,
+                            plan = emptyList(),
+                            chronology = emptyList(),
+                            groupOpen = false,
+                            showAll = false,
+                            planExpandedOverride = null,
+                            openToolCardStates = emptyList(),
+                            cwd = cwd,
+                            items = built,
+                        )
+                    out.addAll(built)
+                    misses++
+                }
+            } else if (sysNote) {
+                val prev = sliceCache[msg.id]
+                if (prev != null && prev.msg === msg && prev.isSystemNote && prev.topGap == topGap) {
+                    out.addAll(prev.items)
+                    hits++
+                } else {
+                    val noteText = msg.text.trim()
+                    val built =
+                        if (noteText.isNotEmpty()) {
+                            listOf(DeckFeedItem.SystemNote(key = "sys-${msg.id}", text = noteText, topGap = topGap))
+                        } else {
+                            emptyList()
+                        }
+                    sliceCache[msg.id] =
+                        CachedSlice(
+                            msg = msg,
+                            topGap = topGap,
+                            isSystemNote = true,
+                            isLastAssistant = false,
+                            effectiveRunning = false,
+                            durationMs = null,
+                            plan = emptyList(),
+                            chronology = emptyList(),
+                            groupOpen = false,
+                            showAll = false,
+                            planExpandedOverride = null,
+                            openToolCardStates = emptyList(),
+                            cwd = cwd,
+                            items = built,
+                        )
+                    out.addAll(built)
+                    misses++
+                }
+            } else {
+                val isLastAssistant = msg.id == lastAssistantId
+                val effectiveRunning = isLastAssistant && tabBusy && !hasPendingApprovalOrInput
+                val durationMs = durationForMessage(msg.id)
+                val plan = planForMessage(msg.id).orEmpty()
+                val chronology = chronologyForMessage(msg.id).orEmpty()
+                val groupOpen = expandedToolGroups[msg.id] == true
+                val showAll = showAllToolGroups[msg.id] == true
+                val planOverride = planExpandedOverrides[msg.id]
+
+                val prev = sliceCache[msg.id]
+                val openStates =
+                    if (groupOpen) {
+                        collectOpenToolStates(msg, chronology, showAll, expandedToolCards)
+                    } else {
+                        emptyList()
+                    }
+                val cacheValid =
+                    prev != null &&
+                        prev.msg === msg &&
+                        !prev.isSystemNote &&
+                        prev.isLastAssistant == isLastAssistant &&
+                        prev.effectiveRunning == effectiveRunning &&
+                        prev.durationMs == durationMs &&
+                        (prev.plan === plan || prev.plan == plan) &&
+                        (prev.chronology === chronology || prev.chronology == chronology) &&
+                        prev.groupOpen == groupOpen &&
+                        prev.showAll == showAll &&
+                        prev.planExpandedOverride == planOverride &&
+                        prev.openToolCardStates == openStates &&
+                        prev.cwd == cwd
+
+                if (cacheValid) {
+                    out.addAll(prev.items)
+                    hits++
+                } else {
+                    val built =
+                        buildAssistantSlice(
+                            msg = msg,
+                            isLastAssistant = isLastAssistant,
+                            tabBusy = tabBusy,
+                            hasPendingApprovalOrInput = hasPendingApprovalOrInput,
+                            durationMs = durationMs,
+                            msgPlan = plan,
+                            chronology = chronology,
+                            groupOpenRequested = groupOpen,
+                            showAll = showAll,
+                            expandedToolCards = expandedToolCards,
+                            planExpandedOverride = planOverride,
+                            cwd = cwd,
+                        )
+                    sliceCache[msg.id] =
+                        CachedSlice(
+                            msg = msg,
+                            topGap = topGap,
+                            isSystemNote = false,
+                            isLastAssistant = isLastAssistant,
+                            effectiveRunning = effectiveRunning,
+                            durationMs = durationMs,
+                            plan = plan,
+                            chronology = chronology,
+                            groupOpen = groupOpen,
+                            showAll = showAll,
+                            planExpandedOverride = planOverride,
+                            openToolCardStates = openStates,
+                            cwd = cwd,
+                            items = built,
+                        )
+                    out.addAll(built)
+                    misses++
+                }
+            }
+        }
+
+        if (sliceCache.size > liveIds.size) {
+            val it = sliceCache.keys.iterator()
+            while (it.hasNext()) {
+                if (it.next() !in liveIds) it.remove()
+            }
+        }
+
+        if (needsTrailingTyping) {
+            out += DeckFeedItem.TrailingThinking
+        }
+
+        if (state.inputRequests.isNotEmpty()) {
+            if (state.inputRequests !== cachedInputRequests && state.inputRequests != cachedInputRequests) {
+                cachedInputRequests = state.inputRequests
+                cachedInputItems = state.inputRequests.map { req -> DeckFeedItem.InputPrompt(key = "req-${req.id}", request = req) }
+            }
+            out.addAll(cachedInputItems)
+        } else {
+            cachedInputRequests = emptyList()
+            cachedInputItems = emptyList()
+        }
+
+        val err = state.error
+        if (err != null) {
+            val banner =
+                if (err == cachedError && cachedErrorItem != null) {
+                    cachedErrorItem!!
+                } else {
+                    DeckFeedItem.ErrorBanner(err).also {
+                        cachedError = err
+                        cachedErrorItem = it
+                    }
+                }
+            out += banner
+        } else {
+            cachedError = null
+            cachedErrorItem = null
+        }
+
+        lastCacheHits = hits
+        lastCacheMisses = misses
+
+        val lastPlan = lastAssistantId?.let { planForMessage(it) }
+        val tailSig =
+            computeTailSignature(
+                lastMessageId = lastMessage?.id.orEmpty(),
+                lastMessageTextLen = lastMessage?.text?.length ?: 0,
+                lastMessagePartsCount = lastMessage?.parts?.size ?: 0,
+                messageCount = messages.size,
+                needsTrailingTyping = needsTrailingTyping,
+                lastPlanSize = lastPlan?.size ?: 0,
+                lastPlanDone = lastPlan?.count { it.status == PlanStepStatus.Completed || it.status == PlanStepStatus.Skipped } ?: 0,
+                inputCount = state.inputRequests.size,
+                error = err,
+            )
+
+        return DeckFeedSnapshot(items = out, tailSignature = tailSig)
+    }
+
+    private fun buildUserSlice(
+        msg: Message,
+        topGap: Boolean,
+    ): List<DeckFeedItem> {
+        val files = msg.parts.filterIsInstance<FilePart>()
+        val images =
+            files
+                .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
+                .map { DeckImageItem(it.url, it.filename.orEmpty()) }
+        val docs = files.filterNot { isImageFilePart(it.mediaType, it.url, it.filename) }
+        return listOf(
+            DeckFeedItem.UserTurn(
+                key = "u-${msg.id}",
+                message = msg,
+                imageItems = images,
+                docFiles = docs,
+                trimmedText = msg.text.trim(),
+                topGap = topGap,
+            ),
+        )
+    }
+
+    private fun collectOpenToolStates(
+        msg: Message,
+        chronology: List<DeckTurnLogEntry>,
+        showAll: Boolean,
+        expandedToolCards: Map<String, Boolean>,
+    ): List<Boolean> {
+        val hiddenTools = msg.parts.filterIsInstance<ToolPart>().filter { it.state != ToolState.APPROVAL_REQUESTED }
+        val logEntries = if (chronology.isNotEmpty()) chronology else hiddenTools.map { DeckTurnLogEntry.Step(it.id) }
+        if (logEntries.isEmpty()) return emptyList()
+        val (startIdx, _) = selectVisibleChronologyRange(logEntries.size, showAll)
+        val singleTool = hiddenTools.size == 1 && logEntries.size == 1
+        val out = ArrayList<Boolean>(logEntries.size - startIdx)
+        for (absIdx in startIdx until logEntries.size) {
+            val entry = logEntries[absIdx]
+            if (entry is DeckTurnLogEntry.Step) {
+                val cardKey = "${msg.id}:${entry.toolId}:$absIdx"
+                out += (expandedToolCards[cardKey] ?: singleTool)
+            }
+        }
+        return out
+    }
+
+    private fun buildAssistantSlice(
+        msg: Message,
+        isLastAssistant: Boolean,
+        tabBusy: Boolean,
+        hasPendingApprovalOrInput: Boolean,
+        durationMs: Long?,
+        msgPlan: List<PlanStep>,
+        chronology: List<DeckTurnLogEntry>,
+        groupOpenRequested: Boolean,
+        showAll: Boolean,
+        expandedToolCards: Map<String, Boolean>,
+        planExpandedOverride: Boolean?,
+        cwd: String,
+    ): List<DeckFeedItem> {
+        val slot =
+            resolveAssistantSlot(
+                msg = msg,
+                isLastAssistant = isLastAssistant,
+                tabBusy = tabBusy,
+                hasPendingApprovalOrInput = hasPendingApprovalOrInput,
+            )
+        if (slot == AssistantSlotKind.Hidden && msgPlan.isEmpty() && chronology.isEmpty()) {
+            return emptyList()
+        }
+
+        val out = ArrayList<DeckFeedItem>(4)
+        val hiddenTools = msg.parts.filterIsInstance<ToolPart>().filter { it.state != ToolState.APPROVAL_REQUESTED }
+        val logEntries = if (chronology.isNotEmpty()) chronology else hiddenTools.map { DeckTurnLogEntry.Step(it.id) }
+        val isRunningTurn = tabBusy && isLastAssistant && !hasPendingApprovalOrInput
+        val hasRealBubbleContent =
+            msg.parts.any { p ->
+                (p is TextPart && p.text.isNotBlank()) ||
+                    p is FilePart ||
+                    (p is ToolPart && p.state == ToolState.APPROVAL_REQUESTED)
+            }
+        val activeTool =
+            hiddenTools.lastOrNull {
+                it.state == ToolState.INPUT_AVAILABLE || it.state == ToolState.INPUT_STREAMING
+            }
+        val hasRunningTools = isRunningTurn && activeTool != null
+        val activeToolLabel =
+            activeTool?.let { t ->
+                t.title?.takeIf { it.isNotBlank() }
+                    ?: t.location?.takeIf { it.isNotBlank() }
+                    ?: firstToolInputPreview(t.input)
+                    ?: t.name
+            }
+        val headerMode =
+            resolveTurnHeaderMode(
+                toolsCount = hiddenTools.size,
+                isRunningTurn = isRunningTurn,
+                hasRunningTools = hasRunningTools,
+                durationMs = durationMs,
+                hasBubbleContent = hasRealBubbleContent,
+                chronologyCount = logEntries.size,
+                activeToolLabel = activeToolLabel,
+            )
+
+        if (headerMode != DeckTurnHeaderMode.None) {
+            val hasToggleableLog = logEntries.isNotEmpty()
+            val isGroupOpen = hasToggleableLog && groupOpenRequested
+            out +=
+                DeckFeedItem.TurnHeader(
+                    key = "tools-hdr-${msg.id}",
+                    messageId = msg.id,
+                    mode = headerMode,
+                    expanded = isGroupOpen,
+                    toggleable = hasToggleableLog,
+                )
+            if (isGroupOpen) {
+                val toolById = hiddenTools.associateBy { it.id }
+                val (startIdx, hiddenOlderCount) = selectVisibleChronologyRange(logEntries.size, showAll)
+                val singleTool = hiddenTools.size == 1 && logEntries.size == 1
+                if (hiddenOlderCount > 0) {
+                    out += DeckFeedItem.ToolsMore(key = "tools-more-${msg.id}", messageId = msg.id, hiddenCount = hiddenOlderCount)
+                } else if (showAll && logEntries.size > 8) {
+                    out += DeckFeedItem.ToolsLess(key = "tools-less-${msg.id}", messageId = msg.id)
+                }
+                for (absIdx in startIdx until logEntries.size) {
+                    when (val entry = logEntries[absIdx]) {
+                        is DeckTurnLogEntry.Step -> {
+                            val tool = toolById[entry.toolId]
+                            if (tool != null) {
+                                val cardKey = "${msg.id}:${tool.id}:$absIdx"
+                                val isOpen = expandedToolCards[cardKey] ?: singleTool
+                                out +=
+                                    DeckFeedItem.ToolStep(
+                                        key = "tool-${msg.id}-${entry.toolId}-$absIdx",
+                                        cardKey = cardKey,
+                                        tool = tool,
+                                        open = isOpen,
+                                    )
+                            }
+                        }
+                        is DeckTurnLogEntry.InterimNote -> {
+                            out += DeckFeedItem.InterimNote(key = "interim-${msg.id}-$absIdx", text = entry.text)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (msgPlan.isNotEmpty()) {
+            val planExpanded = planExpandedOverride ?: defaultPlanExpanded(isRunningTurn, msgPlan)
+            out +=
+                DeckFeedItem.WorkflowPlan(
+                    key = "plan-${msg.id}",
+                    messageId = msg.id,
+                    steps = msgPlan,
+                    running = isRunningTurn,
+                    expanded = planExpanded,
+                )
+        }
+
+        if (hasRealBubbleContent) {
+            val sources = msg.parts.filterIsInstance<SourcePart>()
+            val textParts = msg.parts.filterIsInstance<TextPart>().filter { it.text.isNotBlank() }
+            val fileParts = msg.parts.filterIsInstance<FilePart>()
+            val imageFileItems =
+                fileParts
+                    .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
+                    .map { DeckImageItem(it.url, it.filename.orEmpty()) }
+            val docFiles = fileParts.filterNot { isImageFilePart(it.mediaType, it.url, it.filename) }
+            val approvalParts = msg.parts.filterIsInstance<ToolPart>().filter { it.state == ToolState.APPROVAL_REQUESTED }
+            val combinedSegments = textParts.flatMap { parseDeckMarkdownSegments(it.text) }
+            val renderBlocks =
+                groupDeckRenderBlocks(
+                    fileImages = imageFileItems,
+                    segments = combinedSegments,
+                    canonicalKey = { src -> normalizeDeckImageKey(src, cwd) },
+                )
+            val isStreaming = textParts.any { it.isStreaming }
+            val hasCopyableText = textParts.isNotEmpty()
+            out +=
+                DeckFeedItem.AssistantBubble(
+                    key = "a-${msg.id}",
+                    message = msg,
+                    sources = sources,
+                    docFiles = docFiles,
+                    approvalParts = approvalParts,
+                    renderBlocks = renderBlocks,
+                    isStreaming = isStreaming,
+                    hasCopyableText = hasCopyableText,
+                )
+        }
+
+        return out
+    }
+
+    private fun computeTailSignature(
+        lastMessageId: String,
+        lastMessageTextLen: Int,
+        lastMessagePartsCount: Int,
+        messageCount: Int,
+        needsTrailingTyping: Boolean,
+        lastPlanSize: Int,
+        lastPlanDone: Int,
+        inputCount: Int,
+        error: String?,
+    ): Long {
+        var h = 1125899906842597L
+        h = 31L * h + lastMessageId.hashCode()
+        h = 31L * h + lastMessageTextLen
+        h = 31L * h + lastMessagePartsCount
+        h = 31L * h + messageCount
+        h = 31L * h + if (needsTrailingTyping) 1L else 0L
+        h = 31L * h + lastPlanSize
+        h = 31L * h + lastPlanDone
+        h = 31L * h + inputCount
+        h = 31L * h + (error?.hashCode() ?: 0)
+        return h
+    }
+}

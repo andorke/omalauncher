@@ -3,7 +3,6 @@ package dev.omalauncher.ui.home
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -36,8 +35,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,9 +53,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,7 +69,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -84,6 +83,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -153,7 +153,6 @@ import dev.ai.elements.core.model.ToolState
 import dev.ai.elements.ui.chat.FileAttachment
 import dev.ai.elements.ui.chat.InputRequestCard
 import dev.ai.elements.ui.chat.ToolCall
-import dev.ai.elements.ui.chat.rememberStickToBottomState
 import dev.ai.elements.ui.markdown.MarkdownContent
 import dev.ai.elements.ui.voice.rememberSpeechOutputState
 import dev.ai.elements.ui.voice.speakableText
@@ -172,6 +171,10 @@ import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
+import dev.omalauncher.ui.home.openui.DeckOpenUiMotion
+import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
+import dev.omalauncher.ui.home.openui.isSystemReducedMotion
+import dev.omalauncher.ui.home.openui.openUiPressable
 import dev.omalauncher.voice.AgentChatProjection
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
@@ -302,16 +305,48 @@ private val QUICK_PROMPTS =
         R.string.deck_quick_3,
     )
 
+private class DeckLayoutAnchor(
+    var coords: LayoutCoordinates? = null,
+    var size: IntSize = IntSize.Zero,
+    var gooseSquareBounds: Rect = Rect.Zero,
+)
+
+@Stable
+private class DeckFeedActions(
+    val onRegenerate: () -> Unit,
+    val onDismissError: () -> Unit,
+    val onToolApproval: (String, Boolean) -> Unit,
+    val onToolDecision: (String, ToolDecision) -> Unit,
+    val onInputResponse: (String, InputResponse) -> Unit,
+    val resolveImageFile: (String) -> File?,
+    val onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
+    val onCopyText: (String) -> Unit,
+    val onMessageLongPress: (Message) -> Unit,
+    val onOpenUiContinue: (String) -> Unit,
+    val onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
+)
+
+private data class BottomPinSignal(
+    val following: Boolean,
+    val totalItems: Int,
+    val viewportEnd: Int,
+    val lastIndex: Int,
+    val lastBottom: Int,
+)
+
+@Immutable
 internal sealed interface DeckTurnHeaderMode {
     data object None : DeckTurnHeaderMode
 
     data object Thinking : DeckTurnHeaderMode
 
+    @Immutable
     data class WorkingTools(
         val count: Int,
         val activeLabel: String? = null,
     ) : DeckTurnHeaderMode
 
+    @Immutable
     data class Done(
         val durationMs: Long?,
         val toolsCount: Int,
@@ -570,12 +605,11 @@ fun AgentDeckView(
             var snapWordVisible by remember { mutableStateOf(false) }
             var snapAssemblyPlan by remember { mutableStateOf<List<ThanosAssemblyPixel>>(emptyList()) }
             var snapSquareBounds by remember { mutableStateOf(Rect.Zero) }
-            var deckSize by remember { mutableStateOf(IntSize.Zero) }
-            var deckCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-            var gooseSquareBounds by remember { mutableStateOf(Rect.Zero) }
-            val chatViewport = remember {
+            val deckAnchor = remember { DeckLayoutAnchor() }
+            val chatViewport = remember(deckAnchor) {
                 {
-                    gooseChatViewport(gooseSquareBounds, Size(deckSize.width.toFloat(), (deckSize.height - imeOverlapPx().coerceAtLeast(0)).toFloat()))
+                    val sz = deckAnchor.size
+                    gooseChatViewport(deckAnchor.gooseSquareBounds, Size(sz.width.toFloat(), (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat()))
                 }
             }
             val gaze = remember { DeckGazeState() }
@@ -677,12 +711,14 @@ fun AgentDeckView(
                 if (!snapActive) {
                     val compactPx = with(density) { 78.dp.toPx() }
                     val topPadPx = with(density) { 2.dp.toPx() }
+                    val gooseBounds = deckAnchor.gooseSquareBounds
+                    val sz = deckAnchor.size
                     snapSquareBounds =
-                        if (activeEgg == null && gooseSquareBounds.width in (compactPx * 0.7f)..(compactPx * 1.25f)) {
-                            gooseSquareBounds
+                        if (activeEgg == null && gooseBounds.width in (compactPx * 0.7f)..(compactPx * 1.25f)) {
+                            gooseBounds
                         } else {
                             Rect(
-                                Offset((deckSize.width.toFloat() - compactPx) * 0.5f, topPadPx),
+                                Offset((sz.width.toFloat() - compactPx) * 0.5f, topPadPx),
                                 Size(compactPx, compactPx),
                             )
                         }
@@ -731,14 +767,14 @@ fun AgentDeckView(
             val direction = if (currentIndex >= prevIndex) 1 else -1
             LaunchedEffect(currentIndex) { prevIndex = currentIndex }
 
-            val tabListStates = remember { mutableMapOf<String, LazyListState>() }
-            val activeListState = remember(active.bin) { tabListStates.getOrPut(active.bin) { LazyListState() } }
-            var userScrolling by remember(active.bin) { mutableStateOf(false) }
+            val tabScrollControllers = remember { mutableMapOf<String, DeckScrollController>() }
+            val activeScrollController = remember(active.bin) { tabScrollControllers.getOrPut(active.bin) { DeckScrollController() } }
+            val activeListState = activeScrollController.listState
             var mascotShrunk by remember(active.bin) { mutableStateOf(false) }
-            LaunchedEffect(activeListState, active.bin) {
+            LaunchedEffect(activeScrollController, active.bin) {
                 snapshotFlow {
                     Triple(
-                        userScrolling && activeListState.isScrollInProgress,
+                        activeScrollController.isUserScrolling && activeListState.isScrollInProgress,
                         activeListState.firstVisibleItemIndex,
                         activeListState.firstVisibleItemScrollOffset,
                     )
@@ -759,6 +795,7 @@ fun AgentDeckView(
             val handleExpandGallery = remember { { items: List<DeckImageItem>, idx: Int -> lightboxGallery = DeckGallerySession(items, idx) } }
             val baseUriHandler = LocalUriHandler.current
             val linkContext = LocalContext.current
+            val reducedMotion = remember(linkContext) { isSystemReducedMotion(linkContext) }
             var linkMissingToast by remember { mutableStateOf(false) }
             LaunchedEffect(linkMissingToast) {
                 if (linkMissingToast) {
@@ -793,18 +830,25 @@ fun AgentDeckView(
                         contextMessage = msg
                     }
                 }
+            val handleOpenUiRunPhone: suspend (String, List<String>) -> Boolean =
+                remember(runtime) {
+                    { cmd, args ->
+                        runtime.phoneBridge.runOpenUiCommand(cmd, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
+                    }
+                }
 
             val gooseCenterYPx = with(density) { 41.dp.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
-                    .onGloballyPositioned { deckCoords = it }
-                    .onSizeChanged { deckSize = it }
-                    .pointerInput(gooseCenterYPx) {
+                    .onGloballyPositioned { deckAnchor.coords = it }
+                    .onSizeChanged { deckAnchor.size = it }
+                    .pointerInput(gooseCenterYPx, deckAnchor) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            val w = deckSize.width.toFloat().coerceAtLeast(1f)
-                            val h = deckSize.height.toFloat().coerceAtLeast(1f)
+                            val sz = deckAnchor.size
+                            val w = sz.width.toFloat().coerceAtLeast(1f)
+                            val h = sz.height.toFloat().coerceAtLeast(1f)
                             val cx = w * 0.5f
                             val gx = ((down.position.x - cx) / (w * 0.36f)).coerceIn(-1f, 1f)
                             val gy = ((down.position.y - gooseCenterYPx) / (h * 0.45f)).coerceIn(-1f, 1f)
@@ -818,18 +862,25 @@ fun AgentDeckView(
                     targetState = active.bin,
                     modifier = Modifier.fillMaxSize(),
                     transitionSpec = {
-                        (slideInHorizontally(tween(220)) { w -> direction * (w / 5) } + fadeIn(tween(180))) togetherWith
-                            (slideOutHorizontally(tween(170)) { w -> -direction * (w / 5) } + fadeOut(tween(140)))
+                        if (reducedMotion) {
+                            fadeIn(DeckOpenUiMotion.effectsFast(true)) togetherWith fadeOut(DeckOpenUiMotion.effectsFast(true))
+                        } else {
+                            (slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> direction * (w / 5) } + fadeIn(DeckOpenUiMotion.effectsFast(false))) togetherWith
+                                (slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> -direction * (w / 5) } + fadeOut(DeckOpenUiMotion.effectsFast(false)))
+                        }
                     },
                     label = "agentTabFeed",
                 ) { bin ->
                     val tab = hub.tab(bin) ?: active
-                    val tabListState = remember(bin) { tabListStates.getOrPut(bin) { LazyListState() } }
-                    CompositionLocalProvider(LocalUriHandler provides deckUriHandler) {
+                    val tabScrollController = remember(bin) { tabScrollControllers.getOrPut(bin) { DeckScrollController() } }
+                    CompositionLocalProvider(
+                        LocalUriHandler provides deckUriHandler,
+                        LocalOpenUiReducedMotion provides reducedMotion,
+                    ) {
                         AgentTabFeed(
                             tab = tab,
                             hub = hub,
-                            listState = tabListState,
+                            scrollController = tabScrollController,
                             onOpenAgents = onOpenAgents,
                             hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
                             onSwipeDownShade = onSwipeDownShade,
@@ -837,11 +888,8 @@ fun AgentDeckView(
                             onExpandGallery = handleExpandGallery,
                             onCopyText = handleCopyText,
                             onMessageLongPress = handleMessageLongPress,
-                            onOpenUiRunPhone = { cmd, args ->
-                                runtime.phoneBridge.runOpenUiCommand(cmd, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
-                            },
+                            onOpenUiRunPhone = handleOpenUiRunPhone,
                             imeOverlapPx = imeOverlapPx,
-                            onUserScrollingChanged = { scrolling -> userScrolling = scrolling },
                         )
                     }
                 }
@@ -896,10 +944,10 @@ fun AgentDeckView(
                     gooseExposed = lightboxGallery == null,
                     gazeProvider = gazeProvider,
                     onGooseBoundsChanged = { coords ->
-                        val root = deckCoords
+                        val root = deckAnchor.coords
                         if (root != null && root.isAttached && coords.isAttached) {
                             val topLeft = root.localPositionOf(coords, Offset.Zero)
-                            gooseSquareBounds =
+                            deckAnchor.gooseSquareBounds =
                                 Rect(
                                     topLeft,
                                     Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
@@ -920,10 +968,7 @@ fun AgentDeckView(
                             poked = true
                         }
                         if (active.gooseState == GooseState.Ask || active.gooseState == GooseState.Question) {
-                            uiScope.launch {
-                                val lastIdx = activeListState.layoutInfo.totalItemsCount - 1
-                                if (lastIdx >= 0) activeListState.animateScrollToItem(lastIdx)
-                            }
+                            activeScrollController.launchJumpToBottom(uiScope, reducedMotion)
                         }
                     },
                     onLongPressMascot = {
@@ -975,16 +1020,17 @@ fun AgentDeckView(
                                 Modifier.offset {
                                     val elapsed = snapElapsedState.floatValue
                                     val wp = ((elapsed - GOOSE_SNAP_SCENE_CONTACT_SEC) / 0.95f).coerceIn(0f, 1f)
+                                    val sz = deckAnchor.size
                                     val tip =
                                         computeThanosTipPosition(
-                                            deckWidth = deckSize.width.toFloat().coerceAtLeast(1f),
-                                            deckHeight = deckSize.height.toFloat().coerceAtLeast(1f),
+                                            deckWidth = sz.width.toFloat().coerceAtLeast(1f),
+                                            deckHeight = sz.height.toFloat().coerceAtLeast(1f),
                                             squareBounds = snapSquareBounds,
                                             density = density.density,
                                             elapsedSec = gooseSnapTime(elapsed),
                                         )
                                     IntOffset(
-                                        x = (tip.x - badgeHalfW).roundToInt().coerceIn(8, (deckSize.width - 120).coerceAtLeast(8)),
+                                        x = (tip.x - badgeHalfW).roundToInt().coerceIn(8, (sz.width - 120).coerceAtLeast(8)),
                                         y = (tip.y - badgeH - riseMaxPx * wp).roundToInt().coerceAtLeast(8),
                                     )
                                 },
@@ -2649,7 +2695,7 @@ private fun NothingDottedRule(color: Color) {
 private fun AgentTabFeed(
     tab: AgentTab,
     hub: AgentHub,
-    listState: LazyListState,
+    scrollController: DeckScrollController,
     onOpenAgents: () -> Unit,
     hasInstalledAgent: Boolean,
     onSwipeDownShade: (() -> Unit)?,
@@ -2659,7 +2705,6 @@ private fun AgentTabFeed(
     onMessageLongPress: (Message) -> Unit,
     onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
     imeOverlapPx: () -> Int = { 0 },
-    onUserScrollingChanged: (Boolean) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val dotField = LocalDotField.current
@@ -2752,6 +2797,41 @@ private fun AgentTabFeed(
                 hub.answerQuestion(requestId, AgentChatProjection.extractAnswer(response), bin = tab.bin)
             }
         }
+    val handleOpenUiContinue =
+        remember(hub, tab.bin) {
+            { prompt: String ->
+                hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
+                Unit
+            }
+        }
+    val feedActions =
+        remember(
+            handleRegenerate,
+            handleDismissError,
+            handleToolApproval,
+            handleToolDecision,
+            handleInputResponse,
+            resolveImageFile,
+            onExpandGallery,
+            onCopyText,
+            onMessageLongPress,
+            handleOpenUiContinue,
+            onOpenUiRunPhone,
+        ) {
+            DeckFeedActions(
+                onRegenerate = handleRegenerate,
+                onDismissError = handleDismissError,
+                onToolApproval = handleToolApproval,
+                onToolDecision = handleToolDecision,
+                onInputResponse = handleInputResponse,
+                resolveImageFile = resolveImageFile,
+                onExpandGallery = onExpandGallery,
+                onCopyText = onCopyText,
+                onMessageLongPress = onMessageLongPress,
+                onOpenUiContinue = handleOpenUiContinue,
+                onOpenUiRunPhone = onOpenUiRunPhone,
+            )
+        }
 
     Box(Modifier.fillMaxSize().nestedScroll(shadeConnection)) {
         when (surfaceState) {
@@ -2795,10 +2875,11 @@ private fun AgentTabFeed(
             ->
                 CleanConversation(
                     tabBin = tab.bin,
+                    tabCwd = tab.activeCwd,
                     chatProjection = tab.chat,
                     approvalMode = hub.approvalMode,
                     state = chatState,
-                    listState = listState,
+                    scrollController = scrollController,
                     tabBusy = tab.busy,
                     hasPendingApprovalOrInput = tab.approvals.isNotEmpty() || chatState.inputRequests.isNotEmpty(),
                     durationForMessage = durationForMsg,
@@ -2806,22 +2887,9 @@ private fun AgentTabFeed(
                     chronologyForMessage = chronologyForMsg,
                     isSystemNote = isSystemNoteMsg,
                     imeOverlapPx = imeOverlapPx,
-                    onUserScrollingChanged = onUserScrollingChanged,
+                    actions = feedActions,
                     modifier = Modifier.fillMaxSize().clipToBounds(),
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 112.dp, bottom = 14.dp),
-                    onRegenerate = handleRegenerate,
-                    onDismissError = handleDismissError,
-                    onToolApproval = handleToolApproval,
-                    onToolDecision = handleToolDecision,
-                    onInputResponse = handleInputResponse,
-                    resolveImageFile = resolveImageFile,
-                    onExpandGallery = onExpandGallery,
-                    onCopyText = onCopyText,
-                    onMessageLongPress = onMessageLongPress,
-                    onOpenUiContinue = { prompt ->
-                        hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
-                    },
-                    onOpenUiRunPhone = onOpenUiRunPhone,
                 )
         }
     }
@@ -2895,10 +2963,11 @@ private fun EmptyDeckNotice(onOpenAgents: () -> Unit) {
 @Composable
 private fun CleanConversation(
     tabBin: String,
+    tabCwd: String,
     chatProjection: AgentChatProjection,
     approvalMode: ApprovalMode,
     state: ChatState,
-    listState: LazyListState,
+    scrollController: DeckScrollController,
     tabBusy: Boolean,
     hasPendingApprovalOrInput: Boolean,
     durationForMessage: (String) -> Long?,
@@ -2906,100 +2975,81 @@ private fun CleanConversation(
     chronologyForMessage: (String) -> List<DeckTurnLogEntry>?,
     isSystemNote: (String) -> Boolean,
     imeOverlapPx: () -> Int,
-    onUserScrollingChanged: (Boolean) -> Unit,
     contentPadding: PaddingValues,
-    onRegenerate: () -> Unit,
-    onDismissError: () -> Unit,
-    onToolApproval: (String, Boolean) -> Unit,
-    onToolDecision: (String, ToolDecision) -> Unit,
-    onInputResponse: (String, InputResponse) -> Unit,
-    resolveImageFile: (String) -> File?,
-    onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
-    onCopyText: (String) -> Unit,
-    onMessageLongPress: (Message) -> Unit,
-    onOpenUiContinue: (String) -> Unit,
-    onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
+    actions: DeckFeedActions,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val density = LocalDensity.current
+    val reduced = LocalOpenUiReducedMotion.current
     val scope = rememberCoroutineScope()
-    val stick = rememberStickToBottomState(listState)
-    val lastMessage = state.messages.lastOrNull()
-    val lastAssistantId = state.messages.lastOrNull { it.role == Role.ASSISTANT && !isSystemNote(it.id) }?.id
-    val needsTrailingTyping =
-        tabBusy &&
-            !hasPendingApprovalOrInput &&
-            (lastMessage?.role != Role.ASSISTANT || isSystemNote(lastMessage.id))
-    val lastAssistantPlan = lastAssistantId?.let { planForMessage(it) }
-    val tailKey =
-        Triple(
-            lastMessage?.id.orEmpty() to (lastMessage?.text?.length ?: 0),
-            state.messages.size to needsTrailingTyping,
-            lastAssistantPlan?.size to lastAssistantPlan?.count { it.status == PlanStepStatus.Completed || it.status == PlanStepStatus.Skipped },
-        )
-    var hasUnreadBelow by remember(tabBin) { mutableStateOf(false) }
-    var lastSeenTailKey by remember(tabBin) { mutableStateOf(tailKey) }
-    val showJumpButton by remember(stick, listState) {
-        derivedStateOf { stick.showJumpToLatest || (!stick.following && listState.canScrollForward) }
-    }
-    LaunchedEffect(stick.following, listState.canScrollForward) {
-        if (stick.following || !listState.canScrollForward) {
-            hasUnreadBelow = false
-        }
-    }
-    LaunchedEffect(tailKey, state.inputRequests.size, state.error) {
-        if (tailKey != lastSeenTailKey) {
-            lastSeenTailKey = tailKey
-            if (!stick.following && listState.canScrollForward) {
-                hasUnreadBelow = true
-            }
-        }
-        if (stick.following) {
-            val lastIdx = listState.layoutInfo.totalItemsCount - 1
-            if (lastIdx >= 0) {
-                listState.scrollToItem(lastIdx, Int.MAX_VALUE / 2)
-            }
-        }
-    }
+    val listState = scrollController.listState
+    val projector = remember(tabBin) { DeckFeedProjector() }
 
     val expandedToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val showAllToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val expandedToolCards = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val planExpandedOverrides = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
-    val shiftState = remember(tabBin) { floatArrayOf(0f) }
-    val userScrollTracker =
-        remember(onUserScrollingChanged, shiftState, listState) {
-            object : NestedScrollConnection {
-                override fun onPreScroll(
-                    available: Offset,
-                    source: NestedScrollSource,
-                ): Offset {
-                    if (source == NestedScrollSource.UserInput && available.y != 0f) {
-                        onUserScrollingChanged(true)
-                        if (available.y > 0f && shiftState[0] > 0f && !listState.canScrollBackward) {
-                            val consumed = minOf(available.y, shiftState[0])
-                            shiftState[0] = (shiftState[0] - consumed).coerceAtLeast(0f)
-                            return Offset(0f, consumed)
-                        }
-                    }
-                    return Offset.Zero
-                }
 
-                override suspend fun onPostFling(
-                    consumed: Velocity,
-                    available: Velocity,
-                ): Velocity {
-                    onUserScrollingChanged(false)
-                    return Velocity.Zero
-                }
-            }
-        }
-    LaunchedEffect(listState, tabBin) {
-        snapshotFlow { listState.isScrollInProgress }.collect { inProgress ->
-            if (!inProgress) onUserScrollingChanged(false)
+    val feedSnapshot =
+        projector.project(
+            state = state,
+            tabBusy = tabBusy,
+            hasPendingApprovalOrInput = hasPendingApprovalOrInput,
+            cwd = tabCwd,
+            durationForMessage = durationForMessage,
+            planForMessage = planForMessage,
+            chronologyForMessage = chronologyForMessage,
+            isSystemNote = isSystemNote,
+            expandedToolGroups = expandedToolGroups,
+            showAllToolGroups = showAllToolGroups,
+            expandedToolCards = expandedToolCards,
+            planExpandedOverrides = planExpandedOverrides,
+        )
+
+    val showJumpButton by remember(scrollController) {
+        derivedStateOf { scrollController.showJumpButton }
+    }
+    val lastUserMsgId = state.messages.lastOrNull { it.role == Role.USER }?.id
+    var seenUserMsgId by remember(tabBin) { mutableStateOf(lastUserMsgId) }
+    LaunchedEffect(lastUserMsgId) {
+        if (lastUserMsgId != null && lastUserMsgId != seenUserMsgId) {
+            seenUserMsgId = lastUserMsgId
+            scrollController.onUserSubmittedPrompt()
         }
     }
+    var lastSeenTailSig by remember(tabBin) { mutableLongStateOf(feedSnapshot.tailSignature) }
+    LaunchedEffect(feedSnapshot.tailSignature) {
+        if (feedSnapshot.tailSignature != lastSeenTailSig) {
+            lastSeenTailSig = feedSnapshot.tailSignature
+            scrollController.onNewTailActivity(listState.canScrollForward)
+        }
+    }
+    LaunchedEffect(scrollController, listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { inProgress ->
+            if (!inProgress) scrollController.onScrollSettled(listState.canScrollForward)
+        }
+    }
+    LaunchedEffect(scrollController, listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            BottomPinSignal(
+                following = scrollController.isFollowing,
+                totalItems = info.totalItemsCount,
+                viewportEnd = info.viewportEndOffset,
+                lastIndex = last?.index ?: -1,
+                lastBottom = if (last != null) last.offset + last.size else 0,
+            )
+        }.collect { signal ->
+            if (signal.following && signal.totalItems > 0) {
+                scrollController.pinToBottomIfFollowing()
+            }
+        }
+    }
+
+    val itemFadeInSpec = remember(reduced) { if (reduced) null else DeckOpenUiMotion.effectsFast<Float>(false) }
+    val itemFadeOutSpec = remember(reduced) { if (reduced) null else DeckOpenUiMotion.effectsFast<Float>(false) }
+    val itemPlaceSpec = remember(reduced) { if (reduced) null else DeckOpenUiMotion.offsetStandard(false) }
 
     Box(modifier) {
         LazyColumn(
@@ -3009,306 +3059,176 @@ private fun CleanConversation(
                     .fillMaxSize()
                     .graphicsLayer {
                         val overlap = imeOverlapPx().coerceAtLeast(0).toFloat()
-                        val next = computeNextImeVisualShiftPx(shiftState[0], overlap, stick.following)
-                        shiftState[0] = next
-                        translationY = -next
+                        translationY = -scrollController.computeImeShiftForDraw(overlap)
                     }
-                    .nestedScroll(userScrollTracker)
-                    .nestedScroll(stick.connection),
+                    .nestedScroll(scrollController.nestedScrollConnection),
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom),
         ) {
-            state.messages.forEachIndexed { msgIndex, msg ->
-                if (msg.role == Role.USER) {
-                    val turnGap = if (msgIndex > 0) Modifier.padding(top = 12.dp) else Modifier
-                    item(key = "u-${msg.id}", contentType = "user") {
+            items(
+                items = feedSnapshot.items,
+                key = { it.key },
+                contentType = { it.contentType },
+            ) { item ->
+                val animatedMod =
+                    Modifier.animateItem(
+                        fadeInSpec = itemFadeInSpec,
+                        fadeOutSpec = itemFadeOutSpec,
+                        placementSpec = itemPlaceSpec,
+                    )
+                when (item) {
+                    is DeckFeedItem.UserTurn -> {
+                        val turnGap = if (item.topGap) Modifier.padding(top = 12.dp) else Modifier
                         DeckUserBubble(
-                            message = msg,
-                            resolveImageFile = resolveImageFile,
-                            onExpandGallery = onExpandGallery,
-                            onLongPress = { onMessageLongPress(msg) },
+                            item = item,
+                            resolveImageFile = actions.resolveImageFile,
+                            onExpandGallery = actions.onExpandGallery,
+                            onMessageLongPress = actions.onMessageLongPress,
                             modifier = turnGap,
                         )
                     }
-                } else if (isSystemNote(msg.id)) {
-                    val noteText = msg.text.trim()
-                    if (noteText.isNotEmpty()) {
-                        item(key = "sys-${msg.id}", contentType = "system-note") {
-                            DeckSystemNoteRow(
-                                text = noteText,
-                                modifier = if (msgIndex > 0) Modifier.padding(top = 6.dp) else Modifier,
-                            )
-                        }
-                    }
-                } else {
-                    val slot =
-                        resolveAssistantSlot(
-                            msg = msg,
-                            isLastAssistant = msg.id == lastAssistantId,
-                            tabBusy = tabBusy,
-                            hasPendingApprovalOrInput = hasPendingApprovalOrInput,
+                    is DeckFeedItem.SystemNote -> {
+                        DeckSystemNoteRow(
+                            text = item.text,
+                            modifier = if (item.topGap) Modifier.padding(top = 6.dp) else Modifier,
                         )
-                    val msgPlan = planForMessage(msg.id).orEmpty()
-                    val chronology = chronologyForMessage(msg.id).orEmpty()
-                    if (slot != AssistantSlotKind.Hidden || msgPlan.isNotEmpty() || chronology.isNotEmpty()) {
-                        val hiddenTools =
-                            msg.parts.filterIsInstance<ToolPart>().filter { it.state != ToolState.APPROVAL_REQUESTED }
-                        val toolById = hiddenTools.associateBy { it.id }
-                        val logEntries =
-                            if (chronology.isNotEmpty()) {
-                                chronology
-                            } else {
-                                hiddenTools.map { DeckTurnLogEntry.Step(it.id) }
-                            }
-                        val isRunningTurn = tabBusy && msg.id == lastAssistantId && !hasPendingApprovalOrInput
-                        val hasRealBubbleContent =
-                            msg.parts.any { p ->
-                                (p is TextPart && p.text.isNotBlank()) ||
-                                    p is FilePart ||
-                                    (p is ToolPart && p.state == ToolState.APPROVAL_REQUESTED)
-                            }
-                        val activeTool =
-                            hiddenTools.lastOrNull {
-                                it.state == ToolState.INPUT_AVAILABLE || it.state == ToolState.INPUT_STREAMING
-                            }
-                        val hasRunningTools = isRunningTurn && activeTool != null
-                        val activeToolLabel =
-                            activeTool?.let { t ->
-                                t.title?.takeIf { it.isNotBlank() }
-                                    ?: t.location?.takeIf { it.isNotBlank() }
-                                    ?: firstToolInputPreview(t.input)
-                                    ?: t.name
-                            }
-                        val msgDurationMs = durationForMessage(msg.id)
-                        val headerMode =
-                            resolveTurnHeaderMode(
-                                toolsCount = hiddenTools.size,
-                                isRunningTurn = isRunningTurn,
-                                hasRunningTools = hasRunningTools,
-                                durationMs = msgDurationMs,
-                                hasBubbleContent = hasRealBubbleContent,
-                                chronologyCount = logEntries.size,
-                                activeToolLabel = activeToolLabel,
-                            )
-                        if (headerMode != DeckTurnHeaderMode.None) {
-                            val hasToggleableLog = logEntries.isNotEmpty()
-                            val isGroupOpen = hasToggleableLog && expandedToolGroups[msg.id] == true
-                            item(key = "tools-hdr-${msg.id}", contentType = "tool-header") {
-                                DeckTurnHeaderPill(
-                                    mode = headerMode,
-                                    expanded = isGroupOpen,
-                                    onToggle =
-                                        if (hasToggleableLog) {
-                                            { expandedToolGroups[msg.id] = !isGroupOpen }
-                                        } else {
-                                            null
-                                        },
-                                    modifier =
-                                        Modifier.animateItem(
-                                            fadeInSpec = tween(150, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(110),
-                                            placementSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
-                                        ),
-                                )
-                            }
-                            if (isGroupOpen) {
-                                val showAll = showAllToolGroups[msg.id] == true
-                                val (startIdx, hiddenOlderCount) = selectVisibleChronologyRange(logEntries.size, showAll)
-                                val shown = logEntries.subList(startIdx, logEntries.size)
-                                val singleTool = hiddenTools.size == 1 && logEntries.size == 1
-                                if (hiddenOlderCount > 0) {
-                                    item(key = "tools-more-${msg.id}", contentType = "tool-more") {
-                                        Box(
-                                            Modifier
-                                                .padding(start = 2.dp)
-                                                .clip(CircleShape)
-                                                .background(scheme.surfaceContainerHigh)
-                                                .border(1.dp, scheme.outlineVariant, CircleShape)
-                                                .clickable { showAllToolGroups[msg.id] = true }
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            BasicText(
-                                                stringResource(R.string.deck_tools_more, hiddenOlderCount),
-                                                style =
-                                                    MonoCode.copy(
-                                                        color = scheme.primary,
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                    ),
-                                            )
-                                        }
-                                    }
-                                } else if (showAll && logEntries.size > 8) {
-                                    item(key = "tools-less-${msg.id}", contentType = "tool-more") {
-                                        Box(
-                                            Modifier
-                                                .padding(start = 2.dp)
-                                                .clip(CircleShape)
-                                                .background(scheme.surfaceContainerHigh)
-                                                .border(1.dp, scheme.outlineVariant, CircleShape)
-                                                .clickable { showAllToolGroups[msg.id] = false }
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                        ) {
-                                            BasicText(
-                                                stringResource(R.string.deck_tools_show_less),
-                                                style =
-                                                    MonoCode.copy(
-                                                        color = scheme.onSurfaceVariant,
-                                                        fontSize = 10.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                    ),
-                                            )
-                                        }
-                                    }
-                                }
-                                itemsIndexed(
-                                    items = shown,
-                                    key = { idx, entry ->
-                                        val absIdx = startIdx + idx
-                                        when (entry) {
-                                            is DeckTurnLogEntry.Step -> "tool-${msg.id}-${entry.toolId}-$absIdx"
-                                            is DeckTurnLogEntry.InterimNote -> "interim-${msg.id}-$absIdx"
-                                        }
-                                    },
-                                    contentType = { _, entry ->
-                                        when (entry) {
-                                            is DeckTurnLogEntry.Step -> "tool-step"
-                                            is DeckTurnLogEntry.InterimNote -> "interim-note"
-                                        }
-                                    },
-                                ) { idx, entry ->
-                                    val absIdx = startIdx + idx
-                                    when (entry) {
-                                        is DeckTurnLogEntry.Step -> {
-                                            val tool = toolById[entry.toolId]
-                                            if (tool != null) {
-                                                val cardKey = "${msg.id}:${tool.id}:$absIdx"
-                                                val isOpen = expandedToolCards[cardKey] ?: singleTool
-                                                ToolStepCard(
-                                                    tool = tool,
-                                                    open = isOpen,
-                                                    onToggle = { expandedToolCards[cardKey] = !isOpen },
-                                                    onCopyText = onCopyText,
-                                                    modifier =
-                                                        Modifier
-                                                            .animateItem(
-                                                                fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                                                fadeOutSpec = tween(110),
-                                                                placementSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
-                                                            )
-                                                            .widthIn(max = 324.dp)
-                                                            .padding(start = 2.dp),
-                                                )
-                                            }
-                                        }
-                                        is DeckTurnLogEntry.InterimNote -> {
-                                            DeckInterimNoteCard(
-                                                text = entry.text,
-                                                modifier =
-                                                    Modifier
-                                                        .animateItem(
-                                                            fadeInSpec = tween(160, easing = FastOutSlowInEasing),
-                                                            fadeOutSpec = tween(110),
-                                                            placementSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
-                                                        )
-                                                        .widthIn(max = 324.dp)
-                                                        .padding(start = 2.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (msgPlan.isNotEmpty()) {
-                            val planExpanded = planExpandedOverrides[msg.id] ?: defaultPlanExpanded(isRunningTurn, msgPlan)
-                            item(key = "plan-${msg.id}", contentType = "workflow-plan") {
-                                DeckWorkflowStepperCard(
-                                    steps = msgPlan,
-                                    running = isRunningTurn,
-                                    expanded = planExpanded,
-                                    onToggle = { planExpandedOverrides[msg.id] = !planExpanded },
-                                    modifier =
-                                        Modifier.animateItem(
-                                            fadeInSpec = tween(180, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(120),
-                                            placementSpec = spring(dampingRatio = 0.86f, stiffness = 460f),
-                                        ),
-                                )
-                            }
-                        }
-                        if (hasRealBubbleContent) {
-                            item(key = "a-${msg.id}", contentType = "assistant") {
-                                DeckAssistantBubble(
-                                    message = msg,
-                                    chatProjection = chatProjection,
-                                    approvalMode = approvalMode,
-                                    onToolApproval = onToolApproval,
-                                    onToolDecision = onToolDecision,
-                                    resolveImageFile = resolveImageFile,
-                                    onExpandGallery = onExpandGallery,
-                                    onLongPress = {
-                                        if (msg.text.isNotBlank()) onMessageLongPress(msg)
-                                    },
-                                    onOpenUiContinue = onOpenUiContinue,
-                                    onOpenUiRunPhone = onOpenUiRunPhone,
-                                    modifier =
-                                        Modifier.animateItem(
-                                            fadeInSpec = tween(140, easing = FastOutSlowInEasing),
-                                            fadeOutSpec = tween(100),
-                                            placementSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
-                                        ),
-                                )
-                            }
-                        }
                     }
-                }
-            }
-
-            if (needsTrailingTyping) {
-                item(key = "tools-hdr-pending", contentType = "tool-header") {
-                    DeckTurnHeaderPill(
-                        mode = DeckTurnHeaderMode.Thinking,
-                        expanded = false,
-                        onToggle = null,
-                    )
-                }
-            }
-
-            items(
-                items = state.inputRequests,
-                key = { "req-${it.id}" },
-                contentType = { "input-request" },
-            ) { req ->
-                InputRequestCard(
-                    request = req,
-                    onRespond = { response -> onInputResponse(req.id, response) },
-                )
-            }
-
-            state.error?.let { err ->
-                item(key = "chat-error", contentType = "error") {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = scheme.errorContainer,
-                        contentColor = scheme.onErrorContainer,
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    is DeckFeedItem.TurnHeader -> {
+                        val onToggle =
+                            if (item.toggleable) {
+                                remember(expandedToolGroups, item.messageId, item.expanded) {
+                                    { expandedToolGroups[item.messageId] = !item.expanded }
+                                }
+                            } else {
+                                null
+                            }
+                        DeckTurnHeaderPill(
+                            mode = item.mode,
+                            expanded = item.expanded,
+                            onToggle = onToggle,
+                            modifier = animatedMod,
+                        )
+                    }
+                    is DeckFeedItem.ToolsMore -> {
+                        Box(
+                            Modifier
+                                .padding(start = 2.dp)
+                                .clip(CircleShape)
+                                .background(scheme.surfaceContainerHigh)
+                                .border(1.dp, scheme.outlineVariant, CircleShape)
+                                .clickable { showAllToolGroups[item.messageId] = true }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             BasicText(
-                                err,
-                                style = Mono.copy(color = scheme.onErrorContainer, fontSize = 13.sp),
+                                stringResource(R.string.deck_tools_more, item.hiddenCount),
+                                style =
+                                    MonoCode.copy(
+                                        color = scheme.primary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
                             )
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
+                        }
+                    }
+                    is DeckFeedItem.ToolsLess -> {
+                        Box(
+                            Modifier
+                                .padding(start = 2.dp)
+                                .clip(CircleShape)
+                                .background(scheme.surfaceContainerHigh)
+                                .border(1.dp, scheme.outlineVariant, CircleShape)
+                                .clickable { showAllToolGroups[item.messageId] = false }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            BasicText(
+                                stringResource(R.string.deck_tools_show_less),
+                                style =
+                                    MonoCode.copy(
+                                        color = scheme.onSurfaceVariant,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                            )
+                        }
+                    }
+                    is DeckFeedItem.ToolStep -> {
+                        val onToggle =
+                            remember(expandedToolCards, item.cardKey, item.open) {
+                                { expandedToolCards[item.cardKey] = !item.open }
+                            }
+                        ToolStepCard(
+                            tool = item.tool,
+                            open = item.open,
+                            onToggle = onToggle,
+                            onCopyText = actions.onCopyText,
+                            modifier = animatedMod.widthIn(max = 324.dp).padding(start = 2.dp),
+                        )
+                    }
+                    is DeckFeedItem.InterimNote -> {
+                        DeckInterimNoteCard(
+                            text = item.text,
+                            modifier = animatedMod.widthIn(max = 324.dp).padding(start = 2.dp),
+                        )
+                    }
+                    is DeckFeedItem.WorkflowPlan -> {
+                        val onToggle =
+                            remember(planExpandedOverrides, item.messageId, item.expanded) {
+                                { planExpandedOverrides[item.messageId] = !item.expanded }
+                            }
+                        DeckWorkflowStepperCard(
+                            steps = item.steps,
+                            running = item.running,
+                            expanded = item.expanded,
+                            onToggle = onToggle,
+                            modifier = animatedMod,
+                        )
+                    }
+                    is DeckFeedItem.AssistantBubble -> {
+                        DeckAssistantBubble(
+                            item = item,
+                            chatProjection = chatProjection,
+                            approvalMode = approvalMode,
+                            actions = actions,
+                            modifier = animatedMod,
+                        )
+                    }
+                    DeckFeedItem.TrailingThinking -> {
+                        DeckTurnHeaderPill(
+                            mode = DeckTurnHeaderMode.Thinking,
+                            expanded = false,
+                            onToggle = null,
+                        )
+                    }
+                    is DeckFeedItem.InputPrompt -> {
+                        InputRequestCard(
+                            request = item.request,
+                            onRespond = { response -> actions.onInputResponse(item.request.id, response) },
+                        )
+                    }
+                    is DeckFeedItem.ErrorBanner -> {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = scheme.errorContainer,
+                            contentColor = scheme.onErrorContainer,
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                TextButton(onClick = onDismissError) {
-                                    Text(stringResource(R.string.deck_error_dismiss), color = scheme.onErrorContainer)
-                                }
-                                TextButton(onClick = onRegenerate) {
-                                    Text(stringResource(R.string.deck_action_retry), color = scheme.onErrorContainer)
+                                BasicText(
+                                    item.message,
+                                    style = Mono.copy(color = scheme.onErrorContainer, fontSize = 13.sp),
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(onClick = actions.onDismissError) {
+                                        Text(stringResource(R.string.deck_error_dismiss), color = scheme.onErrorContainer)
+                                    }
+                                    TextButton(onClick = actions.onRegenerate) {
+                                        Text(stringResource(R.string.deck_action_retry), color = scheme.onErrorContainer)
+                                    }
                                 }
                             }
                         }
@@ -3319,8 +3239,8 @@ private fun CleanConversation(
 
         androidx.compose.animation.AnimatedVisibility(
             visible = showJumpButton,
-            enter = fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.88f),
-            exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.88f),
+            enter = fadeIn(DeckOpenUiMotion.effectsFast(reduced)) + scaleIn(DeckOpenUiMotion.spatialSnappy(reduced), initialScale = 0.86f),
+            exit = fadeOut(DeckOpenUiMotion.effectsFast(reduced)) + scaleOut(DeckOpenUiMotion.effectsFast(reduced), targetScale = 0.86f),
             modifier =
                 Modifier
                     .align(Alignment.BottomEnd)
@@ -3328,11 +3248,8 @@ private fun CleanConversation(
                     .padding(end = 12.dp, bottom = 10.dp),
         ) {
             JumpToBottomButton(
-                hasActivity = hasUnreadBelow || tabBusy,
-                onClick = {
-                    hasUnreadBelow = false
-                    scope.launch { stick.jumpToLatest() }
-                },
+                hasActivity = scrollController.hasUnreadBelow || tabBusy,
+                onClick = { scrollController.launchJumpToBottom(scope, reduced) },
             )
         }
     }
@@ -3409,15 +3326,17 @@ private fun JumpToBottomButton(
 ) {
     val scheme = MaterialTheme.colorScheme
     val desc = stringResource(R.string.deck_jump_to_bottom)
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier =
             modifier
                 .size(36.dp)
+                .openUiPressable(interactionSource, pressedScale = 0.92f)
                 .semantics { contentDescription = desc }
                 .clip(CircleShape)
                 .background(lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, if (hasActivity) 0.34f else 0.14f))
                 .border(1.dp, if (hasActivity) scheme.primary.copy(alpha = 0.72f) else scheme.outlineVariant, CircleShape)
-                .clickable(onClick = onClick),
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         ChevronDownGlyph(color = if (hasActivity) scheme.primary else scheme.onSurface, flipped = false)
@@ -3711,11 +3630,13 @@ private fun RetryActionGlyph(color: Color) {
     }
 }
 
+@Composable
 private fun Modifier.bubbleLongPress(
     key: Any,
     onLongPress: () -> Unit,
-): Modifier =
-    pointerInput(key) {
+): Modifier {
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    return pointerInput(key) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val start = down.position
@@ -3730,7 +3651,7 @@ private fun Modifier.bubbleLongPress(
                     }
                 } == null
             if (held) {
-                onLongPress()
+                currentOnLongPress()
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -3740,30 +3661,22 @@ private fun Modifier.bubbleLongPress(
             }
         }
     }
+}
 
 @Composable
 private fun DeckUserBubble(
-    message: Message,
+    item: DeckFeedItem.UserTurn,
     resolveImageFile: (String) -> File?,
     onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
-    onLongPress: () -> Unit,
+    onMessageLongPress: (Message) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val fill = lerp(scheme.primaryContainer, scheme.primary, 0.22f)
     val contentColor = if (fill.luminance() > 0.45f) Color(0xFF111216) else Color(0xFFF6F7FA)
-    val files = remember(message.parts) { message.parts.filterIsInstance<FilePart>() }
-    val imageItems =
-        remember(files) {
-            files
-                .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
-                .map { DeckImageItem(it.url, it.filename.orEmpty()) }
-        }
-    val docFiles =
-        remember(files) {
-            files.filterNot { isImageFilePart(it.mediaType, it.url, it.filename) }
-        }
-    val text = message.text.trim()
+    val imageItems = item.imageItems
+    val docFiles = item.docFiles
+    val text = item.trimmedText
     Row(
         modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
@@ -3798,7 +3711,7 @@ private fun DeckUserBubble(
             }
             if (text.isNotEmpty()) {
                 Surface(
-                    modifier = Modifier.bubbleLongPress(message.id, onLongPress),
+                    modifier = Modifier.bubbleLongPress(item.message.id) { onMessageLongPress(item.message) },
                     shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 5.dp),
                     color = fill,
                     contentColor = contentColor,
@@ -3817,70 +3730,32 @@ private fun DeckUserBubble(
 
 @Composable
 private fun DeckAssistantBubble(
-    message: Message,
+    item: DeckFeedItem.AssistantBubble,
     chatProjection: AgentChatProjection,
     approvalMode: ApprovalMode,
-    onToolApproval: (String, Boolean) -> Unit,
-    onToolDecision: (String, ToolDecision) -> Unit,
-    resolveImageFile: (String) -> File?,
-    onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
-    onLongPress: () -> Unit,
-    onOpenUiContinue: (String) -> Unit,
-    onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
+    actions: DeckFeedActions,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val sources = remember(message.parts) { message.parts.filterIsInstance<SourcePart>() }
-    val textParts =
-        remember(message.parts) {
-            message.parts.filterIsInstance<TextPart>().filter { it.text.isNotBlank() }
-        }
-    val fileParts = remember(message.parts) { message.parts.filterIsInstance<FilePart>() }
-    val imageFileItems =
-        remember(fileParts) {
-            fileParts
-                .filter { isImageFilePart(it.mediaType, it.url, it.filename) }
-                .map { DeckImageItem(it.url, it.filename.orEmpty()) }
-        }
-    val docFiles =
-        remember(fileParts) {
-            fileParts.filterNot { isImageFilePart(it.mediaType, it.url, it.filename) }
-        }
-    val approvalParts =
-        remember(message.parts) {
-            message.parts.filterIsInstance<ToolPart>().filter { it.state == ToolState.APPROVAL_REQUESTED }
-        }
+    val message = item.message
     val bubbleFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
     val bubbleBorder = lerp(scheme.outlineVariant, scheme.primary, 0.34f)
     val bubbleShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 5.dp)
-
-    val combinedSegments =
-        remember(textParts) {
-            textParts.flatMap { parseDeckMarkdownSegments(it.text) }
-        }
-    val renderBlocks =
-        remember(imageFileItems, combinedSegments, resolveImageFile) {
-            groupDeckRenderBlocks(
-                fileImages = imageFileItems,
-                segments = combinedSegments,
-                canonicalKey = { src ->
-                    resolveImageFile(src)?.let { f ->
-                        runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
-                    } ?: src.trim().removePrefix("file://")
-                },
-            )
-        }
-    val isStreamingAny = textParts.any { it.isStreaming }
+    val renderBlocks = item.renderBlocks
+    val isStreamingAny = item.isStreaming
+    val onLongPress: () -> Unit = {
+        if (item.hasCopyableText) actions.onMessageLongPress(message)
+    }
 
     Column(
         modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        for (file in docFiles) {
+        for (file in item.docFiles) {
             DeckFileAttachmentCard(
                 file = file,
-                resolveLocalFile = resolveImageFile,
+                resolveLocalFile = actions.resolveImageFile,
             )
         }
         val lastMdIndex = renderBlocks.indexOfLast { it is DeckRenderBlock.Markdown }
@@ -3900,11 +3775,44 @@ private fun DeckAssistantBubble(
                     ) {
                         DisableSelection {
                             Box(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
-                                MarkdownContent(
-                                    markdown = block.text,
-                                    citations = sources,
-                                    streaming = streamingThis,
-                                )
+                                if (streamingThis) {
+                                    val (frozenBlocks, liveTail) =
+                                        remember(block.text) { splitFrozenMarkdownPrefix(block.text) }
+                                    if (frozenBlocks.isEmpty()) {
+                                        MarkdownContent(
+                                            markdown = block.text,
+                                            citations = item.sources,
+                                            streaming = true,
+                                        )
+                                    } else {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            for ((partIdx, frozen) in frozenBlocks.withIndex()) {
+                                                key(message.id, idx, partIdx) {
+                                                    MarkdownContent(
+                                                        markdown = frozen,
+                                                        citations = item.sources,
+                                                        streaming = false,
+                                                    )
+                                                }
+                                            }
+                                            if (liveTail.isNotBlank()) {
+                                                key(message.id, idx, -1) {
+                                                    MarkdownContent(
+                                                        markdown = liveTail,
+                                                        citations = item.sources,
+                                                        streaming = true,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    MarkdownContent(
+                                        markdown = block.text,
+                                        citations = item.sources,
+                                        streaming = false,
+                                    )
+                                }
                             }
                         }
                     }
@@ -3925,8 +3833,8 @@ private fun DeckAssistantBubble(
                             onSaveState = { json -> chatProjection.saveOpenUiState(blockKey, json) },
                             onCollapse = { summary -> chatProjection.collapseOpenUi(blockKey, summary) },
                             onExpand = { chatProjection.expandOpenUi(blockKey) },
-                            onContinueConversation = onOpenUiContinue,
-                            onRunPhone = onOpenUiRunPhone,
+                            onContinueConversation = actions.onOpenUiContinue,
+                            onRunPhone = actions.onOpenUiRunPhone,
                             modifier = Modifier.bubbleLongPress("${message.id}-oui-${block.blockIndex}", onLongPress),
                         )
                     }
@@ -3935,8 +3843,8 @@ private fun DeckAssistantBubble(
                     if (block.items.size >= 2) {
                         DeckImagePeekCarousel(
                             items = block.items,
-                            resolveLocalFile = resolveImageFile,
-                            onOpenGallery = onExpandGallery,
+                            resolveLocalFile = actions.resolveImageFile,
+                            onOpenGallery = actions.onExpandGallery,
                             modifier = Modifier.widthIn(max = 324.dp),
                         )
                     } else if (block.items.size == 1) {
@@ -3944,18 +3852,18 @@ private fun DeckAssistantBubble(
                         DeckInlineImageCard(
                             source = img.source,
                             alt = img.alt,
-                            resolveLocalFile = resolveImageFile,
-                            onExpand = { _, _ -> onExpandGallery(block.items, 0) },
+                            resolveLocalFile = actions.resolveImageFile,
+                            onExpand = { _, _ -> actions.onExpandGallery(block.items, 0) },
                             modifier = Modifier.widthIn(max = 324.dp),
                         )
                     }
             }
         }
-        for (part in approvalParts) {
+        for (part in item.approvalParts) {
             ToolCall(
                 part = part,
-                onApproval = { ok -> onToolApproval(part.id, ok) },
-                onDecision = { dec -> onToolDecision(part.id, dec) },
+                onApproval = { ok -> actions.onToolApproval(part.id, ok) },
+                onDecision = { dec -> actions.onToolDecision(part.id, dec) },
             )
         }
     }
@@ -3969,15 +3877,16 @@ private fun DeckTurnHeaderPill(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val reduced = LocalOpenUiReducedMotion.current
     val isActive = mode is DeckTurnHeaderMode.Thinking || mode is DeckTurnHeaderMode.WorkingTools
     val bg by animateColorAsState(
         targetValue = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, if (isActive) 0.22f else 0.10f),
-        animationSpec = tween(200),
+        animationSpec = DeckOpenUiMotion.effectsStandard(reduced),
         label = "turnHeaderBg",
     )
     val borderCol by animateColorAsState(
         targetValue = lerp(scheme.outlineVariant, scheme.primary, if (isActive) 0.50f else 0.28f),
-        animationSpec = tween(200),
+        animationSpec = DeckOpenUiMotion.effectsStandard(reduced),
         label = "turnHeaderBorder",
     )
     val secUnit = stringResource(R.string.deck_dur_s)
@@ -3991,14 +3900,13 @@ private fun DeckTurnHeaderPill(
             .background(bg)
             .border(1.dp, borderCol, CircleShape)
             .then(if (onToggle != null) Modifier.clickable(onClick = onToggle) else Modifier)
-            .animateContentSize(animationSpec = spring(dampingRatio = 0.84f, stiffness = 500f))
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         AnimatedContent(
             targetState = mode,
             transitionSpec = {
-                fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(110))
+                fadeIn(DeckOpenUiMotion.effectsFast(reduced)) togetherWith fadeOut(DeckOpenUiMotion.effectsFast(reduced))
             },
             label = "turnHeaderContent",
         ) { current ->
@@ -4370,27 +4278,32 @@ private fun toolVerbRes(name: String): Int =
 @Composable
 private fun AgentTypingMatrix(modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val infinite = rememberInfiniteTransition(label = "typingDotMatrix")
-    val phase =
-        infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = (2.0 * PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
-            label = "typingDotPhase",
-        )
+    val reduced = LocalOpenUiReducedMotion.current
+    val phaseValue =
+        if (reduced) {
+            null
+        } else {
+            val infinite = rememberInfiniteTransition(label = "typingDotMatrix")
+            infinite.animateFloat(
+                initialValue = 0f,
+                targetValue = (2.0 * PI).toFloat(),
+                animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
+                label = "typingDotPhase",
+            )
+        }
     Canvas(modifier.size(width = 28.dp, height = 14.dp)) {
         val cols = 5
         val rows = 3
         val stepX = size.width / cols
         val stepY = size.height / rows
         val baseR = minOf(stepX, stepY) * 0.28f
-        val p = phase.value
+        val p = phaseValue?.value
         val accent = scheme.primary
         val dotColor = scheme.onSurface
         for (r in 0 until rows) {
             val cy = stepY * (r + 0.5f)
             for (c in 0 until cols) {
-                val wave = ((sin((p - c * 0.68f - r * 0.48f).toDouble()).toFloat() + 1f) * 0.5f)
+                val wave = if (p == null) 0.55f else ((sin((p - c * 0.68f - r * 0.48f).toDouble()).toFloat() + 1f) * 0.5f)
                 val radius = baseR * (0.72f + 0.34f * wave)
                 val center = Offset(stepX * (c + 0.5f), cy)
                 val isSpark = c == 2 && r == 1
@@ -4438,10 +4351,11 @@ private fun ChevronDownGlyph(
     color: Color,
     flipped: Boolean,
 ) {
+    val reduced = LocalOpenUiReducedMotion.current
     val rotationState =
         animateFloatAsState(
             targetValue = if (flipped) 180f else 0f,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+            animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
             label = "chevronRotation",
         )
     Canvas(

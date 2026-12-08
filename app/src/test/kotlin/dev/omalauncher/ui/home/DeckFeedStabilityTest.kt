@@ -1,0 +1,461 @@
+package dev.omalauncher.ui.home
+
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.runtime.AbstractApplier
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Composition
+import androidx.compose.runtime.MonotonicFrameClock
+import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.unit.IntSize
+import dev.omalauncher.voice.Act
+import dev.omalauncher.voice.AgentChatProjection
+import dev.omalauncher.voice.AgentHub
+import dev.omalauncher.voice.AgentSessionHandle
+import dev.omalauncher.voice.AgentTabSpec
+import dev.omalauncher.voice.DeckTurnLogEntry
+import dev.omalauncher.voice.LinkEvent
+import dev.omalauncher.voice.PlanStep
+import dev.omalauncher.voice.PlanStepStatus
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private object FeedTestFrameClock : MonotonicFrameClock {
+    override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R = onFrame(System.nanoTime())
+}
+
+private class FeedNoopApplier : AbstractApplier<Unit>(Unit) {
+    override fun insertTopDown(index: Int, instance: Unit) = Unit
+
+    override fun insertBottomUp(index: Int, instance: Unit) = Unit
+
+    override fun remove(index: Int, count: Int) = Unit
+
+    override fun move(from: Int, to: Int, count: Int) = Unit
+
+    override fun onClear() = Unit
+}
+
+@Composable
+private fun FeedProbeList(
+    items: List<DeckFeedItem>,
+    counts: MutableMap<String, Int>,
+) {
+    for (item in items) {
+        key(item.key) {
+            FeedProbeRow(item = item, counts = counts)
+        }
+    }
+}
+
+@Composable
+private fun FeedProbeRow(
+    item: DeckFeedItem,
+    counts: MutableMap<String, Int>,
+) {
+    counts[item.key] = (counts[item.key] ?: 0) + 1
+}
+
+class DeckFeedStabilityTest {
+    private class ManualScheduler {
+        private val pending = ArrayList<Pair<Long, () -> Unit>>()
+        var scheduledCount: Int = 0
+            private set
+
+        val schedule: (Long, () -> Unit) -> () -> Unit = { delayMs, action ->
+            scheduledCount++
+            val entry = delayMs to action
+            pending += entry
+            val cancel: () -> Unit = { pending.remove(entry) }
+            cancel
+        }
+
+        val pendingCount: Int
+            get() = pending.size
+
+        fun runAll() {
+            val copy = pending.toList()
+            pending.clear()
+            for ((_, action) in copy) action()
+        }
+    }
+
+    private class FakeHandle : AgentSessionHandle {
+        lateinit var emit: (List<LinkEvent>) -> Unit
+
+        override fun sendPrompt(text: String) = Unit
+
+        override fun sendAnswer(
+            id: String,
+            allow: Boolean,
+            always: Boolean,
+            instead: String?,
+        ): Boolean = true
+
+        override fun sendQuestionAnswer(
+            id: String,
+            answer: String?,
+        ) = Unit
+
+        override fun sendCancel() = Unit
+
+        override fun close() = Unit
+    }
+
+    private fun fakeLayoutInfo(
+        totalItemsCount: Int,
+        viewportEndOffset: Int,
+        afterContentPadding: Int,
+        lastVisibleIndex: Int,
+        lastVisibleOffset: Int,
+        lastVisibleSize: Int,
+    ): LazyListLayoutInfo =
+        object : LazyListLayoutInfo {
+            override val visibleItemsInfo: List<LazyListItemInfo> =
+                if (lastVisibleIndex < 0) {
+                    emptyList()
+                } else {
+                    listOf(
+                        object : LazyListItemInfo {
+                            override val index: Int = lastVisibleIndex
+                            override val key: Any = "k-$lastVisibleIndex"
+                            override val offset: Int = lastVisibleOffset
+                            override val size: Int = lastVisibleSize
+                        },
+                    )
+                }
+            override val viewportStartOffset: Int = 0
+            override val viewportEndOffset: Int = viewportEndOffset
+            override val totalItemsCount: Int = totalItemsCount
+            override val viewportSize: IntSize = IntSize(1080, viewportEndOffset)
+            override val afterContentPadding: Int = afterContentPadding
+        }
+
+    @Test fun streamCoalescerBatchesTokensWithinWindowAndFlushesBeforeStructuralEvents() {
+        val scheduler = ManualScheduler()
+        lateinit var handle: FakeHandle
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+                launcher = { _, _, onEvents ->
+                    FakeHandle().also {
+                        it.emit = onEvents
+                        handle = it
+                        onEvents(listOf(LinkEvent.Ready))
+                    }
+                },
+                postMain = { it() },
+                textCoalesceMs = 33L,
+                scheduleMainDelayed = scheduler.schedule,
+            )
+
+        hub.sendPrompt("check stream", speakReplies = false)
+        val tab = hub.tab("agy")!!
+
+        val tokens = listOf("One", " ", "two", " ", "three", "!")
+        for (tok in tokens) {
+            handle.emit(listOf(LinkEvent.Text(tok)))
+        }
+
+        assertEquals(1, scheduler.scheduledCount)
+        assertEquals(1, scheduler.pendingCount)
+        assertEquals("", tab.chat.state.messages.last().text)
+
+        handle.emit(listOf(LinkEvent.Step(Act(Act.Verb.Read, "Main.kt"))))
+        assertEquals(0, scheduler.pendingCount)
+        val aid = tab.chat.state.messages.last().id
+        val logAfterStep = tab.chat.messageChronology[aid].orEmpty()
+        assertEquals(2, logAfterStep.size)
+        assertEquals(DeckTurnLogEntry.InterimNote("One two three!"), logAfterStep[0])
+        assertTrue(logAfterStep[1] is DeckTurnLogEntry.Step)
+
+        handle.emit(listOf(LinkEvent.Text("Final "), LinkEvent.Text("answer.")))
+        assertEquals(1, scheduler.pendingCount)
+        scheduler.runAll()
+        assertEquals("Final answer.", tab.chat.state.messages.last().text)
+
+        handle.emit(listOf(LinkEvent.Text(" Done"), LinkEvent.Done()))
+        assertEquals("Final answer. Done", tab.chat.state.messages.last().text)
+        assertEquals(0, scheduler.pendingCount)
+    }
+
+    @Test fun agentChatProjectionOnTextCommitsStateAtomically() {
+        val proj = AgentChatProjection(clock = { 1_000L })
+        proj.onUserPrompt("hello")
+        proj.onText("seed")
+
+        var writes = 0
+        val handle =
+            Snapshot.registerGlobalWriteObserver {
+                writes++
+            }
+        try {
+            proj.onText(" more")
+        } finally {
+            handle.dispose()
+        }
+
+        assertEquals(1, writes)
+        assertEquals("seed more", proj.state.messages.last().text)
+    }
+
+    @Test fun feedProjectorCachesHistoricalSlicesByIdentityDuringStreaming() {
+        val proj = AgentChatProjection(clock = { 1_000L })
+        repeat(19) { turn ->
+            proj.onUserPrompt("Prompt $turn")
+            proj.onStep(Act(Act.Verb.Read, "File$turn.kt"), "read File$turn.kt", sub = false)
+            proj.onPlanUpdate(listOf(PlanStep("s1", "Step $turn", PlanStepStatus.Completed)))
+            proj.onText("Answer $turn with ![img](/root/shot-$turn.png)")
+            proj.onDone(error = null, cancelled = false)
+        }
+        proj.onUserPrompt("Live prompt")
+        proj.onText("Start")
+
+        val projector = DeckFeedProjector()
+        val emptyGroups = emptyMap<String, Boolean>()
+        val emptyCards = emptyMap<String, Boolean>()
+        val emptyPlans = emptyMap<String, Boolean>()
+
+        fun projectNow(): DeckFeedSnapshot =
+            projector.project(
+                state = proj.state,
+                tabBusy = true,
+                hasPendingApprovalOrInput = false,
+                cwd = "/root",
+                durationForMessage = { proj.messageDurationsMs[it] },
+                planForMessage = { proj.messagePlans[it] },
+                chronologyForMessage = { proj.messageChronology[it] },
+                isSystemNote = { proj.systemNoteMessageIds[it] == true },
+                expandedToolGroups = emptyGroups,
+                showAllToolGroups = emptyGroups,
+                expandedToolCards = emptyCards,
+                planExpandedOverrides = emptyPlans,
+            )
+
+        val baseline = projectNow()
+        val lastMsgId = proj.state.messages.last().id
+        val historicalBaseline = baseline.items.filterNot { it.key.endsWith(lastMsgId) }
+        assertTrue(historicalBaseline.size >= 50)
+
+        repeat(50) { step ->
+            proj.onText(" chunk-$step")
+            val next = projectNow()
+            assertEquals(proj.state.messages.size - 1, projector.lastCacheHits)
+            assertEquals(1, projector.lastCacheMisses)
+
+            val historicalNext = next.items.filterNot { it.key.endsWith(lastMsgId) }
+            assertEquals(historicalBaseline.size, historicalNext.size)
+            for (i in historicalBaseline.indices) {
+                assertSame(historicalBaseline[i], historicalNext[i])
+            }
+        }
+
+        assertEquals("/root/a.png", normalizeDeckImageKey("file:///root/a.png", "/root"))
+        assertEquals("/root/a.png", normalizeDeckImageKey("~/a.png", "/root"))
+        assertEquals("/root/a.png", normalizeDeckImageKey("sub/../a.png", "/root"))
+        assertEquals("/root/a.png", normalizeDeckImageKey("/root/./a.png", "/root"))
+        assertEquals("https://example.com/a.png", normalizeDeckImageKey("https://example.com/a.png", "/root"))
+    }
+
+    @Test fun scrollControllerFsmProtectsUserReadingAndTracksUnreadAndIme() {
+        val controller = DeckScrollController()
+        assertEquals(DeckScrollMode.PinnedToBottom, controller.mode)
+        assertTrue(controller.isFollowing)
+        assertFalse(controller.hasUnreadBelow)
+
+        assertEquals(0f, controller.onUserDragDelta(dyPx = 28f, canScrollForward = false, canScrollBackward = true), 0.01f)
+        assertEquals(DeckScrollMode.UserBrowsing, controller.mode)
+        assertFalse(controller.isFollowing)
+        assertTrue(controller.isUserScrolling)
+
+        controller.onNewTailActivity(canScrollForward = true)
+        assertTrue(controller.hasUnreadBelow)
+        assertEquals(DeckScrollMode.UserBrowsing, controller.mode)
+
+        controller.requestJumpToBottom()
+        assertEquals(DeckScrollMode.ReturningToBottom, controller.mode)
+        assertFalse(controller.hasUnreadBelow)
+
+        controller.onUserDragDelta(dyPx = 14f, canScrollForward = true, canScrollBackward = true)
+        assertEquals(DeckScrollMode.UserBrowsing, controller.mode)
+        controller.onJumpCompleted(interruptedByUser = true)
+        assertEquals(DeckScrollMode.UserBrowsing, controller.mode)
+
+        controller.requestJumpToBottom()
+        controller.onJumpCompleted(interruptedByUser = false)
+        assertEquals(DeckScrollMode.PinnedToBottom, controller.mode)
+        assertFalse(controller.hasUnreadBelow)
+
+        controller.onUserDragDelta(dyPx = 20f, canScrollForward = false, canScrollBackward = true)
+        controller.onNewTailActivity(canScrollForward = true)
+        assertTrue(controller.hasUnreadBelow)
+        controller.onUserPostScroll(availableY = -12f, canScrollForward = false)
+        assertEquals(DeckScrollMode.PinnedToBottom, controller.mode)
+        assertFalse(controller.hasUnreadBelow)
+
+        controller.onUserDragDelta(dyPx = 20f, canScrollForward = true, canScrollBackward = true)
+        controller.onNewTailActivity(canScrollForward = true)
+        controller.onUserSubmittedPrompt()
+        assertEquals(DeckScrollMode.PinnedToBottom, controller.mode)
+        assertFalse(controller.hasUnreadBelow)
+
+        assertEquals(320f, controller.computeImeShiftForDraw(320f), 0.01f)
+        val consumed = controller.onUserDragDelta(dyPx = 100f, canScrollForward = false, canScrollBackward = false)
+        assertEquals(100f, consumed, 0.01f)
+        assertEquals(220f, controller.imeVisualShiftPx, 0.01f)
+        assertEquals(DeckScrollMode.UserBrowsing, controller.mode)
+        assertEquals(220f, controller.computeImeShiftForDraw(320f), 0.01f)
+        assertEquals(0f, controller.computeImeShiftForDraw(0f), 0.01f)
+        controller.onScrollSettled(canScrollForward = false)
+        assertEquals(DeckScrollMode.PinnedToBottom, controller.mode)
+
+        assertEquals(
+            140,
+            computeRemainingBottomPx(
+                fakeLayoutInfo(
+                    totalItemsCount = 5,
+                    viewportEndOffset = 1000,
+                    afterContentPadding = 20,
+                    lastVisibleIndex = 4,
+                    lastVisibleOffset = 720,
+                    lastVisibleSize = 400,
+                ),
+            ),
+        )
+        assertEquals(
+            0,
+            computeRemainingBottomPx(
+                fakeLayoutInfo(
+                    totalItemsCount = 5,
+                    viewportEndOffset = 1000,
+                    afterContentPadding = 20,
+                    lastVisibleIndex = 4,
+                    lastVisibleOffset = 580,
+                    lastVisibleSize = 400,
+                ),
+            ),
+        )
+        assertEquals(
+            Int.MAX_VALUE,
+            computeRemainingBottomPx(
+                fakeLayoutInfo(
+                    totalItemsCount = 5,
+                    viewportEndOffset = 1000,
+                    afterContentPadding = 20,
+                    lastVisibleIndex = 3,
+                    lastVisibleOffset = 600,
+                    lastVisibleSize = 400,
+                ),
+            ),
+        )
+    }
+
+    @Test fun splitFrozenMarkdownPrefixFreezesCompletedBlocksAndRespectsOpenFences() {
+        val single = splitFrozenMarkdownPrefix("Just one paragraph")
+        assertEquals(emptyList<String>(), single.first)
+        assertEquals("Just one paragraph", single.second)
+
+        val singleTrailingNl = splitFrozenMarkdownPrefix("Just one line\n")
+        assertEquals(emptyList<String>(), singleTrailingNl.first)
+        assertEquals("Just one line\n", singleTrailingNl.second)
+
+        val multi = splitFrozenMarkdownPrefix("First paragraph\n\nSecond paragraph\n\nStreaming tail")
+        assertEquals(listOf("First paragraph", "Second paragraph"), multi.first)
+        assertEquals("Streaming tail", multi.second)
+
+        val openFence =
+            splitFrozenMarkdownPrefix(
+                "Intro\n\n```kotlin\nfun a() = 1\n\nfun b() = 2",
+            )
+        assertEquals(listOf("Intro"), openFence.first)
+        assertEquals("```kotlin\nfun a() = 1\n\nfun b() = 2", openFence.second)
+
+        val closedFence =
+            splitFrozenMarkdownPrefix(
+                "Intro\n\n~~~python\ndef f():\n\n    return 1\n~~~\n\nAfter code",
+            )
+        assertEquals(listOf("Intro", "~~~python\ndef f():\n\n    return 1\n~~~"), closedFence.first)
+        assertEquals("After code", closedFence.second)
+    }
+
+    @Test fun composeRecomposerSkipsHistoricalFeedItemsWhenTailStreams() =
+        runBlocking {
+            withContext(FeedTestFrameClock) {
+                val proj = AgentChatProjection(clock = { 1_000L })
+                repeat(19) { idx ->
+                    proj.onUserPrompt("Question $idx")
+                    proj.onText("Historical reply $idx")
+                    proj.onDone(error = null, cancelled = false)
+                }
+                proj.onUserPrompt("Live question")
+                proj.onText("Initial")
+
+                val projector = DeckFeedProjector()
+                val emptyMap = emptyMap<String, Boolean>()
+
+                fun projectItems(): List<DeckFeedItem> =
+                    projector.project(
+                        state = proj.state,
+                        tabBusy = true,
+                        hasPendingApprovalOrInput = false,
+                        cwd = "/root",
+                        durationForMessage = { proj.messageDurationsMs[it] },
+                        planForMessage = { proj.messagePlans[it] },
+                        chronologyForMessage = { proj.messageChronology[it] },
+                        isSystemNote = { proj.systemNoteMessageIds[it] == true },
+                        expandedToolGroups = emptyMap,
+                        showAllToolGroups = emptyMap,
+                        expandedToolCards = emptyMap,
+                        planExpandedOverrides = emptyMap,
+                    ).items
+
+                var currentItems by mutableStateOf(projectItems())
+                val recompositions = LinkedHashMap<String, Int>()
+                val recomposer = Recomposer(coroutineContext)
+                val job = launch { recomposer.runRecomposeAndApplyChanges() }
+                val composition = Composition(FeedNoopApplier(), recomposer)
+                try {
+                    composition.setContent {
+                        FeedProbeList(items = currentItems, counts = recompositions)
+                    }
+                    yield()
+                    Snapshot.sendApplyNotifications()
+                    recomposer.awaitIdle()
+
+                    val liveBubbleKey = "a-${proj.state.messages.last().id}"
+                    assertEquals(1, recompositions[liveBubbleKey])
+
+                    repeat(15) { i ->
+                        proj.onText(" delta-$i")
+                        currentItems = projectItems()
+                        yield()
+                        Snapshot.sendApplyNotifications()
+                        recomposer.awaitIdle()
+                    }
+
+                    assertEquals(16, recompositions[liveBubbleKey])
+                    for ((k, count) in recompositions) {
+                        if (k != liveBubbleKey) {
+                            assertEquals("Historical item $k unexpectedly recomposed", 1, count)
+                        }
+                    }
+                } finally {
+                    composition.dispose()
+                    recomposer.cancel()
+                    job.cancel()
+                }
+            }
+        }
+}
