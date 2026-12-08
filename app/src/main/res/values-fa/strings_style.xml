@@ -232,4 +232,24 @@
     <string name="style_shape_cookie4">کوکی ۴</string>
     <string name="style_shape_cookie7">کوکی ۷</string>
     <string name="style_shape_arch">طاق</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">OpenCode را از طریق پل محلی در Android به GigaChat-4 متصل می‌کند. اطلاعات ورود به‌صورت رمزنگاری‌شده بیرون از Linux ذخیره می‌شود.</string>
+    <string name="agents_gigachat_enabled">فعال‌سازی</string>
+    <string name="agents_gigachat_on">روشن</string>
+    <string name="agents_gigachat_off">خاموش</string>
+    <string name="agents_gigachat_contour">محیط</string>
+    <string name="agents_gigachat_model">مدل</string>
+    <string name="agents_gigachat_default">استفاده به‌عنوان مدل پیش‌فرض</string>
+    <string name="agents_gigachat_login">نام کاربری</string>
+    <string name="agents_gigachat_password">گذرواژه</string>
+    <string name="agents_gigachat_password_saved">ذخیره شده · برای حفظ، خالی بگذارید</string>
+    <string name="agents_gigachat_test">بررسی</string>
+    <string name="agents_gigachat_testing">در حال بررسی…</string>
+    <string name="agents_gigachat_clear">پاک کردن</string>
+    <string name="agents_gigachat_save">ذخیره</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">متصل شد · %1$d مدل (%2$s)</string>
+    <string name="agents_gigachat_test_failed">خطا: %1$s</string>
+    <string name="agents_gigachat_save_failed">ذخیره نشد: %1$s</string>
 </resources>

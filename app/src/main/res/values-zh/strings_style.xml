@@ -193,4 +193,24 @@
     <string name="style_shape_cookie4">四瓣饼干</string>
     <string name="style_shape_cookie7">七瓣饼干</string>
     <string name="style_shape_arch">拱形</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">通过 Android 本地桥接将 OpenCode 连接到 GigaChat-4。凭据加密保存在 Linux 之外。</string>
+    <string name="agents_gigachat_enabled">启用</string>
+    <string name="agents_gigachat_on">开</string>
+    <string name="agents_gigachat_off">关</string>
+    <string name="agents_gigachat_contour">环境</string>
+    <string name="agents_gigachat_model">模型</string>
+    <string name="agents_gigachat_default">设为默认模型</string>
+    <string name="agents_gigachat_login">账号</string>
+    <string name="agents_gigachat_password">密码</string>
+    <string name="agents_gigachat_password_saved">已保存 · 留空保持不变</string>
+    <string name="agents_gigachat_test">测试</string>
+    <string name="agents_gigachat_testing">测试中…</string>
+    <string name="agents_gigachat_clear">清除</string>
+    <string name="agents_gigachat_save">保存</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">已连接 · %1$d 个模型 (%2$s)</string>
+    <string name="agents_gigachat_test_failed">失败：%1$s</string>
+    <string name="agents_gigachat_save_failed">无法保存：%1$s</string>
 </resources>

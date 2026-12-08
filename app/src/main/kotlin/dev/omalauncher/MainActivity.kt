@@ -125,6 +125,9 @@ class MainActivity : ComponentActivity() {
     /** Debug builds: `--es exec foot`, or `--es theme kanagawa` (scripts/collage-captures.sh). */
     private fun handleDebugExec(intent: Intent) {
         if (!BuildConfig.DEBUG) return
+        if (intent.getBooleanExtra("sync_gigachat", false)) {
+            lifecycleScope.launch(Dispatchers.IO) { runtime.gigaChat.applyDebugImportNow() }
+        }
         intent.getStringExtra("exec")?.let(runtime::launchApp)
         intent.getStringExtra("theme")?.let { name ->
             lifecycleScope.launch {
@@ -146,9 +149,6 @@ class MainActivity : ComponentActivity() {
         state.shared = link
     }
 
-    override fun onResume() {
-        super.onResume()
-        away = false
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         overlayClient?.onAttachedToWindow()
@@ -170,10 +170,13 @@ class MainActivity : ComponentActivity() {
         overlayClient?.onWindowAttributesChanged(window?.attributes)
     }
 
+    override fun onResume() {
+        super.onResume()
+        away = false
+        overlayClient?.onResume()
         runtime.wm.focus(null)
         runtime.keyboard.imagePicker = imagePicker
         asks.resumed(runtime)
-        overlayClient?.onResume()
         removeStaleWindowTasks()
         // Android shows pinned shortcuts only to the default home app.
         runtime.androidApps.checkShortcutAccess()
@@ -201,16 +204,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val folderOpen = state.folders.hasVisible
+        val overlayWasOpen = state.overlayActive
         val nothingOpen =
             state.drawerProgress == 0f && !overlayWasOpen && state.pulled == null && !state.homeMenuOpen && state.shared == null &&
                 state.sharing == null && state.nativeWidgetPicker == null && runtime.widgets.openScreen == null && state.editing == null && !folderOpen
-        val overlayWasOpen = state.overlayActive
         if (!away && nothingOpen && intent.hasCategory(Intent.CATEGORY_HOME)) state.onHomeAgain()
         if (!away && folderOpen) state.closeFolders()
+        if (overlayWasOpen) overlayClient?.closeOverlay(animate = true)
         state.close()
         if (!away) state.closePull()
         state.closeScreens()
-        if (overlayWasOpen) overlayClient?.closeOverlay(animate = true)
         runtime.widgets.openScreen = null
         state.editing = null
         handleDebugExec(intent)
@@ -231,10 +234,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        overlayClient?.onStart()
         runtime.nativeWidgets.started()
         lifecycleScope.launch { runtime.nativeWidgets.catalog.refresh() }
         runtime.widgets.homeStarted()
-        overlayClient?.onStart()
         runtime.screenStarted()
         BrowserPages.started(true)
     }
@@ -242,33 +245,33 @@ class MainActivity : ComponentActivity() {
     /** Android sends the lift of keys held as home goes, like Super, elsewhere. */
     override fun onPause() {
         super.onPause()
+        overlayClient?.onPause()
         runtime.keyboard.releaseHeld()
         if (runtime.keyboard.imagePicker === imagePicker) runtime.keyboard.imagePicker = null
         asks.paused(runtime)
-        overlayClient?.onPause()
     }
 
     override fun onStop() {
         super.onStop()
+        overlayClient?.onStop()
         runtime.nativeWidgets.stopped()
         away = true
         state.closeNow()
-        overlayClient?.onStop()
         runtime.usage.settle()
         runtime.widgets.homeStopped()
         runtime.screenStopped()
         BrowserPages.started(false)
     }
 
-    @Deprecated("Deprecated in Android")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (application is App && runtime.nativeWidgets.result(requestCode, resultCode, data)) return
     override fun onDestroy() {
         overlayClient?.onDestroy()
         overlayClient = null
         super.onDestroy()
     }
 
+    @Deprecated("Deprecated in Android")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (application is App && runtime.nativeWidgets.result(requestCode, resultCode, data)) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 

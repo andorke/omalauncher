@@ -199,4 +199,24 @@
     <string name="style_shape_cookie4">печенье 4</string>
     <string name="style_shape_cookie7">печенье 7</string>
     <string name="style_shape_arch">арка</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">Направляет OpenCode в GigaChat-4 через локальный мост на Android. Учётные данные хранятся зашифрованными вне Linux.</string>
+    <string name="agents_gigachat_enabled">включить</string>
+    <string name="agents_gigachat_on">вкл</string>
+    <string name="agents_gigachat_off">выкл</string>
+    <string name="agents_gigachat_contour">контур</string>
+    <string name="agents_gigachat_model">модель</string>
+    <string name="agents_gigachat_default">модель по умолчанию</string>
+    <string name="agents_gigachat_login">логин</string>
+    <string name="agents_gigachat_password">пароль</string>
+    <string name="agents_gigachat_password_saved">сохранён · оставь пустым, чтобы не менять</string>
+    <string name="agents_gigachat_test">проверить</string>
+    <string name="agents_gigachat_testing">проверка…</string>
+    <string name="agents_gigachat_clear">очистить</string>
+    <string name="agents_gigachat_save">сохранить</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">подключено · моделей: %1$d (%2$s)</string>
+    <string name="agents_gigachat_test_failed">ошибка: %1$s</string>
+    <string name="agents_gigachat_save_failed">не удалось сохранить: %1$s</string>
 </resources>

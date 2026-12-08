@@ -197,4 +197,24 @@
     <string name="style_shape_cookie4">biscotto 4</string>
     <string name="style_shape_cookie7">biscotto 7</string>
     <string name="style_shape_arch">arco</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">Collega OpenCode a GigaChat-4 tramite un bridge locale su Android. Le credenziali restano cifrate fuori da Linux.</string>
+    <string name="agents_gigachat_enabled">attiva</string>
+    <string name="agents_gigachat_on">attivo</string>
+    <string name="agents_gigachat_off">disattivo</string>
+    <string name="agents_gigachat_contour">ambiente</string>
+    <string name="agents_gigachat_model">modello</string>
+    <string name="agents_gigachat_default">usa come modello predefinito</string>
+    <string name="agents_gigachat_login">utente</string>
+    <string name="agents_gigachat_password">password</string>
+    <string name="agents_gigachat_password_saved">salvata · lascia vuoto per mantenerla</string>
+    <string name="agents_gigachat_test">verifica</string>
+    <string name="agents_gigachat_testing">verifica…</string>
+    <string name="agents_gigachat_clear">cancella</string>
+    <string name="agents_gigachat_save">salva</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">connesso · %1$d modelli (%2$s)</string>
+    <string name="agents_gigachat_test_failed">errore: %1$s</string>
+    <string name="agents_gigachat_save_failed">salvataggio non riuscito: %1$s</string>
 </resources>

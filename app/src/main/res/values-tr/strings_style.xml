@@ -195,4 +195,24 @@
     <string name="style_shape_cookie4">kurabiye 4</string>
     <string name="style_shape_cookie7">kurabiye 7</string>
     <string name="style_shape_arch">kemer</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">OpenCode uygulamasını Android üzerindeki yerel köprü ile GigaChat-4 modeline yönlendirir. Kimlik bilgileri Linux dışında şifreli saklanır.</string>
+    <string name="agents_gigachat_enabled">etkinleştir</string>
+    <string name="agents_gigachat_on">açık</string>
+    <string name="agents_gigachat_off">kapalı</string>
+    <string name="agents_gigachat_contour">ortam</string>
+    <string name="agents_gigachat_model">model</string>
+    <string name="agents_gigachat_default">varsayılan model yap</string>
+    <string name="agents_gigachat_login">kullanıcı adı</string>
+    <string name="agents_gigachat_password">parola</string>
+    <string name="agents_gigachat_password_saved">kayıtlı · korumak için boş bırak</string>
+    <string name="agents_gigachat_test">test et</string>
+    <string name="agents_gigachat_testing">test ediliyor…</string>
+    <string name="agents_gigachat_clear">temizle</string>
+    <string name="agents_gigachat_save">kaydet</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">bağlandı · %1$d model (%2$s)</string>
+    <string name="agents_gigachat_test_failed">başarısız: %1$s</string>
+    <string name="agents_gigachat_save_failed">kaydedilemedi: %1$s</string>
 </resources>

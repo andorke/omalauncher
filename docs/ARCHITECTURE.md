@@ -59,7 +59,8 @@ a module folder; the OWL language is under
   `WindowRenderer`, which draws one window into its activity's SurfaceView
   (or, for a widget's `Terminal`, into a TextureView in the tile)
 - `linux/`: proot, the rootfs setup and its update steps, pacman, coding
-  agents, and the bridges to Android (audio, URLs, /proc)
+  agents, the optional OpenCode GigaChat-4 loopback bridge (`GigaChat*`,
+  `OpenCodeConfigSync`), and the bridges to Android (audio, URLs, /proc)
 - `ui/`: Compose. The package itself holds what every screen shares (the
   palette, panels and dialogs, icons, key focus, the keyboard); `home/` is the
   home screen, the bar and its app list, folders and tiles; `settings/` the
@@ -72,8 +73,8 @@ a module folder; the OWL language is under
   source reading (`TaskSourceReader`, `TaskDiscovery`), background scheduling
   and recovery (`TaskCoordinator`, `TaskWakeScheduler`, `TaskDelivery`)
 - `apps/`: the phone's Android apps, their shortcuts, usage and icon packs
-- `net/`: HTTPS with pinning, WebSocket, the local network
 - `overlay/`: leftmost feed overlay client (`OverlayClient`, `OverlayProviders`, `OverlayGesture`) speaking the standard Launcher3 `WINDOW_OVERLAY` / `ILauncherOverlay` AIDL protocol (`app/src/main/aidl/com/google/android/libraries/launcherclient/`) with Pixel Launcher's `DragLayer` scroll/fade physics, automatic provider discovery, theme hints and honest connection status in `StyleScreen`
+- `net/`: HTTPS with pinning, WebSocket, the local network
 - `storage/`: the launcher's own data directories (`LauncherData`) and the
   phone's folders and shared storage that Files and Linux reach
 - `system/`: small Android helpers (notifications, broadcasts, permissions,
@@ -394,6 +395,14 @@ they cover, in `owl/src/test` or `app/src/test`.
   turned into PNGs by `scripts/make-icons.sh`; an `activity-alias` in
   `AndroidManifest.xml` so its window gets its own icon and label; a case in
   `AgentsTest`. Voice talks to it only with an entry in `voice/AgentLink.kt`.
+  OpenCode's optional GigaChat-4 bridge (`linux/GigaChatController.kt`,
+  `GigaChatBridge.kt`, `GigaChatAuth.kt`, `OpenCodeConfigSync.kt`) stores
+  versioned settings and AndroidKeyStore-encrypted credentials in
+  `noBackupFilesDir` outside `files/arch`, trusts `res/raw/russian_trusted_root.crt`,
+  serves a per-boot-authenticated loopback endpoint on `127.0.0.1` exposed to
+  `Proot` via `OMALAUNCHER_GIGACHAT_URL`/`OMALAUNCHER_GIGACHAT_TOKEN`, and
+  merges only `provider.gigachat` into `.config/opencode/opencode.json` when
+  enabled in `ui/settings/AgentsScreen.kt`.
 - **OWL syntax, a node or a builtin**: the compiler in `lang/` (`Schema.kt`
   for what's allowed where, plus `SINCE` with the level, `Compiler.kt`,
   `Builtins.kt`); drawing in `widgets/render/`; state in

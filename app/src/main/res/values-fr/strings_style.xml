@@ -197,4 +197,24 @@
     <string name="style_shape_cookie4">biscuit 4</string>
     <string name="style_shape_cookie7">biscuit 7</string>
     <string name="style_shape_arch">arche</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">Relie OpenCode à GigaChat-4 via un pont local sur Android. Les identifiants restent chiffrés hors de Linux.</string>
+    <string name="agents_gigachat_enabled">activer</string>
+    <string name="agents_gigachat_on">activé</string>
+    <string name="agents_gigachat_off">désactivé</string>
+    <string name="agents_gigachat_contour">environnement</string>
+    <string name="agents_gigachat_model">modèle</string>
+    <string name="agents_gigachat_default">utiliser comme modèle par défaut</string>
+    <string name="agents_gigachat_login">identifiant</string>
+    <string name="agents_gigachat_password">mot de passe</string>
+    <string name="agents_gigachat_password_saved">enregistré · laisser vide pour conserver</string>
+    <string name="agents_gigachat_test">tester</string>
+    <string name="agents_gigachat_testing">test…</string>
+    <string name="agents_gigachat_clear">effacer</string>
+    <string name="agents_gigachat_save">enregistrer</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">connecté · %1$d modèles (%2$s)</string>
+    <string name="agents_gigachat_test_failed">échec : %1$s</string>
+    <string name="agents_gigachat_save_failed">enregistrement impossible : %1$s</string>
 </resources>

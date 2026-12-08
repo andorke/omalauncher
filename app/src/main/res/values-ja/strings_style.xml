@@ -193,4 +193,24 @@
     <string name="style_shape_cookie4">クッキー 4</string>
     <string name="style_shape_cookie7">クッキー 7</string>
     <string name="style_shape_arch">アーチ</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">Android側のローカルブリッジ経由でOpenCodeをGigaChat-4に接続します。認証情報はLinux外に暗号化して保存されます。</string>
+    <string name="agents_gigachat_enabled">有効化</string>
+    <string name="agents_gigachat_on">オン</string>
+    <string name="agents_gigachat_off">オフ</string>
+    <string name="agents_gigachat_contour">環境</string>
+    <string name="agents_gigachat_model">モデル</string>
+    <string name="agents_gigachat_default">既定のモデルにする</string>
+    <string name="agents_gigachat_login">ログイン</string>
+    <string name="agents_gigachat_password">パスワード</string>
+    <string name="agents_gigachat_password_saved">保存済み・変更しない場合は空欄</string>
+    <string name="agents_gigachat_test">テスト</string>
+    <string name="agents_gigachat_testing">確認中…</string>
+    <string name="agents_gigachat_clear">消去</string>
+    <string name="agents_gigachat_save">保存</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">接続成功 · %1$dモデル (%2$s)</string>
+    <string name="agents_gigachat_test_failed">失敗: %1$s</string>
+    <string name="agents_gigachat_save_failed">保存できませんでした: %1$s</string>
 </resources>
