@@ -28,6 +28,9 @@ class PhoneControlHost(
         val action =
             PhoneControlContract.parse(args)
                 ?: return PhoneBridge.Answer.Usage("ui <tree|tap <x> <y>|click <text>|text <value>|swipe <x1> <y1> <x2> <y2> [ms]|key <back|home|recents|notifications|quick_settings>|wait <text> [ms]>")
+        if (PhoneControlService.hasActiveSessionLock() && action != UiAction.Tree) {
+            return PhoneBridge.Answer.Error("busy: active device control session")
+        }
         val service =
             PhoneControlService.current.get()
                 ?: return PhoneBridge.Answer.Denied("accessibility service isn't enabled; turn it on in Settings > Permissions > UI control")

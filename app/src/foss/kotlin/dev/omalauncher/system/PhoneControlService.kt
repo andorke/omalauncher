@@ -2,16 +2,25 @@ package dev.omalauncher.system
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import dev.omalauncher.system.devicecontrol.SessionLock
+import dev.omalauncher.system.devicecontrol.SwipeGeometry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class PhoneControlService : AccessibilityService() {
@@ -27,6 +36,142 @@ class PhoneControlService : AccessibilityService() {
     override fun onDestroy() {
         current.compareAndSet(this, null)
         super.onDestroy()
+    }
+
+    fun acquireSessionLock(owner: String): Boolean = sessionLock.acquire(owner)
+
+    fun releaseSessionLock(owner: String) {
+        sessionLock.release(owner)
+    }
+
+    fun hasActiveSessionLock(): Boolean = sessionLock.isLocked()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    suspend fun captureScreenshot(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        val result = CompletableDeferred<Bitmap?>()
+        val settled = AtomicBoolean(false)
+        val callback =
+            object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    val copy =
+                        runCatching {
+                            val buffer = screenshot.hardwareBuffer
+                            try {
+                                val hw = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                                try {
+                                    hw?.copy(Bitmap.Config.ARGB_8888, true)
+                                } finally {
+                                    hw?.recycle()
+                                }
+                            } finally {
+                                buffer.close()
+                            }
+                        }.getOrNull()
+                    if (!settled.compareAndSet(false, true) || !result.complete(copy)) {
+                        copy?.recycle()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    if (settled.compareAndSet(false, true)) {
+                        result.complete(null)
+                    }
+                }
+            }
+        val started =
+            runCatching {
+                takeScreenshot(Display.DEFAULT_DISPLAY, Dispatchers.IO.asExecutor(), callback)
+                true
+            }.getOrDefault(false)
+        if (!started) return null
+        return try {
+            val bitmap = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) { result.await() }
+            if (bitmap == null && !settled.compareAndSet(false, true)) {
+                runCatching { result.getCompleted()?.recycle() }
+            }
+            bitmap
+        } catch (t: Throwable) {
+            if (!settled.compareAndSet(false, true)) {
+                runCatching { result.getCompleted()?.recycle() }
+            }
+            throw t
+        }
+    }
+
+    fun setSoftKeyboardHidden(hidden: Boolean) {
+        runCatching {
+            softKeyboardController.showMode = if (hidden) SHOW_MODE_HIDDEN else SHOW_MODE_AUTO
+        }
+    }
+
+    fun isKeyboardVisible(): Boolean = isKeyboardVisible(Display.DEFAULT_DISPLAY)
+
+    fun isKeyboardVisible(displayId: Int): Boolean =
+        runCatching {
+            displayWindows(displayId).any { window ->
+                if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) return@any false
+                val rect = Rect()
+                window.getBoundsInScreen(rect)
+                !rect.isEmpty
+            }
+        }.getOrDefault(false)
+
+    fun focusedInput(): AccessibilityNodeInfo? = focusedInput(Display.DEFAULT_DISPLAY)
+
+    fun focusedInput(displayId: Int): AccessibilityNodeInfo? =
+        runCatching {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                val direct = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (direct != null) return@runCatching direct
+                val root = rootInActiveWindow ?: return@runCatching null
+                val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (focused !== root) safeRecycle(root)
+                focused
+            } else {
+                val roots = windowsOnDisplay(displayId)
+                var found: AccessibilityNodeInfo? = null
+                for (root in roots) {
+                    if (found == null) {
+                        val candidate = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                        if (candidate != null) {
+                            found = candidate
+                            if (candidate !== root) safeRecycle(root)
+                            continue
+                        }
+                    }
+                    safeRecycle(root)
+                }
+                found
+            }
+        }.getOrNull()
+
+    fun windowsOnDisplay(displayId: Int): List<AccessibilityNodeInfo> =
+        windowsWithLayersOnDisplay(displayId).map { it.second }
+
+    internal fun windowsWithLayersOnDisplay(displayId: Int): List<Pair<Int, AccessibilityNodeInfo>> =
+        runCatching {
+            displayWindows(displayId)
+                .asSequence()
+                .filter {
+                    it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+                        it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                }
+                .mapNotNull { window -> window.root?.let { root -> window.layer to root } }
+                .toList()
+        }.getOrDefault(emptyList())
+
+    private fun displayWindows(displayId: Int): List<AccessibilityWindowInfo> {
+        val raw =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                windowsOnAllDisplays.get(displayId)
+                    ?: if (displayId == Display.DEFAULT_DISPLAY) windows else emptyList()
+            } else if (displayId == Display.DEFAULT_DISPLAY) {
+                windows
+            } else {
+                emptyList()
+            }
+        return raw.sortedByDescending { it.layer }
     }
 
     fun captureTree(): Pair<String, Pair<List<UiNodeSnapshot>, Boolean>> {
@@ -83,31 +228,68 @@ class PhoneControlService : AccessibilityService() {
         x2: Float,
         y2: Float,
         durationMs: Long,
+    ): Boolean {
+        val sx = x1.coerceAtLeast(0f)
+        val sy = y1.coerceAtLeast(0f)
+        val ex = x2.coerceAtLeast(0f)
+        val ey = y2.coerceAtLeast(0f)
+        val path =
+            Path().apply {
+                moveTo(sx, sy)
+                if (sx != ex || sy != ey) lineTo(ex, ey)
+            }
+        return dispatchPath(path, durationMs)
+    }
+
+    suspend fun performCurvedSwipe(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long,
+    ): Boolean {
+        val sx = x1.coerceAtLeast(0f)
+        val sy = y1.coerceAtLeast(0f)
+        val ex = x2.coerceAtLeast(0f)
+        val ey = y2.coerceAtLeast(0f)
+        val path =
+            Path().apply {
+                moveTo(sx, sy)
+                if (sx != ex || sy != ey) {
+                    val (cx, cy) = SwipeGeometry.curvedControlPoint(sx, sy, ex, ey)
+                    quadTo(cx, cy, ex, ey)
+                }
+            }
+        return dispatchPath(path, durationMs)
+    }
+
+    private suspend fun dispatchPath(
+        path: Path,
+        durationMs: Long,
     ): Boolean =
         withContext(Dispatchers.Main) {
-            val path = Path().apply {
-                moveTo(x1, y1)
-                if (x1 != x2 || y1 != y2) lineTo(x2, y2)
-            }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+            val safeDuration = durationMs.coerceAtLeast(1L)
+            val stroke = GestureDescription.StrokeDescription(path, 0L, safeDuration)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             val result = CompletableDeferred<Boolean>()
             val accepted =
-                dispatchGesture(
-                    gesture,
-                    object : GestureResultCallback() {
-                        override fun onCompleted(gestureDescription: GestureDescription?) {
-                            result.complete(true)
-                        }
+                runCatching {
+                    dispatchGesture(
+                        gesture,
+                        object : GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                result.complete(true)
+                            }
 
-                        override fun onCancelled(gestureDescription: GestureDescription?) {
-                            result.complete(false)
-                        }
-                    },
-                    null,
-                )
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                result.complete(false)
+                            }
+                        },
+                        null,
+                    )
+                }.getOrDefault(false)
             if (!accepted) return@withContext false
-            withTimeoutOrNull(durationMs + 2_000L) { result.await() } == true
+            withTimeoutOrNull(safeDuration + 2_000L) { result.await() } == true
         }
 
     suspend fun performClickByQuery(query: String): Boolean {
@@ -186,7 +368,22 @@ class PhoneControlService : AccessibilityService() {
         return null
     }
 
+    @Suppress("DEPRECATION")
+    private fun safeRecycle(node: AccessibilityNodeInfo?) {
+        runCatching { node?.recycle() }
+    }
+
     companion object {
         internal val current = AtomicReference<PhoneControlService?>(null)
+        val sessionLock = SessionLock()
+        private const val SCREENSHOT_TIMEOUT_MS = 5_000L
+
+        fun acquireSessionLock(owner: String): Boolean = sessionLock.acquire(owner)
+
+        fun releaseSessionLock(owner: String) {
+            sessionLock.release(owner)
+        }
+
+        fun hasActiveSessionLock(): Boolean = sessionLock.isLocked()
     }
 }
