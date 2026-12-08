@@ -2,7 +2,9 @@ package dev.omalauncher.system.devicecontrol
 
 import android.content.Context
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
+import android.view.Display
 import dev.omalauncher.apps.AndroidAppCatalog
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.system.PhoneControlService
@@ -13,8 +15,9 @@ import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePump
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +26,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -164,39 +168,74 @@ class AndroidSessionBackend(
         if (!PhoneControlService.acquireSessionLock(sessionId)) {
             return SessionStartResult(ok = false, error = "session lock busy")
         }
-        if (mode == DisplayMode.Virtual) {
-            val created = virtualDisplayController.create()
-            if (created.isFailure) {
-                PhoneControlService.releaseSessionLock(sessionId)
+        var virtualDisplayCreated = false
+        var framePumpStarted = false
+        var mainKeyboardHidden = false
+        try {
+            if (mode == DisplayMode.Virtual) {
+                val created = virtualDisplayController.create()
+                if (created.isFailure) {
+                    PhoneControlService.releaseSessionLock(sessionId)
+                    return SessionStartResult(
+                        ok = false,
+                        error = created.exceptionOrNull()?.message ?: "failed to create virtual display",
+                    )
+                }
+                virtualDisplayCreated = true
+                val displayId = created.getOrThrow()
+                val spec = virtualDisplayController.displaySpec
+                perception.resetBlackFrameCounter()
+                framePump.start()
+                framePumpStarted = true
                 return SessionStartResult(
-                    ok = false,
-                    error = created.exceptionOrNull()?.message ?: "failed to create virtual display",
+                    ok = true,
+                    displayId = displayId,
+                    screenWidth = spec?.width ?: DeviceControlSession.DEFAULT_SCREEN_WIDTH,
+                    screenHeight = spec?.height ?: DeviceControlSession.DEFAULT_SCREEN_HEIGHT,
                 )
             }
-            val displayId = created.getOrThrow()
-            val spec = virtualDisplayController.displaySpec
-            perception.resetBlackFrameCounter()
-            framePump.start()
+            val service = serviceProvider()
+            if (service == null) {
+                PhoneControlService.releaseSessionLock(sessionId)
+                return SessionStartResult(ok = false, error = "accessibility service unavailable")
+            }
+            service.setSoftKeyboardHidden(true)
+            mainKeyboardHidden = true
+            val (width, height) = resolveMainDisplaySize(service)
             return SessionStartResult(
                 ok = true,
-                displayId = displayId,
-                screenWidth = spec?.width ?: DeviceControlSession.DEFAULT_SCREEN_WIDTH,
-                screenHeight = spec?.height ?: DeviceControlSession.DEFAULT_SCREEN_HEIGHT,
+                displayId = null,
+                screenWidth = width,
+                screenHeight = height,
             )
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                if (framePumpStarted) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { framePump.stop() }
+                    }
+                }
+                if (virtualDisplayCreated) {
+                    runCatching { virtualDisplayController.teardown(evacuate = false) }
+                    runCatching { perception.resetBlackFrameCounter() }
+                }
+                if (mainKeyboardHidden) {
+                    runCatching { serviceProvider()?.setSoftKeyboardHidden(false) }
+                }
+                PhoneControlService.releaseSessionLock(sessionId)
+            }
+            throw t
         }
-        val service = serviceProvider()
-        if (service == null) {
-            PhoneControlService.releaseSessionLock(sessionId)
-            return SessionStartResult(ok = false, error = "accessibility service unavailable")
-        }
-        service.setSoftKeyboardHidden(true)
+    }
+
+    private fun resolveMainDisplaySize(service: PhoneControlService): Pair<Int, Int> {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val defaultDisplay = dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        val displayMode = defaultDisplay?.mode
         val metrics = service.resources.displayMetrics ?: context.resources.displayMetrics
-        return SessionStartResult(
-            ok = true,
-            displayId = null,
-            screenWidth = metrics.widthPixels.coerceAtLeast(1),
-            screenHeight = metrics.heightPixels.coerceAtLeast(1),
-        )
+        val width = displayMode?.physicalWidth?.takeIf { it > 0 } ?: metrics.widthPixels.coerceAtLeast(1)
+        val height = displayMode?.physicalHeight?.takeIf { it > 0 } ?: metrics.heightPixels.coerceAtLeast(1)
+        return width to height
     }
 
     override suspend fun observe(
@@ -303,17 +342,23 @@ class AndroidSessionBackend(
         mode: DisplayMode,
         evacuate: Boolean,
     ) {
-        try {
-            if (mode == DisplayMode.Virtual) {
-                runCatching { framePump.stop() }
-                runCatching { virtualDisplayController.teardown(evacuate) }
-                runCatching { perception.resetBlackFrameCounter() }
-            } else {
-                runCatching { serviceProvider()?.setSoftKeyboardHidden(false) }
+        withContext(NonCancellable) {
+            try {
+                if (mode == DisplayMode.Virtual) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { framePump.stop() }
+                    }
+                    runCatching { virtualDisplayController.teardown(evacuate) }
+                    runCatching { perception.resetBlackFrameCounter() }
+                } else {
+                    runCatching { serviceProvider()?.setSoftKeyboardHidden(false) }
+                }
+                withContext(Dispatchers.IO) {
+                    runCatching { ShotRetention.clearAll(shotsDir) }
+                }
+            } finally {
+                PhoneControlService.releaseSessionLock(sessionId)
             }
-            runCatching { ShotRetention.clearAll(shotsDir) }
-        } finally {
-            PhoneControlService.releaseSessionLock(sessionId)
         }
     }
 }
@@ -354,11 +399,14 @@ class DeviceControlSession internal constructor(
     private var generation = 0L
     private var activeSession: ActiveSession? = null
     private var lastTerminatedOutcome: TerminatedWaitOutcome? = null
+    private val pendingTeardowns = ArrayDeque<Pair<ActiveSession, Boolean>>()
 
     private val _uiState = MutableStateFlow(DeviceSessionUiState(palette = settings.overlayPalette))
     val uiState: StateFlow<DeviceSessionUiState> = _uiState.asStateFlow()
 
     fun activeDisplayId(): Int? = synchronized(stateLock) { activeSession?.displayId }
+
+    internal fun hasActiveWaiter(): Boolean = synchronized(stateLock) { activeSession?.pendingWait?.activeWaiter == true }
 
     override suspend fun start(
         clientPid: String,
@@ -370,26 +418,26 @@ class DeviceControlSession internal constructor(
                 return@withLock errorReply("unsupported_api", "Android 11 (API 30) or higher is required")
             }
 
-            val existingToReclaim: ActiveSession? =
+            drainPendingTeardownsLocked()
+
+            val staleDetached =
                 synchronized(stateLock) {
                     val current = activeSession
                     if (current == null) {
-                        null
+                        false
                     } else {
                         val busyWait = current.paused || current.pendingWait != null
                         val idleElapsed = (nowMs() - current.lastActivityMs).coerceAtLeast(0L)
                         if (busyWait || idleElapsed < timings.staleReclaimMs) {
                             return@withLock errorReply("busy", "another device control session is active")
                         }
-                        activeSession = null
-                        current.stopping = true
-                        current.watchdogJob?.cancel()
-                        current
+                        detachForStopLocked(current, evacuate = false, recordWaitOutcome = false)
+                        true
                     }
                 }
 
-            if (existingToReclaim != null) {
-                teardownSessionLocked(existingToReclaim, evacuate = false)
+            if (staleDetached) {
+                drainPendingTeardownsLocked()
             }
 
             if (!backend.isAccessibilityReady()) {
@@ -403,6 +451,8 @@ class DeviceControlSession internal constructor(
             var mode = (resolvedMode as ModeResolution.Selected).mode
             val newGen = synchronized(stateLock) { ++generation }
             val sessionId = "dc-$newGen-${UUID.randomUUID().toString().take(8)}"
+
+            drainPendingTeardownsLocked()
 
             var startResult = backend.startSession(sessionId, mode)
             if (!startResult.ok && mode == DisplayMode.Virtual && requestedMode == DisplayMode.Auto) {
@@ -585,6 +635,9 @@ class DeviceControlSession internal constructor(
                     if (session.stopping || activeSession !== session) {
                         return@runIfNotPaused stoppedByUserReply()
                     }
+                    session.pendingWait?.let { existing ->
+                        return@runIfNotPaused waitingUserReply(session.id, existing.waitId, existing.reason)
+                    }
                     val wait =
                         PendingWait(
                             waitId = nextWaitIdLocked(session),
@@ -625,6 +678,9 @@ class DeviceControlSession internal constructor(
                 }
             }
         if (outcomeFromEnded != null) {
+            withContext(NonCancellable) {
+                drainPendingTeardowns()
+            }
             return outcomeFromEnded
         }
 
@@ -633,7 +689,12 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 session.lastActivityMs = nowMs()
                 val current = session.pendingWait
-                if (current != null && current.waitId == waitId) current else null
+                when {
+                    current == null || current.waitId != waitId -> null
+                    current.consumed -> return errorReply("wait_already_resolved", "wait '$waitId' has already been resolved")
+                    current.activeWaiter -> return errorReply("wait_already_in_progress", "wait '$waitId' already has an active waiter")
+                    else -> current
+                }
             } ?: return errorReply("invalid_wait_id", "no pending wait with id '$waitId'")
         return awaitWaitSlice(session, pending)
     }
@@ -644,32 +705,21 @@ class DeviceControlSession internal constructor(
         summary: String,
         keepAppOnMain: Boolean,
     ): SessionReply {
-        val session =
+        val (evacuate, finalSteps) =
             synchronized(stateLock) {
                 val current = activeSession
                 if (current == null || current.id != sessionId || current.stopping) {
                     return unknownSessionReply()
                 }
-                activeSession = null
-                current.stopping = true
-                current.watchdogJob?.cancel()
-                val pending = current.pendingWait
-                current.pendingWait = null
-                pending?.deferred?.complete(WaitResolution.StoppedByUser)
-                if (_uiState.value.active) {
-                    _uiState.value =
-                        _uiState.value.copy(
-                            phase = OverlayPhase.Exit,
-                            paused = false,
-                            pendingApproval = null,
-                            pendingQuestion = null,
-                        )
-                }
-                current
+                val shouldEvacuate = current.mode == DisplayMode.Virtual && keepAppOnMain
+                val stepsSnapshot = current.steps
+                detachForStopLocked(current, evacuate = shouldEvacuate, recordWaitOutcome = false)
+                shouldEvacuate to stepsSnapshot
             }
 
-        val evacuate = session.mode == DisplayMode.Virtual && keepAppOnMain
-        teardownSession(session, evacuate = evacuate)
+        withContext(NonCancellable) {
+            drainPendingTeardowns()
+        }
         val payload =
             JSONObject()
                 .put("status", "ok")
@@ -677,27 +727,35 @@ class DeviceControlSession internal constructor(
                 .put("final_status", status)
                 .put("summary", summary)
                 .put("evacuated", evacuate)
-                .put("steps", session.steps)
+                .put("steps", finalSteps)
         return SessionReply(ok = true, jsonPayload = payload.toString())
     }
 
     override suspend fun onClientClosed(clientPid: String) {
-        val session =
+        val detached =
             synchronized(stateLock) {
                 val current = activeSession
                 if (current == null || current.clientPid != clientPid) return
-                detachForStopLocked(current)
+                detachForStopLocked(current, evacuate = false)
+                true
             }
-        teardownSession(session, evacuate = false)
+        if (detached) {
+            withContext(NonCancellable) {
+                drainPendingTeardowns()
+            }
+        }
     }
 
     fun cancelActiveSession() {
-        val session =
+        val detached =
             synchronized(stateLock) {
                 val current = activeSession ?: return
-                detachForStopLocked(current)
+                detachForStopLocked(current, evacuate = false)
+                true
             }
-        launchTeardown(session, evacuate = false)
+        if (detached) {
+            launchDrainPendingTeardowns()
+        }
     }
 
     fun onUserPause() {
@@ -731,7 +789,7 @@ class DeviceControlSession internal constructor(
                     when {
                         pending == null -> OverlayPhase.Processing
                         pending.reason == WaitReason.Paused -> {
-                            pending.deferred.complete(WaitResolution.Resumed)
+                            completeWaitLocked(pending, WaitResolution.Resumed)
                             OverlayPhase.Processing
                         }
                         else -> OverlayPhase.AwaitingUser
@@ -748,21 +806,24 @@ class DeviceControlSession internal constructor(
     }
 
     fun onUserStop() {
-        val session =
+        val detached =
             synchronized(stateLock) {
                 val current = activeSession ?: return
-                detachForStopLocked(current)
+                detachForStopLocked(current, evacuate = false)
+                true
             }
-        launchTeardown(session, evacuate = false)
+        if (detached) {
+            launchDrainPendingTeardowns()
+        }
     }
 
     fun onUserApproval(decision: ApprovalOutcome) {
-        var handOffToLaunch: Pair<ActiveSession, Boolean>? = null
+        var shouldLaunchTeardown = false
         synchronized(stateLock) {
             val session = activeSession ?: return
             val pending = session.pendingWait ?: return
             if (pending.reason != WaitReason.Approval) return
-            if (!pending.deferred.complete(WaitResolution.Approval(decision))) return
+            if (!completeWaitLocked(pending, WaitResolution.Approval(decision))) return
             session.lastActivityMs = nowMs()
             if (decision == ApprovalOutcome.HandOffToMain) {
                 val evacuate = session.mode == DisplayMode.Virtual
@@ -784,7 +845,8 @@ class DeviceControlSession internal constructor(
                 session.stopping = true
                 session.watchdogJob?.cancel()
                 session.pendingWait = null
-                handOffToLaunch = session to evacuate
+                enqueueTeardownLocked(session, evacuate)
+                shouldLaunchTeardown = true
             } else {
                 updateUiLocked(session) {
                     copy(
@@ -794,8 +856,8 @@ class DeviceControlSession internal constructor(
                 }
             }
         }
-        handOffToLaunch?.let { (session, evacuate) ->
-            launchTeardown(session, evacuate = evacuate)
+        if (shouldLaunchTeardown) {
+            launchDrainPendingTeardowns()
         }
     }
 
@@ -804,7 +866,7 @@ class DeviceControlSession internal constructor(
             val session = activeSession ?: return
             val pending = session.pendingWait ?: return
             if (pending.reason != WaitReason.Question) return
-            if (!pending.deferred.complete(WaitResolution.Answer(answer))) return
+            if (!completeWaitLocked(pending, WaitResolution.Answer(answer))) return
             session.lastActivityMs = nowMs()
             updateUiLocked(session) {
                 copy(
@@ -816,13 +878,16 @@ class DeviceControlSession internal constructor(
     }
 
     fun onScreenOff() {
-        val session =
+        val detached =
             synchronized(stateLock) {
                 val current = activeSession ?: return
                 if (current.mode != DisplayMode.Main) return
-                detachForStopLocked(current)
+                detachForStopLocked(current, evacuate = false)
+                true
             }
-        launchTeardown(session, evacuate = false)
+        if (detached) {
+            launchDrainPendingTeardowns()
+        }
     }
 
     private suspend fun resolveMode(requestedMode: DisplayMode): ModeResolution {
@@ -890,7 +955,7 @@ class DeviceControlSession internal constructor(
             return SessionReply(ok = false, jsonPayload = payload.toString())
         }
 
-        val (screenChanged, lumaDelta, stuckCount, intervened) =
+        val (screenChanged, lumaDelta, stuckCount, intervened, stepSnapshot) =
             synchronized(stateLock) {
                 val prevHash = session.prevTreeHash
                 val prevLuma = session.prevLuma
@@ -919,7 +984,7 @@ class DeviceControlSession internal constructor(
                 }
                 val wasIntervened = session.userIntervened
                 session.userIntervened = false
-                ObserveDelta(changed, delta ?: 0, session.stuckCount, wasIntervened)
+                ObserveDelta(changed, delta ?: 0, session.stuckCount, wasIntervened, session.steps)
             }
 
         val imageBase64 = obs.imageBytes?.takeIf { it.isNotEmpty() }?.let { Base64.getEncoder().encodeToString(it) }
@@ -943,7 +1008,7 @@ class DeviceControlSession internal constructor(
                 .put("user_intervened", intervened)
                 .put("screenshot_path", backend.guestScreenshotPath(obs.shotFile) ?: JSONObject.NULL)
                 .put("nodes_text", obs.nodesText)
-                .put("step", session.steps)
+                .put("step", stepSnapshot)
                 .put("max_steps", session.maxSteps)
 
         return SessionReply(
@@ -1020,6 +1085,9 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 if (session.stopping || activeSession !== session) return stoppedByUserReply()
                 if (session.steps >= session.maxSteps) return maxStepsReply(session.maxSteps)
+                if (isPaymentTap && session.paymentClickedSinceObserve) {
+                    return errorReply("repeated_payment_blocked", "payment action already tapped; observe a changed screen first")
+                }
                 session.lastActivityMs = nowMs()
                 updateUiLocked(session) {
                     copy(
@@ -1214,6 +1282,9 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 if (session.stopping || activeSession !== session) return stoppedByUserReply()
                 if (session.steps >= session.maxSteps) return maxStepsReply(session.maxSteps)
+                if (isPaymentSwipe && session.paymentClickedSinceObserve) {
+                    return errorReply("repeated_payment_blocked", "payment action already triggered; observe a changed screen first")
+                }
                 session.lastActivityMs = nowMs()
                 updateUiLocked(session) { copy(phase = OverlayPhase.Acting) }
                 ActSnapshot(session.lastNodes, session.lastScale, session.screenWidth, session.screenHeight)
@@ -1379,6 +1450,9 @@ class DeviceControlSession internal constructor(
         val pending =
             synchronized(stateLock) {
                 if (session.stopping || activeSession !== session) return stoppedByUserReply()
+                session.pendingWait?.let { existing ->
+                    return waitingUserReply(session.id, existing.waitId, existing.reason)
+                }
                 val wait =
                     PendingWait(
                         waitId = nextWaitIdLocked(session),
@@ -1410,53 +1484,67 @@ class DeviceControlSession internal constructor(
         session: ActiveSession,
         pending: PendingWait,
     ): SessionReply {
-        synchronized(stateLock) {
-            pending.waiters++
-        }
-        val resolution: WaitResolution? =
-            try {
-                if (pending.deferred.isCompleted) {
-                    pending.deferred.await()
-                } else {
-                    val elapsed = (nowMs() - pending.createdAtMs).coerceAtLeast(0L)
-                    val remainingTotal = (timings.approvalTimeoutMs - elapsed).coerceAtLeast(0L)
-                    if (remainingTotal == 0L) {
-                        null
-                    } else {
-                        val sliceMs = minOf(timings.longPollMs, remainingTotal)
-                        withTimeoutOrNull(sliceMs) { pending.deferred.await() }
-                            ?: if (pending.deferred.isCompleted) pending.deferred.await() else null
-                    }
+        val initialResolved: WaitResolution? =
+            synchronized(stateLock) {
+                if (pending.consumed) {
+                    return errorReply("wait_already_resolved", "wait '${pending.waitId}' has already been resolved")
                 }
-            } finally {
-                synchronized(stateLock) {
-                    pending.waiters = (pending.waiters - 1).coerceAtLeast(0)
+                if (pending.activeWaiter) {
+                    return errorReply("wait_already_in_progress", "wait '${pending.waitId}' already has an active waiter")
                 }
+                pending.activeWaiter = true
+                pending.resolvedValue
             }
 
-        if (resolution == null) {
-            val expired = (nowMs() - pending.createdAtMs).coerceAtLeast(0L) >= timings.approvalTimeoutMs
-            if (expired) {
-                synchronized(stateLock) {
+        try {
+            if (initialResolved == null) {
+                val elapsed = (nowMs() - pending.createdAtMs).coerceAtLeast(0L)
+                val remainingTotal = (timings.approvalTimeoutMs - elapsed).coerceAtLeast(0L)
+                if (remainingTotal > 0L) {
+                    val sliceMs = minOf(timings.longPollMs, remainingTotal)
+                    withTimeoutOrNull(sliceMs) { pending.deferred.await() }
+                }
+            }
+        } finally {
+            synchronized(stateLock) {
+                pending.activeWaiter = false
+            }
+        }
+
+        val resolution: WaitResolution =
+            synchronized(stateLock) {
+                if (pending.consumed) {
+                    return errorReply("wait_already_resolved", "wait '${pending.waitId}' has already been resolved")
+                }
+                val resolved = pending.resolvedValue
+                if (resolved != null) {
+                    pending.consumed = true
                     if (session.pendingWait === pending) {
                         session.pendingWait = null
                     }
                     session.lastActivityMs = nowMs()
-                    updateUiLocked(session) {
-                        copy(
-                            pendingApproval = null,
-                            pendingQuestion = null,
-                            phase = if (session.paused) OverlayPhase.Manual else OverlayPhase.Processing,
-                        )
+                    resolved
+                } else {
+                    val expired = (nowMs() - pending.createdAtMs).coerceAtLeast(0L) >= timings.approvalTimeoutMs
+                    if (expired) {
+                        pending.consumed = true
+                        if (session.pendingWait === pending) {
+                            session.pendingWait = null
+                        }
+                        session.lastActivityMs = nowMs()
+                        updateUiLocked(session) {
+                            copy(
+                                pendingApproval = null,
+                                pendingQuestion = null,
+                                phase = if (session.paused) OverlayPhase.Manual else OverlayPhase.Processing,
+                            )
+                        }
+                        return errorReply("approval_timeout", "user did not respond within timeout")
                     }
+                    session.lastActivityMs = nowMs()
+                    return waitingUserReply(session.id, pending.waitId, pending.reason)
                 }
-                return errorReply("approval_timeout", "user did not respond within timeout")
             }
-            synchronized(stateLock) {
-                session.lastActivityMs = nowMs()
-            }
-            return waitingUserReply(session.id, pending.waitId, pending.reason)
-        }
 
         return when (resolution) {
             WaitResolution.StoppedByUser -> {
@@ -1468,12 +1556,6 @@ class DeviceControlSession internal constructor(
                 stoppedByUserReply()
             }
             is WaitResolution.Approval -> {
-                synchronized(stateLock) {
-                    if (session.pendingWait === pending) {
-                        session.pendingWait = null
-                    }
-                    session.lastActivityMs = nowMs()
-                }
                 when (resolution.outcome) {
                     ApprovalOutcome.Allow -> {
                         synchronized(stateLock) {
@@ -1509,17 +1591,15 @@ class DeviceControlSession internal constructor(
                                 lastTerminatedOutcome = null
                             }
                         }
-                        teardownSession(session, evacuate = evacuate)
+                        withContext(NonCancellable) {
+                            drainPendingTeardowns()
+                        }
                         handedOffReply(session.id, evacuated = evacuate)
                     }
                 }
             }
             is WaitResolution.Answer -> {
                 synchronized(stateLock) {
-                    if (session.pendingWait === pending) {
-                        session.pendingWait = null
-                    }
-                    session.lastActivityMs = nowMs()
                     updateUiLocked(session) {
                         copy(
                             pendingQuestion = null,
@@ -1544,10 +1624,6 @@ class DeviceControlSession internal constructor(
             }
             WaitResolution.Resumed -> {
                 synchronized(stateLock) {
-                    if (session.pendingWait === pending) {
-                        session.pendingWait = null
-                    }
-                    session.lastActivityMs = nowMs()
                     updateUiLocked(session) {
                         copy(
                             paused = false,
@@ -1566,6 +1642,16 @@ class DeviceControlSession internal constructor(
                     )
             }
         }
+    }
+
+    private fun completeWaitLocked(
+        pending: PendingWait,
+        resolution: WaitResolution,
+    ): Boolean {
+        if (pending.consumed || pending.resolvedValue != null) return false
+        pending.resolvedValue = resolution
+        pending.deferred.complete(resolution)
+        return true
     }
 
     private fun resolveTypeGuard(
@@ -1591,7 +1677,11 @@ class DeviceControlSession internal constructor(
             }
         }
 
-    private fun detachForStopLocked(session: ActiveSession): ActiveSession {
+    private fun detachForStopLocked(
+        session: ActiveSession,
+        evacuate: Boolean,
+        recordWaitOutcome: Boolean = true,
+    ): ActiveSession {
         updateUiLocked(session) {
             copy(
                 phase = OverlayPhase.Exit,
@@ -1608,32 +1698,50 @@ class DeviceControlSession internal constructor(
         val pending = session.pendingWait
         session.pendingWait = null
         if (pending != null) {
-            lastTerminatedOutcome =
-                TerminatedWaitOutcome(
-                    sessionId = session.id,
-                    waitId = pending.waitId,
-                    reply = stoppedByUserReply(),
-                )
-            pending.deferred.complete(WaitResolution.StoppedByUser)
+            if (recordWaitOutcome) {
+                lastTerminatedOutcome =
+                    TerminatedWaitOutcome(
+                        sessionId = session.id,
+                        waitId = pending.waitId,
+                        reply = stoppedByUserReply(),
+                    )
+            }
+            completeWaitLocked(pending, WaitResolution.StoppedByUser)
         }
+        enqueueTeardownLocked(session, evacuate)
         return session
     }
 
-    private fun launchTeardown(
+    private fun enqueueTeardownLocked(
         session: ActiveSession,
         evacuate: Boolean,
     ) {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            teardownSession(session, evacuate = evacuate)
+        if (!session.teardownEnqueued && !session.tornDown) {
+            session.teardownEnqueued = true
+            pendingTeardowns.addLast(session to evacuate)
         }
     }
 
-    private suspend fun teardownSession(
-        session: ActiveSession,
-        evacuate: Boolean,
-    ) {
+    private fun launchDrainPendingTeardowns() {
+        scope.launch(Dispatchers.IO) {
+            withContext(NonCancellable) {
+                drainPendingTeardowns()
+            }
+        }
+    }
+
+    private suspend fun drainPendingTeardowns() {
         lifecycleMutex.withLock {
-            teardownSessionLocked(session, evacuate = evacuate)
+            drainPendingTeardownsLocked()
+        }
+    }
+
+    private suspend fun drainPendingTeardownsLocked() {
+        withContext(NonCancellable) {
+            while (true) {
+                val next = synchronized(stateLock) { pendingTeardowns.removeFirstOrNull() } ?: break
+                teardownSessionLocked(next.first, evacuate = next.second)
+            }
         }
     }
 
@@ -1654,19 +1762,21 @@ class DeviceControlSession internal constructor(
             }
         if (!shouldRun) return
 
-        try {
-            runCatching { backend.teardown(session.id, session.mode, evacuate) }
-        } finally {
-            synchronized(stateLock) {
-                if (activeSession == null || activeSession === session) {
-                    activeSession = null
-                    _uiState.value = DeviceSessionUiState(palette = settings.overlayPalette)
+        withContext(NonCancellable) {
+            try {
+                runCatching { backend.teardown(session.id, session.mode, evacuate) }
+            } finally {
+                synchronized(stateLock) {
+                    if (activeSession == null || activeSession === session) {
+                        activeSession = null
+                        _uiState.value = DeviceSessionUiState(palette = settings.overlayPalette)
+                    }
                 }
+                if (session.mode == DisplayMode.Main) {
+                    runCatching { onMainSessionEnd() }
+                }
+                runCatching { onSessionEnd() }
             }
-            if (session.mode == DisplayMode.Main) {
-                runCatching { onMainSessionEnd() }
-            }
-            runCatching { onSessionEnd() }
         }
     }
 
@@ -1683,8 +1793,10 @@ class DeviceControlSession internal constructor(
                         delay(waitMs)
                     }
                     val expired = detachIfIdleExpired(expectedGen, idleLimitMs)
-                    if (expired != null) {
-                        teardownSession(expired, evacuate = false)
+                    if (expired) {
+                        withContext(NonCancellable) {
+                            drainPendingTeardowns()
+                        }
                         break
                     }
                 }
@@ -1708,17 +1820,18 @@ class DeviceControlSession internal constructor(
     private fun detachIfIdleExpired(
         expectedGen: Long,
         idleLimitMs: Long,
-    ): ActiveSession? =
+    ): Boolean =
         synchronized(stateLock) {
             val current = activeSession
             if (current == null || current.generation != expectedGen || current.stopping) {
-                null
+                false
             } else {
                 val elapsed = (nowMs() - current.lastActivityMs).coerceAtLeast(0L)
                 if (elapsed >= idleLimitMs) {
-                    detachForStopLocked(current)
+                    detachForStopLocked(current, evacuate = false)
+                    true
                 } else {
-                    null
+                    false
                 }
             }
         }
@@ -1861,7 +1974,9 @@ class DeviceControlSession internal constructor(
         val deferred: CompletableDeferred<WaitResolution> = CompletableDeferred(),
         val onApprovedExecute: (suspend () -> SessionReply)? = null,
         val onResumedExecute: (suspend () -> SessionReply)? = null,
-        var waiters: Int = 0,
+        var activeWaiter: Boolean = false,
+        var consumed: Boolean = false,
+        var resolvedValue: WaitResolution? = null,
     )
 
     private data class TerminatedWaitOutcome(
@@ -1875,6 +1990,7 @@ class DeviceControlSession internal constructor(
         val lumaDelta: Int,
         val stuckCount: Int,
         val userIntervened: Boolean,
+        val steps: Int,
     )
 
     private data class TapSnapshot(
@@ -1931,6 +2047,7 @@ class DeviceControlSession internal constructor(
         var pendingWait: PendingWait? = null,
         var watchdogJob: Job? = null,
         var stopping: Boolean = false,
+        var teardownEnqueued: Boolean = false,
         var tornDown: Boolean = false,
     ) {
         fun screenArea(): Long = screenWidth.toLong() * screenHeight.toLong()

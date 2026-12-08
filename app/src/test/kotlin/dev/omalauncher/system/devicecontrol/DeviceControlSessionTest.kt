@@ -1,12 +1,14 @@
 package dev.omalauncher.system.devicecontrol
 
 import android.content.SharedPreferences
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -121,7 +123,7 @@ class DeviceControlSessionTest {
 
                 clock += 25_000L
                 val waitDeferred = async { sessionAllow.waitForUser(sidAllow, waitIdAllow) }
-                awaitUntil { backendAllow.tapCalls == 0 && sessionAllow.uiState.value.pendingApproval != null }
+                awaitUntil { sessionAllow.hasActiveWaiter() }
                 sessionAllow.onUserApproval(ApprovalOutcome.Allow)
                 val allowedReply = waitDeferred.await()
                 assertTrue(allowedReply.ok)
@@ -139,7 +141,7 @@ class DeviceControlSessionTest {
                 sessionHandOff.observe(sidHandOff, forceGrid = false)
 
                 val handOffDeferred = async { sessionHandOff.tap(sidHandOff, index = 1, text = null, x = null, y = null, reason = "pay") }
-                awaitUntil { sessionHandOff.uiState.value.pendingApproval != null }
+                awaitUntil { sessionHandOff.hasActiveWaiter() }
                 sessionHandOff.onUserApproval(ApprovalOutcome.HandOffToMain)
                 val handOffReply = handOffDeferred.await()
                 assertTrue(handOffReply.ok)
@@ -157,7 +159,7 @@ class DeviceControlSessionTest {
                 sessionDeny.observe(sidDeny, forceGrid = false)
 
                 val denyDeferred = async { sessionDeny.tap(sidDeny, index = 1, text = null, x = null, y = null, reason = "pay") }
-                awaitUntil { sessionDeny.uiState.value.pendingApproval != null }
+                awaitUntil { sessionDeny.hasActiveWaiter() }
                 sessionDeny.onUserApproval(ApprovalOutcome.Deny)
                 val denyReply = denyDeferred.await()
                 assertTrue(denyReply.ok)
@@ -382,12 +384,13 @@ class DeviceControlSessionTest {
 
                 val sid2 = JSONObject(session.start("pid-200", "goal 2", DisplayMode.Auto).jsonPayload).getString("session_id")
                 val waitCancel = async { session.askUser(sid2, "Enter code?") }
-                awaitUntil { session.uiState.value.pendingQuestion != null }
+                awaitUntil { session.hasActiveWaiter() }
 
                 session.cancelActiveSession()
                 val cancelReply = waitCancel.await()
                 assertFalse(cancelReply.ok)
                 assertEquals("stopped_by_user", JSONObject(cancelReply.jsonPayload).getString("status"))
+                awaitUntil { backend.teardowns.size == 2 && !session.uiState.value.active }
                 assertEquals(listOf(false, false), backend.teardowns)
                 assertFalse(session.uiState.value.active)
             } finally {
@@ -423,7 +426,7 @@ class DeviceControlSessionTest {
                 assertEquals(0, backend.tapCalls)
 
                 val waitJob = async { session.waitForUser(sid, waitId) }
-                awaitUntil { session.uiState.value.paused }
+                awaitUntil { session.hasActiveWaiter() }
                 session.onUserResume()
                 val resumedReply = waitJob.await()
                 assertTrue(resumedReply.ok)
@@ -441,12 +444,12 @@ class DeviceControlSessionTest {
 
                 session.onUserPause()
                 val stopWait = async { session.tap(sid, index = 1, text = null, x = null, y = null, reason = "again") }
-                awaitUntil { session.uiState.value.paused }
-                delay(5L)
+                awaitUntil { session.hasActiveWaiter() }
                 session.onUserStop()
                 val stopped = stopWait.await()
                 assertFalse(stopped.ok)
                 assertEquals("stopped_by_user", JSONObject(stopped.jsonPayload).getString("status"))
+                awaitUntil { backend.teardowns.isNotEmpty() && !session.uiState.value.active }
                 assertEquals(listOf(false), backend.teardowns)
                 assertFalse(session.uiState.value.active)
             } finally {
@@ -521,12 +524,13 @@ class DeviceControlSessionTest {
                 val mainSid = JSONObject(mainSession.start("p1", "main task", DisplayMode.Main).jsonPayload).getString("session_id")
                 assertEquals(1, mainStarts)
                 val mainWait = async { mainSession.askUser(mainSid, "Wait?") }
-                awaitUntil { mainSession.uiState.value.pendingQuestion != null }
+                awaitUntil { mainSession.hasActiveWaiter() }
 
                 mainSession.onScreenOff()
                 val mainWaitReply = mainWait.await()
                 assertFalse(mainWaitReply.ok)
                 assertEquals("stopped_by_user", JSONObject(mainWaitReply.jsonPayload).getString("status"))
+                awaitUntil { mainBackend.teardowns.isNotEmpty() && !mainSession.uiState.value.active && sessionEnds == 1 }
                 assertEquals(listOf(false), mainBackend.teardowns)
                 assertEquals(1, mainEnds)
                 assertEquals(1, sessionEnds)
@@ -684,12 +688,12 @@ class DeviceControlSessionTest {
                 val parked = session.tap(sid, index = 2, text = null, x = null, y = null, reason = "checkout")
                 val waitId = JSONObject(parked.jsonPayload).getString("wait_id")
                 session.onUserApproval(ApprovalOutcome.HandOffToMain)
-                assertEquals(listOf(true), backend.teardowns)
-                assertFalse(session.uiState.value.active)
                 val pollAfterHandOff = session.waitForUser(sid, waitId)
                 assertTrue(pollAfterHandOff.ok)
                 assertEquals("handed_off_to_user", JSONObject(pollAfterHandOff.jsonPayload).getString("status"))
                 assertTrue(JSONObject(pollAfterHandOff.jsonPayload).getBoolean("evacuated"))
+                assertEquals(listOf(true), backend.teardowns)
+                assertFalse(session.uiState.value.active)
 
                 backend.failVirtualStart = true
                 val fallbackStart = session.start("pid-fb", "auto fallback", DisplayMode.Auto)
@@ -697,6 +701,156 @@ class DeviceControlSessionTest {
                 val fbJson = JSONObject(fallbackStart.jsonPayload)
                 assertEquals("main", fbJson.getString("mode"))
                 session.finish(fbJson.getString("session_id"), "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun detachedSuspendingTeardownCompletesBeforeSubsequentStart() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session = DeviceControlSession(backend, newSettings(), scope)
+                val sid1 = startVirtual(session)
+
+                val teardownStarted = CompletableDeferred<Unit>()
+                val teardownGate = CompletableDeferred<Unit>()
+                backend.teardownStarted = teardownStarted
+                backend.teardownGate = teardownGate
+
+                session.onUserStop()
+                teardownStarted.await()
+
+                val nextStart = async { session.start("pid-2", "second goal", DisplayMode.Auto) }
+                delay(30L)
+                assertFalse(nextStart.isCompleted)
+                assertEquals(listOf("start:$sid1", "teardown_enter:$sid1"), backend.lifecycleEvents.toList())
+
+                teardownGate.complete(Unit)
+                val startedReply = nextStart.await()
+                assertTrue(startedReply.ok)
+                val sid2 = JSONObject(startedReply.jsonPayload).getString("session_id")
+                assertNotEquals(sid1, sid2)
+                assertTrue(session.uiState.value.active)
+                assertEquals(
+                    listOf("start:$sid1", "teardown_enter:$sid1", "teardown_exit:$sid1", "start:$sid2"),
+                    backend.lifecycleEvents.toList(),
+                )
+
+                backend.teardownStarted = null
+                backend.teardownGate = null
+                session.finish(sid2, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun concurrentWaitForUserOnSameWaitIdExecutesPaymentStrictlyOnce() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val timings = SessionTimings(longPollMs = 30L)
+                val payNode = UiNode("pay", "Button", "Оплатить", null, null, ScreenBounds(40, 1800, 920, 120), true, false, false, false)
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                backend.nextObservation = sampleObservation(DisplayMode.Virtual, mapOf(1 to payNode), hash = "p1", lumaByte = 40)
+
+                val session = DeviceControlSession(backend, newSettings(), scope, timings = timings)
+                val sid = startVirtual(session)
+                session.observe(sid, forceGrid = false)
+
+                val parked = session.tap(sid, index = 1, text = null, x = null, y = null, reason = "pay")
+                val waitId = JSONObject(parked.jsonPayload).getString("wait_id")
+
+                val waiter1 = async { session.waitForUser(sid, waitId) }
+                awaitUntil { session.hasActiveWaiter() }
+                val duplicateWhileWaiting = session.waitForUser(sid, waitId)
+                assertFalse(duplicateWhileWaiting.ok)
+                assertEquals("wait_already_in_progress", JSONObject(duplicateWhileWaiting.jsonPayload).getString("status"))
+
+                session.onUserApproval(ApprovalOutcome.Allow)
+                val r1 = waiter1.await()
+                assertTrue(r1.ok)
+                assertEquals("ok", JSONObject(r1.jsonPayload).getString("status"))
+                assertEquals(1, backend.tapCalls)
+
+                val staleWaitAgain = session.waitForUser(sid, waitId)
+                assertFalse(staleWaitAgain.ok)
+                assertEquals(1, backend.tapCalls)
+
+                backend.nextObservation = sampleObservation(DisplayMode.Virtual, mapOf(1 to payNode), hash = "p2", lumaByte = 150)
+                session.observe(sid, forceGrid = false)
+
+                val parked2 = session.tap(sid, index = 1, text = null, x = null, y = null, reason = "pay 2")
+                val waitId2 = JSONObject(parked2.jsonPayload).getString("wait_id")
+                session.onUserApproval(ApprovalOutcome.Allow)
+
+                val raceA = async(Dispatchers.Default) { session.waitForUser(sid, waitId2) }
+                val raceB = async(Dispatchers.Default) { session.waitForUser(sid, waitId2) }
+                val results = listOf(raceA.await(), raceB.await())
+                assertEquals(1, results.count { it.ok })
+                assertEquals(1, results.count { !it.ok })
+                assertEquals(2, backend.tapCalls)
+
+                session.finish(sid, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun cancelledFinishCompletesTeardownAndUserDecisionBeatsExpiryRace() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                var ends = 0
+                var clock = 5_000L
+                val timings = SessionTimings(longPollMs = 30L, approvalTimeoutMs = 180_000L)
+                val payNode = UiNode("pay", "Button", "Buy now", null, null, ScreenBounds(40, 1800, 920, 120), true, false, false, false)
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                backend.nextObservation = sampleObservation(DisplayMode.Virtual, mapOf(1 to payNode), hash = "r1", lumaByte = 40)
+
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        nowMs = { clock },
+                        timings = timings,
+                        onSessionEnd = { ends++ },
+                    )
+                val sid = startVirtual(session)
+                session.observe(sid, forceGrid = false)
+
+                val parked = session.tap(sid, index = 1, text = null, x = null, y = null, reason = "buy")
+                val waitId = JSONObject(parked.jsonPayload).getString("wait_id")
+                session.onUserApproval(ApprovalOutcome.Allow)
+                clock += 200_000L
+                val resolved = session.waitForUser(sid, waitId)
+                assertTrue(resolved.ok)
+                assertEquals("ok", JSONObject(resolved.jsonPayload).getString("status"))
+                assertEquals(1, backend.tapCalls)
+
+                val teardownStarted = CompletableDeferred<Unit>()
+                val teardownGate = CompletableDeferred<Unit>()
+                backend.teardownStarted = teardownStarted
+                backend.teardownGate = teardownGate
+
+                val callerJob =
+                    launch(Dispatchers.Default) {
+                        session.finish(sid, "done", "cancelled caller", keepAppOnMain = true)
+                    }
+                teardownStarted.await()
+                callerJob.cancel()
+                delay(20L)
+                teardownGate.complete(Unit)
+                callerJob.join()
+
+                assertEquals(listOf(true), backend.teardowns)
+                assertEquals(1, ends)
+                assertFalse(session.uiState.value.active)
             } finally {
                 scope.cancel()
             }
@@ -790,6 +944,9 @@ private class FakeSessionBackend(
     var tapCalls = 0
     var typeCalls = 0
     var failVirtualStart = false
+    var teardownStarted: CompletableDeferred<Unit>? = null
+    var teardownGate: CompletableDeferred<Unit>? = null
+    val lifecycleEvents = CopyOnWriteArrayList<String>()
     val swipeCalls = CopyOnWriteArrayList<Boolean>()
     val teardowns = CopyOnWriteArrayList<Boolean>()
     val pauseEvents = CopyOnWriteArrayList<Pair<DisplayMode, Boolean>>()
@@ -808,6 +965,7 @@ private class FakeSessionBackend(
         if (mode == DisplayMode.Virtual && failVirtualStart) {
             return SessionStartResult(ok = false, error = "vd bind failed")
         }
+        lifecycleEvents.add("start:$sessionId")
         return SessionStartResult(
             ok = true,
             displayId = if (mode == DisplayMode.Virtual) 7 else null,
@@ -901,7 +1059,11 @@ private class FakeSessionBackend(
         mode: DisplayMode,
         evacuate: Boolean,
     ) {
+        lifecycleEvents.add("teardown_enter:$sessionId")
+        teardownStarted?.complete(Unit)
+        teardownGate?.await()
         teardowns.add(evacuate)
+        lifecycleEvents.add("teardown_exit:$sessionId")
     }
 }
 
