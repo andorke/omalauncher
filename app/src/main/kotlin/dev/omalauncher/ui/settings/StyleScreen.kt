@@ -82,9 +82,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.omalauncher.BuildConfig
 import dev.omalauncher.apps.IconPack
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
+import dev.omalauncher.overlay.LEFT_FEED_AUTO
+import dev.omalauncher.overlay.LEFT_FEED_OFF
+import dev.omalauncher.overlay.OverlayStatus
+import dev.omalauncher.overlay.isGoogleAppProvider
+import dev.omalauncher.overlay.queryOverlayProviders
 import dev.omalauncher.linux.LauncherFont
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.TerminalFont
@@ -219,6 +225,7 @@ fun StyleScreen(
             if (style.style[Style.RECENT_APPS]) BarFileOption(runtime, onAgent, STRIP_TEXTS)
             Flag(R.string.style_empty_page_left, R.string.style_shown, R.string.style_hidden, style, Style.EMPTY_PAGE_LEFT)
             Flag(R.string.style_empty_page_right, R.string.style_shown, R.string.style_hidden, style, Style.EMPTY_PAGE_RIGHT)
+            LeftFeedOption(runtime)
             CountOption(R.string.style_columns, Style.COLUMNS, style)
             Flag(R.string.style_pages, R.string.style_pages_one, R.string.style_pages_auto, style, Style.FORCE_SINGLE_PAGE)
             Flag(R.string.style_cover_screen, R.string.style_cover_upright, R.string.style_cover_turned, style, Style.COVER_SCREEN)
@@ -745,6 +752,61 @@ private fun Heading(
             BasicText(stringResource(text), style = Mono.copy(color = Palette.accent), softWrap = false)
         }
     }
+}
+
+@Composable
+private fun LeftFeedOption(runtime: Runtime) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        val found = withContext(Dispatchers.IO) { queryOverlayProviders(context, BuildConfig.DEBUG) }
+        runtime.overlay.updateProviders(found)
+    }
+    val style = runtime.style
+    val providers = runtime.overlay.providers
+    val selected = style.style[Style.LEFT_FEED]
+    val autoLabel = stringResource(R.string.style_left_feed_auto)
+    val offLabel = stringResource(R.string.style_off)
+    val labelCounts = providers.groupingBy { it.label }.eachCount()
+    val providerNames =
+        providers.associate { provider ->
+            val disambiguated =
+                if ((labelCounts[provider.label] ?: 0) > 1) "${provider.label} (${provider.packageName})" else provider.label
+            provider.packageName to disambiguated
+        }
+    val options =
+        buildList {
+            add(LEFT_FEED_AUTO)
+            add(LEFT_FEED_OFF)
+            addAll(providers.map { it.packageName })
+            if (selected != LEFT_FEED_AUTO && selected != LEFT_FEED_OFF && selected !in providerNames) add(selected)
+        }
+    val label = { value: String ->
+        when (value) {
+            LEFT_FEED_AUTO -> autoLabel
+            LEFT_FEED_OFF -> offLabel
+            else -> providerNames[value] ?: value
+        }
+    }
+    DropdownOption(
+        stringResource(R.string.style_left_feed),
+        value = { BasicText(label(selected), Modifier.weight(1f, fill = false), style = Mono.copy(color = Palette.foreground), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    ) { close ->
+        ChoicePopup(options, selected, BelowAnchorStart, onDismiss = close, onPick = { value -> style.update { it.with(Style.LEFT_FEED, value) } }, label = label)
+    }
+    val statusText =
+        when (val status = runtime.overlay.status) {
+            OverlayStatus.Disabled -> stringResource(R.string.style_left_feed_status_off)
+            OverlayStatus.NoProvider -> stringResource(R.string.style_left_feed_status_none)
+            is OverlayStatus.Connecting -> stringResource(R.string.style_left_feed_status_connecting, status.provider.label)
+            is OverlayStatus.Connected -> stringResource(R.string.style_left_feed_status_connected, status.provider.label)
+            is OverlayStatus.RejectedByProvider ->
+                if (isGoogleAppProvider(status.provider.packageName)) {
+                    stringResource(R.string.style_left_feed_status_rejected_google)
+                } else {
+                    stringResource(R.string.style_left_feed_status_rejected, status.provider.label)
+                }
+        }
+    OptionHint(statusText, Modifier.padding(bottom = 4.dp))
 }
 
 @Composable

@@ -79,6 +79,10 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <intent>
+            <action android:name="com.android.launcher3.WINDOW_OVERLAY" />
+            <data android:scheme="app" />
+        </intent>
     </queries>
 
     <application

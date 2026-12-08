@@ -266,4 +266,15 @@ class StyleTest {
         val headers = StyleFile.defaultsText().lines().filter { it.startsWith("[") && it.endsWith("]") }
         assertEquals(headers.distinct(), headers)
     }
+
+    @Test fun leftFeedDefaultsToAutoAndRoundTripsInHomeSection() {
+        assertEquals("auto", Style()[Style.LEFT_FEED])
+        val parsed = StyleFile.decode(Toml.parse("[home]\nleft-feed = \"com.amirzaidi.aidlbridge\"\n"))
+        assertEquals(emptyList<String>(), parsed.problems)
+        assertEquals("com.amirzaidi.aidlbridge", parsed.style[Style.LEFT_FEED])
+        val off = StyleFile.decode(Toml.parse("[home]\nleft-feed = \"off\"\n"))
+        assertEquals("off", off.style[Style.LEFT_FEED])
+        val headers = StyleFile.defaultsText().lines().filter { it.startsWith("[") && it.endsWith("]") }
+        assertEquals(headers.distinct(), headers)
+    }
 }

@@ -25,6 +25,14 @@
     <string name="style_hidden">masqué</string>
     <string name="style_empty_page_left">page vide à gauche</string>
     <string name="style_empty_page_right">page vide à droite</string>
+    <string name="style_left_feed">flux à gauche</string>
+    <string name="style_left_feed_auto">auto</string>
+    <string name="style_left_feed_status_off">désactivé</string>
+    <string name="style_left_feed_status_none">aucun fournisseur de flux compatible installé</string>
+    <string name="style_left_feed_status_connecting">connexion à %1$s…</string>
+    <string name="style_left_feed_status_connected">connecté · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google bloque la connexion directe en version release · installe Pixel Bridge ou Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s a refusé la connexion de superposition</string>
     <string name="style_columns">colonnes</string>
     <string name="style_pages">pages</string>
     <string name="style_pages_one">une</string>

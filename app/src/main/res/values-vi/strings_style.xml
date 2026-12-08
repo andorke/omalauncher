@@ -29,6 +29,14 @@
     <string name="style_hidden">ẩn</string>
     <string name="style_empty_page_left">trang trống bên trái</string>
     <string name="style_empty_page_right">trang trống bên phải</string>
+    <string name="style_left_feed">bảng tin bên trái</string>
+    <string name="style_left_feed_auto">tự động</string>
+    <string name="style_left_feed_status_off">tắt</string>
+    <string name="style_left_feed_status_none">chưa cài trình cung cấp bảng tin tương thích</string>
+    <string name="style_left_feed_status_connecting">đang kết nối %1$s…</string>
+    <string name="style_left_feed_status_connected">đã kết nối · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google chặn kết nối trực tiếp ở bản phát hành · hãy cài Pixel Bridge hoặc Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s đã từ chối kết nối lớp phủ</string>
     <string name="style_columns">cột</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">trang</string>

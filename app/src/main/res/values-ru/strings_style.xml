@@ -25,6 +25,14 @@
     <string name="style_hidden">не показывать</string>
     <string name="style_empty_page_left">пустая страница слева</string>
     <string name="style_empty_page_right">пустая страница справа</string>
+    <string name="style_left_feed">лента слева</string>
+    <string name="style_left_feed_auto">авто</string>
+    <string name="style_left_feed_status_off">отключена</string>
+    <string name="style_left_feed_status_none">совместимый провайдер ленты не установлен</string>
+    <string name="style_left_feed_status_connecting">подключение к %1$s…</string>
+    <string name="style_left_feed_status_connected">подключено · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google блокирует прямое подключение в release-сборке · установите Pixel Bridge или Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s отклонил подключение ленты</string>
     <string name="style_columns">столбцы</string>
     <string name="style_pages">страницы</string>
     <string name="style_pages_one">одна</string>

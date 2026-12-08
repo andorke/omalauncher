@@ -25,6 +25,14 @@
     <string name="style_hidden">не показувати</string>
     <string name="style_empty_page_left">порожня сторінка зліва</string>
     <string name="style_empty_page_right">порожня сторінка справа</string>
+    <string name="style_left_feed">стрічка зліва</string>
+    <string name="style_left_feed_auto">авто</string>
+    <string name="style_left_feed_status_off">вимкнено</string>
+    <string name="style_left_feed_status_none">сумісний провайдер стрічки не встановлено</string>
+    <string name="style_left_feed_status_connecting">підключення до %1$s…</string>
+    <string name="style_left_feed_status_connected">підключено · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google блокує пряме підключення в release-збірці · встановіть Pixel Bridge або Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s відхилив підключення стрічки</string>
     <string name="style_columns">стовпці</string>
     <string name="style_pages">сторінки</string>
     <string name="style_pages_one">одна</string>

@@ -29,6 +29,14 @@
     <string name="style_hidden">إخفاء</string>
     <string name="style_empty_page_left">صفحة فارغة يسارا</string>
     <string name="style_empty_page_right">صفحة فارغة يمينا</string>
+    <string name="style_left_feed">الخلاصة يسارا</string>
+    <string name="style_left_feed_auto">تلقائي</string>
+    <string name="style_left_feed_status_off">متوقف</string>
+    <string name="style_left_feed_status_none">لا يوجد مزوّد خلاصة متوافق مثبّت</string>
+    <string name="style_left_feed_status_connecting">جارٍ الاتصال بـ %1$s…</string>
+    <string name="style_left_feed_status_connected">متصل · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">تمنع Google الاتصال المباشر في إصدارات النشر · ثبّت Pixel Bridge أو Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">رفض %1$s اتصال الطبقة</string>
     <string name="style_columns">الأعمدة</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">الصفحات</string>

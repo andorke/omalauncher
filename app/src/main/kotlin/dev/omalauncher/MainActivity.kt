@@ -5,12 +5,15 @@ import android.app.ActivityManager
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.toArgb
 import android.util.Log
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
@@ -41,6 +44,8 @@ import dev.omalauncher.ui.home.LauncherRoot
 import dev.omalauncher.ui.home.LauncherState
 import dev.omalauncher.ui.home.PromptRequest
 import dev.omalauncher.widgets.market.Share
+import dev.omalauncher.overlay.OverlayClient
+import dev.omalauncher.overlay.OverlayThemeHints
 import dev.omalauncher.storage.LauncherData
 import dev.omalauncher.system.AppLanguage
 
@@ -49,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private val state = LauncherState()
     private val imagePicker = ImagePicker(this) { runtime }
     private val asks = WidgetAsks(this)
+    private var overlayClient: OverlayClient? = null
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
@@ -65,9 +71,27 @@ class MainActivity : ComponentActivity() {
         applySystemBars(this, Palette.isLight)
         runtime.start()
         runtime.nativeWidgets.recover(savedInstanceState != null)
-        state.onSettings = { page, homePage -> runtime.openSettings(page, homePage) }
+        val client =
+            OverlayClient(this, runtime.overlay, BuildConfig.DEBUG) { snap ->
+                state.overlayProgress = snap.progress
+                state.overlayOpen = snap.open
+                state.overlayAvailable = snap.canScroll
+            }
+        overlayClient = client
+        state.onOverlayScrollStart = client::startScroll
+        state.onOverlayScroll = client::onScroll
+        state.onOverlayScrollEnd = client::endScroll
+        state.onOverlayClose = client::closeOverlay
+        state.onSettings = { page, homePage ->
+            overlayClient?.closeOverlay(animate = false)
+            runtime.openSettings(page, homePage)
+        }
         setContent {
             KeyIndicated { LauncherDirection { LauncherRoot(runtime, state) } }
+            val leftFeed = LauncherStyle.leftFeed
+            LaunchedEffect(leftFeed) { overlayClient?.configure(leftFeed) }
+            val overlayTheme = OverlayThemeHints(Palette.background.toArgb(), Palette.surface.toArgb(), !Palette.isLight)
+            LaunchedEffect(overlayTheme) { overlayClient?.updateTheme(overlayTheme) }
             val nativeAttempt = runtime.widgets.nativeStore.pending
             val nativeCatalog = runtime.nativeWidgets.catalog
             LaunchedEffect(runtime.androidApps.apps.toList(), runtime.androidApps.pausedProfiles) { nativeCatalog.refresh() }
@@ -122,9 +146,31 @@ class MainActivity : ComponentActivity() {
         state.shared = link
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        overlayClient?.onAttachedToWindow()
+    }
+
+    override fun onDetachedFromWindow() {
+        overlayClient?.onDetachedFromWindow()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowAttributesChanged(params: WindowManager.LayoutParams?) {
+        super.onWindowAttributesChanged(params)
+        overlayClient?.onWindowAttributesChanged(params)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlayClient?.closeOverlay(animate = false)
+        overlayClient?.onWindowAttributesChanged(window?.attributes)
+    }
+
     override fun onResume() {
         super.onResume()
         away = false
+        overlayClient?.onResume()
         runtime.wm.focus(null)
         runtime.keyboard.imagePicker = imagePicker
         asks.resumed(runtime)
@@ -155,11 +201,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val folderOpen = state.folders.hasVisible
+        val overlayWasOpen = state.overlayActive
         val nothingOpen =
-            state.drawerProgress == 0f && state.pulled == null && !state.homeMenuOpen && state.shared == null &&
+            state.drawerProgress == 0f && !overlayWasOpen && state.pulled == null && !state.homeMenuOpen && state.shared == null &&
                 state.sharing == null && state.nativeWidgetPicker == null && runtime.widgets.openScreen == null && state.editing == null && !folderOpen
         if (!away && nothingOpen && intent.hasCategory(Intent.CATEGORY_HOME)) state.onHomeAgain()
         if (!away && folderOpen) state.closeFolders()
+        if (overlayWasOpen) overlayClient?.closeOverlay(animate = true)
         state.close()
         if (!away) state.closePull()
         state.closeScreens()
@@ -183,6 +231,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        overlayClient?.onStart()
         runtime.nativeWidgets.started()
         lifecycleScope.launch { runtime.nativeWidgets.catalog.refresh() }
         runtime.widgets.homeStarted()
@@ -193,6 +242,7 @@ class MainActivity : ComponentActivity() {
     /** Android sends the lift of keys held as home goes, like Super, elsewhere. */
     override fun onPause() {
         super.onPause()
+        overlayClient?.onPause()
         runtime.keyboard.releaseHeld()
         if (runtime.keyboard.imagePicker === imagePicker) runtime.keyboard.imagePicker = null
         asks.paused(runtime)
@@ -200,6 +250,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        overlayClient?.onStop()
         runtime.nativeWidgets.stopped()
         away = true
         state.closeNow()
@@ -207,6 +258,12 @@ class MainActivity : ComponentActivity() {
         runtime.widgets.homeStopped()
         runtime.screenStopped()
         BrowserPages.started(false)
+    }
+
+    override fun onDestroy() {
+        overlayClient?.onDestroy()
+        overlayClient = null
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Android")

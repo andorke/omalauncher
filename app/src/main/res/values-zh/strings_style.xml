@@ -25,6 +25,14 @@
     <string name="style_hidden">隐藏</string>
     <string name="style_empty_page_left">左侧空白页</string>
     <string name="style_empty_page_right">右侧空白页</string>
+    <string name="style_left_feed">左侧信息流</string>
+    <string name="style_left_feed_auto">自动</string>
+    <string name="style_left_feed_status_off">关闭</string>
+    <string name="style_left_feed_status_none">未安装兼容的信息流提供程序</string>
+    <string name="style_left_feed_status_connecting">正在连接 %1$s…</string>
+    <string name="style_left_feed_status_connected">已连接 · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google 会拦截发布版本的直接连接 · 请安装 Pixel Bridge 或 Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s 拒绝了叠加层连接</string>
     <string name="style_columns">列数</string>
     <string name="style_pages">页数</string>
     <string name="style_pages_one">一页</string>

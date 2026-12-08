@@ -55,8 +55,20 @@ class LauncherState {
     var homeMenuOpen by mutableStateOf(false)
     var nativeWidgetPicker by mutableStateOf<NativeWidgetPickerRequest?>(null)
 
+    var overlayProgress by mutableFloatStateOf(0f)
+    var overlayOpen by mutableStateOf(false)
+    var overlayAvailable by mutableStateOf(false)
+    val overlayActive by derivedStateOf(structuralEqualityPolicy()) { overlayOpen || overlayProgress > 0.01f }
+
+    var onOverlayScrollStart: () -> Unit = {}
+    var onOverlayScroll: (Float) -> Unit = {}
+    var onOverlayScrollEnd: () -> Unit = {}
+    var onOverlayClose: (Boolean) -> Unit = {}
+
+    fun closeOverlay(animate: Boolean = true) = onOverlayClose(animate)
+
     val homeCovered by derivedStateOf(structuralEqualityPolicy()) {
-        drawerProgress > 0.99f || shared != null || sharing != null || nativeWidgetPicker != null
+        drawerProgress > 0.99f || overlayOpen || shared != null || sharing != null || nativeWidgetPicker != null
     }
 
     fun closeScreens() {
@@ -72,7 +84,7 @@ class LauncherState {
 
     val stripEntry = FocusRequester()
 
-    fun focusHome() = drawerProgress == 0f && pulled == null && !homeMenuOpen && nativeWidgetPicker == null && homeEntry.requestFocus()
+    fun focusHome() = drawerProgress == 0f && !overlayActive && pulled == null && !homeMenuOpen && nativeWidgetPicker == null && homeEntry.requestFocus()
 
     var wallpaperOffset by mutableFloatStateOf(0.5f)
 
@@ -85,7 +97,7 @@ class LauncherState {
     var statusBarAway by mutableStateOf(false)
 
     val fullScreen: Boolean
-        get() = statusBarAway && !drawerShown && !homeMenuOpen && nativeWidgetPicker == null && shared == null && sharing == null
+        get() = statusBarAway && !drawerShown && !overlayActive && !homeMenuOpen && nativeWidgetPicker == null && shared == null && sharing == null
 
     var currentPage by mutableStateOf(1)
 
