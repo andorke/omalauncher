@@ -52,6 +52,16 @@ internal class GooseProjection {
     val stageDim = mutableFloatStateOf(0f)
     val stageActive = mutableStateOf(false)
     val returnPortal = mutableStateOf<GooseReturnPortalPose?>(null)
+    val clayTo3dActive = mutableStateOf(false)
+    val clayTo3dV1Playing = mutableStateOf(false)
+    val clayTo3dV2Playing = mutableStateOf(false)
+    val clayTo3dElapsedMs = mutableFloatStateOf(0f)
+    val clayTo3dFlatFrame = mutableStateOf<ByteArray?>(null)
+    val clayTo3dColors = mutableStateOf<Array<Color>?>(null)
+    val claySnapActive = mutableStateOf(false)
+    val claySnapV3Visible = mutableStateOf(false)
+    val claySnapV4Playing = mutableStateOf(false)
+    val claySnapRewinding = mutableStateOf(false)
     val pool = ArrayList<ProjectedSphere>()
     private val source = ArrayList<ProjectedSphere>()
     private val byKey = SparseIntArray()
@@ -113,6 +123,12 @@ internal class GooseProjection {
         returnPortal.value = null
         stageDim.floatValue = 0f
         stageActive.value = false
+        clayTo3dActive.value = false
+        clayTo3dV1Playing.value = false
+        clayTo3dV2Playing.value = false
+        clayTo3dElapsedMs.floatValue = 0f
+        clayTo3dFlatFrame.value = null
+        clayTo3dColors.value = null
     }
 
     fun capture(): GooseSnapSeed? =
