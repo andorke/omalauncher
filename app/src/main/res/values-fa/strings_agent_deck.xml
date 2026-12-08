@@ -325,4 +325,6 @@
     <string name="deck_openui_confirm_run">اجرای %1$s؟</string>
     <string name="deck_action_openui_source">کد OpenUI</string>
     <string name="deck_action_copy_openui">کپی OpenUI</string>
+    <string name="deck_openui_clear">پاک کردن</string>
+    <string name="deck_openui_expand">باز کردن</string>
 </resources>

@@ -325,4 +325,6 @@
     <string name="deck_openui_confirm_run">Eseguire %1$s?</string>
     <string name="deck_action_openui_source">Sorgente OpenUI</string>
     <string name="deck_action_copy_openui">Copia OpenUI</string>
+    <string name="deck_openui_clear">Cancella</string>
+    <string name="deck_openui_expand">Espandi</string>
 </resources>

@@ -1,14 +1,24 @@
 package dev.omalauncher.ui.home.openui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,16 +91,10 @@ internal fun DeckOpenUiBubble(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    if (collapsedSummary != null) {
-        DeckOpenUiCollapsedPill(
-            summary = collapsedSummary,
-            onClick = onExpand,
-            modifier = modifier,
-        )
-        return
-    }
-
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { isSystemReducedMotion(context) }
     val uriHandler = LocalUriHandler.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val initialJson = remember(blockKey) { savedStateJson }
     val openUiState = rememberOpenUIState(initialJson)
@@ -125,99 +132,151 @@ internal fun DeckOpenUiBubble(
         }
 
     val showFallback = hasFatalOpenUiError(source, lastErrors, isStreaming)
+    val animatedBorder by animateColorAsState(
+        targetValue = if (isStreaming) scheme.primary else bubbleBorder,
+        animationSpec = DeckOpenUiMotion.effectsStandard(reducedMotion),
+        label = "openUiStreamBorder",
+    )
 
-    Surface(
-        modifier = modifier.widthIn(max = 324.dp).fillMaxWidth(),
-        shape = bubbleShape,
-        color = bubbleFill,
-        contentColor = scheme.onSurface,
-        border = BorderStroke(1.dp, bubbleBorder),
+    CompositionLocalProvider(
+        LocalDeckOpenUiBusy provides runningPhone,
+        LocalOpenUiReducedMotion provides reducedMotion,
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (showFallback) {
-                DeckOpenUiFallback(source = source)
-            } else {
-                CompositionLocalProvider(LocalDeckOpenUiBusy provides runningPhone) {
-                    OpenUIView(
-                        source = source,
-                        isStreaming = isStreaming,
-                        library = DeckOpenUiLibrary,
-                        modifier = Modifier.fillMaxWidth(),
-                        state = openUiState,
-                        actions = actionHandlers,
-                        onAction = { event ->
-                            when (event) {
-                                is OpenUIActionEvent.ContinueConversation -> {
-                                    val prompt = DeckOpenUiActions.formatContinuePrompt(event)
-                                    if (prompt.isNotEmpty()) onContinueConversation(prompt)
-                                }
-                                is OpenUIActionEvent.OpenUrl -> {
-                                    if (DeckOpenUiActions.isAllowedUrl(event.url)) {
-                                        runCatching { uriHandler.openUri(event.url) }
-                                    }
-                                }
-                                is OpenUIActionEvent.Custom -> Unit
-                            }
-                        },
-                        onError = { errs -> lastErrors = errs },
-                        onStateUpdate = { onSaveState(openUiState.toJson()) },
+        AnimatedContent(
+            targetState = collapsedSummary,
+            modifier = modifier.animateContentSize(DeckOpenUiMotion.sizeExpressive(reducedMotion)),
+            transitionSpec = {
+                if (reducedMotion) {
+                    ContentTransform(
+                        fadeIn(DeckOpenUiMotion.effectsFast(true)),
+                        fadeOut(DeckOpenUiMotion.effectsFast(true)),
+                    )
+                } else {
+                    ContentTransform(
+                        targetContentEnter =
+                            fadeIn(DeckOpenUiMotion.effectsStandard(false)) +
+                                scaleIn(DeckOpenUiMotion.spatialExpressive(false), initialScale = 0.94f),
+                        initialContentExit =
+                            fadeOut(DeckOpenUiMotion.effectsFast(false)) +
+                                scaleOut(DeckOpenUiMotion.effectsFast(false), targetScale = 0.96f),
                     )
                 }
-            }
-
-            pendingConfirm?.let { req ->
-                val cmdLabel =
-                    if (req.args.isEmpty()) req.command else "${req.command} ${req.args.joinToString(" ")}"
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(scheme.onSurface.copy(alpha = 0.06f))
-                            .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            },
+            label = "openUiMorphShell",
+        ) { summary ->
+            if (summary != null) {
+                DeckOpenUiCollapsedPill(
+                    summary = summary,
+                    onClick = {
+                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        onExpand()
+                    },
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.widthIn(max = 324.dp).fillMaxWidth(),
+                    shape = bubbleShape,
+                    color = bubbleFill,
+                    contentColor = scheme.onSurface,
+                    border = BorderStroke(1.dp, animatedBorder),
                 ) {
-                    BasicText(
-                        stringResource(R.string.deck_openui_confirm_run, cmdLabel),
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        style = MonoCode.copy(color = scheme.onSurface, fontSize = 10.8.sp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(scheme.onSurface.copy(alpha = 0.08f))
-                                    .clickable { pendingConfirm = null }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                        ) {
-                            BasicText(
-                                stringResource(R.string.deck_deny),
-                                style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        if (showFallback) {
+                            DeckOpenUiFallback(source = source)
+                        } else {
+                            OpenUIView(
+                                source = source,
+                                isStreaming = isStreaming,
+                                library = DeckOpenUiLibrary,
+                                modifier = Modifier.fillMaxWidth(),
+                                state = openUiState,
+                                actions = actionHandlers,
+                                onAction = { event ->
+                                    when (event) {
+                                        is OpenUIActionEvent.ContinueConversation -> {
+                                            val prompt = DeckOpenUiActions.formatContinuePrompt(event)
+                                            if (prompt.isNotEmpty()) onContinueConversation(prompt)
+                                        }
+                                        is OpenUIActionEvent.OpenUrl -> {
+                                            if (DeckOpenUiActions.isAllowedUrl(event.url)) {
+                                                runCatching { uriHandler.openUri(event.url) }
+                                            }
+                                        }
+                                        is OpenUIActionEvent.Custom -> Unit
+                                    }
+                                },
+                                onError = { errs -> lastErrors = errs },
+                                onStateUpdate = { onSaveState(openUiState.toJson()) },
                             )
                         }
-                        Box(
-                            modifier =
-                                Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(scheme.primary)
-                                    .clickable {
-                                        pendingConfirm = null
-                                        executePhone(req)
+
+                        pendingConfirm?.let { req ->
+                            val denyInteraction = remember { MutableInteractionSource() }
+                            val allowInteraction = remember { MutableInteractionSource() }
+                            val cmdLabel =
+                                if (req.args.isEmpty()) req.command else "${req.command} ${req.args.joinToString(" ")}"
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(scheme.onSurface.copy(alpha = 0.06f))
+                                        .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                BasicText(
+                                    stringResource(R.string.deck_openui_confirm_run, cmdLabel),
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.sp),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 34.dp)
+                                                .openUiPressable(denyInteraction)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(scheme.onSurface.copy(alpha = 0.08f))
+                                                .clickable(interactionSource = denyInteraction, indication = null) {
+                                                    pendingConfirm = null
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText(
+                                            stringResource(R.string.deck_deny),
+                                            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold),
+                                        )
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
-                        ) {
-                            BasicText(
-                                stringResource(R.string.deck_allow),
-                                style = Mono.copy(color = scheme.onPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                            )
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 34.dp)
+                                                .openUiPressable(allowInteraction)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(scheme.primary)
+                                                .clickable(interactionSource = allowInteraction, indication = null) {
+                                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                    pendingConfirm = null
+                                                    executePhone(req)
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BasicText(
+                                            stringResource(R.string.deck_allow),
+                                            style = Mono.copy(color = scheme.onPrimary, fontSize = 11.2.sp, fontWeight = FontWeight.Bold),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -233,27 +292,33 @@ private fun DeckOpenUiCollapsedPill(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier =
             modifier
                 .widthIn(max = 324.dp)
+                .heightIn(min = 40.dp)
+                .openUiPressable(interaction)
                 .clip(CircleShape)
-                .background(scheme.tertiary.copy(alpha = 0.13f))
+                .background(scheme.tertiary.copy(alpha = 0.14f))
                 .border(1.dp, scheme.tertiary.copy(alpha = 0.38f), CircleShape)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 11.dp, vertical = 6.dp),
+                .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        BasicText(
-            "✓",
-            style = Mono.copy(color = scheme.tertiary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-        )
+        OpenUiCheckGlyph(progress = 1f, color = scheme.tertiary, size = 13.dp, strokeWidth = 2.1.dp)
         BasicText(
             summary,
-            style = Mono.copy(color = scheme.onSurface, fontSize = 11.8.sp, fontWeight = FontWeight.Medium),
+            modifier = Modifier.weight(1f, fill = false),
+            style = Mono.copy(color = scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+        BasicText(
+            stringResource(R.string.deck_openui_expand),
+            style = MonoCode.copy(color = scheme.tertiary, fontSize = 10.8.sp, fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
         )
     }
 }
@@ -271,7 +336,7 @@ private fun DeckOpenUiFallback(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
                 .background(scheme.surfaceContainerLowest)
-                .padding(9.dp),
-        style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.8.sp, lineHeight = 15.sp),
+                .padding(10.dp),
+        style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.5.sp),
     )
 }
