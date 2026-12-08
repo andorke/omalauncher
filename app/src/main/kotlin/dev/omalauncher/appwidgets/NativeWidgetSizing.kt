@@ -29,8 +29,16 @@ data class NativeWidgetDimensions(
 ) {
     fun initial(grid: NativeWidgetGrid): Pair<Int, Int>? {
         if (!grid.valid) return null
-        val width = maxOf(targetWidth, cells(minWidth, grid.paddingWidth, grid.cellWidth))
-        val height = maxOf(targetHeight, cells(minHeight, grid.paddingHeight, grid.cellHeight))
+        val (minW, minH) = minimum(grid)
+        if (minW > grid.columns || minH > grid.rows) return null
+        val preferredW = if (targetWidth > 0) targetWidth else cells(minWidth, grid.paddingWidth, grid.cellWidth)
+        val preferredH = if (targetHeight > 0) targetHeight else cells(minHeight, grid.paddingHeight, grid.cellHeight)
+        val rawW = maxOf(minW, preferredW)
+        val rawH = maxOf(minH, preferredH)
+        val maxW = if (horizontal) maximum(maxResizeWidth, grid.paddingWidth, grid.cellWidth, minW, grid.columns) else grid.columns
+        val maxH = if (vertical) maximum(maxResizeHeight, grid.paddingHeight, grid.cellHeight, minH, grid.rows) else grid.rows
+        val width = if (horizontal) rawW.coerceIn(minW, maxW) else rawW
+        val height = if (vertical) rawH.coerceIn(minH, maxH) else rawH
         return (width to height).takeIf { width <= grid.columns && height <= grid.rows }
     }
 

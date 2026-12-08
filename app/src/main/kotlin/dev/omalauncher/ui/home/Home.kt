@@ -163,7 +163,8 @@ fun HomeScreen(
     }
 
     LaunchedEffect(runtime.nativeWidgets.added) {
-        runtime.nativeWidgets.added?.let { (on, page) ->
+        runtime.nativeWidgets.added?.let { (on, page, _) ->
+            runtime.nativeWidgets.consumeAdded()
             if (on == screen) showPage = page
             state.nativeWidgetPicker = null
         }

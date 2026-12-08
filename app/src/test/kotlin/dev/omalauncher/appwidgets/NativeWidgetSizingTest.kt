@@ -16,6 +16,22 @@ class NativeWidgetSizingTest {
         assertNull(NativeWidgetDimensions(400, 100).initial(grid))
     }
 
+    @Test fun resizableWidgetClampsPreferredSizeToGridWhenMinimumFits() {
+        val plaud = NativeWidgetDimensions(
+            minWidth = 320,
+            minHeight = 110,
+            minResizeWidth = 180,
+            minResizeHeight = 110,
+            targetWidth = 5,
+            targetHeight = 2,
+            horizontal = true,
+            vertical = true,
+        )
+        assertEquals(4 to 2, plaud.initial(NativeWidgetGrid(4, 7, 98f, 98f, 22f, 22f)))
+        assertEquals(5 to 2, plaud.initial(NativeWidgetGrid(5, 7, 67f, 67f, 22f, 22f)))
+        assertNull(plaud.copy(minResizeWidth = 360).initial(NativeWidgetGrid(5, 7, 67f, 67f, 22f, 22f)))
+    }
+
     @Test fun resizingHonorsAllowedAxisAndMinimumMaximum() {
         val dimensions = NativeWidgetDimensions(120, 80, minResizeWidth = 60, maxResizeWidth = 180, horizontal = true)
         assertEquals(Cell(0, 0, 3, 2), dimensions.resize(Cell(0, 0, 2, 2), Cell(0, 0, 5, 4), grid))

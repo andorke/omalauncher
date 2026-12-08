@@ -33,8 +33,13 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
     val geometryReady get() = geometries.isNotEmpty()
     private val store get() = engine().nativeStore
     val flow by lazy { NativeWidgetFlow(store, this) }
-    var added by mutableStateOf<Pair<Screen, Int>?>(null)
+    private var addedToken = 0
+    var added by mutableStateOf<Triple<Screen, Int, Int>?>(null)
         private set
+
+    fun consumeAdded() {
+        added = null
+    }
 
     fun profile(serial: Long?) = serial ?: users.getSerialNumberForUser(Process.myUserHandle())
 
@@ -128,7 +133,7 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
         engine.layout.setPage(attempt.record.key, placement.page, attempt.screen)
         engine.layout.set(attempt.record.key, placement.cell, attempt.screen)
         engine.layout.save()
-        added = attempt.screen to placement.page
+        added = Triple(attempt.screen, placement.page, ++addedToken)
         return true
     }
 
