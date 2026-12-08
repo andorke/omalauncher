@@ -4,6 +4,7 @@ kotlin = "2.4.21"
 androidx-compose = "1.13.0-alpha03"
 material3 = "1.5.0-alpha29"
 ai-elements = "0.3.0"
+openui = "1.3.0"
 androidx-activity = "1.13.0"
 androidsvg = "1.4"
 commons-compress = "1.28.0"
@@ -40,3 +41,4 @@ shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizu
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+openui = { id = "com.openui", version.ref = "openui" }

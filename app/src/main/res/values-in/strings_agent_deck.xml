@@ -320,4 +320,9 @@
     <string name="assistant_tasks_created_note">Tugas tersimpan: %1$s</string>
     <string name="assistant_tasks_enable_bg_cta">Aktifkan latar belakang</string>
     <string name="assistant_tasks_action_check_now">Periksa sekarang</string>
+    <string name="deck_openui_start">Mulai</string>
+    <string name="deck_openui_pause">Jeda</string>
+    <string name="deck_openui_confirm_run">Jalankan %1$s?</string>
+    <string name="deck_action_openui_source">Sumber OpenUI</string>
+    <string name="deck_action_copy_openui">Salin OpenUI</string>
 </resources>

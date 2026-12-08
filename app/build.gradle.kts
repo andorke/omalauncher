@@ -5,6 +5,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.openui)
 }
 
 val uploadKey = rootProject.file("keystore.properties").takeIf { it.exists() }
@@ -194,6 +195,10 @@ androidComponents {
 
 composeCompiler {
     stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("app/compose-stability.conf"))
+}
+
+tasks.matching { it.name.startsWith("lintAnalyze") }.configureEach {
+    mustRunAfter(tasks.matching { it.name.startsWith("ksp") })
 }
 
 dependencies {

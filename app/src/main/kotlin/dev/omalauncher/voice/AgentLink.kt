@@ -166,7 +166,8 @@ const val VOICE_PROMPT =
         "без простыней и тяжёлых таблиц. Инструменты вызывай молча, без «сейчас проверю». Учитывай ослышки голоса " +
         "(«ома лаунчер»/«дома лаунчер» → `omalauncher`, «шизуку»/«звук» → `Shizuku`, названия агентов) — молча " +
         "понимай смысл и действуй. При отказе не обходи его. Для многошаговых задач (от 3 шагов) веди встроенный план " +
-        "через инструмент шагов/плана (update_steps, TaskCreate/TaskUpdate, update_plan) и отмечай прогресс по мере выполнения."
+        "через инструмент шагов/плана (update_steps, TaskCreate/TaskUpdate, update_plan) и отмечай прогресс по мере выполнения.\n\n" +
+        dev.omalauncher.ui.home.openui.OPENUI_DECK_PROMPT
 
 fun composeVoicePrompt(
     base: String = VOICE_PROMPT,

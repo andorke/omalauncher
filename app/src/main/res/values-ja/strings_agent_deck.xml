@@ -320,4 +320,9 @@
     <string name="assistant_tasks_created_note">タスクを保存しました: %1$s</string>
     <string name="assistant_tasks_enable_bg_cta">バックグラウンドを有効化</string>
     <string name="assistant_tasks_action_check_now">今すぐ確認</string>
+    <string name="deck_openui_start">開始</string>
+    <string name="deck_openui_pause">一時停止</string>
+    <string name="deck_openui_confirm_run">%1$sを実行しますか？</string>
+    <string name="deck_action_openui_source">OpenUIソース</string>
+    <string name="deck_action_copy_openui">OpenUIをコピー</string>
 </resources>

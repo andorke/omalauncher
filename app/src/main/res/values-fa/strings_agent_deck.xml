@@ -320,4 +320,9 @@
     <string name="assistant_tasks_created_note">کار ذخیره شد: %1$s</string>
     <string name="assistant_tasks_enable_bg_cta">فعال کردن پس‌زمینه</string>
     <string name="assistant_tasks_action_check_now">بررسی الان</string>
+    <string name="deck_openui_start">شروع</string>
+    <string name="deck_openui_pause">توقف</string>
+    <string name="deck_openui_confirm_run">اجرای %1$s؟</string>
+    <string name="deck_action_openui_source">کد OpenUI</string>
+    <string name="deck_action_copy_openui">کپی OpenUI</string>
 </resources>

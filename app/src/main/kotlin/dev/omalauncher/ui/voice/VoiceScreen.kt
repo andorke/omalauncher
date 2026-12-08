@@ -1259,6 +1259,7 @@ private fun Message(
                     for (seg in segments) {
                         when (seg) {
                             is DeckContentSegment.Markdown -> MarkdownContent(markdown = seg.text, modifier = Modifier.fillMaxWidth())
+                            is DeckContentSegment.OpenUi -> MarkdownContent(markdown = "```openui\n${seg.source}\n```", modifier = Modifier.fillMaxWidth())
                             is DeckContentSegment.Image ->
                                 DeckInlineImageCard(
                                     source = seg.source,
