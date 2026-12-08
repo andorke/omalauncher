@@ -75,6 +75,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -170,12 +171,14 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.tactilePress
+import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
 import dev.omalauncher.voice.AgentChatProjection
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.AgentUsageTracker
 import dev.omalauncher.voice.ApprovalMode
 import dev.omalauncher.voice.DeckTurnLogEntry
+import dev.omalauncher.voice.OpenUiBlockKey
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.PlanStepStatus
 import dev.omalauncher.voice.UsageQuotaState
@@ -834,6 +837,9 @@ fun AgentDeckView(
                             onExpandGallery = handleExpandGallery,
                             onCopyText = handleCopyText,
                             onMessageLongPress = handleMessageLongPress,
+                            onOpenUiRunPhone = { cmd, args ->
+                                runtime.phoneBridge.runOpenUiCommand(cmd, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
+                            },
                             imeOverlapPx = imeOverlapPx,
                             onUserScrollingChanged = { scrolling -> userScrolling = scrolling },
                         )
@@ -1110,15 +1116,18 @@ fun AgentDeckView(
 
                 contextMessage?.let { selectedMsg ->
                     val text = selectedMsg.text.trim()
+                    val spokenSource = remember(text) { stripOpenUiBlocks(text) }
+                    val openUiSource = remember(text) { extractOpenUiSources(text).joinToString("\n\n").takeIf { it.isNotBlank() } }
                     val isSpeaking = speech.isSpeaking(selectedMsg.id)
                     TelegramMessageMenu(
                         message = selectedMsg,
                         isSpeaking = isSpeaking,
-                        canSpeak = text.isNotEmpty() && speech.isAvailable,
+                        canSpeak = spokenSource.isNotBlank() && speech.isAvailable,
+                        openUiSource = openUiSource,
                         onDismiss = { contextMessage = null },
-                        onCopy = {
-                            if (text.isNotEmpty()) {
-                                clipboard.setText(AnnotatedString(text))
+                        onCopy = { copyText ->
+                            if (copyText.isNotEmpty()) {
+                                clipboard.setText(AnnotatedString(copyText))
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 copiedToast = true
                             }
@@ -1127,8 +1136,8 @@ fun AgentDeckView(
                         onToggleSpeak = {
                             if (isSpeaking) {
                                 speech.stop()
-                            } else if (text.isNotEmpty()) {
-                                speech.speak(speakableText(text), selectedMsg.id)
+                            } else if (spokenSource.isNotBlank()) {
+                                speech.speak(speakableText(spokenSource), selectedMsg.id)
                             }
                             contextMessage = null
                         },
@@ -2648,6 +2657,7 @@ private fun AgentTabFeed(
     onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onCopyText: (String) -> Unit,
     onMessageLongPress: (Message) -> Unit,
+    onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
     imeOverlapPx: () -> Int = { 0 },
     onUserScrollingChanged: (Boolean) -> Unit = {},
 ) {
@@ -2785,6 +2795,8 @@ private fun AgentTabFeed(
             ->
                 CleanConversation(
                     tabBin = tab.bin,
+                    chatProjection = tab.chat,
+                    approvalMode = hub.approvalMode,
                     state = chatState,
                     listState = listState,
                     tabBusy = tab.busy,
@@ -2806,6 +2818,10 @@ private fun AgentTabFeed(
                     onExpandGallery = onExpandGallery,
                     onCopyText = onCopyText,
                     onMessageLongPress = onMessageLongPress,
+                    onOpenUiContinue = { prompt ->
+                        hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
+                    },
+                    onOpenUiRunPhone = onOpenUiRunPhone,
                 )
         }
     }
@@ -2879,6 +2895,8 @@ private fun EmptyDeckNotice(onOpenAgents: () -> Unit) {
 @Composable
 private fun CleanConversation(
     tabBin: String,
+    chatProjection: AgentChatProjection,
+    approvalMode: ApprovalMode,
     state: ChatState,
     listState: LazyListState,
     tabBusy: Boolean,
@@ -2899,6 +2917,8 @@ private fun CleanConversation(
     onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onCopyText: (String) -> Unit,
     onMessageLongPress: (Message) -> Unit,
+    onOpenUiContinue: (String) -> Unit,
+    onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -3220,6 +3240,8 @@ private fun CleanConversation(
                             item(key = "a-${msg.id}", contentType = "assistant") {
                                 DeckAssistantBubble(
                                     message = msg,
+                                    chatProjection = chatProjection,
+                                    approvalMode = approvalMode,
                                     onToolApproval = onToolApproval,
                                     onToolDecision = onToolDecision,
                                     resolveImageFile = resolveImageFile,
@@ -3227,6 +3249,8 @@ private fun CleanConversation(
                                     onLongPress = {
                                         if (msg.text.isNotBlank()) onMessageLongPress(msg)
                                     },
+                                    onOpenUiContinue = onOpenUiContinue,
+                                    onOpenUiRunPhone = onOpenUiRunPhone,
                                     modifier =
                                         Modifier.animateItem(
                                             fadeInSpec = tween(140, easing = FastOutSlowInEasing),
@@ -3415,14 +3439,25 @@ private fun TelegramMessageMenu(
     message: Message,
     isSpeaking: Boolean,
     canSpeak: Boolean,
+    openUiSource: String?,
     onDismiss: () -> Unit,
-    onCopy: () -> Unit,
+    onCopy: (String) -> Unit,
     onToggleSpeak: () -> Unit,
     onRetry: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val isUser = message.role == Role.USER
     val preview = message.text.trim()
+    var showOpenUiSource by remember(message.id) { mutableStateOf(false) }
+    val previewText =
+        if (showOpenUiSource && openUiSource != null) {
+            openUiSource
+        } else if (!isUser && openUiSource != null) {
+            stripOpenUiBlocks(preview).ifBlank { openUiSource }
+        } else {
+            preview
+        }
+    val copyPayload = if (showOpenUiSource && openUiSource != null) openUiSource else preview
     var shown by remember(message.id) { mutableStateOf(false) }
     LaunchedEffect(message.id) { shown = true }
 
@@ -3481,6 +3516,20 @@ private fun TelegramMessageMenu(
                                     maxLines = 6,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            } else if (showOpenUiSource && openUiSource != null) {
+                                DisableSelection {
+                                    Box(
+                                        Modifier
+                                            .heightIn(max = 220.dp)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 15.dp, vertical = 11.dp),
+                                    ) {
+                                        BasicText(
+                                            openUiSource,
+                                            style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.5.sp, lineHeight = 16.sp),
+                                        )
+                                    }
+                                }
                             } else {
                                 DisableSelection {
                                     Box(
@@ -3489,7 +3538,7 @@ private fun TelegramMessageMenu(
                                             .verticalScroll(rememberScrollState())
                                             .padding(horizontal = 15.dp, vertical = 11.dp),
                                     ) {
-                                        MarkdownContent(markdown = preview)
+                                        MarkdownContent(markdown = previewText)
                                     }
                                 }
                             }
@@ -3506,9 +3555,23 @@ private fun TelegramMessageMenu(
                         Column(Modifier.padding(vertical = 4.dp)) {
                             if (preview.isNotEmpty()) {
                                 ContextMenuRow(
-                                    label = stringResource(R.string.deck_action_copy),
-                                    onClick = onCopy,
+                                    label = stringResource(if (showOpenUiSource && openUiSource != null) R.string.deck_action_copy_openui else R.string.deck_action_copy),
+                                    onClick = { onCopy(copyPayload) },
                                     icon = { CopyActionGlyph(scheme.onSurface) },
+                                )
+                            }
+                            if (openUiSource != null) {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
+                                ContextMenuRow(
+                                    label = stringResource(R.string.deck_action_openui_source),
+                                    accent = showOpenUiSource,
+                                    onClick = { showOpenUiSource = !showOpenUiSource },
+                                    icon = {
+                                        BasicText(
+                                            "</>",
+                                            style = MonoCode.copy(color = if (showOpenUiSource) scheme.primary else scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                                        )
+                                    },
                                 )
                             }
                             if (canSpeak) {
@@ -3755,11 +3818,15 @@ private fun DeckUserBubble(
 @Composable
 private fun DeckAssistantBubble(
     message: Message,
+    chatProjection: AgentChatProjection,
+    approvalMode: ApprovalMode,
     onToolApproval: (String, Boolean) -> Unit,
     onToolDecision: (String, ToolDecision) -> Unit,
     resolveImageFile: (String) -> File?,
     onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onLongPress: () -> Unit,
+    onOpenUiContinue: (String) -> Unit,
+    onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -3840,6 +3907,28 @@ private fun DeckAssistantBubble(
                                 )
                             }
                         }
+                    }
+                }
+                is DeckRenderBlock.OpenUi -> {
+                    val blockKey = OpenUiBlockKey(message.id, block.blockIndex)
+                    key(blockKey) {
+                        DeckOpenUiBubble(
+                            blockKey = blockKey,
+                            source = block.source,
+                            isStreaming = isStreamingAny && !block.closed,
+                            savedStateJson = chatProjection.openUiState(blockKey),
+                            collapsedSummary = chatProjection.openUiCollapsed[blockKey],
+                            approvalMode = approvalMode,
+                            bubbleShape = bubbleShape,
+                            bubbleFill = bubbleFill,
+                            bubbleBorder = bubbleBorder,
+                            onSaveState = { json -> chatProjection.saveOpenUiState(blockKey, json) },
+                            onCollapse = { summary -> chatProjection.collapseOpenUi(blockKey, summary) },
+                            onExpand = { chatProjection.expandOpenUi(blockKey) },
+                            onContinueConversation = onOpenUiContinue,
+                            onRunPhone = onOpenUiRunPhone,
+                            modifier = Modifier.bubbleLongPress("${message.id}-oui-${block.blockIndex}", onLongPress),
+                        )
                     }
                 }
                 is DeckRenderBlock.Images ->

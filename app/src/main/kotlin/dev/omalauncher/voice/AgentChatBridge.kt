@@ -34,6 +34,11 @@ sealed interface DeckTurnLogEntry {
     data class InterimNote(val text: String) : DeckTurnLogEntry
 }
 
+data class OpenUiBlockKey(
+    val messageId: String,
+    val blockIndex: Int,
+)
+
 class AgentChatProjection(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -44,6 +49,8 @@ class AgentChatProjection(
     val messagePlans = mutableStateMapOf<String, List<PlanStep>>()
     val messageChronology = mutableStateMapOf<String, List<DeckTurnLogEntry>>()
     val systemNoteMessageIds = mutableStateMapOf<String, Boolean>()
+    val openUiCollapsed = mutableStateMapOf<OpenUiBlockKey, String>()
+    private val openUiStateJson = HashMap<OpenUiBlockKey, String>()
 
     private var seq = 0
     private var activeAssistantId: String? = null
@@ -191,6 +198,8 @@ class AgentChatProjection(
         messageChronology.putAll(hydratedChronology)
         systemNoteMessageIds.clear()
         systemNoteMessageIds.putAll(hydratedSystemNotes)
+        openUiCollapsed.clear()
+        openUiStateJson.clear()
         state = ChatState(messages = built, status = ChatStatus.READY)
     }
 
@@ -561,7 +570,29 @@ class AgentChatProjection(
         messagePlans.clear()
         messageChronology.clear()
         systemNoteMessageIds.clear()
+        openUiCollapsed.clear()
+        openUiStateJson.clear()
         state = ChatState()
+    }
+
+    fun openUiState(key: OpenUiBlockKey): String? = openUiStateJson[key]
+
+    fun saveOpenUiState(
+        key: OpenUiBlockKey,
+        json: String,
+    ) {
+        openUiStateJson[key] = json
+    }
+
+    fun collapseOpenUi(
+        key: OpenUiBlockKey,
+        summary: String,
+    ) {
+        openUiCollapsed[key] = summary
+    }
+
+    fun expandOpenUi(key: OpenUiBlockKey) {
+        openUiCollapsed.remove(key)
     }
 
     fun lastUserPrompt(): String? = state.messages.lastOrNull { it.role == Role.USER }?.text?.takeIf { it.isNotBlank() }

@@ -157,7 +157,7 @@ class Runtime(
     val phoneFolders = PhoneFolders(context)
 
     /** `omalauncher` in the guest; `phone` is its old name. */
-    private val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }, { assistantTasks.tasksBridge }) }
+    internal val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }, { assistantTasks.tasksBridge }) }
     val proxyBridge by lazy { ProxyBridge(context, proot, scope) }
 
     /** Computers linked through the Omarchy plugin, over SSH to the guest. */

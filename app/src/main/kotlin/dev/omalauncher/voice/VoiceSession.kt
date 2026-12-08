@@ -1126,6 +1126,7 @@ class VoiceSession(
     }
 
     private fun handOver(final: Boolean) {
+        if (!final && hasUnclosedOpenUiFence(buffer)) return
         while (true) {
             val m = SENTENCE.find(buffer) ?: break
             if (m.range.last + 1 == buffer.length && !final && !buffer.endsWith("\n")) break
@@ -1443,9 +1444,30 @@ class VoiceSession(
                 RegexOption.IGNORE_CASE,
             )
 
+        private fun hasUnclosedOpenUiFence(s: String): Boolean {
+            var inOpenUi = false
+            var fenceChar = '`'
+            var fenceLen = 3
+            for (line in s.lines()) {
+                val trimmed = line.trim()
+                if (inOpenUi) {
+                    if (trimmed.length >= fenceLen && trimmed.all { it == fenceChar }) inOpenUi = false
+                    continue
+                }
+                val match = Regex("""^\s*(`{3,}|~{3,})\s*(openui(?:-lang)?)\b.*$""", RegexOption.IGNORE_CASE).matchEntire(line)
+                if (match != null) {
+                    fenceChar = match.groupValues[1][0]
+                    fenceLen = match.groupValues[1].length
+                    inOpenUi = true
+                }
+            }
+            return inOpenUi
+        }
+
         fun spokenText(s: String): String =
-            s
+            dev.omalauncher.ui.home.stripOpenUiBlocks(s)
                 .replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " ")
+                .replace(Regex("~~~.*?~~~", RegexOption.DOT_MATCHES_ALL), " ")
                 .replace(Regex("\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
                 .replace(Regex("https?://\\S+"), "ссылка")
                 .replace(Regex("[*_#`>|~]"), "")

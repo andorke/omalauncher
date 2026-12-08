@@ -107,6 +107,25 @@ class PhoneBridge(
     }
 
     @AnyThread
+    internal suspend fun runOpenUiCommand(
+        command: String,
+        args: List<String>,
+    ): Answer =
+        when (command) {
+            "airpods" -> airpods(args.getOrNull(0)?.takeIf { it.isNotEmpty() }, args.getOrNull(1))
+            "volume" -> volume(args)
+            "modes" -> modes(args)
+            "proxy" -> proxy(args.getOrNull(0))
+            "shizuku.reconnect" -> {
+                val state = shizuku.awaitState()
+                Answer.Ok(Obj(mapOf("shizuku" to Str(state.name.lowercase()))))
+            }
+            "share" -> share(args.filter { it.isNotEmpty() })
+            "notify" -> notify(args.getOrNull(0).orEmpty(), args.getOrNull(1)?.takeIf { it.isNotEmpty() })
+            "launch" -> launchApp(args.getOrNull(0).orEmpty())
+            else -> Answer.Denied("blocked command '$command'")
+        }
+
     fun start() {
         if (observer != null) return
         inbox.mkdirs()

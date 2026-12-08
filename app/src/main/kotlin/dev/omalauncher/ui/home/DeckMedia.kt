@@ -114,6 +114,12 @@ internal sealed interface DeckRenderBlock {
         val text: String,
     ) : DeckRenderBlock
 
+    data class OpenUi(
+        val source: String,
+        val blockIndex: Int,
+        val closed: Boolean,
+    ) : DeckRenderBlock
+
     data class Images(
         val items: List<DeckImageItem>,
     ) : DeckRenderBlock
@@ -148,6 +154,14 @@ internal fun groupDeckRenderBlocks(
         images += item.copy(source = cleanSource, alt = item.alt.trim())
     }
 
+    val out = ArrayList<DeckRenderBlock>(3)
+    var openUiIndex = 0
+    fun flushMarkdown() {
+        if (textChunks.isNotEmpty()) {
+            out += DeckRenderBlock.Markdown(textChunks.joinToString("\n\n"))
+            textChunks.clear()
+        }
+    }
     for (img in fileImages) addImg(img)
     for (seg in segments) {
         when (seg) {
@@ -156,12 +170,13 @@ internal fun groupDeckRenderBlocks(
                 val trimmed = seg.text.trim()
                 if (trimmed.isNotEmpty()) textChunks += trimmed
             }
+            is DeckContentSegment.OpenUi -> {
+                flushMarkdown()
+                out += DeckRenderBlock.OpenUi(seg.source, openUiIndex++, seg.closed)
+            }
         }
     }
-    val out = ArrayList<DeckRenderBlock>(2)
-    if (textChunks.isNotEmpty()) {
-        out += DeckRenderBlock.Markdown(textChunks.joinToString("\n\n"))
-    }
+    flushMarkdown()
     if (images.isNotEmpty()) {
         out += DeckRenderBlock.Images(images.toList())
     }
@@ -180,6 +195,11 @@ internal sealed interface DeckContentSegment {
         val text: String,
     ) : DeckContentSegment
 
+    data class OpenUi(
+        val source: String,
+        val closed: Boolean,
+    ) : DeckContentSegment
+
     data class Image(
         val source: String,
         val alt: String = "",
@@ -189,13 +209,71 @@ internal sealed interface DeckContentSegment {
 private val MARKDOWN_IMAGE_RX = Regex("""!\[([^\]\n]*)\]\(([^)\n]+)\)""")
 private val BARE_IMAGE_URL_RX = Regex("""^(https?://\S+\.(?:png|jpe?g|webp|gif)(?:\?\S*)?)$""", RegexOption.IGNORE_CASE)
 private val BARE_IMAGE_PATH_RX = Regex("""^((?:file://|/root/|~/|/sdcard/|/storage/|/tmp/)\S+\.(?:png|jpe?g|webp|gif))$""", RegexOption.IGNORE_CASE)
-private val FENCE_RX = Regex("""^\s*(```|~~~)""")
+private val OPEN_FENCE_RX = Regex("""^\s*(`{3,}|~{3,})(.*)$""")
+
+private fun isOpenUiFenceInfo(info: String): Boolean {
+    val lang = info.trim().substringBefore(' ').lowercase(Locale.ROOT)
+    return lang == "openui" || lang == "openui-lang"
+}
+
+private fun isClosingFence(
+    trimmed: String,
+    markerChar: Char,
+    markerLen: Int,
+): Boolean = trimmed.length >= markerLen && trimmed.all { it == markerChar }
+
+internal fun extractOpenUiSources(markdown: String): List<String> =
+    parseDeckMarkdownSegments(markdown)
+        .filterIsInstance<DeckContentSegment.OpenUi>()
+        .map { it.source }
+        .filter { it.isNotBlank() }
+
+internal fun stripOpenUiBlocks(markdown: String): String {
+    if (markdown.isBlank()) return ""
+    val out = StringBuilder()
+    var inOpenUi = false
+    var inOtherFence = false
+    var fenceChar = '`'
+    var fenceLen = 3
+    for (line in markdown.lines()) {
+        val trimmed = line.trim()
+        if (inOpenUi) {
+            if (isClosingFence(trimmed, fenceChar, fenceLen)) inOpenUi = false
+            continue
+        }
+        if (inOtherFence) {
+            if (isClosingFence(trimmed, fenceChar, fenceLen)) inOtherFence = false
+            if (out.isNotEmpty()) out.append('\n')
+            out.append(line)
+            continue
+        }
+        val match = OPEN_FENCE_RX.matchEntire(line)
+        if (match != null) {
+            val marker = match.groupValues[1]
+            val info = match.groupValues[2]
+            fenceChar = marker[0]
+            fenceLen = marker.length
+            if (isOpenUiFenceInfo(info)) {
+                inOpenUi = true
+                continue
+            }
+            inOtherFence = true
+        }
+        if (out.isNotEmpty()) out.append('\n')
+        out.append(line)
+    }
+    return out.toString().replace(Regex("\n{3,}"), "\n\n").trim()
+}
 
 internal fun parseDeckMarkdownSegments(markdown: String): List<DeckContentSegment> {
     if (markdown.isBlank()) return emptyList()
     val out = ArrayList<DeckContentSegment>()
     val buf = StringBuilder()
-    var inFence = false
+    val openUiBuf = StringBuilder()
+    var inOpenUiFence = false
+    var inOtherFence = false
+    var fenceChar = '`'
+    var fenceLen = 3
 
     fun flushText() {
         val text = buf.toString().trim()
@@ -203,18 +281,45 @@ internal fun parseDeckMarkdownSegments(markdown: String): List<DeckContentSegmen
         if (text.isNotEmpty()) out += DeckContentSegment.Markdown(text)
     }
 
+    fun flushOpenUi(closed: Boolean) {
+        val src = openUiBuf.toString().trim()
+        openUiBuf.setLength(0)
+        if (src.isNotEmpty()) out += DeckContentSegment.OpenUi(source = src, closed = closed)
+    }
+
     val lines = markdown.lines()
     for (line in lines) {
         val trimmed = line.trim()
-        if (FENCE_RX.containsMatchIn(line)) {
-            inFence = !inFence
+        if (inOpenUiFence) {
+            if (isClosingFence(trimmed, fenceChar, fenceLen)) {
+                inOpenUiFence = false
+                flushOpenUi(closed = true)
+            } else {
+                if (openUiBuf.isNotEmpty()) openUiBuf.append('\n')
+                openUiBuf.append(line)
+            }
+            continue
+        }
+        if (inOtherFence) {
+            if (isClosingFence(trimmed, fenceChar, fenceLen)) inOtherFence = false
             if (buf.isNotEmpty()) buf.append('\n')
             buf.append(line)
             continue
         }
-        if (inFence) {
-            if (buf.isNotEmpty()) buf.append('\n')
-            buf.append(line)
+        val fenceMatch = OPEN_FENCE_RX.matchEntire(line)
+        if (fenceMatch != null) {
+            val marker = fenceMatch.groupValues[1]
+            val info = fenceMatch.groupValues[2]
+            fenceChar = marker[0]
+            fenceLen = marker.length
+            if (isOpenUiFenceInfo(info)) {
+                flushText()
+                inOpenUiFence = true
+            } else {
+                inOtherFence = true
+                if (buf.isNotEmpty()) buf.append('\n')
+                buf.append(line)
+            }
             continue
         }
         val bareUrl = BARE_IMAGE_URL_RX.matchEntire(trimmed)
@@ -257,6 +362,7 @@ internal fun parseDeckMarkdownSegments(markdown: String): List<DeckContentSegmen
             buf.append(tail.trimStart())
         }
     }
+    if (inOpenUiFence) flushOpenUi(closed = false)
     flushText()
     return out
 }
