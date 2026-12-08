@@ -29,6 +29,14 @@
     <string name="style_hidden">پنهان</string>
     <string name="style_empty_page_left">صفحه خالی چپ</string>
     <string name="style_empty_page_right">صفحه خالی راست</string>
+    <string name="style_left_feed">فید چپ</string>
+    <string name="style_left_feed_auto">خودکار</string>
+    <string name="style_left_feed_status_off">خاموش</string>
+    <string name="style_left_feed_status_none">هیچ ارائه‌دهنده فید سازگاری نصب نیست</string>
+    <string name="style_left_feed_status_connecting">در حال اتصال به %1$s…</string>
+    <string name="style_left_feed_status_connected">متصل · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google اتصال مستقیم را در نسخه‌های انتشار مسدود می‌کند · Pixel Bridge یا Lawnfeed را نصب کنید</string>
+    <string name="style_left_feed_status_rejected">%1$s اتصال لایه را رد کرد</string>
     <string name="style_columns">ستون‌ها</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">صفحه‌ها</string>

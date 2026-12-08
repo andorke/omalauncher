@@ -29,6 +29,14 @@
     <string name="style_hidden">hidden</string>
     <string name="style_empty_page_left">empty page left</string>
     <string name="style_empty_page_right">empty page right</string>
+    <string name="style_left_feed">left feed</string>
+    <string name="style_left_feed_auto">auto</string>
+    <string name="style_left_feed_status_off">off</string>
+    <string name="style_left_feed_status_none">no compatible feed provider installed</string>
+    <string name="style_left_feed_status_connecting">connecting to %1$s…</string>
+    <string name="style_left_feed_status_connected">connected · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google blocks direct connection in release builds · install Pixel Bridge or Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s declined the overlay connection</string>
     <string name="style_columns">columns</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">pages</string>

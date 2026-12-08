@@ -25,6 +25,14 @@
     <string name="style_hidden">ocultar</string>
     <string name="style_empty_page_left">página vacía izq.</string>
     <string name="style_empty_page_right">página vacía der.</string>
+    <string name="style_left_feed">feed a la izq.</string>
+    <string name="style_left_feed_auto">auto</string>
+    <string name="style_left_feed_status_off">desactivado</string>
+    <string name="style_left_feed_status_none">no hay un proveedor de feed compatible instalado</string>
+    <string name="style_left_feed_status_connecting">conectando con %1$s…</string>
+    <string name="style_left_feed_status_connected">conectado · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google bloquea la conexión directa en compilaciones release · instala Pixel Bridge o Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s rechazó la conexión de superposición</string>
     <string name="style_columns">columnas</string>
     <string name="style_pages">páginas</string>
     <string name="style_pages_one">una</string>

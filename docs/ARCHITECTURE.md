@@ -73,6 +73,7 @@ a module folder; the OWL language is under
   and recovery (`TaskCoordinator`, `TaskWakeScheduler`, `TaskDelivery`)
 - `apps/`: the phone's Android apps, their shortcuts, usage and icon packs
 - `net/`: HTTPS with pinning, WebSocket, the local network
+- `overlay/`: leftmost feed overlay client (`OverlayClient`, `OverlayProviders`, `OverlayGesture`) speaking the standard Launcher3 `WINDOW_OVERLAY` / `ILauncherOverlay` AIDL protocol (`app/src/main/aidl/com/google/android/libraries/launcherclient/`) with Pixel Launcher's `DragLayer` scroll/fade physics, automatic provider discovery, theme hints and honest connection status in `StyleScreen`
 - `storage/`: the launcher's own data directories (`LauncherData`) and the
   phone's folders and shared storage that Files and Linux reach
 - `system/`: small Android helpers (notifications, broadcasts, permissions,

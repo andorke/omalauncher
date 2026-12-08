@@ -98,6 +98,7 @@ import dev.omalauncher.widgets.render.LocalHomeTiles
 import dev.omalauncher.widgets.editWidgetCommand
 import dev.omalauncher.widgets.fixDependenciesCommand
 import dev.omalauncher.widgets.newOwlCommand
+import dev.omalauncher.overlay.overlayWorkspaceTransform
 import dev.omalauncher.ui.LauncherDirection
 import dev.omalauncher.ui.LeftToRight
 import dev.omalauncher.ui.BracketAction
@@ -181,6 +182,7 @@ fun HomeScreen(
     BackHandler(enabled = page != null && page.canGoBack) { page?.back() }
     BackHandler(enabled = state.homeMenuOpen) { state.homeMenuOpen = false }
     BackHandler(enabled = state.editing != null && !state.homeMenuOpen) { state.editing = null }
+    BackHandler(enabled = state.overlayActive) { state.closeOverlay(true) }
     LaunchedEffect(engine) {
         engine.launcherAction = { action ->
             when (action) {
@@ -371,8 +373,11 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .homeSwipe(runtime, state, enabled = !terminals.typing && state.editing == null && !state.folders.hasOpen && !terminals.locked)
+            .homeSwipe(runtime, state, enabled = !terminals.typing && state.editing == null && !state.folders.hasOpen && !terminals.locked && !state.overlayActive)
             .graphicsLayer {
+                val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
+                translationX = overlay.translationX
+                alpha = overlay.alpha
                 if (terminals.active == null) {
                     translationY = 0f
                     return@graphicsLayer
@@ -571,6 +576,21 @@ fun HomeScreen(
             },
             onBridge = { state.gridBridge = it },
             folderLift = folderLift,
+            overlayAvailable =
+                state.overlayAvailable &&
+                    !terminals.typing &&
+                    !terminals.locked &&
+                    state.editing == null &&
+                    !state.folders.hasOpen &&
+                    !state.drawerShown &&
+                    !state.homeMenuOpen &&
+                    state.pulled == null &&
+                    state.nativeWidgetPicker == null &&
+                    runtime.widgets.openScreen == null,
+            overlayActive = state.overlayActive,
+            onOverlayScrollStart = state.onOverlayScrollStart,
+            onOverlayScroll = state.onOverlayScroll,
+            onOverlayScrollEnd = state.onOverlayScrollEnd,
         )
         }
     }

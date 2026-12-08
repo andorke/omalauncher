@@ -81,6 +81,9 @@ import androidx.compose.ui.res.stringResource
 import dev.omalauncher.R
 import androidx.compose.ui.unit.toOffset
 import kotlinx.coroutines.launch
+import dev.omalauncher.overlay.OverlayDragAction
+import dev.omalauncher.overlay.OverlayDragPhase
+import dev.omalauncher.overlay.OverlayDragTracker
 import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
@@ -326,6 +329,11 @@ internal fun HomeGrid(
     promptBarPx: Int = 0,
     deckSlot: (@Composable (Modifier, () -> Int) -> Unit)? = null,
     folderLift: MutableFloatState? = null,
+    overlayAvailable: Boolean = false,
+    overlayActive: Boolean = false,
+    onOverlayScrollStart: () -> Unit = {},
+    onOverlayScroll: (Float) -> Unit = {},
+    onOverlayScrollEnd: () -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -448,6 +456,12 @@ internal fun HomeGrid(
         val onDockDropHomeGroupNow by rememberUpdatedState(onDockDropHomeGroup)
         val onGroupNow by rememberUpdatedState(onGroup)
         val onMoveNow by rememberUpdatedState(onMove)
+        val folderOpenNow by rememberUpdatedState(folderOpen)
+        val selectedNow by rememberUpdatedState(selected)
+        val overlayAvailableNow by rememberUpdatedState(overlayAvailable)
+        val onOverlayScrollStartNow by rememberUpdatedState(onOverlayScrollStart)
+        val onOverlayScrollNow by rememberUpdatedState(onOverlayScroll)
+        val onOverlayScrollEndNow by rememberUpdatedState(onOverlayScrollEnd)
         val atEdgeSinceRef = remember { LongArray(1) }
 
         fun placedOn(
@@ -637,6 +651,58 @@ internal fun HomeGrid(
             Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { rootOriginRef[0] = it.positionInRoot() }
+                .pointerInput(pager) {
+                    val tracker = OverlayDragTracker(viewConfiguration.touchSlop)
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val eligible =
+                            overlayAvailableNow &&
+                                pager.currentPage == 0 &&
+                                kotlin.math.abs(pager.currentPageOffsetFraction) < 0.001f &&
+                                !lockedNow &&
+                                selectedNow == null &&
+                                !folderOpenNow() &&
+                                arrange.carry == null &&
+                                !arrange.holding &&
+                                !pager.isScrollInProgress
+                        if (!eligible) return@awaitEachGesture
+                        tracker.down(down.position.x, down.position.y)
+                        var started = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                val multiTouch = event.changes.count { it.pressed } > 1
+                                if (change == null || !change.pressed || multiTouch || !overlayAvailableNow) {
+                                    if (started) change?.consume()
+                                    break
+                                }
+                                val viewportWidth = gridWidthRef[0].toFloat().coerceAtLeast(1f)
+                                when (val action = tracker.move(change.position.x, change.position.y, viewportWidth)) {
+                                    OverlayDragAction.None -> {
+                                        if (tracker.phase == OverlayDragPhase.Rejected) break
+                                    }
+                                    is OverlayDragAction.Started -> {
+                                        started = true
+                                        change.consume()
+                                        onOverlayScrollStartNow()
+                                        onOverlayScrollNow(action.progress)
+                                    }
+                                    is OverlayDragAction.Moved -> {
+                                        change.consume()
+                                        onOverlayScrollNow(action.progress)
+                                    }
+                                    OverlayDragAction.Ended -> break
+                                }
+                            }
+                        } finally {
+                            val endAction = tracker.cancel()
+                            if (started || endAction == OverlayDragAction.Ended) {
+                                onOverlayScrollEndNow()
+                            }
+                        }
+                    }
+                }
                 .pointerInput(Unit) {
                     suspend fun AwaitPointerEventScope.moveDrag(
                         downId: PointerId,
@@ -802,7 +868,7 @@ internal fun HomeGrid(
                         },
                     beyondViewportPageCount = 2,
                     key = { slots.getOrNull(it)?.first() ?: -it },
-                    userScrollEnabled = !locked,
+                    userScrollEnabled = !locked && !overlayActive,
                 ) { slot ->
                     val shown = pagesAt(slot, slots)
                     val g = gridFor(shown, grid to wide)

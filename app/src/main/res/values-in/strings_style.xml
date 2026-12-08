@@ -25,6 +25,14 @@
     <string name="style_hidden">tersembunyi</string>
     <string name="style_empty_page_left">halaman kosong kiri</string>
     <string name="style_empty_page_right">halaman kosong kanan</string>
+    <string name="style_left_feed">feed kiri</string>
+    <string name="style_left_feed_auto">otomatis</string>
+    <string name="style_left_feed_status_off">nonaktif</string>
+    <string name="style_left_feed_status_none">tidak ada penyedia feed kompatibel yang terpasang</string>
+    <string name="style_left_feed_status_connecting">menghubungkan ke %1$s…</string>
+    <string name="style_left_feed_status_connected">terhubung · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google memblokir koneksi langsung di build rilis · pasang Pixel Bridge atau Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s menolak koneksi overlay</string>
     <string name="style_columns">kolom</string>
     <string name="style_pages">halaman</string>
     <string name="style_pages_one">satu</string>

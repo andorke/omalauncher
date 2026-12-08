@@ -25,6 +25,14 @@
     <string name="style_hidden">ausgeblendet</string>
     <string name="style_empty_page_left">leere seite links</string>
     <string name="style_empty_page_right">leere seite rechts</string>
+    <string name="style_left_feed">feed links</string>
+    <string name="style_left_feed_auto">auto</string>
+    <string name="style_left_feed_status_off">aus</string>
+    <string name="style_left_feed_status_none">kein kompatibler feed-anbieter installiert</string>
+    <string name="style_left_feed_status_connecting">verbindet mit %1$s…</string>
+    <string name="style_left_feed_status_connected">verbunden · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google blockiert direkte verbindungen in release-builds · installier Pixel Bridge oder Lawnfeed</string>
+    <string name="style_left_feed_status_rejected">%1$s hat die overlay-verbindung abgelehnt</string>
     <string name="style_columns">spalten</string>
     <string name="style_pages">seiten</string>
     <string name="style_pages_one">eine</string>

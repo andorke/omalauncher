@@ -25,6 +25,14 @@
     <string name="style_hidden">gizli</string>
     <string name="style_empty_page_left">solda boş sayfa</string>
     <string name="style_empty_page_right">sağda boş sayfa</string>
+    <string name="style_left_feed">sol akış</string>
+    <string name="style_left_feed_auto">otomatik</string>
+    <string name="style_left_feed_status_off">kapalı</string>
+    <string name="style_left_feed_status_none">uyumlu akış sağlayıcısı yüklü değil</string>
+    <string name="style_left_feed_status_connecting">%1$s bağlanıyor…</string>
+    <string name="style_left_feed_status_connected">bağlı · %1$s</string>
+    <string name="style_left_feed_status_rejected_google">Google, yayın derlemelerinde doğrudan bağlantıyı engeller · Pixel Bridge veya Lawnfeed yükle</string>
+    <string name="style_left_feed_status_rejected">%1$s katman bağlantısını reddetti</string>
     <string name="style_columns">sütunlar</string>
     <string name="style_pages">sayfalar</string>
     <string name="style_pages_one">tek</string>

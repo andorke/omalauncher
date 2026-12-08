@@ -78,6 +78,7 @@ import dev.omalauncher.linux.ComputerLink
 import dev.omalauncher.ui.settings.LinkComputerScreen
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.Runtime
+import dev.omalauncher.overlay.overlayWorkspaceTransform
 import dev.omalauncher.theme.DotFieldCanvas
 import dev.omalauncher.theme.DotFieldController
 import dev.omalauncher.theme.LocalDotField
@@ -192,6 +193,7 @@ private fun DesktopScreen(
     }
     BackHandler {
         when {
+            state.overlayActive -> state.closeOverlay(true)
             state.shared != null -> state.shared = null
             state.sharing != null -> state.sharing = null
             runtime.widgets.openScreen != null -> runtime.widgets.openScreen = null
@@ -221,6 +223,16 @@ private fun DesktopScreen(
         }
     }
     if (!state.faceShowing) SystemBarFrames()
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = overlayWorkspaceTransform(state.overlayProgress, size.width).scrimAlpha
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+            }
+            .background(Palette.background)
+            .focusProperties { canFocus = false },
+    )
     val covered = remember(state) { { state.homeCovered || runtime.widgets.openScreen != null } }
     val backdrop = remember(runtime, state) { Backdrop({ if (LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots") null else runtime.themes.background }, { state.wallpaperOffset }) }
     CompositionLocalProvider(LocalHomeCovered provides covered, LocalBackdrop provides backdrop, LocalDotField provides dotController) {
@@ -301,14 +313,16 @@ private fun DesktopScreen(
                     val stripMod =
                         Modifier
                             .graphicsLayer {
-                                if (!state.drawerShown && !state.drawerDragging) translationX = state.barShift() * size.width
+                                val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
+                                if (!state.drawerShown && !state.drawerDragging) translationX = state.barShift() * size.width + overlay.translationX
+                                alpha = overlay.alpha
                                 val lift = folderLift.floatValue.coerceIn(0f, 1f)
                                 val s = 1f - 0.025f * lift
                                 scaleX = s
                                 scaleY = s
                             }
                             .leavesWith(state)
-                            .homeSwipe(runtime, state, enabled = !locked && !state.folders.hasOpen)
+                            .homeSwipe(runtime, state, enabled = !locked && !state.folders.hasOpen && !state.overlayActive)
                             .lockedTaps(locked)
                             .focusRequester(state.stripEntry)
                             .focusGroup()
@@ -352,7 +366,9 @@ private fun DesktopScreen(
             if (!runtime.terminals.typing || runtime.terminals.keyboardLeaving) {
                 Column(
                     Modifier.graphicsLayer {
-                        if (!state.drawerShown && !state.drawerDragging) translationX = state.barShift() * size.width
+                        val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
+                        if (!state.drawerShown && !state.drawerDragging) translationX = state.barShift() * size.width + overlay.translationX
+                        alpha = overlay.alpha
                         translationY = -(ime.getBottom(this) - bars.getBottom(this)).coerceAtLeast(0).toFloat()
                         val lift = folderLift.floatValue.coerceIn(0f, 1f)
                         val s = 1f - 0.025f * lift
@@ -361,7 +377,7 @@ private fun DesktopScreen(
                     },
                 ) {
                     CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                        PromptBar(runtime, state, modifier = Modifier.homeSwipe(runtime, state, enabled = !locked && !state.folders.hasOpen).lockedTaps(locked))
+                        PromptBar(runtime, state, modifier = Modifier.homeSwipe(runtime, state, enabled = !locked && !state.folders.hasOpen && !state.overlayActive).lockedTaps(locked))
                     }
                 }
             }
@@ -704,7 +720,21 @@ private fun SideRailLayer(
         if (!runtime.terminals.typing) {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 LeftToRight {
-                    SideRail(runtime, state, handlers, side, Modifier.fillMaxSize().graphicsLayer { translationX = state.barShift() * size.width }.safePadding().lockedTaps(locked))
+                    SideRail(
+                        runtime,
+                        state,
+                        handlers,
+                        side,
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
+                                translationX = state.barShift() * size.width + overlay.translationX
+                                alpha = overlay.alpha
+                            }
+                            .safePadding()
+                            .lockedTaps(locked),
+                    )
                 }
             }
         }
