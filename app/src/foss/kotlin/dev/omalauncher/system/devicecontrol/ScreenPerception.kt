@@ -313,7 +313,7 @@ class ScreenPerception(
                     shotFile = null,
                     imageBytes = null,
                     secureBlackFrame = false,
-                    consecutiveBlackFrames = blackFrames.consecutiveCount,
+                    consecutiveBlackFrames = if (checkBlack) blackFrames.consecutiveCount else 0,
                     error = missingBitmapError,
                 )
             }
@@ -393,7 +393,7 @@ class ScreenPerception(
                     shotFile = persisted,
                     imageBytes = jpegBytes,
                     secureBlackFrame = secureBlack,
-                    consecutiveBlackFrames = blackFrames.consecutiveCount,
+                    consecutiveBlackFrames = if (checkBlack) blackFrames.consecutiveCount else 0,
                     error = null,
                 )
             } finally {
@@ -550,7 +550,7 @@ class ScreenPerception(
             shotFile = null,
             imageBytes = null,
             secureBlackFrame = false,
-            consecutiveBlackFrames = blackFrames.consecutiveCount,
+            consecutiveBlackFrames = if (mode == DisplayMode.Virtual) blackFrames.consecutiveCount else 0,
             error = error,
         )
 

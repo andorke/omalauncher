@@ -3,8 +3,30 @@ package dev.omalauncher.system.devicecontrol
 import android.graphics.Rect
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import dev.omalauncher.system.PhoneControlService
 import java.security.MessageDigest
+
+object WindowFilter {
+    fun shouldIncludeWindow(
+        type: Int,
+        isActive: Boolean,
+        isFocused: Boolean,
+    ): Boolean =
+        when (type) {
+            AccessibilityWindowInfo.TYPE_APPLICATION -> true
+            AccessibilityWindowInfo.TYPE_SYSTEM -> isActive || isFocused
+            else -> false
+        }
+}
+
+internal data class WindowSnapshot(
+    val layer: Int,
+    val type: Int,
+    val isActive: Boolean,
+    val isFocused: Boolean,
+    val root: AccessibilityNodeInfo,
+)
 
 data class RawA11yNode(
     val packageName: String?,
@@ -26,6 +48,9 @@ data class RawA11yNode(
 data class RawA11yWindow(
     val layer: Int,
     val root: RawA11yNode,
+    val type: Int = AccessibilityWindowInfo.TYPE_APPLICATION,
+    val isActive: Boolean = false,
+    val isFocused: Boolean = false,
 )
 
 data class CapturedTree(
@@ -59,10 +84,10 @@ object VdWindowTree {
         screenWidth: Int,
         screenHeight: Int,
     ): CapturedTree {
-        val layeredRoots = service.windowsWithLayersOnDisplay(displayId)
         val keyboardVisible = service.isKeyboardVisible(displayId)
         val focusedRaw = readFocused(service, displayId)
-        return captureFromRoots(layeredRoots, screenWidth, screenHeight, keyboardVisible, focusedRaw)
+        val snapshots = service.windowSnapshotsOnDisplay(displayId)
+        return captureFromSnapshots(snapshots, screenWidth, screenHeight, keyboardVisible, focusedRaw)
     }
 
     fun captureMain(
@@ -70,17 +95,27 @@ object VdWindowTree {
         screenWidth: Int,
         screenHeight: Int,
     ): CapturedTree {
-        val layeredRoots =
-            service.windowsWithLayersOnDisplay(Display.DEFAULT_DISPLAY).ifEmpty {
-                listOfNotNull(service.rootInActiveWindow?.let { 0 to it })
-            }
         val keyboardVisible = service.isKeyboardVisible()
         val focusedRaw = readFocused(service, Display.DEFAULT_DISPLAY)
-        return captureFromRoots(layeredRoots, screenWidth, screenHeight, keyboardVisible, focusedRaw)
+        val snapshots =
+            service.windowSnapshotsOnDisplay(Display.DEFAULT_DISPLAY).ifEmpty {
+                listOfNotNull(
+                    service.rootInActiveWindow?.let { root ->
+                        WindowSnapshot(
+                            layer = 0,
+                            type = AccessibilityWindowInfo.TYPE_APPLICATION,
+                            isActive = true,
+                            isFocused = true,
+                            root = root,
+                        )
+                    },
+                )
+            }
+        return captureFromSnapshots(snapshots, screenWidth, screenHeight, keyboardVisible, focusedRaw)
     }
 
-    private fun captureFromRoots(
-        layeredRoots: List<Pair<Int, AccessibilityNodeInfo>>,
+    private fun captureFromSnapshots(
+        snapshots: List<WindowSnapshot>,
         screenWidth: Int,
         screenHeight: Int,
         keyboardVisible: Boolean,
@@ -89,11 +124,17 @@ object VdWindowTree {
         val counter = IntArray(1)
         val windows =
             try {
-                layeredRoots.map { (layer, root) ->
-                    RawA11yWindow(layer = layer, root = readNodeTree(root, depth = 0, counter = counter))
+                snapshots.map { snapshot ->
+                    RawA11yWindow(
+                        layer = snapshot.layer,
+                        root = readNodeTree(snapshot.root, depth = 0, counter = counter),
+                        type = snapshot.type,
+                        isActive = snapshot.isActive,
+                        isFocused = snapshot.isFocused,
+                    )
                 }
             } finally {
-                layeredRoots.forEach { (_, root) -> safeRecycle(root) }
+                snapshots.forEach { safeRecycle(it.root) }
             }
         return build(
             windows = windows,
@@ -111,28 +152,29 @@ object VdWindowTree {
         keyboardVisible: Boolean,
         focusedNode: RawA11yNode?,
     ): CapturedTree {
-        val sorted = windows.sortedByDescending { it.layer }
+        val sorted =
+            windows
+                .filter { WindowFilter.shouldIncludeWindow(it.type, it.isActive, it.isFocused) }
+                .sortedByDescending { it.layer }
         val screenArea = if (screenWidth > 0 && screenHeight > 0) screenWidth.toLong() * screenHeight.toLong() else 0L
         val collected = LinkedHashMap<Int, UiNode>()
         val largeIds = LinkedHashSet<String>()
         var hasWebView = false
-        var packageName = ""
         var nextIndex = 1
 
+        val packageName = resolvePackageName(sorted)
+
         for ((windowIdx, window) in sorted.withIndex()) {
-            if (packageName.isEmpty()) {
-                packageName = findPackageName(window.root)
-            }
             var nodeInWindow = 0
             fun visit(
                 node: RawA11yNode,
                 depth: Int,
             ) {
                 if (depth > MAX_DEPTH) return
+                if (!node.visibleToUser) return
                 if (node.className?.contains("webview", ignoreCase = true) == true) {
                     hasWebView = true
                 }
-                if (!node.visibleToUser) return
                 if (collected.size < MAX_NODES) {
                     val clipped = clipBounds(node.bounds, screenWidth, screenHeight)
                     val cleanText = sanitize(node.text)
@@ -202,9 +244,29 @@ object VdWindowTree {
     ): Boolean = ScreenScale.isLargeContainer(bounds, screenArea)
 
     fun formatFocusedInput(focusedNode: RawA11yNode?): String? {
-        if (focusedNode == null) return null
+        if (focusedNode == null || !focusedNode.editable) return null
         if (focusedNode.isPassword) return PASSWORD_MASK
         return sanitize(focusedNode.text) ?: sanitize(focusedNode.desc) ?: ""
+    }
+
+    private fun resolvePackageName(sorted: List<RawA11yWindow>): String {
+        for (window in sorted) {
+            if (window.isActive || window.isFocused) {
+                val pkg = findPackageName(window.root)
+                if (pkg.isNotEmpty()) return pkg
+            }
+        }
+        for (window in sorted) {
+            if (window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                val pkg = findPackageName(window.root)
+                if (pkg.isNotEmpty()) return pkg
+            }
+        }
+        for (window in sorted) {
+            val pkg = findPackageName(window.root)
+            if (pkg.isNotEmpty()) return pkg
+        }
+        return ""
     }
 
     private fun readFocused(

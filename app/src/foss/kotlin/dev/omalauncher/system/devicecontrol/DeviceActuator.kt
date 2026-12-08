@@ -383,7 +383,27 @@ class DeviceActuator internal constructor(
         }
 
         if (cachedNode != null && !cachedNode.bounds.isEmpty) {
-            if (isPayment) {
+            val cx = clampCoord(cachedNode.bounds.centerX, screenWidth)
+            val cy = clampCoord(cachedNode.bounds.centerY, screenHeight)
+            val screenArea = screenWidth.toLong() * screenHeight.toLong()
+            val liveCoordGuard =
+                SensitiveActionGuard.checkTap(
+                    index = null,
+                    text = null,
+                    x = cx,
+                    y = cy,
+                    nodes = liveTree.nodes,
+                    scale = 1f,
+                    blindTree = true,
+                    screenArea = screenArea,
+                )
+            val liveCoordIsPayment =
+                liveCoordGuard.isPayment ||
+                    SensitiveActionGuard.isPaymentLabel(liveCoordGuard.matchedLabel) ||
+                    liveTree.nodes.values.any { node ->
+                        containsPoint(node.bounds, cx, cy) && isPaymentNode(node)
+                    }
+            if (isPayment || liveCoordIsPayment) {
                 return ActResult(
                     ok = false,
                     summary = "refused stale tap on payment element ${describeNode(cachedNode)}",
@@ -391,8 +411,6 @@ class DeviceActuator internal constructor(
                     paymentClicked = false,
                 )
             }
-            val cx = clampCoord(cachedNode.bounds.centerX, screenWidth)
-            val cy = clampCoord(cachedNode.bounds.centerY, screenHeight)
             val ok = platform.tapPoint(mode, cx, cy)
             return ActResult(
                 ok = ok,
@@ -426,6 +444,7 @@ class DeviceActuator internal constructor(
                 cachedTarget != null -> resolveLiveEquivalent(cachedTarget, liveTree.nodes.values) ?: cachedTarget
                 else -> liveTree.nodes.values.firstOrNull { it.editable }
             }
+        val editableTarget = target?.takeIf { it.editable }
         val tapCoords =
             target?.takeIf { !it.bounds.isEmpty }?.let {
                 clampCoord(it.bounds.centerX, screenWidth) to clampCoord(it.bounds.centerY, screenHeight)
@@ -437,10 +456,10 @@ class DeviceActuator internal constructor(
                 platform.tapPoint(mode, tapCoords.first, tapCoords.second)
                 if (typeSettleMs > 0L) delay(typeSettleMs)
             }
-            platform.focusEditableNode(mode, target)
-            val ok = platform.performSetText(mode, target, text)
+            platform.focusEditableNode(mode, editableTarget)
+            val ok = platform.performSetText(mode, editableTarget, text)
             if (ok && submit) {
-                submitInput(mode, target)
+                submitInput(mode, editableTarget)
             }
             return ActResult(
                 ok = ok,
@@ -452,25 +471,25 @@ class DeviceActuator internal constructor(
         if (tapCoords != null) {
             platform.tapPoint(mode, tapCoords.first, tapCoords.second)
         }
-        platform.focusEditableNode(mode, target)
+        platform.focusEditableNode(mode, editableTarget)
         if (typeSettleMs > 0L) delay(typeSettleMs)
 
-        val setOk = platform.performSetText(mode, target, text)
+        val setOk = platform.performSetText(mode, editableTarget, text)
         if (setOk) {
             if (typeSettleMs > 0L) delay(typeSettleMs)
-            if (isTypedVerified(platform.readFocusedText(mode, target), text, actionSucceeded = true)) {
-                if (submit) submitInput(mode, target)
+            if (isTypedVerified(platform.readFocusedText(mode, editableTarget), text, actionSucceeded = true)) {
+                if (submit) submitInput(mode, editableTarget)
                 return ActResult(ok = true, summary = "typed via ACTION_SET_TEXT", tappedAt = tapCoords)
             }
         }
 
         val clipOk = platform.setVirtualClipboard(text)
         if (clipOk) {
-            val pasteActionOk = platform.performActionPaste(mode, target)
+            val pasteActionOk = platform.performActionPaste(mode, editableTarget)
             if (pasteActionOk) {
                 if (typeSettleMs > 0L) delay(typeSettleMs)
-                if (isTypedVerified(platform.readFocusedText(mode, target), text, actionSucceeded = true)) {
-                    if (submit) submitInput(mode, target)
+                if (isTypedVerified(platform.readFocusedText(mode, editableTarget), text, actionSucceeded = true)) {
+                    if (submit) submitInput(mode, editableTarget)
                     return ActResult(ok = true, summary = "typed via clipboard ACTION_PASTE", tappedAt = tapCoords)
                 }
             }
@@ -479,10 +498,10 @@ class DeviceActuator internal constructor(
         val ensuredClip = if (clipOk) true else platform.setVirtualClipboard(text)
         val keyPasteOk = if (ensuredClip) platform.sendKey(mode, KeyEvent.KEYCODE_PASTE) else false
         if (keyPasteOk && typeSettleMs > 0L) delay(typeSettleMs)
-        val verifiedKeyPaste = isTypedVerified(platform.readFocusedText(mode, target), text, actionSucceeded = keyPasteOk)
+        val verifiedKeyPaste = isTypedVerified(platform.readFocusedText(mode, editableTarget), text, actionSucceeded = keyPasteOk)
         val finalOk = keyPasteOk && verifiedKeyPaste
         if (finalOk && submit) {
-            submitInput(mode, target)
+            submitInput(mode, editableTarget)
         }
         return ActResult(
             ok = finalOk,
@@ -678,10 +697,20 @@ class DeviceActuator internal constructor(
             if (exact.isNotEmpty()) {
                 return exact.minByOrNull { boundsDistanceSq(it.bounds, cached.bounds) }
             }
-            ElementResolver.resolve(label, liveNodes)?.let { return it }
         }
         return null
     }
+
+    private fun containsPoint(
+        bounds: ScreenBounds,
+        px: Int,
+        py: Int,
+    ): Boolean =
+        !bounds.isEmpty &&
+            px >= bounds.x &&
+            px <= bounds.x + bounds.w &&
+            py >= bounds.y &&
+            py <= bounds.y + bounds.h
 
     private fun similarLabel(
         a: UiNode,
@@ -781,9 +810,9 @@ internal class AndroidActuatorPlatform(
         target: UiNode?,
     ): Boolean =
         withEditableNode(mode, target, preferFocused = false) { live ->
-            val focused = live.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            val clicked = live.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            focused || clicked || live.isFocused
+            live.isFocused ||
+                live.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+                live.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         } == true
 
     override fun performSetText(
@@ -970,6 +999,7 @@ internal class AndroidActuatorPlatform(
         mode: DisplayMode,
         target: UiNode,
         minScore: Int = 1,
+        requireEditable: Boolean = false,
         block: (AccessibilityNodeInfo) -> T,
     ): T? {
         val roots = liveRoots(mode)
@@ -978,7 +1008,7 @@ internal class AndroidActuatorPlatform(
         var bestScore = minScore - 1
         try {
             for (root in roots) {
-                val match = findBestMatchingNode(root, target, depth = 0)
+                val match = findBestMatchingNode(root, target, requireEditable = requireEditable, depth = 0)
                 if (match != null && match.second > bestScore) {
                     if (bestNode != null && roots.none { it === bestNode }) safeRecycle(bestNode)
                     bestNode = match.first
@@ -1007,28 +1037,38 @@ internal class AndroidActuatorPlatform(
             } else {
                 Display.DEFAULT_DISPLAY
             }
-        if (target != null && !preferFocused) {
-            val matched = withMatchingNode(mode, target, minScore = 1, block = block)
-            if (matched != null) return matched
-        }
-        if (target != null && preferFocused) {
-            val strongMatch = withMatchingNode(mode, target, minScore = STRONG_NODE_MATCH_SCORE, block = block)
-            if (strongMatch != null) return strongMatch
-        }
-        val focused = service.focusedInput(displayId)
-        if (focused != null) {
-            if (focused.isEditable) {
-                return try {
-                    block(focused)
-                } finally {
-                    safeRecycle(focused)
+        if (preferFocused) {
+            val focused = service.focusedInput(displayId)
+            if (focused != null) {
+                if (focused.isEditable) {
+                    return try {
+                        block(focused)
+                    } finally {
+                        safeRecycle(focused)
+                    }
                 }
+                safeRecycle(focused)
             }
-            safeRecycle(focused)
-        }
-        if (target != null && preferFocused) {
-            val weakMatch = withMatchingNode(mode, target, minScore = 1, block = block)
-            if (weakMatch != null) return weakMatch
+            if (target != null) {
+                val matched = withMatchingNode(mode, target, minScore = 1, requireEditable = true, block = block)
+                if (matched != null) return matched
+            }
+        } else {
+            if (target != null) {
+                val matched = withMatchingNode(mode, target, minScore = 1, requireEditable = true, block = block)
+                if (matched != null) return matched
+            }
+            val focused = service.focusedInput(displayId)
+            if (focused != null) {
+                if (focused.isEditable) {
+                    return try {
+                        block(focused)
+                    } finally {
+                        safeRecycle(focused)
+                    }
+                }
+                safeRecycle(focused)
+            }
         }
         val roots = liveRoots(mode)
         var firstEditable: AccessibilityNodeInfo? = null
@@ -1050,18 +1090,19 @@ internal class AndroidActuatorPlatform(
     private fun findBestMatchingNode(
         node: AccessibilityNodeInfo,
         target: UiNode,
+        requireEditable: Boolean,
         depth: Int,
     ): Pair<AccessibilityNodeInfo, Int>? {
         if (depth > MAX_DEPTH) return null
         var best: Pair<AccessibilityNodeInfo, Int>? = null
-        val score = scoreMatch(node, target)
+        val score = scoreMatch(node, target, requireEditable)
         if (score > 0) {
             best = node to score
         }
         val count = node.childCount
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
-            val childBest = findBestMatchingNode(child, target, depth + 1)
+            val childBest = findBestMatchingNode(child, target, requireEditable, depth + 1)
             if (childBest == null) {
                 safeRecycle(child)
                 continue
@@ -1082,32 +1123,23 @@ internal class AndroidActuatorPlatform(
     private fun scoreMatch(
         node: AccessibilityNodeInfo,
         target: UiNode,
+        requireEditable: Boolean,
     ): Int {
         if (!node.isVisibleToUser) return 0
-        var score = 0
+        if (requireEditable && !node.isEditable) return 0
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        if (rect.left == target.bounds.x &&
-            rect.top == target.bounds.y &&
-            rect.width() == target.bounds.w &&
-            rect.height() == target.bounds.h
-        ) {
-            score += 40
-        }
-        if (target.viewId != null && node.viewIdResourceName == target.viewId) {
-            score += 30
-        }
-        if (!target.isPassword && target.text != null && node.text?.toString()?.trim() == target.text) {
-            score += 25
-        }
-        if (!target.isPassword && target.desc != null && node.contentDescription?.toString()?.trim() == target.desc) {
-            score += 20
-        }
-        val cls = node.className?.toString()?.substringAfterLast('.')
-        if (cls == target.role) {
-            score += 5
-        }
-        return score
+        return NodeMatchScoring.score(
+            visibleToUser = node.isVisibleToUser,
+            editable = node.isEditable,
+            bounds = ScreenBounds(rect.left, rect.top, rect.width(), rect.height()),
+            viewId = node.viewIdResourceName,
+            text = node.text?.toString(),
+            desc = node.contentDescription?.toString(),
+            role = node.className?.toString()?.substringAfterLast('.'),
+            target = target,
+            requireEditable = requireEditable,
+        )
     }
 
     private fun findFirstEditable(
@@ -1147,10 +1179,14 @@ internal class AndroidActuatorPlatform(
         for (i in 0 until count) {
             val child = node.getChild(i) ?: continue
             val before = out.size
-            collectScrollable(child, out, depth + 1)
-            val childKept = out.size > before && out.any { it.second === child }
-            if (!childKept) {
-                safeRecycle(child)
+            var kept = false
+            try {
+                collectScrollable(child, out, depth + 1)
+                kept = out.size > before && out.any { it.second === child }
+            } finally {
+                if (!kept) {
+                    safeRecycle(child)
+                }
             }
         }
     }
@@ -1187,6 +1223,42 @@ internal class AndroidActuatorPlatform(
         const val MAX_DEPTH = 32
         const val MAX_SCROLLABLES = 24
         const val MAX_ANCESTOR_HOPS = 8
-        const val STRONG_NODE_MATCH_SCORE = 30
+    }
+}
+
+internal object NodeMatchScoring {
+    fun score(
+        visibleToUser: Boolean,
+        editable: Boolean,
+        bounds: ScreenBounds,
+        viewId: String?,
+        text: String?,
+        desc: String?,
+        role: String?,
+        target: UiNode,
+        requireEditable: Boolean,
+    ): Int {
+        if (!visibleToUser) return 0
+        if (requireEditable && !editable) return 0
+        var score = 0
+        if (bounds == target.bounds) {
+            score += 40
+        }
+        if (target.viewId != null && viewId == target.viewId) {
+            score += 30
+        }
+        if (!target.isPassword && target.text != null && text?.trim() == target.text) {
+            score += 25
+        }
+        if (!target.isPassword && target.desc != null && desc?.trim() == target.desc) {
+            score += 20
+        }
+        if (role == target.role) {
+            score += 5
+        }
+        if (score > 0 && editable && (requireEditable || target.editable)) {
+            score += 35
+        }
+        return score
     }
 }

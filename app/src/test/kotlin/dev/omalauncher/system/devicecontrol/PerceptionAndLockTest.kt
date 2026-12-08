@@ -3,6 +3,7 @@ package dev.omalauncher.system.devicecontrol
 import android.content.ContextWrapper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import dev.omalauncher.linux.PhoneBridge
 import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.PhoneControlService
@@ -565,6 +566,398 @@ class PerceptionAndLockTest {
             assertEquals(listOf("back"), fake.mainGlobalKeys)
         }
 
+    @Test
+    fun windowFilterExcludesPassiveSystemBarsButIncludesActiveSystemDialogsAndAppPackage() {
+        assertTrue(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_APPLICATION, isActive = false, isFocused = false))
+        assertFalse(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_SYSTEM, isActive = false, isFocused = false))
+        assertTrue(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_SYSTEM, isActive = true, isFocused = false))
+        assertTrue(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_SYSTEM, isActive = false, isFocused = true))
+        assertFalse(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_INPUT_METHOD, isActive = true, isFocused = true))
+        assertFalse(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, isActive = true, isFocused = true))
+        assertFalse(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER, isActive = true, isFocused = true))
+        assertFalse(WindowFilter.shouldIncludeWindow(AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY, isActive = true, isFocused = true))
+
+        val statusBarRoot =
+            RawA11yNode(
+                packageName = "com.android.systemui",
+                className = "android.widget.FrameLayout",
+                text = "12:00",
+                desc = "Status bar",
+                viewId = "com.android.systemui:id/clock",
+                bounds = ScreenBounds(0, 0, 1000, 80),
+                clickable = false,
+                editable = false,
+                scrollable = false,
+                checkable = false,
+                checked = null,
+                isPassword = false,
+                visibleToUser = true,
+            )
+        val navBarRoot =
+            RawA11yNode(
+                packageName = "com.android.systemui",
+                className = "android.widget.FrameLayout",
+                text = "Home",
+                desc = "Navigation bar",
+                viewId = "com.android.systemui:id/home",
+                bounds = ScreenBounds(0, 1920, 1000, 80),
+                clickable = true,
+                editable = false,
+                scrollable = false,
+                checkable = false,
+                checked = null,
+                isPassword = false,
+                visibleToUser = true,
+            )
+        val appRoot =
+            RawA11yNode(
+                packageName = "com.shop.app",
+                className = "android.widget.LinearLayout",
+                text = null,
+                desc = null,
+                viewId = null,
+                bounds = ScreenBounds(0, 80, 1000, 1840),
+                clickable = false,
+                editable = false,
+                scrollable = false,
+                checkable = false,
+                checked = null,
+                isPassword = false,
+                visibleToUser = true,
+                children =
+                    listOf(
+                        RawA11yNode(
+                            packageName = "com.shop.app",
+                            className = "android.widget.Button",
+                            text = "Catalog",
+                            desc = null,
+                            viewId = null,
+                            bounds = ScreenBounds(40, 200, 400, 100),
+                            clickable = true,
+                            editable = false,
+                            scrollable = false,
+                            checkable = false,
+                            checked = null,
+                            isPassword = false,
+                            visibleToUser = true,
+                        ),
+                    ),
+            )
+
+        val nonEditableFocused =
+            RawA11yNode(
+                packageName = "com.shop.app",
+                className = "android.widget.FrameLayout",
+                text = "Container",
+                desc = null,
+                viewId = null,
+                bounds = ScreenBounds(0, 80, 1000, 1840),
+                clickable = false,
+                editable = false,
+                scrollable = true,
+                checkable = false,
+                checked = null,
+                isPassword = false,
+                visibleToUser = true,
+            )
+
+        val mainTree =
+            VdWindowTree.build(
+                windows =
+                    listOf(
+                        RawA11yWindow(layer = 161_000, root = statusBarRoot, type = AccessibilityWindowInfo.TYPE_SYSTEM, isActive = false, isFocused = false),
+                        RawA11yWindow(layer = 161_001, root = navBarRoot, type = AccessibilityWindowInfo.TYPE_SYSTEM, isActive = false, isFocused = false),
+                        RawA11yWindow(layer = 1, root = appRoot, type = AccessibilityWindowInfo.TYPE_APPLICATION, isActive = true, isFocused = true),
+                    ),
+                screenWidth = 1000,
+                screenHeight = 2000,
+                keyboardVisible = false,
+                focusedNode = nonEditableFocused,
+            )
+
+        assertEquals("com.shop.app", mainTree.packageName)
+        assertEquals(1, mainTree.nodes.size)
+        assertEquals("Catalog", mainTree.nodes[1]?.text)
+        assertEquals(null, mainTree.focusedInput)
+
+        val permDialogRoot =
+            RawA11yNode(
+                packageName = "com.android.permissioncontroller",
+                className = "android.widget.Button",
+                text = "Allow",
+                desc = null,
+                viewId = null,
+                bounds = ScreenBounds(200, 1100, 600, 120),
+                clickable = true,
+                editable = false,
+                scrollable = false,
+                checkable = false,
+                checked = null,
+                isPassword = false,
+                visibleToUser = true,
+            )
+        val dialogTree =
+            VdWindowTree.build(
+                windows =
+                    listOf(
+                        RawA11yWindow(layer = 161_000, root = statusBarRoot, type = AccessibilityWindowInfo.TYPE_SYSTEM, isActive = false, isFocused = false),
+                        RawA11yWindow(layer = 10, root = permDialogRoot, type = AccessibilityWindowInfo.TYPE_SYSTEM, isActive = true, isFocused = true),
+                        RawA11yWindow(layer = 1, root = appRoot, type = AccessibilityWindowInfo.TYPE_APPLICATION, isActive = false, isFocused = false),
+                    ),
+                screenWidth = 1000,
+                screenHeight = 2000,
+                keyboardVisible = false,
+                focusedNode = null,
+            )
+        assertEquals("com.android.permissioncontroller", dialogTree.packageName)
+        assertEquals(2, dialogTree.nodes.size)
+        assertEquals("Allow", dialogTree.nodes[1]?.text)
+        assertEquals("Catalog", dialogTree.nodes[2]?.text)
+    }
+
+    @Test
+    fun hiddenWebViewDoesNotTriggerBlindTree() {
+        val visibleButtons =
+            (0 until 5).map { idx ->
+                RawA11yNode(
+                    packageName = "com.shop.app",
+                    className = "android.widget.Button",
+                    text = "Action $idx",
+                    desc = null,
+                    viewId = null,
+                    bounds = ScreenBounds(20, idx * 140, 400, 100),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    checkable = false,
+                    checked = null,
+                    isPassword = false,
+                    visibleToUser = true,
+                )
+            }
+        val hiddenWebView =
+            RawA11yNode(
+                packageName = "com.shop.app",
+                className = "android.webkit.WebView",
+                text = null,
+                desc = null,
+                viewId = null,
+                bounds = ScreenBounds(0, 0, 1000, 2000),
+                clickable = false,
+                editable = false,
+                scrollable = false,
+                checkable = false,
+                checked = null,
+                isPassword = false,
+                visibleToUser = false,
+            )
+        val tree =
+            VdWindowTree.build(
+                windows =
+                    listOf(
+                        RawA11yWindow(
+                            layer = 1,
+                            root =
+                                RawA11yNode(
+                                    packageName = "com.shop.app",
+                                    className = "android.widget.FrameLayout",
+                                    text = null,
+                                    desc = null,
+                                    viewId = null,
+                                    bounds = ScreenBounds(0, 0, 1000, 2000),
+                                    clickable = false,
+                                    editable = false,
+                                    scrollable = false,
+                                    checkable = false,
+                                    checked = null,
+                                    isPassword = false,
+                                    visibleToUser = true,
+                                    children = visibleButtons + hiddenWebView,
+                                ),
+                        ),
+                    ),
+                screenWidth = 1000,
+                screenHeight = 2000,
+                keyboardVisible = false,
+                focusedNode = null,
+            )
+        assertFalse(tree.hasWebView)
+        assertFalse(tree.blindTree)
+    }
+
+    @Test
+    fun actuatorTypePrefersFocusedEditableInputOverNonEditableSearchBarTrigger() =
+        runBlocking {
+            val searchTrigger =
+                UiNode(
+                    id = "w0_n_0",
+                    role = "TextView",
+                    text = "Найти в Самокате",
+                    desc = null,
+                    viewId = "com.shop:id/search_bar_trigger",
+                    bounds = ScreenBounds(40, 120, 920, 110),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val fake = FakeActuatorPlatform()
+            fake.liveTree = treeWith("h1", mapOf(1 to searchTrigger))
+            fake.setTextBehavior = { txt ->
+                fake.focusedState = FocusedTextState(rawText = txt, isPassword = false, length = txt.length)
+                true
+            }
+            val actuator = DeviceActuator(fake, verifyDelayMs = 0L, typeSettleMs = 0L)
+
+            val res =
+                actuator.type(
+                    mode = DisplayMode.Virtual,
+                    text = "молоко",
+                    index = 1,
+                    submit = false,
+                    cachedNodes = mapOf(1 to searchTrigger),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertTrue(res.ok)
+            assertEquals(listOf(500 to 175), fake.taps)
+            assertEquals(listOf<UiNode?>(null), fake.focusTargets)
+            assertEquals(listOf<UiNode?>(null), fake.setTextTargets)
+
+            val editableTarget =
+                UiNode(
+                    id = "w0_n_1",
+                    role = "EditText",
+                    text = null,
+                    desc = "Search",
+                    viewId = "com.shop:id/search_input",
+                    bounds = ScreenBounds(40, 120, 920, 110),
+                    clickable = true,
+                    editable = true,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val nonEditableScore =
+                NodeMatchScoring.score(
+                    visibleToUser = true,
+                    editable = false,
+                    bounds = editableTarget.bounds,
+                    viewId = editableTarget.viewId,
+                    text = null,
+                    desc = "Search",
+                    role = "FrameLayout",
+                    target = editableTarget,
+                    requireEditable = true,
+                )
+            val editableScore =
+                NodeMatchScoring.score(
+                    visibleToUser = true,
+                    editable = true,
+                    bounds = editableTarget.bounds,
+                    viewId = editableTarget.viewId,
+                    text = null,
+                    desc = "Search",
+                    role = "EditText",
+                    target = editableTarget,
+                    requireEditable = true,
+                )
+            assertEquals(0, nonEditableScore)
+            assertTrue(editableScore > 0)
+        }
+
+    @Test
+    fun staleTapRefusesWhenPaymentNodeMovedIntoStaleCoordinatesAndIndexResolveStaysStrict() =
+        runBlocking {
+            val cachedContinue =
+                UiNode(
+                    id = "w0_n_0",
+                    role = "Button",
+                    text = "Продолжить",
+                    desc = null,
+                    viewId = "com.shop:id/continue_btn",
+                    bounds = ScreenBounds(100, 1800, 800, 120),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val livePayAtSameCoords =
+                UiNode(
+                    id = "w0_n_9",
+                    role = "Button",
+                    text = "Оплатить 349 ₽",
+                    desc = null,
+                    viewId = "com.shop:id/pay_btn",
+                    bounds = ScreenBounds(100, 1800, 800, 120),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val fake = FakeActuatorPlatform()
+            fake.liveTree = treeWith("checkout", mapOf(1 to livePayAtSameCoords))
+            val actuator = DeviceActuator(fake, verifyDelayMs = 0L, typeSettleMs = 0L)
+
+            val refused =
+                actuator.tap(
+                    mode = DisplayMode.Main,
+                    index = 1,
+                    text = null,
+                    x = null,
+                    y = null,
+                    scale = 1f,
+                    cachedNodes = mapOf(1 to cachedContinue),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertFalse(refused.ok)
+            assertFalse(refused.paymentClicked)
+            assertTrue(fake.taps.isEmpty())
+
+            val cachedCart =
+                UiNode(
+                    id = "w0_n_2",
+                    role = "Button",
+                    text = "Корзина",
+                    desc = null,
+                    viewId = null,
+                    bounds = ScreenBounds(50, 300, 200, 80),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val liveSubstringOnly =
+                UiNode(
+                    id = "w0_n_3",
+                    role = "Button",
+                    text = "Добавить в корзину",
+                    desc = null,
+                    viewId = null,
+                    bounds = ScreenBounds(500, 900, 400, 100),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            fake.taps.clear()
+            fake.liveTree = treeWith("catalog", mapOf(1 to liveSubstringOnly))
+            val strictIndex =
+                actuator.tap(
+                    mode = DisplayMode.Main,
+                    index = 1,
+                    text = null,
+                    x = null,
+                    y = null,
+                    scale = 1f,
+                    cachedNodes = mapOf(1 to cachedCart),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertTrue(strictIndex.ok)
+            assertEquals(150 to 340, strictIndex.tappedAt)
+        }
+
     private fun treeWith(
         hash: String,
         nodes: Map<Int, UiNode>,
@@ -606,6 +999,8 @@ class PerceptionAndLockTest {
         var actionClicks = 0
         var onActionClick: (() -> Unit)? = null
         val mainGlobalKeys = mutableListOf<String>()
+        val focusTargets = mutableListOf<UiNode?>()
+        val setTextTargets = mutableListOf<UiNode?>()
         var setTextBehavior: (String) -> Boolean = { true }
         var actionPasteBehavior: () -> Boolean = { true }
         var imeEnterResult = true
@@ -640,6 +1035,8 @@ class PerceptionAndLockTest {
             launchedMainApps.clear()
             launchedMainUrls.clear()
             pumpInvalidations = 0
+            focusTargets.clear()
+            setTextTargets.clear()
         }
 
         override fun captureLiveTree(
@@ -669,13 +1066,19 @@ class PerceptionAndLockTest {
         override fun focusEditableNode(
             mode: DisplayMode,
             target: UiNode?,
-        ): Boolean = true
+        ): Boolean {
+            focusTargets += target
+            return true
+        }
 
         override fun performSetText(
             mode: DisplayMode,
             target: UiNode?,
             text: String,
-        ): Boolean = setTextBehavior(text)
+        ): Boolean {
+            setTextTargets += target
+            return setTextBehavior(text)
+        }
 
         override suspend fun setVirtualClipboard(text: String): Boolean {
             clipboardSets += text

@@ -13,6 +13,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import dev.omalauncher.system.devicecontrol.SessionLock
 import dev.omalauncher.system.devicecontrol.SwipeGeometry
+import dev.omalauncher.system.devicecontrol.WindowFilter
+import dev.omalauncher.system.devicecontrol.WindowSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,7 +22,6 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class PhoneControlService : AccessibilityService() {
@@ -50,7 +51,6 @@ class PhoneControlService : AccessibilityService() {
     suspend fun captureScreenshot(): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val result = CompletableDeferred<Bitmap?>()
-        val settled = AtomicBoolean(false)
         val callback =
             object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
@@ -68,15 +68,13 @@ class PhoneControlService : AccessibilityService() {
                                 buffer.close()
                             }
                         }.getOrNull()
-                    if (!settled.compareAndSet(false, true) || !result.complete(copy)) {
+                    if (!result.complete(copy)) {
                         copy?.recycle()
                     }
                 }
 
                 override fun onFailure(errorCode: Int) {
-                    if (settled.compareAndSet(false, true)) {
-                        result.complete(null)
-                    }
+                    result.complete(null)
                 }
             }
         val started =
@@ -87,12 +85,16 @@ class PhoneControlService : AccessibilityService() {
         if (!started) return null
         return try {
             val bitmap = withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) { result.await() }
-            if (bitmap == null && !settled.compareAndSet(false, true)) {
-                runCatching { result.getCompleted()?.recycle() }
+            if (bitmap == null) {
+                result.cancel()
+                if (!result.isCancelled && result.isCompleted) {
+                    runCatching { result.getCompleted()?.recycle() }
+                }
             }
             bitmap
         } catch (t: Throwable) {
-            if (!settled.compareAndSet(false, true)) {
+            result.cancel()
+            if (!result.isCancelled && result.isCompleted) {
                 runCatching { result.getCompleted()?.recycle() }
             }
             throw t
@@ -123,41 +125,67 @@ class PhoneControlService : AccessibilityService() {
         runCatching {
             if (displayId == Display.DEFAULT_DISPLAY) {
                 val direct = findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                if (direct != null) return@runCatching direct
+                if (direct != null) {
+                    if (direct.isEditable) return@runCatching direct
+                    safeRecycle(direct)
+                }
                 val root = rootInActiveWindow ?: return@runCatching null
-                val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                if (focused !== root) safeRecycle(root)
-                focused
+                var keepRoot = false
+                try {
+                    val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    if (focused != null) {
+                        if (focused.isEditable) {
+                            if (focused === root) keepRoot = true
+                            return@runCatching focused
+                        }
+                        if (focused !== root) safeRecycle(focused)
+                    }
+                    null
+                } finally {
+                    if (!keepRoot) safeRecycle(root)
+                }
             } else {
                 val roots = windowsOnDisplay(displayId)
                 var found: AccessibilityNodeInfo? = null
-                for (root in roots) {
-                    if (found == null) {
+                try {
+                    for (root in roots) {
                         val candidate = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                         if (candidate != null) {
-                            found = candidate
-                            if (candidate !== root) safeRecycle(root)
-                            continue
+                            if (candidate.isEditable) {
+                                found = candidate
+                                break
+                            }
+                            if (candidate !== root) safeRecycle(candidate)
                         }
                     }
-                    safeRecycle(root)
+                    found
+                } finally {
+                    for (root in roots) {
+                        if (root !== found) safeRecycle(root)
+                    }
                 }
-                found
             }
         }.getOrNull()
 
     fun windowsOnDisplay(displayId: Int): List<AccessibilityNodeInfo> =
-        windowsWithLayersOnDisplay(displayId).map { it.second }
+        windowSnapshotsOnDisplay(displayId).map { it.root }
 
-    internal fun windowsWithLayersOnDisplay(displayId: Int): List<Pair<Int, AccessibilityNodeInfo>> =
+    internal fun windowSnapshotsOnDisplay(displayId: Int): List<WindowSnapshot> =
         runCatching {
             displayWindows(displayId)
                 .asSequence()
-                .filter {
-                    it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
-                        it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                .filter { WindowFilter.shouldIncludeWindow(it.type, it.isActive, it.isFocused) }
+                .mapNotNull { window ->
+                    window.root?.let { root ->
+                        WindowSnapshot(
+                            layer = window.layer,
+                            type = window.type,
+                            isActive = window.isActive,
+                            isFocused = window.isFocused,
+                            root = root,
+                        )
+                    }
                 }
-                .mapNotNull { window -> window.root?.let { root -> window.layer to root } }
                 .toList()
         }.getOrDefault(emptyList())
 
