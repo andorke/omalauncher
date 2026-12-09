@@ -61,6 +61,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Palette
+import dev.omalauncher.ui.home.openui.isSystemReducedMotion
 import dev.omalauncher.widgets.render.LocalHomeCovered
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -71,6 +72,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private class GooseCue(val action: GooseAction) {
     private val start = System.nanoTime()
@@ -236,10 +238,28 @@ internal fun GooseKingMatrix(
 ) {
     val policy = agentMotionPolicy()
     val visible = policy.visible && exposed
-    val animate = ValueAnimator.areAnimatorsEnabled()
     val view = LocalView.current
+    val reducedMotion = remember(view.context) { isSystemReducedMotion(view.context) }
+    val animate = ValueAnimator.areAnimatorsEnabled() && !reducedMotion
     val haptics = LocalHapticFeedback.current
     val pawMemory = remember(view.context.resources) { loadGoosePawMemory(view.context.resources) }
+    val shape = if (mini) CircleShape else RoundedCornerShape((size.value * 0.22f).dp)
+    val light = Palette.isLight
+    val housing = if (light) Color(0xFF141518) else Color(0xFF0A0B0D)
+    val signal = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.primary else LauncherStyle.signalColor
+    val colors = remember(light, signal) {
+        arrayOf(
+            Color(0xFF1C1E24), Color(0xFFF6F7FA), Color(0xFF6A7282), signal,
+            if (light) Color(0xFFD14343) else Color(0xFFE85D5D), Color(0xFFFFD04A), Color(0xFFFF7E29),
+        )
+    }
+    val latestColors by rememberUpdatedState(colors)
+    val inset = if (mini) 2.dp else 3.dp
+    var clayVideoFailed by remember { mutableStateOf(false) }
+    val clayPop = remember { Animatable(0f) }
+    var clayPopSeq by remember { mutableIntStateOf(0) }
+    val clayVoiceBeat = remember { mutableFloatStateOf(0f) }
+    val latestAudioLevel by rememberUpdatedState(audioLevel)
     val wantsVolume = is3d && !mini && !snapActive
     val volume = remember { mutableStateOf(wantsVolume) }
     val dimension = remember { mutableStateOf<GooseModeMotion?>(null) }
@@ -281,6 +301,9 @@ internal fun GooseKingMatrix(
         GooseScene(state, sceneActivity, activeEgg, eggSeq, cue)
     }
     val latestScene by rememberUpdatedState(requested)
+    val clayTargetClip = remember(requested.state, requested.activity, requested.egg) {
+        GooseClayCatalog.resolveClip(requested.state, requested.activity, requested.egg)
+    }
     val track = remember { mutableStateOf(GooseSceneMotion(requested)) }
 
     LaunchedEffect(gazeProvider, mini, visible, animate, snapActive) {
@@ -330,6 +353,64 @@ internal fun GooseKingMatrix(
             else -> GooseKingFrames.render(pose.state, 0f)
         }
         val viewport = interrupted?.viewport ?: chatViewport?.invoke()
+        if (wantsVolume && !volume.value && interrupted == null && !mini && !clayVideoFailed) {
+            if (viewport != null) {
+                projection.clayTo3dFlatFrame.value = flat
+                projection.clayTo3dColors.value = latestColors
+                projection.clayTo3dElapsedMs.floatValue = 0f
+                projection.clayTo3dV1Playing.value = false
+                projection.clayTo3dV2Playing.value = false
+                projection.clayTo3dActive.value = true
+                projection.stageActive.value = true
+                projection.returnPortal.value = null
+                val traceId = System.identityHashCode(flat)
+                Trace.beginAsyncSection("Goose clay lift", traceId)
+                var completed = false
+                try {
+                    val start = withFrameNanos { it }
+                    var v1Started = false
+                    var v2Started = false
+                    var contacted = false
+                    while (true) {
+                        val elapsed = withFrameNanos { (it - start) / 1_000_000f }.coerceAtMost(GOOSE_CLAY_TO3D_TOTAL_MS)
+                        projection.clayTo3dElapsedMs.floatValue = elapsed
+                        projection.stageDim.floatValue = sampleGooseClayTo3d(elapsed).dimAlpha
+                        if (!v1Started && elapsed >= GOOSE_CLAY_TO3D_V1_START_MS) {
+                            v1Started = true
+                            projection.clayTo3dV1Playing.value = true
+                        }
+                        if (!contacted && elapsed >= GOOSE_CLAY_TO3D_HAPTIC_MS) {
+                            contacted = true
+                            triggerGooseHaptic(view, haptics)
+                        }
+                        if (!v2Started && elapsed >= GOOSE_CLAY_TO3D_V2_START_MS) {
+                            v2Started = true
+                            projection.clayTo3dV2Playing.value = true
+                        }
+                        if (elapsed >= GOOSE_CLAY_TO3D_TOTAL_MS) {
+                            completed = true
+                            break
+                        }
+                    }
+                } finally {
+                    Trace.endAsyncSection("Goose clay lift", traceId)
+                    if (!completed) {
+                        projection.finishStage()
+                    }
+                }
+                track.value = GooseSceneMotion(pose)
+                sceneMs.floatValue = 0f
+                volume.value = true
+                projection.finishStage()
+                return@LaunchedEffect
+            } else {
+                track.value = GooseSceneMotion(pose)
+                sceneMs.floatValue = 0f
+                volume.value = true
+                projection.finishStage()
+                return@LaunchedEffect
+            }
+        }
         val layerFrom = interrupted?.chatLayer(dimensionMs.floatValue)
         val startMs = if (wantsVolume && fromVolume) {
             if (viewport == null) GOOSE_LIFT_FLAT_MS else GOOSE_CHAT_LIFT_FLAT_MS
@@ -394,10 +475,29 @@ internal fun GooseKingMatrix(
         projection.finishStage()
     }
 
-    val changingMode = dimension.value != null
+    val changingMode = dimension.value != null || projection.clayTo3dActive.value
     val atVolume = volume.value
-    LaunchedEffect(requested, visible, animate, changingMode, atVolume, wantsVolume, snapActive, policy.reduced) {
-        if (!visible || changingMode || atVolume != wantsVolume || snapActive) return@LaunchedEffect
+    val claySteady = !mini && atVolume && !clayVideoFailed
+    LaunchedEffect(clayPopSeq) {
+        if (clayPopSeq > 0) {
+            clayPop.snapTo(1f)
+            clayPop.animateTo(0f, tween(200))
+        }
+    }
+    LaunchedEffect(clayTargetClip, wantsVolume, atVolume, visible, animate, changingMode, snapActive, clayVideoFailed) {
+        clayVoiceBeat.floatValue = 0f
+        if (mini || !wantsVolume || !atVolume || !visible || !animate || changingMode || snapActive || clayVideoFailed) {
+            return@LaunchedEffect
+        }
+        if (clayTargetClip != GooseClayClipId.R04_VOICE) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        while (true) {
+            val sec = withFrameNanos { (it - start) / 1_000_000_000f }
+            clayVoiceBeat.floatValue = abs(sin(sec * 7.14f)) * latestAudioLevel.coerceIn(0f, 1f)
+        }
+    }
+    LaunchedEffect(requested, visible, animate, changingMode, atVolume, wantsVolume, snapActive, policy.reduced, claySteady) {
+        if (!visible || changingMode || atVolume != wantsVolume || snapActive || claySteady) return@LaunchedEffect
         val earlier = track.value
         val changed = earlier.scene != requested
         if (!changed && earlier.poseOffsetMs > 0f) {
@@ -446,7 +546,7 @@ internal fun GooseKingMatrix(
 
     val settled = atVolume && !gooseHasContinuousPose(requested.state, requested.activity) &&
         (gooseSettleMs(requested.state, requested.activity) == null || track.value.poseOffsetMs > 0f)
-    val resting = !mini && !changingMode && !snapActive && requested.egg == null && requested.cue == null &&
+    val resting = !mini && !claySteady && !changingMode && !snapActive && requested.egg == null && requested.cue == null &&
         (requested.state == GooseState.Ready || requested.state == GooseState.Off || settled)
     LaunchedEffect(resting, requested.state, visible, animate, snapActive, policy.reduced) {
         breath.floatValue = 0f
@@ -521,7 +621,7 @@ internal fun GooseKingMatrix(
             Modifier.pointerInput(onPoke != null, onLongPress != null) {
                 detectTapGestures(
                     onTap = {
-                        if (dimension.value == null && tap != null) {
+                        if (dimension.value == null && !projection.clayTo3dActive.value && tap != null) {
                             if (!volume.value) {
                                 pokeState = latestScene.state
                                 pokeSeq++
@@ -540,22 +640,13 @@ internal fun GooseKingMatrix(
             }
         }
 
-    val shape = if (mini) CircleShape else RoundedCornerShape((size.value * 0.22f).dp)
-    val light = Palette.isLight
-    val housing = if (light) Color(0xFF141518) else Color(0xFF0A0B0D)
-    val signal = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.primary else LauncherStyle.signalColor
-    val colors = remember(light, signal) {
-        arrayOf(
-            Color(0xFF1C1E24), Color(0xFFF6F7FA), Color(0xFF6A7282), signal,
-            if (light) Color(0xFFD14343) else Color(0xFFE85D5D), Color(0xFFFFD04A), Color(0xFFFF7E29),
-        )
-    }
     val rim = when {
         snapActive -> Color(0xFFFBBF24).copy(alpha = 0.8f)
+        wantsVolume && !mini && clayTargetClip != GooseClayClipId.S00_IDLE ->
+            GooseClayCatalog.spec(clayTargetClip).rimColor.copy(alpha = if (activeEgg != null) 0.88f else 0.55f)
         wantsVolume -> signal.copy(alpha = if (activeEgg != null) 0.88f else 0.55f)
         else -> Palette.border
     }
-    val inset = if (mini) 2.dp else 3.dp
 
     Box(
         modifier
@@ -610,7 +701,15 @@ internal fun GooseKingMatrix(
                         when {
                             snapActive -> {
                                 projection.clear()
-                                drawSnapAssembly(grid, snapAssemblyPlan, snapElapsedProvider())
+                                if (projection.claySnapActive.value) {
+                                    val rawElapsed = snapElapsedProvider()
+                                    drawSnapAssembly(grid, snapAssemblyPlan, gooseClayAssemblyTimeSec(rawElapsed))
+                                } else {
+                                    drawSnapAssembly(grid, snapAssemblyPlan, snapElapsedProvider())
+                                }
+                            }
+                            projection.clayTo3dActive.value -> {
+                                projection.clear()
                             }
                             mode != null && !mode.to3d -> {
                                 if (mode.takeWakeFoldSource()) {
@@ -636,6 +735,10 @@ internal fun GooseKingMatrix(
                                 }
                             }
                             mode?.to3d == true || volume.value || snapWasVisible.value && wantsVolume -> {
+                                if (mode == null && !mini && !clayVideoFailed) {
+                                    projection.clear()
+                                    return@onDrawBehind
+                                }
                                 val elapsed = if (mode == null) 0f else dimensionMs.floatValue
                                 val pose = mode?.scene ?: if (snapWasVisible.value) requested else billboard.scene
                                 val motionMs = sceneMs.floatValue
@@ -715,6 +818,54 @@ internal fun GooseKingMatrix(
                     }
                 },
         )
+        val useClayVideo = !mini && !clayVideoFailed &&
+            (volume.value || projection.clayTo3dActive.value || (snapActive && projection.claySnapActive.value))
+        if (useClayVideo) {
+            val portalClip = when {
+                projection.clayTo3dActive.value -> GooseClayClipId.V2_IN
+                snapActive && projection.claySnapActive.value && projection.claySnapV3Visible.value -> GooseClayClipId.V3_OUT
+                else -> null
+            }
+            val portalPlaying = when (portalClip) {
+                GooseClayClipId.V2_IN -> projection.clayTo3dV2Playing.value
+                GooseClayClipId.V3_OUT -> !projection.claySnapRewinding.value
+                else -> false
+            }
+            val videoActive = visible && (!snapActive || projection.claySnapV3Visible.value)
+            GooseClayTileVideo(
+                targetClip = clayTargetClip,
+                clipTrigger = requested.eggSeq,
+                portalClip = portalClip,
+                portalPlaying = portalPlaying,
+                portalRewinding = portalClip == GooseClayClipId.V3_OUT && projection.claySnapRewinding.value,
+                portalProgressProvider = {
+                    (snapElapsedProvider() / GOOSE_CLAY_TO2D_V3_DURATION_SEC).coerceIn(0f, 1f)
+                },
+                animate = animate,
+                active = videoActive,
+                audioLevelProvider = { latestAudioLevel },
+                onPop = { clayPopSeq++ },
+                onFailed = { clayVideoFailed = true },
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(inset)
+                    .graphicsLayer {
+                        val hideForLedFlight = projection.clayTo3dActive.value && !projection.clayTo3dV2Playing.value
+                        val hideForAssembly = snapActive && projection.claySnapActive.value && !projection.claySnapV3Visible.value
+                        alpha = if (hideForLedFlight || hideForAssembly) 0f else 1f
+                        val maxShift = 2.5.dp.toPx()
+                        val look = gaze.value
+                        translationX = look.x.coerceIn(-1f, 1f) * maxShift
+                        translationY = look.y.coerceIn(-1f, 1f) * maxShift * 0.65f
+                        val pop = clayPop.value
+                        val bounce = sin((1f - pop) * PI.toFloat() * 2f) * pop
+                        val beat = clayVoiceBeat.floatValue
+                        scaleX = (1f - 0.045f * bounce) * (1f - beat * 0.018f)
+                        scaleY = (1f + 0.048f * bounce) * (1f + beat * 0.035f)
+                        rotationZ = sin((1f - pop) * PI.toFloat()) * 1.85f * if (clayTargetClip.ordinal % 2 == 0) 1f else -1f
+                    },
+            )
+        }
     }
 }
 

@@ -69,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -624,6 +625,17 @@ fun AgentDeckView(
             val haptics = LocalHapticFeedback.current
             val view = LocalView.current
             val density = LocalDensity.current
+            val reducedMotion = remember(view.context) { isSystemReducedMotion(view.context) }
+            val animationsEnabled = android.animation.ValueAnimator.areAnimatorsEnabled() && !reducedMotion
+            var clayStageFailed by remember { mutableStateOf(false) }
+            DisposableEffect(gooseProjection) {
+                onDispose {
+                    gooseProjection.claySnapActive.value = false
+                    gooseProjection.claySnapV3Visible.value = false
+                    gooseProjection.claySnapV4Playing.value = false
+                    gooseProjection.claySnapRewinding.value = false
+                }
+            }
             val deckMotionVisible = agentMotionVisible() && lightboxGallery == null
             LaunchedEffect(poked, lastPokeMs) {
                 if (poked) {
@@ -636,9 +648,10 @@ fun AgentDeckView(
                 if (deckMotionVisible) delay(running.durationMs)
                 activeEgg = null
             }
-            LaunchedEffect(snapActive, deckMotionVisible, snapRewinding) {
+            LaunchedEffect(snapActive, deckMotionVisible, snapRewinding, animationsEnabled) {
                 if (!snapActive) return@LaunchedEffect
-                if (!deckMotionVisible || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                gooseProjection.claySnapRewinding.value = snapRewinding
+                if (!deckMotionVisible || !animationsEnabled) {
                     if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
                     rendered3d = snapRewinding
                     snapHold2d = !snapRewinding
@@ -647,25 +660,38 @@ fun AgentDeckView(
                     snapWordVisible = false
                     snapAssemblyPlan = emptyList()
                     snapSeed = null
+                    gooseProjection.claySnapActive.value = false
+                    gooseProjection.claySnapV3Visible.value = false
+                    gooseProjection.claySnapV4Playing.value = false
+                    gooseProjection.claySnapRewinding.value = false
                     gooseProjection.stageDim.floatValue = 0f
                     return@LaunchedEffect
                 }
                 val initial = snapElapsedState.floatValue
+                val clayMode = gooseProjection.claySnapActive.value && !clayStageFailed
+                gooseProjection.claySnapActive.value = clayMode
+                val durationSec = if (clayMode) GOOSE_CLAY_TO2D_DURATION_SEC else GOOSE_SNAP_SCENE_DURATION_SEC
+                val contactSec = if (clayMode) GOOSE_CLAY_TO2D_SNAP_SEC else GOOSE_SNAP_SCENE_CONTACT_SEC
                 val start = withFrameNanos { it }
-                val rewindSpeed = (initial / 0.55f).coerceAtLeast(1f)
+                val rewindSpeed = if (clayMode) (initial / 0.90f).coerceAtLeast(2.5f) else (initial / 0.55f).coerceAtLeast(1f)
                 while (deckMotionVisible) {
                     val delta = withFrameNanos { (it - start) / 1_000_000_000f }
                     val elapsed =
                         if (snapRewinding) (initial - delta * rewindSpeed).coerceAtLeast(0f)
-                        else (initial + delta).coerceAtMost(GOOSE_SNAP_SCENE_DURATION_SEC)
+                        else (initial + delta).coerceAtMost(durationSec)
                     snapElapsedState.floatValue = elapsed
-                    if (!snapRewinding && !snapContactFired && elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC) {
+                    if (clayMode) {
+                        gooseProjection.claySnapV3Visible.value = elapsed < GOOSE_CLAY_TO2D_V3_DURATION_SEC
+                        gooseProjection.claySnapV4Playing.value =
+                            elapsed >= GOOSE_CLAY_TO2D_V4_START_SEC && elapsed <= GOOSE_CLAY_TO2D_V4_END_SEC
+                    }
+                    if (!snapRewinding && !snapContactFired && elapsed >= contactSec) {
                         snapContactFired = true
                         triggerGooseHaptic(view, haptics)
                     }
-                    snapQuoteVisible = elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC
-                    snapWordVisible = elapsed >= GOOSE_SNAP_SCENE_CONTACT_SEC && elapsed < GOOSE_SNAP_SCENE_CONTACT_SEC + 0.95f
-                    if (elapsed == 0f && snapRewinding || elapsed >= GOOSE_SNAP_SCENE_DURATION_SEC) break
+                    snapQuoteVisible = elapsed >= contactSec
+                    snapWordVisible = elapsed >= contactSec && elapsed < contactSec + 0.95f
+                    if (elapsed == 0f && snapRewinding || elapsed >= durationSec) break
                 }
                 if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
                 rendered3d = snapRewinding
@@ -675,6 +701,10 @@ fun AgentDeckView(
                 snapWordVisible = false
                 snapAssemblyPlan = emptyList()
                 snapSeed = null
+                gooseProjection.claySnapActive.value = false
+                gooseProjection.claySnapV3Visible.value = false
+                gooseProjection.claySnapV4Playing.value = false
+                gooseProjection.claySnapRewinding.value = false
             }
             LaunchedEffect(LauncherStyle.mascot3d, snapActive) {
                 if (!snapActive && !LauncherStyle.mascot3d) snapHold2d = false
@@ -736,13 +766,18 @@ fun AgentDeckView(
                     snapHold2d = true
                     snapRewinding = false
                     snapContactFired = false
+                    val preferClay = !clayStageFailed
+                    gooseProjection.claySnapActive.value = preferClay
+                    gooseProjection.claySnapV3Visible.value = preferClay
+                    gooseProjection.claySnapV4Playing.value = false
+                    gooseProjection.claySnapRewinding.value = false
                     snapActive = true
                 }
             }
             LaunchedEffect(requested3d) {
                 when (gooseModeRoute(
                     rendered3d, requested3d, snapActive, gooseProjection.stageActive.value,
-                    deckMotionVisible && android.animation.ValueAnimator.areAnimatorsEnabled(),
+                    deckMotionVisible && animationsEnabled,
                 )) {
                     GooseModeRoute.Morph -> rendered3d = requested3d
                     GooseModeRoute.Snap -> {
@@ -795,7 +830,6 @@ fun AgentDeckView(
             val handleExpandGallery = remember { { items: List<DeckImageItem>, idx: Int -> lightboxGallery = DeckGallerySession(items, idx) } }
             val baseUriHandler = LocalUriHandler.current
             val linkContext = LocalContext.current
-            val reducedMotion = remember(linkContext) { isSystemReducedMotion(linkContext) }
             var linkMissingToast by remember { mutableStateOf(false) }
             LaunchedEffect(linkMissingToast) {
                 if (linkMissingToast) {
@@ -915,7 +949,11 @@ fun AgentDeckView(
                 )
                 Canvas(Modifier.fillMaxSize().zIndex(1.5f)) {
                     if (deckMotionVisible) {
-                        val snapDim = if (snapActive) gooseSnapBackdrop(snapElapsedState.floatValue) else 0f
+                        val snapDim = when {
+                            !snapActive -> 0f
+                            gooseProjection.claySnapActive.value -> sampleGooseClayTo2d(snapElapsedState.floatValue).dimAlpha
+                            else -> gooseSnapBackdrop(snapElapsedState.floatValue)
+                        }
                         val dim = maxOf(eggBackdrop.value, gooseProjection.stageDim.floatValue, snapDim)
                         if (dim > 0f) drawRect(Color(0xFF06070B).copy(alpha = dim))
                     }
@@ -937,7 +975,10 @@ fun AgentDeckView(
                     eggSeq = eggSeq,
                     snapActive = snapActive,
                     snapQuoteVisible = snapQuoteVisible,
-                    snapElapsedProvider = { gooseSnapTime(snapElapsedState.floatValue) },
+                    snapElapsedProvider = {
+                        if (gooseProjection.claySnapActive.value) snapElapsedState.floatValue
+                        else gooseSnapTime(snapElapsedState.floatValue)
+                    },
                     snapAssemblyPlan = snapAssemblyPlan,
                     projection = gooseProjection,
                     chatViewport = chatViewport,
@@ -990,8 +1031,50 @@ fun AgentDeckView(
                     modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
                 )
 
+                if (deckMotionVisible && gooseProjection.clayTo3dActive.value && !clayStageFailed) {
+                    val sz = deckAnchor.size
+                    val stage = computeGooseClayStageRect(
+                        deckWidth = sz.width.toFloat().coerceAtLeast(1f),
+                        deckHeight = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
+                        centerYRatio = 0.45f,
+                    )
+                    val stageSizeDp = with(density) { stage.width.toDp() }
+                    GooseClayStageVideo(
+                        clip = GooseClayClipId.V1_TO3D,
+                        playing = gooseProjection.clayTo3dV1Playing.value,
+                        rewinding = false,
+                        positionMsProvider = {
+                            (gooseProjection.clayTo3dElapsedMs.floatValue - GOOSE_CLAY_TO3D_V1_START_MS).toInt()
+                        },
+                        alphaProvider = {
+                            sampleGooseClayTo3d(gooseProjection.clayTo3dElapsedMs.floatValue).v1Alpha
+                        },
+                        onFailed = { clayStageFailed = true },
+                        modifier = Modifier
+                            .zIndex(2.4f)
+                            .offset { IntOffset(stage.left.roundToInt(), stage.top.roundToInt()) }
+                            .size(stageSizeDp),
+                    )
+                }
+
                 Canvas(Modifier.fillMaxSize().zIndex(2.5f)) {
-                    if (deckMotionVisible) gooseProjection.returnPortal.value?.let { drawGooseReturnPortals(it, front = true) }
+                    if (deckMotionVisible) {
+                        if (gooseProjection.clayTo3dActive.value) {
+                            val flat = gooseProjection.clayTo3dFlatFrame.value
+                            val colors = gooseProjection.clayTo3dColors.value
+                            if (flat != null && colors != null) {
+                                drawGooseClayTo3dOverlay(
+                                    sample = sampleGooseClayTo3d(gooseProjection.clayTo3dElapsedMs.floatValue),
+                                    tileBounds = deckAnchor.gooseSquareBounds,
+                                    deckHeight = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(1f),
+                                    flatFrame = flat,
+                                    colors = colors,
+                                )
+                            }
+                        } else {
+                            gooseProjection.returnPortal.value?.let { drawGooseReturnPortals(it, front = true) }
+                        }
+                    }
                 }
 
                 if (snapActive) {
@@ -1001,16 +1084,52 @@ fun AgentDeckView(
                     val badgeH = with(density) { 26.dp.toPx() }
                     val riseMaxPx = with(density) { 38.dp.toPx() }
                     Box(Modifier.fillMaxSize().zIndex(5.5f)) {
-                        Canvas(Modifier.fillMaxSize()) {
-                            drawThanosSnapOverlay(
-                                sceneElapsedSec = snapElapsedState.floatValue,
-                                squareBounds = snapSquareBounds,
-                                assemblyPlan = snapAssemblyPlan,
-                                accent = snapAccent,
-                                pool = snapSpherePool,
-                                seed = snapSeed,
-                                drawBackdrop = false,
+                        if (gooseProjection.claySnapActive.value && !clayStageFailed) {
+                            val sz = deckAnchor.size
+                            val stage = computeGooseClayStageRect(
+                                deckWidth = sz.width.toFloat().coerceAtLeast(1f),
+                                deckHeight = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
+                                centerYRatio = 0.48f,
                             )
+                            val stageSizeDp = with(density) { stage.width.toDp() }
+                            GooseClayStageVideo(
+                                clip = GooseClayClipId.V4_TO2D,
+                                playing = gooseProjection.claySnapV4Playing.value,
+                                rewinding = snapRewinding,
+                                positionMsProvider = {
+                                    ((snapElapsedState.floatValue - GOOSE_CLAY_TO2D_V4_START_SEC) * 1_000f).toInt()
+                                },
+                                alphaProvider = {
+                                    sampleGooseClayTo2d(snapElapsedState.floatValue).v4Alpha
+                                },
+                                onFailed = {
+                                    clayStageFailed = true
+                                    gooseProjection.claySnapActive.value = false
+                                },
+                                modifier = Modifier
+                                    .offset { IntOffset(stage.left.roundToInt(), stage.top.roundToInt()) }
+                                    .size(stageSizeDp),
+                            )
+                        }
+                        Canvas(Modifier.fillMaxSize()) {
+                            if (gooseProjection.claySnapActive.value) {
+                                drawGooseClayTo2dOverlay(
+                                    sample = sampleGooseClayTo2d(snapElapsedState.floatValue),
+                                    squareBounds = snapSquareBounds,
+                                    deckHeight = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(1f),
+                                    assemblyPlan = snapAssemblyPlan,
+                                )
+                            } else {
+                                drawThanosSnapOverlay(
+                                    sceneElapsedSec = snapElapsedState.floatValue,
+                                    squareBounds = snapSquareBounds,
+                                    assemblyPlan = snapAssemblyPlan,
+                                    accent = snapAccent,
+                                    pool = snapSpherePool,
+                                    seed = snapSeed,
+                                    drawBackdrop = false,
+                                )
+                            }
                         }
                         androidx.compose.animation.AnimatedVisibility(
                             visible = snapWordVisible,
@@ -1019,16 +1138,26 @@ fun AgentDeckView(
                             modifier =
                                 Modifier.offset {
                                     val elapsed = snapElapsedState.floatValue
-                                    val wp = ((elapsed - GOOSE_SNAP_SCENE_CONTACT_SEC) / 0.95f).coerceIn(0f, 1f)
                                     val sz = deckAnchor.size
+                                    val clayMode = gooseProjection.claySnapActive.value
+                                    val contactSec = if (clayMode) GOOSE_CLAY_TO2D_SNAP_SEC else GOOSE_SNAP_SCENE_CONTACT_SEC
+                                    val wp = ((elapsed - contactSec) / 0.95f).coerceIn(0f, 1f)
+                                    val visibleH = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f)
                                     val tip =
-                                        computeThanosTipPosition(
-                                            deckWidth = sz.width.toFloat().coerceAtLeast(1f),
-                                            deckHeight = sz.height.toFloat().coerceAtLeast(1f),
-                                            squareBounds = snapSquareBounds,
-                                            density = density.density,
-                                            elapsedSec = gooseSnapTime(elapsed),
-                                        )
+                                        if (clayMode) {
+                                            computeGooseClaySnapBadgeAnchor(
+                                                deckWidth = sz.width.toFloat().coerceAtLeast(1f),
+                                                deckHeight = visibleH,
+                                            )
+                                        } else {
+                                            computeThanosTipPosition(
+                                                deckWidth = sz.width.toFloat().coerceAtLeast(1f),
+                                                deckHeight = sz.height.toFloat().coerceAtLeast(1f),
+                                                squareBounds = snapSquareBounds,
+                                                density = density.density,
+                                                elapsedSec = gooseSnapTime(elapsed),
+                                            )
+                                        }
                                     IntOffset(
                                         x = (tip.x - badgeHalfW).roundToInt().coerceIn(8, (sz.width - 120).coerceAtLeast(8)),
                                         y = (tip.y - badgeH - riseMaxPx * wp).roundToInt().coerceAtLeast(8),
