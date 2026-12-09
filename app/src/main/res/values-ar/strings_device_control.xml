@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">يلزم التأكيد</string>
     <string name="device_control_notif_needs_reply">الوكيل ينتظر ردك</string>
     <string name="device_control_notif_watch">مشاهدة</string>
+    <string name="device_control_notif_waiting_chat">بانتظار ردك في الدردشة</string>
+    <string name="device_control_notif_waiting_chat_desc">الشاشة الافتراضية متوقفة بانتظار ردك</string>
+    <string name="device_control_notif_open_chat">فتح الدردشة</string>
+    <string name="device_control_action_starting">جارٍ تشغيل الشاشة الافتراضية…</string>
+    <string name="device_control_action_opening">جارٍ فتح %1$s…</string>
+    <string name="device_control_action_observing">جارٍ قراءة الشاشة…</string>
+    <string name="device_control_action_tapping">الضغط على «%1$s»</string>
+    <string name="device_control_action_tapping_generic">الضغط على عنصر…</string>
+    <string name="device_control_action_typing">جارٍ إدخال النص…</string>
+    <string name="device_control_action_swiping">جارٍ تمرير الشاشة…</string>
+    <string name="device_control_action_key">جارٍ التنقل…</string>
 
     <string name="device_control_viewer_title">الشاشة الافتراضية</string>
     <string name="device_control_take_control">تولي التحكم</string>

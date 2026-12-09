@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">braucht bestätigung</string>
     <string name="device_control_notif_needs_reply">agent braucht deine antwort</string>
     <string name="device_control_notif_watch">ansehen</string>
+    <string name="device_control_notif_waiting_chat">warte auf deine antwort im chat</string>
+    <string name="device_control_notif_waiting_chat_desc">virtueller bildschirm wartet auf dich</string>
+    <string name="device_control_notif_open_chat">zum chat</string>
+    <string name="device_control_action_starting">starte virtuellen bildschirm…</string>
+    <string name="device_control_action_opening">öffne %1$s…</string>
+    <string name="device_control_action_observing">lese bildschirm…</string>
+    <string name="device_control_action_tapping">tippe auf „%1$s“</string>
+    <string name="device_control_action_tapping_generic">tippe auf element…</string>
+    <string name="device_control_action_typing">gebe text ein…</string>
+    <string name="device_control_action_swiping">scrolle bildschirm…</string>
+    <string name="device_control_action_key">navigiere…</string>
 
     <string name="device_control_viewer_title">virtueller bildschirm</string>
     <string name="device_control_take_control">übernehmen</string>

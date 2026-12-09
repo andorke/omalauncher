@@ -97,7 +97,7 @@ const val OPENUI_DECK_PROMPT: String =
         "Accordion(title, \$expanded, children, subtitle?), TabPanel(tabs, \$activeIdx, children), " +
         "OptionCard(title, \$selected, value, subtitle?, badge?, onChange?), ProgressStepper(steps, activeIndex). " +
         "Каждый контрол привязывай к своей \$переменной, чтобы обновлялся точечно. " +
-        "Действия: @ToAssistant(message, context?), @OpenUrl(url), @Set(\$var, val), " +
+        "Действия: @ToAssistant(message, context?) (в message пиши короткую естественную фразу от лица пользователя без JSON и служебных ключей; параметры передавай в context или \$переменных), @OpenUrl(url), @Set(\$var, val), " +
         "@Collapse(summary), @RunPhone(command, args?, confirm?) " +
         "(разрешены только: airpods, volume, modes, proxy, shizuku.reconnect, share, notify, launch). " +
         "Другие компоненты не выдумывай."

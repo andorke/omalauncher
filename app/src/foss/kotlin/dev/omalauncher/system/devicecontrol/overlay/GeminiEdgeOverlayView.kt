@@ -6,15 +6,18 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.SweepGradient
 import android.os.Build
 import android.util.AttributeSet
 import android.view.Choreographer
+import android.view.Display
 import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import dev.omalauncher.system.devicecontrol.OverlayPalette
 import dev.omalauncher.system.devicecontrol.OverlayPhase
@@ -126,7 +129,8 @@ object GeminiEdgeShaders {
         uniform float uFade;
         uniform float uWarm;
         uniform float uBeamAmt;
-        uniform float uCorner;
+        uniform float uIntensity;
+        uniform float4 uCorners;
         uniform float3 uC1;
         uniform float3 uC2;
         uniform float3 uC3;
@@ -158,9 +162,11 @@ object GeminiEdgeShaders {
             return float2x2(c, -s, s, c);
         }
 
-        float sdRoundedBox(float2 p, float2 halfSize, float r) {
-            float2 q = abs(p) - halfSize + r;
-            return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+        float sdRoundedBox(float2 p, float2 halfSize, float4 r) {
+            float2 side = (p.x >= 0.0) ? float2(r.y, r.z) : float2(r.x, r.w);
+            float rad = (p.y >= 0.0) ? side.y : side.x;
+            float2 q = abs(p) - halfSize + rad;
+            return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - rad;
         }
 
         float appearDisappear(float a, float b, float c, float d, float t) {
@@ -197,32 +203,33 @@ object GeminiEdgeShaders {
             float2 halfSize = safeRes * 0.5;
             float2 centered = fragCoord - halfSize;
 
-            float corner = min(uCorner, min(halfSize.x, halfSize.y));
-            float d = sdRoundedBox(centered, halfSize, corner);
+            float maxR = min(halfSize.x, halfSize.y);
+            float4 corners = clamp(uCorners, float4(0.0), float4(maxR));
+            float d = sdRoundedBox(centered, halfSize, corners);
             float distIn = max(-d, 0.0);
 
             float dpr = max(min(safeRes.x, safeRes.y) / 360.0, 0.5);
             float angle = atan(centered.y, centered.x + 1e-6);
             float angleNorm = (angle + PI) / TWO_PI;
 
-            float pulseRate = uWarm > 0.5 ? 2.1 : 3.2;
-            float pulse = 0.84 + 0.16 * sin(uTime * pulseRate);
-            float wideGlow = exp(-distIn / (28.0 * dpr)) * 0.62;
-            float crispEdge = (1.0 - smoothstep(0.0, 4.2 * dpr, distIn)) * 0.94;
-            float3 rimCol = paletteGrad(angleNorm + uTime * 0.11);
-            float rimA = clamp((wideGlow + crispEdge) * pulse, 0.0, 1.0);
+            float pulseRate = uWarm > 0.5 ? 1.8 : 2.2;
+            float pulse = 0.88 + 0.12 * sin(uTime * pulseRate);
+            float wideGlow = exp(-distIn / (15.0 * dpr)) * 0.28;
+            float crispEdge = (1.0 - smoothstep(0.0, 2.5 * dpr, distIn)) * 0.54;
+            float3 rimCol = paletteGrad(angleNorm + uTime * 0.09);
+            float rimA = clamp((wideGlow + crispEdge) * pulse, 0.0, 0.72);
 
-            float beamPhase = fract(uTime / 3.4);
+            float beamPhase = fract(uTime / 4.6);
             float beamDist = abs(fract(angleNorm - beamPhase + 0.5) - 0.5);
             float beamDist2 = abs(fract(angleNorm - beamPhase - 0.48 + 0.5) - 0.5);
             float beamArc = exp(-beamDist * beamDist * 38.0);
-            float beamArc2 = exp(-beamDist2 * beamDist2 * 52.0) * 0.65;
-            float beamBand = exp(-distIn / (32.0 * dpr));
-            float beamTight = 1.0 - smoothstep(0.0, 6.5 * dpr, distIn);
-            float beamA = clamp((beamArc + beamArc2) * (beamBand * 0.72 + beamTight * 0.95) * uBeamAmt, 0.0, 0.92);
-            float3 beamCol = mix(paletteGrad(angleNorm + uTime * 0.22), float3(1.0), 0.34);
+            float beamArc2 = exp(-beamDist2 * beamDist2 * 52.0) * 0.60;
+            float beamBand = exp(-distIn / (18.0 * dpr));
+            float beamTight = 1.0 - smoothstep(0.0, 4.0 * dpr, distIn);
+            float beamA = clamp((beamArc + beamArc2) * (beamBand * 0.34 + beamTight * 0.48) * uBeamAmt, 0.0, 0.50);
+            float3 beamCol = mix(paletteGrad(angleNorm + uTime * 0.18), float3(1.0), 0.14);
 
-            float innerShadow = clamp(exp(-distIn / (14.0 * dpr)) * 0.24 * max(uBeamAmt, 0.25), 0.0, 0.40);
+            float innerShadow = clamp(exp(-distIn / (10.0 * dpr)) * 0.07 * max(uBeamAmt, 0.20), 0.0, 0.14);
 
             float bt = clamp(uBurstT, 0.0, 1.0);
             float3 waveRgb = float3(0.0);
@@ -236,7 +243,7 @@ object GeminiEdgeShaders {
                 float bFront = (1.0 - uv.y) - (0.06 + 0.21 * smoothstep(0.0, 0.72, bt) + bCurve);
                 float bBlur = 0.11 + 0.18 * smoothstep(0.32, 0.95, bt);
                 float wBottomA = (1.0 - smoothstep(-0.05, bBlur, bFront)) * envMain;
-                float wBottomB = (1.0 - smoothstep(-0.04, bBlur * 1.5, bFront + 0.04)) * envMain * 0.72;
+                float wBottomB = (1.0 - smoothstep(-0.04, bBlur * 1.5, bFront + 0.04)) * envMain * 0.55;
 
                 float climb = 0.94 - 0.86 * smoothstep(0.04, 0.80, bt);
                 float dyClimb = (uv.y - climb) * 2.2;
@@ -244,16 +251,16 @@ object GeminiEdgeShaders {
                 float sBlur = 0.11 + 0.15 * smoothstep(0.42, 0.95, bt);
                 float wLeftA = (1.0 - smoothstep(-0.025, sBlur, uv.x - 0.05 * sideY)) * sideY * envSide;
                 float wRightA = (1.0 - smoothstep(-0.025, sBlur, (1.0 - uv.x) - 0.05 * sideY)) * sideY * envSide;
-                float wLeftB = (1.0 - smoothstep(-0.025, sBlur * 1.55, uv.x - 0.08 * sideY)) * sideY * envSide * 0.62;
-                float wRightB = (1.0 - smoothstep(-0.025, sBlur * 1.55, (1.0 - uv.x) - 0.08 * sideY)) * sideY * envSide * 0.62;
+                float wLeftB = (1.0 - smoothstep(-0.025, sBlur * 1.55, uv.x - 0.08 * sideY)) * sideY * envSide * 0.48;
+                float wRightB = (1.0 - smoothstep(-0.025, sBlur * 1.55, (1.0 - uv.x) - 0.08 * sideY)) * sideY * envSide * 0.48;
 
-                float auroraMask = clamp(wBottomA * 0.90 + wLeftA * 0.84 + wRightA * 0.84, 0.0, 1.0);
-                float deepMask = clamp(wBottomB * 0.72 + wLeftB * 0.68 + wRightB * 0.68, 0.0, 1.0);
+                float auroraMask = clamp(wBottomA * 0.48 + wLeftA * 0.42 + wRightA * 0.42, 0.0, 0.60);
+                float deepMask = clamp(wBottomB * 0.34 + wLeftB * 0.30 + wRightB * 0.30, 0.0, 0.45);
 
                 float3 colAurora = paletteGrad(uv.x * 0.65 + (1.0 - uv.y) * 0.45 + bt * 0.5);
                 float3 colDeep = mix(uC1, uC3, 0.35);
 
-                waveA = clamp(auroraMask + deepMask * (1.0 - auroraMask), 0.0, 0.95);
+                waveA = clamp(auroraMask + deepMask * (1.0 - auroraMask), 0.0, 0.48);
                 waveRgb = mix(colDeep, colAurora, clamp(auroraMask / max(waveA, 0.001), 0.0, 1.0));
             }
 
@@ -272,18 +279,18 @@ object GeminiEdgeShaders {
 
             if (col.a > 0.04) {
                 float dotBurst = (uBurstT >= 0.0 && uBurstT < 0.999) ? appearDisappear(0.05, 0.20, 0.60, 0.95, bt) : 0.0;
-                float dotAmbient = 0.28 * uBeamAmt;
-                float dotVis = clamp(dotBurst * 0.95 + dotAmbient, 0.0, 1.0);
+                float dotAmbient = 0.10 * uBeamAmt;
+                float dotVis = clamp(dotBurst * 0.40 + dotAmbient, 0.0, 0.52);
                 float dMask = neuralDots(fragCoord, uTime);
                 float da = clamp(dMask * col.a * dotVis, 0.0, 1.0);
                 float3 baseRgb = clamp(col.rgb / max(col.a, 0.001), 0.0, 1.0);
-                float3 sparkRgb = mix(baseRgb, float3(1.0), 0.50);
+                float3 sparkRgb = mix(baseRgb, float3(1.0), 0.24);
                 float4 sparkLayer = float4(sparkRgb * da, da);
                 col = sparkLayer + col * (1.0 - sparkLayer.a);
             }
 
             float insideMask = 1.0 - smoothstep(-1.0, 1.0, d);
-            col *= insideMask * clamp(uFade, 0.0, 1.0);
+            col *= insideMask * clamp(uFade, 0.0, 1.0) * clamp(uIntensity, 0.0, 1.0);
             float outA = clamp(col.a, 0.0, 1.0);
             float3 outRgb = clamp(col.rgb, 0.0, outA);
             return half4(outRgb, outA);
@@ -296,7 +303,8 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
     private val density = resources.displayMetrics.density
-    private var cornerRadiusPx = 36f * density
+    private val cornerRadiiPx = FloatArray(4) { 36f * density }
+    private var intensity = DEFAULT_INTENSITY
 
     private var currentPhase = OverlayPhase.Idle
     private var palette = OverlayPalette.Aurora
@@ -322,17 +330,19 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
     private var shaderFailed = false
 
     private val fallbackRect = RectF()
+    private val fallbackPath = Path()
+    private var fallbackPathDirty = true
     private val fallbackMatrix = Matrix()
     private val fallbackHaloPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 22f * density
-            maskFilter = BlurMaskFilter(18f * density, BlurMaskFilter.Blur.NORMAL)
+            strokeWidth = 12f * density
+            maskFilter = BlurMaskFilter(11f * density, BlurMaskFilter.Blur.NORMAL)
         }
     private val fallbackCrispPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.2f * density
+            strokeWidth = 2.6f * density
         }
     private var fallbackShader: SweepGradient? = null
     private var fallbackShaderW = 0
@@ -367,6 +377,14 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             initRuntimeShader()
         }
+        refreshCornerRadii()
+    }
+
+    fun setIntensity(value: Float) {
+        val clamped = value.coerceIn(0.15f, 1.0f)
+        if (intensity == clamped) return
+        intensity = clamped
+        invalidate()
     }
 
     fun setOnExitFinishedListener(listener: (() -> Unit)?) {
@@ -440,13 +458,13 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        updateCornerRadius(insets)
+        refreshCornerRadii(insets)
         return super.onApplyWindowInsets(insets)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        rootWindowInsets?.let(::updateCornerRadius)
+        refreshCornerRadii(rootWindowInsets)
         if (currentPhase != OverlayPhase.Idle && (targetFade > 0f || fade > GeminiEdgeShaders.STOP_FADE_THRESHOLD)) {
             ensureRunning()
         }
@@ -465,7 +483,9 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
     ) {
         super.onSizeChanged(w, h, oldw, oldh)
         fallbackRect.set(0f, 0f, w.toFloat(), h.toFloat())
+        fallbackPathDirty = true
         fallbackPaletteDirty = true
+        refreshCornerRadii(rootWindowInsets)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -510,22 +530,50 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
         runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
     }
 
-    private fun updateCornerRadius(insets: WindowInsets) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val detected =
-                listOf(
-                    RoundedCorner.POSITION_TOP_LEFT,
-                    RoundedCorner.POSITION_TOP_RIGHT,
-                    RoundedCorner.POSITION_BOTTOM_LEFT,
-                    RoundedCorner.POSITION_BOTTOM_RIGHT,
-                ).mapNotNull { pos -> insets.getRoundedCorner(pos)?.radius?.takeIf { it > 0 } }
-                    .maxOrNull()
-                    ?.toFloat()
-            if (detected != null) {
-                cornerRadiusPx = detected
-            }
+    private fun refreshCornerRadii(insets: WindowInsets? = null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val fromInsets = insets?.let(::readCornersFromInsets)
+        val fromRoot = rootWindowInsets?.let(::readCornersFromInsets)
+        val fromMetrics =
+            runCatching {
+                context.getSystemService(WindowManager::class.java)
+                    ?.currentWindowMetrics
+                    ?.windowInsets
+                    ?.let(::readCornersFromInsets)
+            }.getOrNull()
+        val fromDisplay =
+            runCatching {
+                val activeDisplay: Display? = display ?: context.display
+                activeDisplay?.let(::readCornersFromDisplay)
+            }.getOrNull()
+        val chosen =
+            listOfNotNull(fromInsets, fromRoot, fromMetrics, fromDisplay)
+                .firstOrNull { radii -> radii.any { it > 0f } }
+                ?: return
+        if (!cornerRadiiPx.contentEquals(chosen)) {
+            chosen.copyInto(cornerRadiiPx)
+            fallbackPathDirty = true
+            invalidate()
         }
     }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun readCornersFromInsets(insets: WindowInsets): FloatArray =
+        floatArrayOf(
+            insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f,
+            insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f,
+            insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f,
+            insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f,
+        )
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun readCornersFromDisplay(display: Display): FloatArray =
+        floatArrayOf(
+            display.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f,
+            display.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f,
+            display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f,
+            display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f,
+        )
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun initRuntimeShader() {
@@ -552,7 +600,15 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
             shader.setFloatUniform("uFade", fade)
             shader.setFloatUniform("uWarm", warm)
             shader.setFloatUniform("uBeamAmt", beam)
-            shader.setFloatUniform("uCorner", min(cornerRadiusPx, min(w, h) * 0.5f))
+            shader.setFloatUniform("uIntensity", intensity)
+            val maxR = min(w, h) * 0.5f
+            shader.setFloatUniform(
+                "uCorners",
+                min(cornerRadiiPx[0], maxR),
+                min(cornerRadiiPx[1], maxR),
+                min(cornerRadiiPx[2], maxR),
+                min(cornerRadiiPx[3], maxR),
+            )
             shader.setFloatUniform("uC1", stops.c1[0], stops.c1[1], stops.c1[2])
             shader.setFloatUniform("uC2", stops.c2[0], stops.c2[1], stops.c2[2])
             shader.setFloatUniform("uC3", stops.c3[0], stops.c3[1], stops.c3[2])
@@ -583,21 +639,39 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
             fallbackPaletteDirty = false
         }
         val sweep = fallbackShader ?: return
-        val angleDeg = (elapsedSec / 3.4f) * 360f
+        val angleDeg = (elapsedSec / 4.6f) * 360f
         fallbackMatrix.setRotate(angleDeg, w * 0.5f, h * 0.5f)
         sweep.setLocalMatrix(fallbackMatrix)
 
-        val pulse = 0.84f + 0.16f * sin(elapsedSec * (if (warm > 0.5f) 2.1f else 3.2f))
-        val effectiveAlpha = (fade * pulse).coerceIn(0f, 1f)
-        val radius = min(cornerRadiusPx, min(w, h) * 0.5f)
+        val pulse = 0.88f + 0.12f * sin(elapsedSec * (if (warm > 0.5f) 1.8f else 2.2f))
+        val effectiveAlpha = (fade * pulse * intensity).coerceIn(0f, 1f)
+        val maxR = min(w, h) * 0.5f
+        if (fallbackPathDirty) {
+            fallbackRect.set(0f, 0f, w.toFloat(), h.toFloat())
+            val tl = min(cornerRadiiPx[0], maxR)
+            val tr = min(cornerRadiiPx[1], maxR)
+            val br = min(cornerRadiiPx[2], maxR)
+            val bl = min(cornerRadiiPx[3], maxR)
+            fallbackPath.reset()
+            fallbackPath.addRoundRect(
+                fallbackRect,
+                floatArrayOf(tl, tl, tr, tr, br, br, bl, bl),
+                Path.Direction.CW,
+            )
+            fallbackPathDirty = false
+        }
 
-        fallbackRect.set(0f, 0f, w.toFloat(), h.toFloat())
         fallbackHaloPaint.shader = sweep
-        fallbackHaloPaint.alpha = (effectiveAlpha * 165f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(fallbackRect, radius, radius, fallbackHaloPaint)
+        fallbackHaloPaint.alpha = (effectiveAlpha * 95f).roundToInt().coerceIn(0, 255)
+        canvas.drawPath(fallbackPath, fallbackHaloPaint)
 
         fallbackCrispPaint.shader = sweep
-        fallbackCrispPaint.alpha = (effectiveAlpha * 235f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(fallbackRect, radius, radius, fallbackCrispPaint)
+        fallbackCrispPaint.alpha = (effectiveAlpha * 145f).roundToInt().coerceIn(0, 255)
+        canvas.drawPath(fallbackPath, fallbackCrispPaint)
+    }
+
+    companion object {
+        const val DEFAULT_INTENSITY = 0.70f
+        const val VIEWER_INTENSITY = 0.68f
     }
 }

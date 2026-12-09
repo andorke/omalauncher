@@ -31,7 +31,9 @@ class DeviceMcpHandlerTest {
         var lastOpen: Triple<String, String?, String?>? = null
         var lastAskUser: Pair<String, String>? = null
         var lastWait: Pair<String, String>? = null
+        var lastHold: Triple<String, String?, String?>? = null
         var lastFinish: FinishCall? = null
+        val attachedHeld = mutableListOf<Pair<String, String>>()
 
         var nextObserveReply: SessionReply =
             SessionReply(
@@ -176,6 +178,23 @@ class DeviceMcpHandlerTest {
             return nextWaitReply
         }
 
+        override suspend fun hold(
+            sessionId: String,
+            reason: String?,
+            question: String?,
+        ): SessionReply {
+            calls += "hold"
+            lastHold = Triple(sessionId, reason, question)
+            return SessionReply(ok = true, jsonPayload = JSONObject().put("status", "held").put("session_id", sessionId).toString())
+        }
+
+        override fun attachClientIfHeld(
+            sessionId: String,
+            clientPid: String,
+        ) {
+            attachedHeld += sessionId to clientPid
+        }
+
         override suspend fun finish(
             sessionId: String,
             status: String,
@@ -274,7 +293,7 @@ class DeviceMcpHandlerTest {
                     handler.handleLine("10", """{"jsonrpc":"2.0","id":2,"method":"tools/list"}""", readOnly = false)!!,
                 )
             val tools = listResp.getJSONObject("result").getJSONArray("tools")
-            assertEquals(10, tools.length())
+            assertEquals(11, tools.length())
             val names = (0 until tools.length()).map { tools.getJSONObject(it).getString("name") }
             assertEquals(
                 listOf(
@@ -287,6 +306,7 @@ class DeviceMcpHandlerTest {
                     "device_open",
                     "device_ask_user",
                     "device_wait",
+                    "device_hold",
                     "device_finish",
                 ),
                 names,
@@ -567,6 +587,15 @@ class DeviceMcpHandlerTest {
 
             callTool("device_wait", JSONObject().put("session_id", "s1").put("wait_id", "w-1-1"))
             assertEquals("s1" to "w-1-1", dispatcher.lastWait)
+
+            callTool(
+                "device_hold",
+                JSONObject()
+                    .put("session_id", "s1")
+                    .put("reason", "clarify_choice")
+                    .put("question", "Какое молоко взять?"),
+            )
+            assertEquals(Triple("s1", "clarify_choice", "Какое молоко взять?"), dispatcher.lastHold)
 
             callTool(
                 "device_finish",

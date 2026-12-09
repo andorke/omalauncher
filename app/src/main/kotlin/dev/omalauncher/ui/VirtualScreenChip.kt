@@ -51,7 +51,7 @@ fun VirtualScreenLiveChip(
         exit = fadeOut() + shrinkVertically(),
         modifier = modifier,
     ) {
-        val needsAttention = uiState.pendingApproval != null || uiState.pendingQuestion != null
+        val needsAttention = uiState.pendingApproval != null || uiState.pendingQuestion != null || uiState.heldForChat
         val nothing = LauncherStyle.isNothing
         val scheme = MaterialTheme.colorScheme
         val dotColor =
@@ -83,6 +83,7 @@ fun VirtualScreenLiveChip(
             when {
                 uiState.pendingApproval != null -> stringResource(R.string.device_control_notif_needs_confirmation)
                 uiState.pendingQuestion != null -> stringResource(R.string.device_control_notif_needs_reply)
+                uiState.heldForChat -> stringResource(R.string.device_control_notif_waiting_chat)
                 uiState.step > 0 -> stringResource(R.string.device_control_chip_active, uiState.step)
                 else -> stringResource(R.string.device_control_notif_title_idle)
             }

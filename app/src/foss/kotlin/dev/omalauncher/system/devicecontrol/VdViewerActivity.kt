@@ -530,7 +530,9 @@ private fun VdViewerScreen(
 
         AndroidView(
             factory = { ctx ->
-                GeminiEdgeOverlayView(ctx).also { edgeViewState.value = it }
+                GeminiEdgeOverlayView(ctx).apply {
+                    setIntensity(GeminiEdgeOverlayView.VIEWER_INTENSITY)
+                }.also { edgeViewState.value = it }
             },
             onRelease = { view ->
                 view.stopImmediately()

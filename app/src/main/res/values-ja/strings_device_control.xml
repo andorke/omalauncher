@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">確認が必要です</string>
     <string name="device_control_notif_needs_reply">エージェントが返信を待っています</string>
     <string name="device_control_notif_watch">表示</string>
+    <string name="device_control_notif_waiting_chat">チャットでの返信待ち</string>
+    <string name="device_control_notif_waiting_chat_desc">返信があるまで仮想画面を維持しています</string>
+    <string name="device_control_notif_open_chat">チャットを開く</string>
+    <string name="device_control_action_starting">仮想画面を起動中…</string>
+    <string name="device_control_action_opening">%1$s を開いています…</string>
+    <string name="device_control_action_observing">画面を確認中…</string>
+    <string name="device_control_action_tapping">「%1$s」をタップ</string>
+    <string name="device_control_action_tapping_generic">要素をタップ中…</string>
+    <string name="device_control_action_typing">テキストを入力中…</string>
+    <string name="device_control_action_swiping">画面をスクロール中…</string>
+    <string name="device_control_action_key">画面を操作中…</string>
 
     <string name="device_control_viewer_title">仮想画面</string>
     <string name="device_control_take_control">操作を引き継ぐ</string>

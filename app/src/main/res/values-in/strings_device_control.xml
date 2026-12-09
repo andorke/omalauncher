@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">perlu konfirmasi</string>
     <string name="device_control_notif_needs_reply">agen menunggu jawabanmu</string>
     <string name="device_control_notif_watch">lihat</string>
+    <string name="device_control_notif_waiting_chat">menunggu balasanmu di chat</string>
+    <string name="device_control_notif_waiting_chat_desc">layar virtual dijeda sampai kamu membalas</string>
+    <string name="device_control_notif_open_chat">buka chat</string>
+    <string name="device_control_action_starting">memulai layar virtual…</string>
+    <string name="device_control_action_opening">membuka %1$s…</string>
+    <string name="device_control_action_observing">membaca layar…</string>
+    <string name="device_control_action_tapping">mengetuk “%1$s”</string>
+    <string name="device_control_action_tapping_generic">mengetuk elemen…</string>
+    <string name="device_control_action_typing">memasukkan teks…</string>
+    <string name="device_control_action_swiping">menggulir layar…</string>
+    <string name="device_control_action_key">menavigasi…</string>
 
     <string name="device_control_viewer_title">layar virtual</string>
     <string name="device_control_take_control">ambil alih</string>

@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">cần xác nhận</string>
     <string name="device_control_notif_needs_reply">tác nhân cần câu trả lời của bạn</string>
     <string name="device_control_notif_watch">xem</string>
+    <string name="device_control_notif_waiting_chat">đang chờ bạn trả lời trong chat</string>
+    <string name="device_control_notif_waiting_chat_desc">màn hình ảo đang chờ phản hồi của bạn</string>
+    <string name="device_control_notif_open_chat">mở chat</string>
+    <string name="device_control_action_starting">đang khởi động màn hình ảo…</string>
+    <string name="device_control_action_opening">đang mở %1$s…</string>
+    <string name="device_control_action_observing">đang đọc màn hình…</string>
+    <string name="device_control_action_tapping">đang chạm “%1$s”</string>
+    <string name="device_control_action_tapping_generic">đang chạm phần tử…</string>
+    <string name="device_control_action_typing">đang nhập văn bản…</string>
+    <string name="device_control_action_swiping">đang cuộn màn hình…</string>
+    <string name="device_control_action_key">đang điều hướng…</string>
 
     <string name="device_control_viewer_title">màn hình ảo</string>
     <string name="device_control_take_control">tiếp quản</string>

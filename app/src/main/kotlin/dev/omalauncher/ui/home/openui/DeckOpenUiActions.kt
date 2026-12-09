@@ -2,6 +2,8 @@ package dev.omalauncher.ui.home.openui
 
 import com.openui.compose.OpenUIActionEvent
 import dev.omalauncher.voice.ApprovalMode
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 internal enum class OpenUiPhoneDecision {
@@ -9,6 +11,11 @@ internal enum class OpenUiPhoneDecision {
     RequireConfirm,
     Deny,
 }
+
+internal data class OpenUiContinueSubmission(
+    val agentPrompt: String,
+    val displayText: String,
+)
 
 internal object DeckOpenUiActions {
     private val ALLOWED_COMMANDS =
@@ -71,5 +78,71 @@ internal object DeckOpenUiActions {
         if (contextJson != null) parts += contextJson
         if (formJson != null && formJson != contextJson) parts += formJson
         return parts.joinToString("\n")
+    }
+
+    fun formatContinueSubmission(event: OpenUIActionEvent.ContinueConversation): OpenUiContinueSubmission? {
+        val agentPrompt = formatContinuePrompt(event)
+        if (agentPrompt.isEmpty()) return null
+        val human = stripTechnicalPayload(event.humanFriendlyMessage.trim())
+        val messageClean = stripTechnicalPayload(event.message.trim())
+        val display =
+            human
+                .ifEmpty { messageClean }
+                .ifEmpty { summarizeHumanValues(event.formState?.toJson()) }
+                .ifEmpty { summarizeHumanValues(event.context?.toJson()) }
+                .ifEmpty { event.humanFriendlyMessage.trim().ifEmpty { event.message.trim() } }
+        return OpenUiContinueSubmission(
+            agentPrompt = agentPrompt,
+            displayText = display,
+        )
+    }
+
+    internal fun stripTechnicalPayload(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val lines =
+            raw.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !isJsonLiteral(it) }
+                .toList()
+        if (lines.isEmpty()) return ""
+        val joined = lines.joinToString("\n")
+        val lastBrace = joined.lastIndexOf('{')
+        if (lastBrace > 0) {
+            val tail = joined.substring(lastBrace).trim()
+            if (isJsonLiteral(tail)) {
+                val head = joined.substring(0, lastBrace).trimEnd(' ', '\t', '\n', ':', '-', '·', '|')
+                if (head.isNotEmpty()) return head
+            }
+        }
+        return joined
+    }
+
+    private fun isJsonLiteral(text: String): Boolean {
+        if (text.length < 2) return false
+        return when {
+            text.startsWith("{") && text.endsWith("}") -> runCatching { JSONObject(text) }.isSuccess
+            text.startsWith("[") && text.endsWith("]") -> runCatching { JSONArray(text) }.isSuccess
+            else -> false
+        }
+    }
+
+    private fun summarizeHumanValues(json: String?): String {
+        val trimmed = json?.trim().orEmpty()
+        if (trimmed.isEmpty() || !trimmed.startsWith("{")) return ""
+        val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return ""
+        val values = ArrayList<String>(4)
+        val keys = obj.keys()
+        while (keys.hasNext() && values.size < 4) {
+            val key = keys.next()
+            if (obj.isNull(key)) continue
+            val value = obj.get(key)
+            if (value is String) {
+                val clean = value.trim()
+                if (clean.isNotEmpty() && !isJsonLiteral(clean)) {
+                    values += clean
+                }
+            }
+        }
+        return values.joinToString(" · ").take(80)
     }
 }

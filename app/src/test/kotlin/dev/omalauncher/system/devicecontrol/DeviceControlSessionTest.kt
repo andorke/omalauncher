@@ -1090,6 +1090,136 @@ class DeviceControlSessionTest {
             }
         }
 
+    @Test
+    fun holdKeepsVirtualSessionAliveAcrossClientExitAndResumesWithNewClient() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                var clock = 10_000L
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        nowMs = { clock },
+                        timings = SessionTimings(idleTimeoutMs = 180_000L, heldIdleTimeoutMs = 600_000L),
+                    )
+                val start1 = session.start("pid-1", "Купить молоко", DisplayMode.Auto)
+                val startJson1 = JSONObject(start1.jsonPayload)
+                val sid = startJson1.getString("session_id")
+                assertFalse(startJson1.getBoolean("resumed"))
+
+                session.observe(sid, forceGrid = false)
+                session.open(sid, app = "ru.samokat.app", url = null)
+                assertEquals(1, session.uiState.value.step)
+
+                val held = session.hold(sid, reason = "choice", question = "Какое молоко выбрать?")
+                assertTrue(held.ok)
+                val heldJson = JSONObject(held.jsonPayload)
+                assertEquals("held", heldJson.getString("status"))
+                assertEquals(600L, heldJson.getLong("ttl_seconds"))
+                assertTrue(session.uiState.value.heldForChat)
+                assertEquals("Какое молоко выбрать?", session.uiState.value.heldQuestion)
+                assertEquals(OverlayPhase.AwaitingUser, session.uiState.value.phase)
+
+                session.onClientClosed("pid-1")
+                assertTrue(session.hasActiveSession())
+                assertTrue(backend.teardowns.isEmpty())
+
+                clock += 90_000L
+                val start2 = session.start("pid-2", "Взять Домик в деревне 3.2%", DisplayMode.Auto)
+                assertTrue(start2.ok)
+                val startJson2 = JSONObject(start2.jsonPayload)
+                assertEquals(sid, startJson2.getString("session_id"))
+                assertTrue(startJson2.getBoolean("resumed"))
+                assertEquals("ru.samokat.app", startJson2.getString("current_package"))
+                assertFalse(session.uiState.value.heldForChat)
+                assertEquals(0, session.uiState.value.step)
+                assertEquals(1, backend.lifecycleEvents.count { it.startsWith("start") })
+
+                session.onClientClosed("pid-2")
+                assertFalse(session.hasActiveSession())
+                assertEquals(listOf(false), backend.teardowns)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun finishNeedsUserSafeguardHoldsVirtualAndAllowsCancelOrMainSwitch() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        timings = SessionTimings(idleTimeoutMs = 0L, heldIdleTimeoutMs = 0L),
+                    )
+                val sid = startVirtual(session)
+                val safeguard = session.finish(sid, status = "needs_user", summary = "Выбери вкус", keepAppOnMain = false)
+                assertTrue(safeguard.ok)
+                val json = JSONObject(safeguard.jsonPayload)
+                assertEquals("held", json.getString("status"))
+                assertTrue(json.getBoolean("kept_alive"))
+                assertTrue(session.hasActiveSession())
+                assertTrue(session.uiState.value.heldForChat)
+                assertTrue(backend.teardowns.isEmpty())
+
+                val mainStart = session.start("pid-main", "На основном", DisplayMode.Main)
+                assertTrue(mainStart.ok)
+                val mainJson = JSONObject(mainStart.jsonPayload)
+                assertEquals("main", mainJson.getString("mode"))
+                assertEquals(listOf(false), backend.teardowns)
+
+                val mainSid = mainJson.getString("session_id")
+                val mainHold = session.hold(mainSid, "ask", "?")
+                assertFalse(mainHold.ok)
+                assertEquals("not_supported_on_main", JSONObject(mainHold.jsonPayload).getString("status"))
+
+                assertTrue(session.finish(mainSid, "done", "ok", keepAppOnMain = false).ok)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun heldSessionExpiresAfterHeldIdleTimeoutAndStopsOnExplicitCancel() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                var clock = 1_000L
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        nowMs = { clock },
+                        timings = SessionTimings(idleTimeoutMs = 5_000L, heldIdleTimeoutMs = 60L),
+                    )
+                val sid = startVirtual(session)
+                assertTrue(session.hold(sid, "wait", "Уточни адрес").ok)
+                session.onClientClosed("pid-1")
+                assertTrue(session.hasActiveSession())
+
+                clock += 100L
+                awaitUntil { !session.hasActiveSession() && backend.teardowns.size == 1 }
+                assertEquals(listOf(false), backend.teardowns)
+
+                val sid2 = startVirtual(session)
+                assertTrue(session.hold(sid2, "wait", "Уточни адрес").ok)
+                session.onUserStop()
+                awaitUntil { !session.hasActiveSession() && backend.teardowns.size == 2 }
+                assertEquals(listOf(false, false), backend.teardowns)
+            } finally {
+                scope.cancel()
+            }
+        }
+
     private suspend fun startVirtual(session: DeviceControlSession): String {
         val reply = session.start("pid-1", "test goal", DisplayMode.Auto)
         assertTrue(reply.ok)

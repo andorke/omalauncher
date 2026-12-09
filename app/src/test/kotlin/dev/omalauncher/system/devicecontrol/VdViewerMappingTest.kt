@@ -230,6 +230,26 @@ class VdViewerMappingTest {
         assertTrue(questionPlan.active)
         assertEquals(VdNotificationKind.Question, questionPlan.kind)
         assertEquals("w-1-2", questionPlan.alertWaitId)
+
+        val waitingChatPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.AwaitingUser,
+                    step = 3,
+                    heldForChat = true,
+                    heldQuestion = "Какое молоко?",
+                    currentPackage = "ru.samokat.app",
+                    currentAppLabel = "Самокат",
+                ),
+            )
+        assertTrue(waitingChatPlan.active)
+        assertEquals(VdNotificationKind.WaitingInChat, waitingChatPlan.kind)
+        assertEquals("Какое молоко?", waitingChatPlan.heldQuestion)
+        assertEquals("ru.samokat.app", waitingChatPlan.currentPackage)
+        assertEquals("Самокат", waitingChatPlan.currentAppLabel)
+        assertNull(waitingChatPlan.alertWaitId)
     }
 
     @Test
@@ -340,7 +360,7 @@ class VdViewerMappingTest {
         assertTrue(idleModel.indeterminate)
         assertEquals(VdProgressModel.SEGMENT_COUNT, idleModel.segments.size)
         assertTrue(idleModel.segments.size <= 10)
-        assertEquals("VD", idleModel.shortCriticalText)
+        assertEquals("✦", idleModel.shortCriticalText)
 
         val stepPlan =
             VdNotificationPlanner.plan(
@@ -392,7 +412,26 @@ class VdViewerMappingTest {
             )
         val pausedModel = VdProgressModel.build(pausedPlan, floatArrayOf(0.52f, 0.81f, 0.82f))
         assertTrue(pausedModel.shortCriticalText.length <= 7)
+        assertEquals("⏸", pausedModel.shortCriticalText)
         assertTrue(pausedModel.accentArgb != stepModel.accentArgb)
+
+        val waitingPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.AwaitingUser,
+                    step = 0,
+                    maxSteps = 20,
+                    heldForChat = true,
+                    heldQuestion = "Какой вкус?",
+                ),
+            )
+        val waitingModel = VdProgressModel.build(waitingPlan, floatArrayOf(0.52f, 0.81f, 0.82f))
+        assertFalse(waitingModel.indeterminate)
+        assertTrue(waitingModel.progress >= 12)
+        assertEquals("?", waitingModel.shortCriticalText)
+        assertEquals(approvalModel.accentArgb, waitingModel.accentArgb)
 
         val themePlan =
             VdNotificationPlanner.plan(

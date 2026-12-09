@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">需要确认</string>
     <string name="device_control_notif_needs_reply">智能体正在等待你的回复</string>
     <string name="device_control_notif_watch">查看</string>
+    <string name="device_control_notif_waiting_chat">等待你在聊天中回复</string>
+    <string name="device_control_notif_waiting_chat_desc">虚拟屏幕正在等待你的回复</string>
+    <string name="device_control_notif_open_chat">打开聊天</string>
+    <string name="device_control_action_starting">正在启动虚拟屏幕…</string>
+    <string name="device_control_action_opening">正在打开 %1$s…</string>
+    <string name="device_control_action_observing">正在查看屏幕…</string>
+    <string name="device_control_action_tapping">点击“%1$s”</string>
+    <string name="device_control_action_tapping_generic">正在点击元素…</string>
+    <string name="device_control_action_typing">正在输入文字…</string>
+    <string name="device_control_action_swiping">正在滚动屏幕…</string>
+    <string name="device_control_action_key">正在导航…</string>
 
     <string name="device_control_viewer_title">虚拟屏幕</string>
     <string name="device_control_take_control">接管控制</string>

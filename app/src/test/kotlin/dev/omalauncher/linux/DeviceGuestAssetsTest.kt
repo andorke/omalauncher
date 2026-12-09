@@ -100,6 +100,7 @@ class DeviceGuestAssetsTest {
         assertTrue("device_swipe" in operator)
         assertTrue("device_open" in operator)
         assertTrue("device_wait" in operator)
+        assertTrue("device_hold" in operator)
         assertTrue("waiting_user" in operator)
         assertTrue("handed_off_to_user" in operator)
         assertTrue("approval_denied" in operator)
@@ -136,6 +137,7 @@ class DeviceGuestAssetsTest {
                 "mcp__omalauncher-device__device_open",
                 "mcp__omalauncher-device__device_ask_user",
                 "mcp__omalauncher-device__device_wait",
+                "mcp__omalauncher-device__device_hold",
                 "mcp__omalauncher-device__device_finish",
             )
         for (tool in expectedTools) {

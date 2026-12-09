@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">нужно подтверждение</string>
     <string name="device_control_notif_needs_reply">агент ждёт ответ</string>
     <string name="device_control_notif_watch">смотреть</string>
+    <string name="device_control_notif_waiting_chat">жду твой ответ в чате</string>
+    <string name="device_control_notif_waiting_chat_desc">виртуальный экран ждёт твоего ответа</string>
+    <string name="device_control_notif_open_chat">в чат</string>
+    <string name="device_control_action_starting">запускаю виртуальный экран…</string>
+    <string name="device_control_action_opening">открываю %1$s…</string>
+    <string name="device_control_action_observing">смотрю экран…</string>
+    <string name="device_control_action_tapping">нажимаю «%1$s»</string>
+    <string name="device_control_action_tapping_generic">нажимаю на элемент…</string>
+    <string name="device_control_action_typing">ввожу текст…</string>
+    <string name="device_control_action_swiping">прокручиваю экран…</string>
+    <string name="device_control_action_key">перехожу по экрану…</string>
 
     <string name="device_control_viewer_title">виртуальный экран</string>
     <string name="device_control_take_control">взять управление</string>

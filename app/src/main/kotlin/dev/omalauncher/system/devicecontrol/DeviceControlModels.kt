@@ -23,6 +23,16 @@ enum class OverlayPhase {
     Exit,
 }
 
+enum class DeviceActionKind {
+    Starting,
+    Observing,
+    Opening,
+    Tapping,
+    Typing,
+    Swiping,
+    KeyPress,
+}
+
 enum class ApprovalOutcome {
     Allow,
     HandOffToMain,
@@ -96,6 +106,12 @@ data class DeviceSessionUiState(
     val maxSteps: Int = 20,
     val goal: String = "",
     val thought: String = "",
+    val currentPackage: String = "",
+    val currentAppLabel: String = "",
+    val actionKind: DeviceActionKind = DeviceActionKind.Starting,
+    val actionTarget: String = "",
+    val heldForChat: Boolean = false,
+    val heldQuestion: String = "",
     val paused: Boolean = false,
     val pendingApproval: PendingApproval? = null,
     val pendingQuestion: PendingQuestion? = null,
@@ -181,12 +197,23 @@ interface DeviceMcpDispatcher {
         waitId: String,
     ): SessionReply
 
+    suspend fun hold(
+        sessionId: String,
+        reason: String?,
+        question: String?,
+    ): SessionReply
+
     suspend fun finish(
         sessionId: String,
         status: String,
         summary: String,
         keepAppOnMain: Boolean,
     ): SessionReply
+
+    fun attachClientIfHeld(
+        sessionId: String,
+        clientPid: String,
+    ) {}
 
     suspend fun onClientClosed(clientPid: String)
 }

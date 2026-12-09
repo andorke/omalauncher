@@ -86,7 +86,7 @@ internal fun DeckOpenUiBubble(
     onSaveState: (String) -> Unit,
     onCollapse: (String) -> Unit,
     onExpand: () -> Unit,
-    onContinueConversation: (String) -> Unit,
+    onContinueConversation: (OpenUiContinueSubmission) -> Unit,
     onRunPhone: suspend (String, List<String>) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -197,8 +197,7 @@ internal fun DeckOpenUiBubble(
                                 onAction = { event ->
                                     when (event) {
                                         is OpenUIActionEvent.ContinueConversation -> {
-                                            val prompt = DeckOpenUiActions.formatContinuePrompt(event)
-                                            if (prompt.isNotEmpty()) onContinueConversation(prompt)
+                                            DeckOpenUiActions.formatContinueSubmission(event)?.let(onContinueConversation)
                                         }
                                         is OpenUIActionEvent.OpenUrl -> {
                                             if (DeckOpenUiActions.isAllowedUrl(event.url)) {

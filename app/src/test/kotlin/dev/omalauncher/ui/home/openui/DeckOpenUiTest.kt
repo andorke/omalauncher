@@ -306,6 +306,36 @@ class DeckOpenUiTest {
         val prompt = DeckOpenUiActions.formatContinuePrompt(event)
         assertTrue(prompt.startsWith("Запустить ночной прогон"))
         assertTrue(prompt.contains("5"))
+
+        val submission = DeckOpenUiActions.formatContinueSubmission(event)!!
+        assertEquals(prompt, submission.agentPrompt)
+        assertEquals("Запустить ночной прогон", submission.displayText)
+        assertFalse(submission.displayText.contains("{"))
+        assertFalse(submission.displayText.contains("hours"))
+
+        val dirtyEvent =
+            OpenUIActionEvent.ContinueConversation(
+                message = "Подтверждаю заказ {\"cart_id\":42,\"confirm\":true}",
+                context = OpenUIValue.from(mapOf("cart_id" to 42)),
+                formName = "checkout",
+                formState = OpenUIStateSnapshot.fromJson("""{"slot":"15-25 мин","door":true}"""),
+            )
+        val dirtySubmission = DeckOpenUiActions.formatContinueSubmission(dirtyEvent)!!
+        assertEquals("Подтверждаю заказ", dirtySubmission.displayText)
+        assertTrue(dirtySubmission.agentPrompt.contains("cart_id"))
+        assertTrue(dirtySubmission.agentPrompt.contains("15-25 мин"))
+
+        val formOnlyEvent =
+            OpenUIActionEvent.ContinueConversation(
+                message = "",
+                context = OpenUIValue.from(mapOf("total" to 420)),
+                formName = "order",
+                formState = OpenUIStateSnapshot.fromJson("""{"item":"Молоко 3.2%","slot":"15–25 мин","door":true}"""),
+            )
+        val formOnlySubmission = DeckOpenUiActions.formatContinueSubmission(formOnlyEvent)!!
+        assertEquals("Молоко 3.2% · 15–25 мин", formOnlySubmission.displayText)
+        assertFalse(formOnlySubmission.displayText.contains("{"))
+        assertTrue(formOnlySubmission.agentPrompt.contains("420"))
     }
 
     @Test

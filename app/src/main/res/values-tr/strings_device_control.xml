@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">onay gerekiyor</string>
     <string name="device_control_notif_needs_reply">ajan yanıtını bekliyor</string>
     <string name="device_control_notif_watch">izle</string>
+    <string name="device_control_notif_waiting_chat">sohbette yanıtın bekleniyor</string>
+    <string name="device_control_notif_waiting_chat_desc">sanal ekran yanıtını bekliyor</string>
+    <string name="device_control_notif_open_chat">sohbeti aç</string>
+    <string name="device_control_action_starting">sanal ekran başlatılıyor…</string>
+    <string name="device_control_action_opening">%1$s açılıyor…</string>
+    <string name="device_control_action_observing">ekran okunuyor…</string>
+    <string name="device_control_action_tapping">“%1$s” öğesine dokunuluyor</string>
+    <string name="device_control_action_tapping_generic">öğeye dokunuluyor…</string>
+    <string name="device_control_action_typing">metin giriliyor…</string>
+    <string name="device_control_action_swiping">ekran kaydırılıyor…</string>
+    <string name="device_control_action_key">geziniliyor…</string>
 
     <string name="device_control_viewer_title">sanal ekran</string>
     <string name="device_control_take_control">kontrolü al</string>

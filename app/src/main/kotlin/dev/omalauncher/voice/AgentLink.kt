@@ -2179,6 +2179,7 @@ private val DEVICE_MCP_TOOL_NAMES =
         "device_open",
         "device_ask_user",
         "device_wait",
+        "device_hold",
         "device_finish",
     )
 private val ACP_SUBAGENT_TOOLS = setOf("Agent", "Task", "agent", "task", "dispatch_agent", "subagent", "invoke_subagent")

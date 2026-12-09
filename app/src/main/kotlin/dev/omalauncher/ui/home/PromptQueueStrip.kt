@@ -91,7 +91,7 @@ internal fun PromptQueueStrip(
         }
         for (item in items.take(3)) {
             val label =
-                item.text.trim().ifEmpty { item.displayText?.trim().orEmpty() }.ifEmpty {
+                item.displayText?.trim().orEmpty().ifEmpty { item.text.trim() }.ifEmpty {
                     item.attachments.joinToString(", ") { it.displayName }
                 }
             Row(

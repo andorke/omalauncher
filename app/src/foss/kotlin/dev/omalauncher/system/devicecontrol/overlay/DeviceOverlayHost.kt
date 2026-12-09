@@ -57,13 +57,7 @@ class OverlayHostPlanner {
                 state.phase != OverlayPhase.Exit &&
                 state.phase != OverlayPhase.Idle
 
-        val triggerVirtualLaunch =
-            if (isVirtualRunning) {
-                !virtualSessionActive ||
-                    (previousPhase != OverlayPhase.Invocation && state.phase == OverlayPhase.Invocation)
-            } else {
-                false
-            }
+        val triggerVirtualLaunch = false
         val cancelVirtualLaunch =
             virtualSessionActive &&
                 (!state.active || state.mode != DisplayMode.Virtual || state.phase == OverlayPhase.Exit || state.phase == OverlayPhase.Idle)
@@ -313,6 +307,7 @@ class DeviceOverlayHost(
         val container = FrameLayout(service)
         val edge =
             GeminiEdgeOverlayView(service).apply {
+                setIntensity(GeminiEdgeOverlayView.DEFAULT_INTENSITY)
                 setOnExitFinishedListener(null)
             }
         val indicator = ActionIndicatorView(service)

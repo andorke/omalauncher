@@ -137,14 +137,15 @@ class DeviceMcpHandler(
         return try {
             when (name) {
                 TOOL_START -> callStart(id, clientPid, args)
-                TOOL_OBSERVE -> callObserve(id, args)
-                TOOL_TAP -> callTap(id, args)
-                TOOL_TYPE -> callType(id, args)
-                TOOL_SWIPE -> callSwipe(id, args)
-                TOOL_KEY -> callKey(id, args)
-                TOOL_OPEN -> callOpen(id, args)
-                TOOL_ASK_USER -> callAskUser(id, args)
-                TOOL_WAIT -> callWait(id, args)
+                TOOL_OBSERVE -> callObserve(id, clientPid, args)
+                TOOL_TAP -> callTap(id, clientPid, args)
+                TOOL_TYPE -> callType(id, clientPid, args)
+                TOOL_SWIPE -> callSwipe(id, clientPid, args)
+                TOOL_KEY -> callKey(id, clientPid, args)
+                TOOL_OPEN -> callOpen(id, clientPid, args)
+                TOOL_ASK_USER -> callAskUser(id, clientPid, args)
+                TOOL_WAIT -> callWait(id, clientPid, args)
+                TOOL_HOLD -> callHold(id, args)
                 TOOL_FINISH -> callFinish(id, args)
                 else ->
                     toolTextResponse(
@@ -185,16 +186,19 @@ class DeviceMcpHandler(
 
     private suspend fun callObserve(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, OBSERVE_KEYS)?.let { return invalidArgumentsResponse(id, it) }
         val sessionId = requiredNonBlankString(args, "session_id").unwrapOr { return invalidArgumentsResponse(id, it) }
         val grid = optionalBoolean(args, "grid", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.observe(sessionId, grid), includeImage = true)
     }
 
     private suspend fun callTap(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, TAP_KEYS)?.let { return invalidArgumentsResponse(id, it) }
@@ -210,11 +214,13 @@ class DeviceMcpHandler(
         if (index == null && text == null && x == null) {
             return invalidArgumentsResponse(id, "device_tap requires index, text, or x and y")
         }
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.tap(sessionId, index, text, x, y, reason), includeImage = false)
     }
 
     private suspend fun callType(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, TYPE_KEYS)?.let { return invalidArgumentsResponse(id, it) }
@@ -222,11 +228,13 @@ class DeviceMcpHandler(
         val text = requiredString(args, "text").unwrapOr { return invalidArgumentsResponse(id, it) }
         val index = optionalInt(args, "index", min = 1).unwrapOr { return invalidArgumentsResponse(id, it) }
         val submit = optionalBoolean(args, "submit", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.type(sessionId, text, index, submit), includeImage = false)
     }
 
     private suspend fun callSwipe(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, SWIPE_KEYS)?.let { return invalidArgumentsResponse(id, it) }
@@ -257,11 +265,13 @@ class DeviceMcpHandler(
             return invalidArgumentsResponse(id, "device_swipe requires direction or x1, y1, x2, y2")
         }
         val coords = if (coordCount == 4) intArrayOf(x1!!, y1!!, x2!!, y2!!) else null
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.swipe(sessionId, direction, strength, coords), includeImage = false)
     }
 
     private suspend fun callKey(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, KEY_KEYS)?.let { return invalidArgumentsResponse(id, it) }
@@ -270,11 +280,13 @@ class DeviceMcpHandler(
         if (key !in KEY_NAMES) {
             return invalidArgumentsResponse(id, "key must be one of: back, home, recents, enter, hide_keyboard")
         }
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.key(sessionId, key), includeImage = false)
     }
 
     private suspend fun callOpen(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, OPEN_KEYS)?.let { return invalidArgumentsResponse(id, it) }
@@ -284,27 +296,43 @@ class DeviceMcpHandler(
         if (app == null && url == null) {
             return invalidArgumentsResponse(id, "device_open requires app or url")
         }
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.open(sessionId, app, url), includeImage = false)
     }
 
     private suspend fun callAskUser(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, ASK_USER_KEYS)?.let { return invalidArgumentsResponse(id, it) }
         val sessionId = requiredNonBlankString(args, "session_id").unwrapOr { return invalidArgumentsResponse(id, it) }
         val question = requiredNonBlankString(args, "question").unwrapOr { return invalidArgumentsResponse(id, it) }
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.askUser(sessionId, question), includeImage = false)
     }
 
     private suspend fun callWait(
         id: Any,
+        clientPid: String,
         args: JSONObject,
     ): String {
         rejectUnexpectedKeys(args, WAIT_KEYS)?.let { return invalidArgumentsResponse(id, it) }
         val sessionId = requiredNonBlankString(args, "session_id").unwrapOr { return invalidArgumentsResponse(id, it) }
         val waitId = requiredNonBlankString(args, "wait_id").unwrapOr { return invalidArgumentsResponse(id, it) }
+        session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.waitForUser(sessionId, waitId), includeImage = false)
+    }
+
+    private suspend fun callHold(
+        id: Any,
+        args: JSONObject,
+    ): String {
+        rejectUnexpectedKeys(args, HOLD_KEYS)?.let { return invalidArgumentsResponse(id, it) }
+        val sessionId = requiredNonBlankString(args, "session_id").unwrapOr { return invalidArgumentsResponse(id, it) }
+        val reason = optionalString(args, "reason").unwrapOr { return invalidArgumentsResponse(id, it) }
+        val question = optionalString(args, "question").unwrapOr { return invalidArgumentsResponse(id, it) }
+        return sessionReplyResponse(id, session.hold(sessionId, reason, question), includeImage = false)
     }
 
     private suspend fun callFinish(
@@ -635,6 +663,17 @@ class DeviceMcpHandler(
                 ),
             ).put(
                 toolSpec(
+                    name = TOOL_HOLD,
+                    description = "Keep the active virtual display session alive while returning to the chat to ask the user a question or confirmation; the next device_start resumes the exact same app state.",
+                    properties =
+                        JSONObject()
+                            .put("session_id", sessionIdProp())
+                            .put("reason", stringProp("Short reason why the session is waiting for the user."))
+                            .put("question", stringProp("Concise question or prompt waiting for the user in chat.")),
+                    required = listOf("session_id"),
+                ),
+            ).put(
+                toolSpec(
                     name = TOOL_FINISH,
                     description = "End the device control session, clean up the display/overlay, and return a final summary.",
                     properties =
@@ -731,6 +770,7 @@ class DeviceMcpHandler(
         private const val TOOL_OPEN = "device_open"
         private const val TOOL_ASK_USER = "device_ask_user"
         private const val TOOL_WAIT = "device_wait"
+        private const val TOOL_HOLD = "device_hold"
         private const val TOOL_FINISH = "device_finish"
 
         private val SUPPORTED_PROTOCOL_VERSIONS = setOf("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -749,6 +789,7 @@ class DeviceMcpHandler(
         private val OPEN_KEYS = setOf("session_id", "app", "url")
         private val ASK_USER_KEYS = setOf("session_id", "question")
         private val WAIT_KEYS = setOf("session_id", "wait_id")
+        private val HOLD_KEYS = setOf("session_id", "reason", "question")
         private val FINISH_KEYS = setOf("session_id", "status", "summary", "keep_app_on_main")
 
         private val MIN_INT_BIG: BigInteger = BigInteger.valueOf(Int.MIN_VALUE.toLong())

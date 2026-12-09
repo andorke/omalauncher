@@ -174,6 +174,7 @@ import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.VirtualScreenLiveChip
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
+import dev.omalauncher.ui.home.openui.OpenUiContinueSubmission
 import dev.omalauncher.ui.home.openui.DeckOpenUiMotion
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
 import dev.omalauncher.ui.home.openui.isSystemReducedMotion
@@ -325,7 +326,7 @@ private class DeckFeedActions(
     val onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     val onCopyText: (String) -> Unit,
     val onMessageLongPress: (Message) -> Unit,
-    val onOpenUiContinue: (String) -> Unit,
+    val onOpenUiContinue: (OpenUiContinueSubmission) -> Unit,
     val onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
 )
 
@@ -2936,8 +2937,13 @@ private fun AgentTabFeed(
         }
     val handleOpenUiContinue =
         remember(hub, tab.bin) {
-            { prompt: String ->
-                hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
+            { submission: OpenUiContinueSubmission ->
+                hub.sendPrompt(
+                    text = submission.agentPrompt,
+                    speakReplies = false,
+                    bin = tab.bin,
+                    displayText = submission.displayText.ifBlank { null },
+                )
                 Unit
             }
         }

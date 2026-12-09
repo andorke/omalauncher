@@ -29,6 +29,17 @@
     <string name="device_control_notif_needs_confirmation">نیاز به تأیید</string>
     <string name="device_control_notif_needs_reply">عامل منتظر پاسخ شماست</string>
     <string name="device_control_notif_watch">مشاهده</string>
+    <string name="device_control_notif_waiting_chat">منتظر پاسخ شما در گفتگو</string>
+    <string name="device_control_notif_waiting_chat_desc">صفحه مجازی تا پاسخ شما منتظر می‌ماند</string>
+    <string name="device_control_notif_open_chat">باز کردن گفتگو</string>
+    <string name="device_control_action_starting">در حال راه‌اندازی صفحه مجازی…</string>
+    <string name="device_control_action_opening">در حال باز کردن %1$s…</string>
+    <string name="device_control_action_observing">در حال خواندن صفحه…</string>
+    <string name="device_control_action_tapping">لمس «%1$s»</string>
+    <string name="device_control_action_tapping_generic">در حال لمس عنصر…</string>
+    <string name="device_control_action_typing">در حال وارد کردن متن…</string>
+    <string name="device_control_action_swiping">در حال پیمایش صفحه…</string>
+    <string name="device_control_action_key">در حال پیمایش…</string>
 
     <string name="device_control_viewer_title">صفحه مجازی</string>
     <string name="device_control_take_control">در دست گرفتن کنترل</string>

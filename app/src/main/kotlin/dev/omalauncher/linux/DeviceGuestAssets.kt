@@ -41,6 +41,7 @@ object DeviceGuestAssets {
             "mcp__omalauncher-device__device_open",
             "mcp__omalauncher-device__device_ask_user",
             "mcp__omalauncher-device__device_wait",
+            "mcp__omalauncher-device__device_hold",
             "mcp__omalauncher-device__device_finish",
         )
 

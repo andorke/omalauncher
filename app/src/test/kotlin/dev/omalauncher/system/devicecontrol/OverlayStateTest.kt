@@ -22,7 +22,8 @@ class OverlayStateTest {
             "uFade",
             "uWarm",
             "uBeamAmt",
-            "uCorner",
+            "uIntensity",
+            "uCorners",
             "uC1",
             "uC2",
             "uC3",
@@ -226,7 +227,7 @@ class OverlayStateTest {
                     phase = OverlayPhase.Invocation,
                 ),
             )
-        assertTrue(vdStart.triggerVirtualLaunch)
+        assertFalse(vdStart.triggerVirtualLaunch)
         assertFalse(vdStart.mountMainEdge)
         assertFalse(vdStart.mountBubble)
         assertFalse(vdStart.mountConfirm)
@@ -254,7 +255,8 @@ class OverlayStateTest {
                     step = 0,
                 ),
             )
-        assertTrue(vdRestartConflated.triggerVirtualLaunch)
+        assertFalse(vdRestartConflated.triggerVirtualLaunch)
+        assertFalse(vdRestartConflated.mountMainEdge)
 
         val vdExit =
             planner.plan(
