@@ -54,6 +54,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -207,6 +208,21 @@ private fun agentMotionPolicy(): GooseMotionPolicy {
     }
     val covered = LocalHomeCovered.current
     val obscured by remember(covered) { derivedStateOf { covered() } }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused, power, keyguard) {
+        interactive = power?.isInteractive != false
+        locked = keyguard?.isKeyguardLocked == true
+    }
+    LaunchedEffect(started, obscured, interactive, locked, power, keyguard) {
+        if (!shouldPollKeyguardUnlock(started, obscured, interactive, locked)) return@LaunchedEffect
+        repeat(KEYGUARD_POLL_MAX_ATTEMPTS) {
+            delay(KEYGUARD_POLL_INTERVAL_MS)
+            interactive = power?.isInteractive != false
+            val nowLocked = keyguard?.isKeyguardLocked == true
+            locked = nowLocked
+            if (!nowLocked) return@LaunchedEffect
+        }
+    }
     return GooseMotionPolicy(started && !obscured && interactive && !locked, saving || thermal >= PowerManager.THERMAL_STATUS_MODERATE)
 }
 
@@ -256,6 +272,17 @@ internal fun GooseKingMatrix(
     val latestColors by rememberUpdatedState(colors)
     val inset = if (mini) 2.dp else 3.dp
     var clayVideoFailed by remember { mutableStateOf(false) }
+    var clayFrameReady by remember { mutableStateOf(false) }
+    var clayRecoveryAttempts by remember { mutableIntStateOf(0) }
+    var wasVisible by remember { mutableStateOf(visible) }
+    LaunchedEffect(visible, clayVideoFailed) {
+        if (shouldRecoverClayVideoOnVisible(wasVisible, visible, clayVideoFailed, clayRecoveryAttempts)) {
+            clayRecoveryAttempts++
+            clayFrameReady = false
+            clayVideoFailed = false
+        }
+        wasVisible = visible
+    }
     val clayPop = remember { Animatable(0f) }
     var clayPopSeq by remember { mutableIntStateOf(0) }
     val clayVoiceBeat = remember { mutableFloatStateOf(0f) }
@@ -735,7 +762,7 @@ internal fun GooseKingMatrix(
                                 }
                             }
                             mode?.to3d == true || volume.value || snapWasVisible.value && wantsVolume -> {
-                                if (mode == null && !mini && !clayVideoFailed) {
+                                if (shouldSuppressFallbackCanvas(mode != null, mini, clayVideoFailed, clayFrameReady)) {
                                     projection.clear()
                                     return@onDrawBehind
                                 }
@@ -820,6 +847,9 @@ internal fun GooseKingMatrix(
         )
         val useClayVideo = !mini && !clayVideoFailed &&
             (volume.value || projection.clayTo3dActive.value || (snapActive && projection.claySnapActive.value))
+        LaunchedEffect(useClayVideo) {
+            if (!useClayVideo) clayFrameReady = false
+        }
         if (useClayVideo) {
             val portalClip = when {
                 projection.clayTo3dActive.value -> GooseClayClipId.V2_IN
@@ -845,14 +875,18 @@ internal fun GooseKingMatrix(
                 active = videoActive,
                 audioLevelProvider = { latestAudioLevel },
                 onPop = { clayPopSeq++ },
-                onFailed = { clayVideoFailed = true },
+                onFrameReady = { clayFrameReady = it },
+                onFailed = {
+                    clayFrameReady = false
+                    clayVideoFailed = true
+                },
                 modifier = Modifier
                     .matchParentSize()
                     .padding(inset)
                     .graphicsLayer {
                         val hideForLedFlight = projection.clayTo3dActive.value && !projection.clayTo3dV2Playing.value
                         val hideForAssembly = snapActive && projection.claySnapActive.value && !projection.claySnapV3Visible.value
-                        alpha = if (hideForLedFlight || hideForAssembly) 0f else 1f
+                        alpha = if (shouldShowClayVideoLayer(clayFrameReady, hideForLedFlight, hideForAssembly)) 1f else 0f
                         val maxShift = 2.5.dp.toPx()
                         val look = gaze.value
                         translationX = look.x.coerceIn(-1f, 1f) * maxShift

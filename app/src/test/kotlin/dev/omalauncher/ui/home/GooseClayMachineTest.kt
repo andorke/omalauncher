@@ -266,4 +266,126 @@ class GooseClayMachineTest {
         assertEquals(0, countActiveThanosAshFlakes(2.15f, frontPass = true))
         assertEquals(0, countActiveThanosAshFlakes(2.15f, frontPass = false))
     }
+
+    @Test
+    fun fallbackCanvasDrawsUntilClayFrameIsConfirmedReadyAndVideoAlphaFollowsReadiness() {
+        assertFalse(shouldSuppressFallbackCanvas(modeActive = false, mini = false, clayVideoFailed = false, clayFrameReady = false))
+        assertTrue(shouldSuppressFallbackCanvas(modeActive = false, mini = false, clayVideoFailed = false, clayFrameReady = true))
+        assertFalse(shouldSuppressFallbackCanvas(modeActive = false, mini = false, clayVideoFailed = true, clayFrameReady = true))
+        assertFalse(shouldSuppressFallbackCanvas(modeActive = true, mini = false, clayVideoFailed = false, clayFrameReady = true))
+        assertFalse(shouldSuppressFallbackCanvas(modeActive = false, mini = true, clayVideoFailed = false, clayFrameReady = true))
+
+        assertFalse(shouldShowClayVideoLayer(clayFrameReady = false, hideForLedFlight = false, hideForAssembly = false))
+        assertTrue(shouldShowClayVideoLayer(clayFrameReady = true, hideForLedFlight = false, hideForAssembly = false))
+        assertFalse(shouldShowClayVideoLayer(clayFrameReady = true, hideForLedFlight = true, hideForAssembly = false))
+        assertFalse(shouldShowClayVideoLayer(clayFrameReady = true, hideForLedFlight = false, hideForAssembly = true))
+    }
+
+    @Test
+    fun clayVideoWatchdogRetriesOnceThenFailsAndUnblocksStalledCrossfade() {
+        assertEquals(
+            ClayWatchdogAction.None,
+            evaluateClayVideoWatchdog(
+                active = true,
+                prewarming = false,
+                hasFrame = false,
+                openedAtMs = 1_000L,
+                nowMs = 1_500L,
+                retryCount = 0,
+                crossfading = false,
+                incomingHasFrame = false,
+                crossfadeWaitStartMs = 0L,
+            ),
+        )
+        assertEquals(
+            ClayWatchdogAction.RetryOpen,
+            evaluateClayVideoWatchdog(
+                active = true,
+                prewarming = false,
+                hasFrame = false,
+                openedAtMs = 1_000L,
+                nowMs = 1_000L + CLAY_FIRST_FRAME_TIMEOUT_MS,
+                retryCount = 0,
+                crossfading = false,
+                incomingHasFrame = false,
+                crossfadeWaitStartMs = 0L,
+            ),
+        )
+        assertEquals(
+            ClayWatchdogAction.Fail,
+            evaluateClayVideoWatchdog(
+                active = true,
+                prewarming = false,
+                hasFrame = false,
+                openedAtMs = 1_000L,
+                nowMs = 1_000L + CLAY_FIRST_FRAME_TIMEOUT_MS,
+                retryCount = CLAY_MAX_FRAME_RETRIES,
+                crossfading = false,
+                incomingHasFrame = false,
+                crossfadeWaitStartMs = 0L,
+            ),
+        )
+        assertEquals(
+            ClayWatchdogAction.None,
+            evaluateClayVideoWatchdog(
+                active = true,
+                prewarming = true,
+                hasFrame = false,
+                openedAtMs = 1_000L,
+                nowMs = 5_000L,
+                retryCount = 0,
+                crossfading = false,
+                incomingHasFrame = false,
+                crossfadeWaitStartMs = 0L,
+            ),
+        )
+        assertEquals(
+            ClayWatchdogAction.CancelStalledCrossfade,
+            evaluateClayVideoWatchdog(
+                active = true,
+                prewarming = false,
+                hasFrame = true,
+                openedAtMs = 1_000L,
+                nowMs = 3_500L,
+                retryCount = 0,
+                crossfading = true,
+                incomingHasFrame = false,
+                crossfadeWaitStartMs = 2_000L,
+            ),
+        )
+        assertEquals(
+            ClayWatchdogAction.Fail,
+            evaluateClayVideoWatchdog(
+                active = true,
+                prewarming = false,
+                hasFrame = false,
+                openedAtMs = 0L,
+                nowMs = 3_500L,
+                retryCount = 0,
+                crossfading = true,
+                incomingHasFrame = false,
+                crossfadeWaitStartMs = 2_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun visibilityRecoveryKeyguardPollAndCrossfadeFallbackFollowBounds() {
+        assertTrue(shouldRecoverClayVideoOnVisible(wasVisible = false, nowVisible = true, clayVideoFailed = true, recoveryAttempts = 0))
+        assertTrue(shouldRecoverClayVideoOnVisible(wasVisible = false, nowVisible = true, clayVideoFailed = true, recoveryAttempts = 1))
+        assertFalse(shouldRecoverClayVideoOnVisible(wasVisible = false, nowVisible = true, clayVideoFailed = true, recoveryAttempts = CLAY_MAX_VISIBILITY_RECOVERIES))
+        assertFalse(shouldRecoverClayVideoOnVisible(wasVisible = true, nowVisible = true, clayVideoFailed = true, recoveryAttempts = 0))
+        assertFalse(shouldRecoverClayVideoOnVisible(wasVisible = false, nowVisible = true, clayVideoFailed = false, recoveryAttempts = 0))
+
+        assertTrue(shouldPollKeyguardUnlock(started = true, obscured = false, interactive = true, locked = true))
+        assertFalse(shouldPollKeyguardUnlock(started = true, obscured = false, interactive = true, locked = false))
+        assertFalse(shouldPollKeyguardUnlock(started = true, obscured = false, interactive = false, locked = true))
+        assertFalse(shouldPollKeyguardUnlock(started = false, obscured = false, interactive = true, locked = true))
+        assertFalse(shouldPollKeyguardUnlock(started = true, obscured = true, interactive = true, locked = true))
+
+        assertTrue(shouldStartImmediatelyInsteadOfCrossfade(prevActive = false, activeHasPlayer = true, activeHasFrame = true))
+        assertTrue(shouldStartImmediatelyInsteadOfCrossfade(prevActive = true, activeHasPlayer = false, activeHasFrame = true))
+        assertTrue(shouldStartImmediatelyInsteadOfCrossfade(prevActive = true, activeHasPlayer = true, activeHasFrame = false))
+        assertFalse(shouldStartImmediatelyInsteadOfCrossfade(prevActive = true, activeHasPlayer = true, activeHasFrame = true))
+    }
 }

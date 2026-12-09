@@ -162,8 +162,10 @@ private class ClayGlPipeline(
         st.getTransformMatrix(matrices[idx])
     }
 
-    fun draw(width: Int, height: Int, alpha0: Float, alpha1: Float) {
-        if (width <= 0 || height <= 0 || eglSurface == EGL14.EGL_NO_SURFACE) return
+    fun draw(width: Int, height: Int, alpha0: Float, alpha1: Float): Boolean {
+        if (width <= 0 || height <= 0 || eglSurface == EGL14.EGL_NO_SURFACE || eglDisplay == EGL14.EGL_NO_DISPLAY) {
+            return false
+        }
         GLES20.glViewport(0, 0, width, height)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -191,7 +193,7 @@ private class ClayGlPipeline(
             GLES20.glDisableVertexAttribArray(aPos)
             GLES20.glDisableVertexAttribArray(aUv)
         }
-        EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+        return EGL14.eglSwapBuffers(eglDisplay, eglSurface) && EGL14.eglGetError() == EGL14.EGL_SUCCESS
     }
 
     fun release() {
@@ -210,7 +212,7 @@ private class ClayGlPipeline(
             EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface)
             if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(eglDisplay, eglContext)
-            EGL14.eglTerminate(eglDisplay)
+            EGL14.eglReleaseThread()
         }
         eglSurface = EGL14.EGL_NO_SURFACE
         eglContext = EGL14.EGL_NO_CONTEXT
@@ -250,10 +252,13 @@ private class ClayDeckSlot {
     var frameDirty: Boolean = false
     var completed: Boolean = false
     var inOutro: Boolean = false
+    var prewarming: Boolean = false
+    var openedAtMs: Long = 0L
+    var retryCount: Int = 0
     var lastSpeed: Float = 1f
     var lastSeekAtMs: Long = 0L
 
-    fun releasePlayer() {
+    fun releasePlayer(resetRetries: Boolean = true) {
         val p = player
         player = null
         clip = null
@@ -261,6 +266,9 @@ private class ClayDeckSlot {
         frameDirty = false
         completed = false
         inOutro = false
+        prewarming = false
+        openedAtMs = 0L
+        if (resetRetries) retryCount = 0
         lastSpeed = 1f
         if (p != null) {
             runCatching { p.setOnCompletionListener(null) }
@@ -274,6 +282,7 @@ private class ClayDeckSlot {
 private class ClayTileVideoController(
     context: Context,
     private val onPopMain: () -> Unit,
+    private val onFrameReadyMain: (Boolean) -> Unit,
     private val onFailedMain: () -> Unit,
 ) : TextureView.SurfaceTextureListener {
     private val appContext = context.applicationContext
@@ -283,13 +292,17 @@ private class ClayTileVideoController(
     private val glHandler = Handler(glThread.looper)
 
     private var pipeline: ClayGlPipeline? = null
+    private var ownedSurface: SurfaceTexture? = null
     private var viewW = 0
     private var viewH = 0
     private val slots = Array(2) { ClayDeckSlot() }
     private var activeSlot = 0
     private var crossfading = false
     private var crossfadeStartMs = 0L
+    private var crossfadeWaitStartMs = 0L
     private var crossfadeDurationMs = 200L
+    private var eglRecoveredOnce = false
+    private var reportedFrameReady = false
     private var released = false
     private var tickScheduled = false
 
@@ -307,6 +320,23 @@ private class ClayTileVideoController(
     private val tickRunnable = Runnable {
         tickScheduled = false
         onTick()
+    }
+
+    private fun notifyFrameReady(ready: Boolean) {
+        if (reportedFrameReady == ready) return
+        reportedFrameReady = ready
+        mainHandler.post { onFrameReadyMain(ready) }
+    }
+
+    private fun failVideo() {
+        glHandler.removeCallbacks(tickRunnable)
+        tickScheduled = false
+        slots[0].releasePlayer()
+        slots[1].releasePlayer()
+        crossfading = false
+        crossfadeWaitStartMs = 0L
+        notifyFrameReady(false)
+        mainHandler.post(onFailedMain)
     }
 
     fun updateParams(
@@ -340,10 +370,12 @@ private class ClayTileVideoController(
             if (pipeline == null) return@post
             if (!active) {
                 if (prevActive) {
+                    glHandler.removeCallbacks(tickRunnable)
+                    tickScheduled = false
                     slots[0].releasePlayer()
                     slots[1].releasePlayer()
                     crossfading = false
-                    pipeline?.draw(viewW, viewH, 0f, 0f)
+                    crossfadeWaitStartMs = 0L
                 }
                 return@post
             }
@@ -351,21 +383,33 @@ private class ClayTileVideoController(
                 if (portalClip != null) {
                     startPortal(portalClip)
                 } else {
-                    beginCrossfadeTo(GooseClayClipId.S00_IDLE, durationMs = 60L, pop = false)
+                    val cur = slots[activeSlot]
+                    if (shouldStartImmediatelyInsteadOfCrossfade(prevActive, cur.player != null, cur.hasFrame)) {
+                        startImmediate(targetClip)
+                    } else {
+                        beginCrossfadeTo(targetClip, durationMs = 60L, pop = false)
+                    }
                 }
                 scheduleTick(0L)
                 return@post
             }
             if (portalClip != null && portalPlaying && !prevPortalPlaying && !portalRewinding) {
-                val mp = slots[activeSlot].player
-                if (mp != null && !runCatching { mp.isPlaying }.getOrDefault(false)) {
-                    runCatching { mp.start() }
-                    val speed = when (portalClip) {
-                        GooseClayClipId.V2_IN -> 1.09f
-                        GooseClayClipId.V3_OUT -> 1.275f
-                        else -> 1f
+                val cur = slots[activeSlot]
+                val mp = cur.player
+                if (mp != null) {
+                    cur.prewarming = false
+                    if (!cur.hasFrame) cur.openedAtMs = SystemClock.uptimeMillis()
+                    if (!runCatching { mp.isPlaying }.getOrDefault(false)) {
+                        runCatching { mp.start() }
+                        val speed = when (portalClip) {
+                            GooseClayClipId.V2_IN -> 1.09f
+                            GooseClayClipId.V3_OUT -> 1.275f
+                            else -> 1f
+                        }
+                        applySpeed(cur, speed)
                     }
-                    applySpeed(slots[activeSlot], speed)
+                } else {
+                    startPortal(portalClip)
                 }
                 scheduleTick(0L)
                 return@post
@@ -390,37 +434,74 @@ private class ClayTileVideoController(
         glHandler.post {
             released = true
             glHandler.removeCallbacks(tickRunnable)
+            tickScheduled = false
             slots[0].releasePlayer()
             slots[1].releasePlayer()
+            crossfading = false
+            crossfadeWaitStartMs = 0L
             pipeline?.release()
             pipeline = null
+            ownedSurface?.let { runCatching { it.release() } }
+            ownedSurface = null
+            notifyFrameReady(false)
             glThread.quitSafely()
+        }
+    }
+
+    private fun initPipeline(surface: SurfaceTexture): Boolean {
+        return try {
+            pipeline?.release()
+            pipeline = null
+            val p = ClayGlPipeline(surface, deckCount = 2)
+            pipeline = p
+            for (i in 0 until 2) {
+                p.surfaceTextures[i]?.setOnFrameAvailableListener({
+                    slots[i].frameDirty = true
+                    slots[i].hasFrame = true
+                    slots[i].retryCount = 0
+                    scheduleTick(0L)
+                }, glHandler)
+            }
+            true
+        } catch (_: Throwable) {
+            pipeline?.release()
+            pipeline = null
+            false
         }
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         glHandler.post {
-            if (released) return@post
+            if (released) {
+                runCatching { surface.release() }
+                return@post
+            }
+            glHandler.removeCallbacks(tickRunnable)
+            tickScheduled = false
+            slots[0].releasePlayer()
+            slots[1].releasePlayer()
+            crossfading = false
+            crossfadeWaitStartMs = 0L
+            val previous = ownedSurface
+            if (previous != null && previous !== surface) {
+                pipeline?.release()
+                pipeline = null
+                runCatching { previous.release() }
+            }
+            ownedSurface = surface
             viewW = width
             viewH = height
-            try {
-                val p = ClayGlPipeline(surface, deckCount = 2)
-                pipeline = p
-                for (i in 0 until 2) {
-                    p.surfaceTextures[i]?.setOnFrameAvailableListener({
-                        slots[i].frameDirty = true
-                        slots[i].hasFrame = true
-                        scheduleTick(0L)
-                    }, glHandler)
-                }
-                if (desiredActive) {
-                    val portal = desiredPortal
-                    if (portal != null) startPortal(portal) else startImmediate(desiredTarget)
-                }
-                scheduleTick(0L)
-            } catch (_: Throwable) {
-                mainHandler.post(onFailedMain)
+            eglRecoveredOnce = false
+            notifyFrameReady(false)
+            if (!initPipeline(surface)) {
+                failVideo()
+                return@post
             }
+            if (desiredActive) {
+                val portal = desiredPortal
+                if (portal != null) startPortal(portal) else startImmediate(desiredTarget)
+            }
+            scheduleTick(0L)
         }
     }
 
@@ -435,21 +516,29 @@ private class ClayTileVideoController(
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         glHandler.post {
             glHandler.removeCallbacks(tickRunnable)
+            tickScheduled = false
             slots[0].releasePlayer()
             slots[1].releasePlayer()
             crossfading = false
+            crossfadeWaitStartMs = 0L
             pipeline?.release()
             pipeline = null
+            if (ownedSurface === surface) {
+                ownedSurface = null
+            }
+            runCatching { surface.release() }
+            notifyFrameReady(false)
         }
-        return true
+        return false
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
-    private fun startPortal(clip: GooseClayClipId) {
+    private fun startPortal(clip: GooseClayClipId, retryCount: Int = 0) {
         val other = 1 - activeSlot
         slots[other].releasePlayer()
         crossfading = false
+        crossfadeWaitStartMs = 0L
         val speed = when (clip) {
             GooseClayClipId.V2_IN -> 1.09f
             GooseClayClipId.V3_OUT -> 1.275f
@@ -459,33 +548,34 @@ private class ClayTileVideoController(
         when {
             desiredPortalRewinding -> {
                 val ms = (portalProgressProvider().coerceIn(0f, 1f) * spec.videoDurationMs).toInt()
-                openClipIntoSlot(activeSlot, clip, loop = false, speed = 1f, startPausedAtMs = ms, prewarmOnly = true)
+                openClipIntoSlot(activeSlot, clip, loop = false, speed = 1f, startPausedAtMs = ms, prewarmOnly = true, retryCount = retryCount)
             }
             !desiredPortalPlaying -> {
-                openClipIntoSlot(activeSlot, clip, loop = false, speed = speed, startPausedAtMs = 0, prewarmOnly = true)
+                openClipIntoSlot(activeSlot, clip, loop = false, speed = speed, startPausedAtMs = 0, prewarmOnly = true, retryCount = retryCount)
             }
             else -> {
-                openClipIntoSlot(activeSlot, clip, loop = false, speed = speed, startPausedAtMs = null, prewarmOnly = false)
+                openClipIntoSlot(activeSlot, clip, loop = false, speed = speed, startPausedAtMs = null, prewarmOnly = false, retryCount = retryCount)
             }
         }
     }
 
-    private fun startImmediate(clip: GooseClayClipId) {
+    private fun startImmediate(clip: GooseClayClipId, retryCount: Int = 0) {
         val other = 1 - activeSlot
         slots[other].releasePlayer()
         crossfading = false
+        crossfadeWaitStartMs = 0L
         val spec = GooseClayCatalog.spec(clip)
         if (!desiredAnimate) {
-            openClipIntoSlot(activeSlot, clip, loop = false, speed = 1f, startPausedAtMs = spec.videoStaticMs, prewarmOnly = false)
+            openClipIntoSlot(activeSlot, clip, loop = false, speed = 1f, startPausedAtMs = spec.videoStaticMs, prewarmOnly = false, retryCount = retryCount)
         } else {
-            openClipIntoSlot(activeSlot, clip, loop = spec.kind == GooseClayClipKind.Idle, speed = 1f, startPausedAtMs = null, prewarmOnly = false)
+            openClipIntoSlot(activeSlot, clip, loop = spec.kind == GooseClayClipKind.Idle, speed = 1f, startPausedAtMs = null, prewarmOnly = false, retryCount = retryCount)
         }
     }
 
     private fun requestTransitionTo(next: GooseClayClipId) {
         val cur = slots[activeSlot]
         val curClip = cur.clip
-        if (curClip == null) {
+        if (curClip == null || cur.player == null) {
             startImmediate(next)
             return
         }
@@ -498,6 +588,7 @@ private class ClayTileVideoController(
         if (crossfading) {
             val nextSlot = slots[1 - activeSlot]
             if (nextSlot.clip != next) {
+                crossfadeWaitStartMs = SystemClock.uptimeMillis()
                 openClipIntoSlot(1 - activeSlot, next, loop = GooseClayCatalog.spec(next).kind == GooseClayClipKind.Idle, speed = 1f, startPausedAtMs = null, prewarmOnly = false)
             }
             return
@@ -521,6 +612,12 @@ private class ClayTileVideoController(
     }
 
     private fun beginCrossfadeTo(next: GooseClayClipId, durationMs: Long, pop: Boolean) {
+        val cur = slots[activeSlot]
+        if (shouldStartImmediatelyInsteadOfCrossfade(prevActive = true, activeHasPlayer = cur.player != null, activeHasFrame = cur.hasFrame)) {
+            startImmediate(next)
+            if (pop) mainHandler.post(onPopMain)
+            return
+        }
         val incomingIdx = 1 - activeSlot
         val spec = GooseClayCatalog.spec(next)
         if (slots[incomingIdx].clip != next || slots[incomingIdx].player == null) {
@@ -528,6 +625,7 @@ private class ClayTileVideoController(
         }
         crossfading = true
         crossfadeStartMs = 0L
+        crossfadeWaitStartMs = SystemClock.uptimeMillis()
         crossfadeDurationMs = durationMs
         if (pop) mainHandler.post(onPopMain)
     }
@@ -539,11 +637,13 @@ private class ClayTileVideoController(
         speed: Float,
         startPausedAtMs: Int?,
         prewarmOnly: Boolean,
+        retryCount: Int = 0,
     ) {
         val p = pipeline ?: return
         val surf = p.surfaces[slotIdx] ?: return
         val slot = slots[slotIdx]
-        slot.releasePlayer()
+        slot.releasePlayer(resetRetries = false)
+        slot.retryCount = retryCount
         val spec = GooseClayCatalog.spec(clip)
         try {
             val mp = MediaPlayer()
@@ -564,8 +664,7 @@ private class ClayTileVideoController(
             mp.setOnErrorListener { _, _, _ ->
                 glHandler.post {
                     if (slot.player === mp) {
-                        slot.releasePlayer()
-                        mainHandler.post(onFailedMain)
+                        failVideo()
                     }
                 }
                 true
@@ -575,6 +674,8 @@ private class ClayTileVideoController(
             slot.clip = clip
             slot.completed = false
             slot.inOutro = false
+            slot.prewarming = prewarmOnly
+            slot.openedAtMs = SystemClock.uptimeMillis()
             slot.lastSpeed = 1f
             when {
                 prewarmOnly -> {
@@ -600,8 +701,7 @@ private class ClayTileVideoController(
                 }
             }
         } catch (_: Throwable) {
-            slot.releasePlayer()
-            mainHandler.post(onFailedMain)
+            failVideo()
         }
     }
 
@@ -633,6 +733,44 @@ private class ClayTileVideoController(
         val incoming = slots[incomingIdx]
         val portal = desiredPortal
 
+        if (portal == null && cur.player == null && !crossfading) {
+            startImmediate(desiredTarget)
+            scheduleTick(120L)
+            return
+        }
+
+        when (
+            evaluateClayVideoWatchdog(
+                active = desiredActive,
+                prewarming = cur.prewarming,
+                hasFrame = cur.hasFrame,
+                openedAtMs = cur.openedAtMs,
+                nowMs = now,
+                retryCount = cur.retryCount,
+                crossfading = crossfading,
+                incomingHasFrame = incoming.hasFrame,
+                crossfadeWaitStartMs = crossfadeWaitStartMs,
+            )
+        ) {
+            ClayWatchdogAction.RetryOpen -> {
+                val nextRetry = cur.retryCount + 1
+                if (portal != null) startPortal(portal, retryCount = nextRetry)
+                else startImmediate(cur.clip ?: desiredTarget, retryCount = nextRetry)
+                scheduleTick(120L)
+                return
+            }
+            ClayWatchdogAction.CancelStalledCrossfade -> {
+                incoming.releasePlayer()
+                crossfading = false
+                crossfadeWaitStartMs = 0L
+            }
+            ClayWatchdogAction.Fail -> {
+                failVideo()
+                return
+            }
+            ClayWatchdogAction.None -> Unit
+        }
+
         if (portal != null) {
             val mp = cur.player
             val spec = GooseClayCatalog.spec(portal)
@@ -663,15 +801,20 @@ private class ClayTileVideoController(
             val visiblePortal = desiredPortalPlaying || desiredPortalRewinding
             val a0 = if (visiblePortal && activeSlot == 0 && cur.hasFrame) 1f else 0f
             val a1 = if (visiblePortal && activeSlot == 1 && cur.hasFrame) 1f else 0f
-            pipe.draw(viewW, viewH, a0, a1)
-            if (desiredPortalRewinding) scheduleTick(28L)
+            drawAndVerifySwap(pipe, a0, a1)
+            if (desiredPortalRewinding) {
+                scheduleTick(28L)
+            } else if (!cur.hasFrame && !cur.prewarming) {
+                scheduleTick(120L)
+            }
             return
         }
 
         if (!desiredAnimate) {
             val a0 = if (activeSlot == 0 && cur.hasFrame) 1f else 0f
             val a1 = if (activeSlot == 1 && cur.hasFrame) 1f else 0f
-            pipe.draw(viewW, viewH, a0, a1)
+            drawAndVerifySwap(pipe, a0, a1)
+            if (!cur.hasFrame && !cur.prewarming) scheduleTick(120L)
             return
         }
 
@@ -687,6 +830,21 @@ private class ClayTileVideoController(
                     val remaining = spec.videoDurationMs - pos
                     if (!crossfading && (remaining <= 250 || cur.completed)) {
                         beginCrossfadeTo(desiredTarget, durationMs = 210L, pop = true)
+                    }
+                }
+                spec.kind == GooseClayClipKind.Idle -> {
+                    if (cur.completed) {
+                        cur.completed = false
+                        val restarted = runCatching {
+                            cur.player?.seekTo(0L, MediaPlayer.SEEK_CLOSEST_SYNC)
+                            cur.player?.start()
+                            true
+                        }.getOrDefault(false)
+                        if (!restarted) {
+                            startImmediate(GooseClayClipId.S00_IDLE)
+                            scheduleTick(120L)
+                            return
+                        }
                     }
                 }
                 spec.kind == GooseClayClipKind.OneShot -> {
@@ -723,6 +881,7 @@ private class ClayTileVideoController(
                     cur.releasePlayer()
                     activeSlot = incomingIdx
                     crossfading = false
+                    crossfadeWaitStartMs = 0L
                     alphaActive = 1f
                     alphaIncoming = 0f
                     val promotedClip = slots[activeSlot].clip
@@ -738,13 +897,41 @@ private class ClayTileVideoController(
 
         val a0 = if (activeSlot == 0) alphaActive else alphaIncoming
         val a1 = if (activeSlot == 1) alphaActive else alphaIncoming
-        pipe.draw(viewW, viewH, a0, a1)
+        if (!drawAndVerifySwap(pipe, a0, a1)) return
 
-        if (crossfading || cur.inOutro) {
+        if (!cur.hasFrame && !cur.prewarming) {
+            scheduleTick(120L)
+        } else if (crossfading || cur.inOutro) {
             scheduleTick(16L)
         } else if (curClip != null && curClip != GooseClayClipId.S00_IDLE) {
             scheduleTick(24L)
         }
+    }
+
+    private fun drawAndVerifySwap(pipe: ClayGlPipeline, a0: Float, a1: Float): Boolean {
+        if (viewW <= 0 || viewH <= 0) return true
+        val hasVisibleFrame = a0 > 0.004f || a1 > 0.004f
+        if (!hasVisibleFrame && reportedFrameReady && desiredPortal == null) {
+            return true
+        }
+        val swapped = pipe.draw(viewW, viewH, a0, a1)
+        if (!swapped) {
+            val surf = ownedSurface
+            if (!eglRecoveredOnce && surf != null && initPipeline(surf)) {
+                eglRecoveredOnce = true
+                notifyFrameReady(false)
+                val portal = desiredPortal
+                if (portal != null) startPortal(portal) else startImmediate(desiredTarget)
+                scheduleTick(120L)
+                return false
+            }
+            failVideo()
+            return false
+        }
+        if (hasVisibleFrame) {
+            notifyFrameReady(true)
+        }
+        return true
     }
 
     private fun scheduleTick(delayMs: Long) {
@@ -774,6 +961,7 @@ private class ClayStageVideoController(
     private val glHandler = Handler(glThread.looper)
 
     private var pipeline: ClayGlPipeline? = null
+    private var ownedSurface: SurfaceTexture? = null
     private var viewW = 0
     private var viewH = 0
     private val slot = ClayDeckSlot()
@@ -813,16 +1001,29 @@ private class ClayStageVideoController(
         glHandler.post {
             released = true
             glHandler.removeCallbacks(tickRunnable)
+            tickScheduled = false
             slot.releasePlayer()
             pipeline?.release()
             pipeline = null
+            ownedSurface?.let { runCatching { it.release() } }
+            ownedSurface = null
             glThread.quitSafely()
         }
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         glHandler.post {
-            if (released) return@post
+            if (released) {
+                runCatching { surface.release() }
+                return@post
+            }
+            val previous = ownedSurface
+            if (previous != null && previous !== surface) {
+                pipeline?.release()
+                pipeline = null
+                runCatching { previous.release() }
+            }
+            ownedSurface = surface
             viewW = width
             viewH = height
             try {
@@ -860,12 +1061,17 @@ private class ClayStageVideoController(
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
         glHandler.post {
             glHandler.removeCallbacks(tickRunnable)
+            tickScheduled = false
             slot.releasePlayer()
             prepared = false
             pipeline?.release()
             pipeline = null
+            if (ownedSurface === surface) {
+                ownedSurface = null
+            }
+            runCatching { surface.release() }
         }
-        return true
+        return false
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
@@ -961,7 +1167,10 @@ private class ClayStageVideoController(
             }
         }
         val drawAlpha = if (slot.hasFrame && (desiredPlaying || desiredRewinding)) alpha else 0f
-        pipe.draw(viewW, viewH, drawAlpha, 0f)
+        if (viewW > 0 && viewH > 0 && !pipe.draw(viewW, viewH, drawAlpha, 0f)) {
+            mainHandler.post(onFailedMain)
+            return
+        }
         if (desiredRewinding) {
             scheduleTick(28L)
         } else if (desiredPlaying || alpha > 0.01f) {
@@ -994,10 +1203,12 @@ internal fun GooseClayTileVideo(
     active: Boolean,
     audioLevelProvider: () -> Float,
     onPop: () -> Unit,
+    onFrameReady: (Boolean) -> Unit = {},
     onFailed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val latestPop by rememberUpdatedState(onPop)
+    val latestFrameReady by rememberUpdatedState(onFrameReady)
     val latestFailed by rememberUpdatedState(onFailed)
     val latestAudio by rememberUpdatedState(audioLevelProvider)
     val latestPortalProgress by rememberUpdatedState(portalProgressProvider)
@@ -1006,6 +1217,7 @@ internal fun GooseClayTileVideo(
         ClayTileVideoController(
             context = context,
             onPopMain = { latestPop() },
+            onFrameReadyMain = { latestFrameReady(it) },
             onFailedMain = { latestFailed() },
         )
     }
