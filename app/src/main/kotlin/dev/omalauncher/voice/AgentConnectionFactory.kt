@@ -7,6 +7,8 @@ import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.killTree
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class AgentConnectionFactory(
     private val proot: Proot,
@@ -25,17 +27,24 @@ class AgentConnectionFactory(
         commandOverride: String? = null,
         onEvents: (List<LinkEvent>) -> Unit,
     ): AgentSessionHandle? {
-        var process: Process? = null
+        val closed = AtomicBoolean(false)
+        val processRef = AtomicReference<Process?>(null)
         fun deliver(events: List<LinkEvent>) {
-            if (events.isEmpty()) return
-            if (dispatchOnMain) main.post { onEvents(events) } else onEvents(events)
+            if (events.isEmpty() || closed.get()) return
+            if (dispatchOnMain) {
+                main.post { if (!closed.get()) onEvents(events) }
+            } else {
+                onEvents(events)
+            }
         }
         fun connectionFailed(
-            failed: Process,
+            failed: Process?,
             reason: String,
         ) {
             val notify = {
-                if (process === failed) onEvents(listOf(LinkEvent.Failed(reason)))
+                if (!closed.get() && (failed == null || processRef.get() === failed)) {
+                    onEvents(listOf(LinkEvent.Failed(reason)))
+                }
             }
             if (dispatchOnMain) main.post(notify) else notify()
         }
@@ -44,15 +53,15 @@ class AgentConnectionFactory(
             voiceLink(
                 bin,
                 { line ->
-                    process?.let { p ->
-                        writer.execute {
-                            runCatching {
-                                p.outputStream.write((line + "\n").toByteArray())
-                                p.outputStream.flush()
-                            }.onFailure {
-                                Log.w(TAG, "write failed for $bin", it)
-                                connectionFailed(p, it.message ?: "agent input closed")
-                            }
+                    writer.execute {
+                        if (closed.get()) return@execute
+                        val p = processRef.get() ?: return@execute
+                        runCatching {
+                            p.outputStream.write((line + "\n").toByteArray())
+                            p.outputStream.flush()
+                        }.onFailure {
+                            Log.w(TAG, "write failed for $bin", it)
+                            connectionFailed(p, it.message ?: "agent input closed")
                         }
                     }
                 },
@@ -60,13 +69,68 @@ class AgentConnectionFactory(
                 deviceControl = deviceControlAvailable,
             ) ?: return null
         val command = commandOverride ?: link.command(resume, effort)
-        val started =
-            runCatching { proot.process(command).redirectErrorStream(false).start() }
-                .onFailure { Log.w(TAG, "start failed for $bin", it) }
+        val processBuilder =
+            runCatching { proot.process(command).redirectErrorStream(false) }
+                .onFailure { Log.w(TAG, "prepare failed for $bin", it) }
                 .getOrNull() ?: return null
-        process = started
+
+        fun attachReaders(started: Process) {
+            Thread({
+                val read =
+                    runCatching {
+                        started.inputStream.bufferedReader().forEachLine { line ->
+                            val handleLine = {
+                                if (!closed.get() && processRef.get() === started) {
+                                    val evs =
+                                        runCatching { link.read(line) }
+                                            .onFailure { Log.w(TAG, "read failed for $bin", it) }
+                                            .getOrDefault(emptyList())
+                                    if (evs.isNotEmpty()) onEvents(evs)
+                                }
+                            }
+                            if (dispatchOnMain) main.post(handleLine) else handleLine()
+                        }
+                    }
+                val code = runCatching { started.exitValue() }.getOrNull()
+                connectionFailed(started, read.exceptionOrNull()?.message ?: code?.let { "exited $it" } ?: "agent output closed")
+            }, "conn-read-$bin").apply { isDaemon = true }.start()
+            Thread({
+                runCatching {
+                    started.errorStream.bufferedReader().forEachLine { line ->
+                        Log.d(TAG, "$bin! ${line.take(200)}")
+                    }
+                }
+            }, "conn-err-$bin").apply { isDaemon = true }.start()
+        }
+
+        if (dispatchOnMain) {
+            writer.execute {
+                if (closed.get()) return@execute
+                val started =
+                    runCatching { processBuilder.start() }
+                        .onFailure { Log.w(TAG, "start failed for $bin", it) }
+                        .getOrElse { err ->
+                            connectionFailed(null, err.message ?: "failed to start $bin")
+                            return@execute
+                        }
+                if (closed.get()) {
+                    killer.execute { killTree(started) }
+                    return@execute
+                }
+                processRef.set(started)
+                attachReaders(started)
+            }
+        } else {
+            val started =
+                runCatching { processBuilder.start() }
+                    .onFailure { Log.w(TAG, "start failed for $bin", it) }
+                    .getOrNull() ?: return null
+            processRef.set(started)
+            attachReaders(started)
+        }
+
         (link as? CodexLink)?.watchRequests(main) { method ->
-            connectionFailed(started, "$method timed out")
+            connectionFailed(processRef.get(), "$method timed out")
         }
         val opening = runCatching { link.open(resume) }.getOrDefault(emptyList())
         if (resume != null && promptChanged) {
@@ -74,32 +138,6 @@ class AgentConnectionFactory(
         }
         effort?.let { runCatching { link.setEffort(it) } }
         deliver(opening)
-        Thread({
-            val read =
-                runCatching {
-                    started.inputStream.bufferedReader().forEachLine { line ->
-                        val handleLine = {
-                            if (process === started) {
-                                val evs =
-                                    runCatching { link.read(line) }
-                                        .onFailure { Log.w(TAG, "read failed for $bin", it) }
-                                        .getOrDefault(emptyList())
-                                if (evs.isNotEmpty()) onEvents(evs)
-                            }
-                        }
-                        if (dispatchOnMain) main.post(handleLine) else handleLine()
-                    }
-                }
-            val code = runCatching { started.exitValue() }.getOrNull()
-            connectionFailed(started, read.exceptionOrNull()?.message ?: code?.let { "exited $it" } ?: "agent output closed")
-        }, "conn-read-$bin").apply { isDaemon = true }.start()
-        Thread({
-            runCatching {
-                started.errorStream.bufferedReader().forEachLine { line ->
-                    Log.d(TAG, "$bin! ${line.take(200)}")
-                }
-            }
-        }, "conn-err-$bin").apply { isDaemon = true }.start()
 
         return object : AgentSessionHandle {
             override fun sendPrompt(text: String) {
@@ -131,8 +169,8 @@ class AgentConnectionFactory(
                 runCatching { link.steer(text) }.getOrDefault(false)
 
             override fun close() {
-                val p = process
-                process = null
+                closed.set(true)
+                val p = processRef.getAndSet(null)
                 (link as? RpcLink)?.stopPendingRequests()
                 if (p != null) killer.execute { killTree(p) }
             }

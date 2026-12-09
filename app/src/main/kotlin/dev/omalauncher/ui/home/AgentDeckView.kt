@@ -53,7 +53,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -330,13 +329,7 @@ private class DeckFeedActions(
     val onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
 )
 
-private data class BottomPinSignal(
-    val following: Boolean,
-    val totalItems: Int,
-    val viewportEnd: Int,
-    val lastIndex: Int,
-    val lastBottom: Int,
-)
+private const val FEED_BOTTOM_ANCHOR_KEY = "deck-bottom-anchor"
 
 @Immutable
 internal sealed interface DeckTurnHeaderMode {
@@ -817,13 +810,8 @@ fun AgentDeckView(
             var mascotShrunk by remember(active.bin) { mutableStateOf(false) }
             LaunchedEffect(activeScrollController, active.bin) {
                 snapshotFlow {
-                    Triple(
-                        activeScrollController.isUserScrolling && activeListState.isScrollInProgress,
-                        activeListState.firstVisibleItemIndex,
-                        activeListState.firstVisibleItemScrollOffset,
-                    )
-                }.collectLatest { (scrolling, firstIdx, firstOffset) ->
-                    val awayFromTop = firstIdx > 0 || firstOffset > 28
+                    (activeScrollController.isUserScrolling && activeListState.isScrollInProgress) to activeScrollController.canScrollTowardTop
+                }.collectLatest { (scrolling, awayFromTop) ->
                     when {
                         !awayFromTop -> mascotShrunk = false
                         scrolling -> mascotShrunk = true
@@ -2859,8 +2847,9 @@ private fun AgentTabFeed(
         }
 
     val overscrollThresholdPx = with(density) { 56.dp.toPx() }
+    val currentOnSwipeDownShade by rememberUpdatedState(onSwipeDownShade)
     val shadeConnection =
-        remember(onSwipeDownShade, overscrollThresholdPx) {
+        remember(overscrollThresholdPx) {
             object : NestedScrollConnection {
                 private var pullDownPx = 0f
                 private var fired = false
@@ -2870,7 +2859,7 @@ private fun AgentTabFeed(
                     available: Offset,
                     source: NestedScrollSource,
                 ): Offset {
-                    val trigger = onSwipeDownShade ?: return Offset.Zero
+                    val trigger = currentOnSwipeDownShade ?: return Offset.Zero
                     if (source != NestedScrollSource.UserInput) return Offset.Zero
                     if (available.y > 0f && consumed.y == 0f) {
                         pullDownPx += available.y
@@ -2977,26 +2966,43 @@ private fun AgentTabFeed(
         }
 
     Box(Modifier.fillMaxSize().nestedScroll(shadeConnection)) {
-        when (surfaceState) {
-            DeckSurfaceState.NoAgents ->
-                Box(
-                    Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 122.dp, bottom = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            stringResource(R.string.deck_no_agents),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                        Button(onClick = onOpenAgents) {
-                            Text(stringResource(R.string.deck_install_agents))
-                        }
+        if (surfaceState == DeckSurfaceState.NoAgents) {
+            Box(
+                Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 122.dp, bottom = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        stringResource(R.string.deck_no_agents),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    Button(onClick = onOpenAgents) {
+                        Text(stringResource(R.string.deck_install_agents))
                     }
                 }
-
-            is DeckSurfaceState.Empty ->
+            }
+        } else {
+            CleanConversation(
+                tabBin = tab.bin,
+                tabCwd = tab.activeCwd,
+                chatProjection = tab.chat,
+                approvalMode = hub.approvalMode,
+                state = chatState,
+                scrollController = scrollController,
+                tabBusy = tab.busy,
+                hasPendingApprovalOrInput = tab.approvals.isNotEmpty() || chatState.inputRequests.isNotEmpty(),
+                durationForMessage = durationForMsg,
+                planForMessage = planForMsg,
+                chronologyForMessage = chronologyForMsg,
+                isSystemNote = isSystemNoteMsg,
+                imeOverlapPx = imeOverlapPx,
+                actions = feedActions,
+                modifier = Modifier.fillMaxSize().clipToBounds(),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 112.dp, bottom = 9.dp),
+            )
+            if (surfaceState is DeckSurfaceState.Empty) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -3011,29 +3017,7 @@ private fun AgentTabFeed(
                         },
                     )
                 }
-
-            is DeckSurfaceState.Conversing,
-            DeckSurfaceState.AwaitingApproval,
-            DeckSurfaceState.AwaitingInput,
-            ->
-                CleanConversation(
-                    tabBin = tab.bin,
-                    tabCwd = tab.activeCwd,
-                    chatProjection = tab.chat,
-                    approvalMode = hub.approvalMode,
-                    state = chatState,
-                    scrollController = scrollController,
-                    tabBusy = tab.busy,
-                    hasPendingApprovalOrInput = tab.approvals.isNotEmpty() || chatState.inputRequests.isNotEmpty(),
-                    durationForMessage = durationForMsg,
-                    planForMessage = planForMsg,
-                    chronologyForMessage = chronologyForMsg,
-                    isSystemNote = isSystemNoteMsg,
-                    imeOverlapPx = imeOverlapPx,
-                    actions = feedActions,
-                    modifier = Modifier.fillMaxSize().clipToBounds(),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 112.dp, bottom = 14.dp),
-                )
+            }
         }
     }
 }
@@ -3155,52 +3139,47 @@ private fun CleanConversation(
     val lastUserMsgId = state.messages.lastOrNull { it.role == Role.USER }?.id
     var seenUserMsgId by remember(tabBin) { mutableStateOf(lastUserMsgId) }
     LaunchedEffect(lastUserMsgId) {
-        if (lastUserMsgId != null && lastUserMsgId != seenUserMsgId) {
+        if (lastUserMsgId == null) {
+            seenUserMsgId = null
+        } else if (lastUserMsgId != seenUserMsgId) {
             seenUserMsgId = lastUserMsgId
             scrollController.onUserSubmittedPrompt()
+            scrollController.pinToBottomIfFollowing()
         }
     }
     var lastSeenTailSig by remember(tabBin) { mutableLongStateOf(feedSnapshot.tailSignature) }
     LaunchedEffect(feedSnapshot.tailSignature) {
         if (feedSnapshot.tailSignature != lastSeenTailSig) {
             lastSeenTailSig = feedSnapshot.tailSignature
-            scrollController.onNewTailActivity(listState.canScrollForward)
+            scrollController.onNewTailActivity(scrollController.canScrollTowardBottom)
         }
     }
     LaunchedEffect(scrollController, listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { inProgress ->
-            if (!inProgress) scrollController.onScrollSettled(listState.canScrollForward)
+            if (!inProgress) scrollController.onScrollSettled(scrollController.canScrollTowardBottom)
         }
     }
     LaunchedEffect(scrollController, listState) {
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
-            BottomPinSignal(
-                following = scrollController.isFollowing,
-                totalItems = info.totalItemsCount,
-                viewportEnd = info.viewportEndOffset,
-                lastIndex = last?.index ?: -1,
-                lastBottom = if (last != null) last.offset + last.size else 0,
-            )
-        }.collect { signal ->
-            if (signal.following && signal.totalItems > 0) {
-                scrollController.pinToBottomIfFollowing()
+        snapshotFlow { scrollController.isFollowing && scrollController.isAwayFromBottomAnchor }
+            .collect { needsPin ->
+                if (needsPin) scrollController.pinToBottomIfFollowing()
             }
-        }
     }
 
-    val itemFadeInSpec = remember(reduced) { if (reduced) null else DeckOpenUiMotion.effectsFast<Float>(false) }
-    val itemFadeOutSpec = remember(reduced) { if (reduced) null else DeckOpenUiMotion.effectsFast<Float>(false) }
-    val itemPlaceSpec = remember(reduced) { if (reduced) null else DeckOpenUiMotion.offsetStandard(false) }
+    val feedItems = feedSnapshot.items
+    val feedLastIndex = feedItems.lastIndex
+    val reverseLayout = scrollController.reverseLayout
 
     Box(modifier) {
         LazyColumn(
             state = listState,
+            reverseLayout = reverseLayout,
             modifier =
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        scrollController.imeShiftRevision
+                        scrollController.mode
                         val overlap = imeOverlapPx().coerceAtLeast(0).toFloat()
                         translationY = -scrollController.computeImeShiftForDraw(overlap)
                     }
@@ -3208,17 +3187,17 @@ private fun CleanConversation(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom),
         ) {
+            if (reverseLayout) {
+                item(key = FEED_BOTTOM_ANCHOR_KEY, contentType = "anchor") {
+                    Spacer(Modifier.height(0.dp))
+                }
+            }
             items(
-                items = feedSnapshot.items,
-                key = { it.key },
-                contentType = { it.contentType },
-            ) { item ->
-                val animatedMod =
-                    Modifier.animateItem(
-                        fadeInSpec = itemFadeInSpec,
-                        fadeOutSpec = itemFadeOutSpec,
-                        placementSpec = itemPlaceSpec,
-                    )
+                count = feedItems.size,
+                key = { idx -> feedItems[if (reverseLayout) feedLastIndex - idx else idx].key },
+                contentType = { idx -> feedItems[if (reverseLayout) feedLastIndex - idx else idx].contentType },
+            ) { idx ->
+                val item = feedItems[if (reverseLayout) feedLastIndex - idx else idx]
                 when (item) {
                     is DeckFeedItem.UserTurn -> {
                         val turnGap = if (item.topGap) Modifier.padding(top = 12.dp) else Modifier
@@ -3249,7 +3228,6 @@ private fun CleanConversation(
                             mode = item.mode,
                             expanded = item.expanded,
                             onToggle = onToggle,
-                            modifier = animatedMod,
                         )
                     }
                     is DeckFeedItem.ToolsMore -> {
@@ -3304,13 +3282,13 @@ private fun CleanConversation(
                             open = item.open,
                             onToggle = onToggle,
                             onCopyText = actions.onCopyText,
-                            modifier = animatedMod.widthIn(max = 324.dp).padding(start = 2.dp),
+                            modifier = Modifier.widthIn(max = 324.dp).padding(start = 2.dp),
                         )
                     }
                     is DeckFeedItem.InterimNote -> {
                         DeckInterimNoteCard(
                             text = item.text,
-                            modifier = animatedMod.widthIn(max = 324.dp).padding(start = 2.dp),
+                            modifier = Modifier.widthIn(max = 324.dp).padding(start = 2.dp),
                         )
                     }
                     is DeckFeedItem.WorkflowPlan -> {
@@ -3323,7 +3301,6 @@ private fun CleanConversation(
                             running = item.running,
                             expanded = item.expanded,
                             onToggle = onToggle,
-                            modifier = animatedMod,
                         )
                     }
                     is DeckFeedItem.AssistantBubble -> {
@@ -3332,7 +3309,6 @@ private fun CleanConversation(
                             chatProjection = chatProjection,
                             approvalMode = approvalMode,
                             actions = actions,
-                            modifier = animatedMod,
                         )
                     }
                     DeckFeedItem.TrailingThinking -> {

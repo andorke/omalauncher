@@ -121,6 +121,7 @@ class DeckFeedStabilityTest {
         lastVisibleIndex: Int,
         lastVisibleOffset: Int,
         lastVisibleSize: Int,
+        reverseLayout: Boolean = false,
     ): LazyListLayoutInfo =
         object : LazyListLayoutInfo {
             override val visibleItemsInfo: List<LazyListItemInfo> =
@@ -141,6 +142,7 @@ class DeckFeedStabilityTest {
             override val totalItemsCount: Int = totalItemsCount
             override val viewportSize: IntSize = IntSize(1080, viewportEndOffset)
             override val afterContentPadding: Int = afterContentPadding
+            override val reverseLayout: Boolean = reverseLayout
         }
 
     @Test fun streamCoalescerBatchesTokensWithinWindowAndFlushesBeforeStructuralEvents() {
@@ -172,9 +174,13 @@ class DeckFeedStabilityTest {
         assertEquals(1, scheduler.scheduledCount)
         assertEquals(1, scheduler.pendingCount)
         assertEquals("", tab.chat.state.messages.last().text)
+        assertEquals("", tab.reply)
+        assertTrue(tab.hasReplyText())
 
         handle.emit(listOf(LinkEvent.Step(Act(Act.Verb.Read, "Main.kt"))))
         assertEquals(0, scheduler.pendingCount)
+        assertEquals("", tab.reply)
+        assertEquals("One two three!", tab.transcript.last().text)
         val aid = tab.chat.state.messages.last().id
         val logAfterStep = tab.chat.messageChronology[aid].orEmpty()
         assertEquals(2, logAfterStep.size)
@@ -183,11 +189,15 @@ class DeckFeedStabilityTest {
 
         handle.emit(listOf(LinkEvent.Text("Final "), LinkEvent.Text("answer.")))
         assertEquals(1, scheduler.pendingCount)
+        assertEquals("", tab.reply)
         scheduler.runAll()
+        assertEquals("Final answer.", tab.reply)
         assertEquals("Final answer.", tab.chat.state.messages.last().text)
 
         handle.emit(listOf(LinkEvent.Text(" Done"), LinkEvent.Done()))
         assertEquals("Final answer. Done", tab.chat.state.messages.last().text)
+        assertEquals("Final answer. Done", tab.transcript.last().text)
+        assertEquals("", tab.reply)
         assertEquals(0, scheduler.pendingCount)
     }
 
@@ -312,14 +322,61 @@ class DeckFeedStabilityTest {
         assertFalse(controller.hasUnreadBelow)
 
         assertEquals(320f, controller.computeImeShiftForDraw(320f), 0.01f)
+        val revBeforeDrag = controller.imeShiftRevision
         val consumed = controller.onUserDragDelta(dyPx = 100f, canScrollForward = false, canScrollBackward = false)
         assertEquals(100f, consumed, 0.01f)
         assertEquals(220f, controller.imeVisualShiftPx, 0.01f)
+        assertTrue(controller.imeShiftRevision > revBeforeDrag)
         assertEquals(DeckScrollMode.UserBrowsing, controller.mode)
         assertEquals(220f, controller.computeImeShiftForDraw(320f), 0.01f)
         assertEquals(0f, controller.computeImeShiftForDraw(0f), 0.01f)
         controller.onScrollSettled(canScrollForward = false)
         assertEquals(DeckScrollMode.PinnedToBottom, controller.mode)
+        assertTrue(controller.reverseLayout)
+        assertFalse(controller.isAwayFromBottomAnchor)
+
+        assertEquals(
+            0,
+            computeRemainingBottomPx(
+                fakeLayoutInfo(
+                    totalItemsCount = 5,
+                    viewportEndOffset = 1000,
+                    afterContentPadding = 20,
+                    lastVisibleIndex = 0,
+                    lastVisibleOffset = 0,
+                    lastVisibleSize = 0,
+                    reverseLayout = true,
+                ),
+            ),
+        )
+        assertEquals(
+            120,
+            computeRemainingBottomPx(
+                fakeLayoutInfo(
+                    totalItemsCount = 5,
+                    viewportEndOffset = 1000,
+                    afterContentPadding = 20,
+                    lastVisibleIndex = 0,
+                    lastVisibleOffset = -120,
+                    lastVisibleSize = 40,
+                    reverseLayout = true,
+                ),
+            ),
+        )
+        assertEquals(
+            Int.MAX_VALUE,
+            computeRemainingBottomPx(
+                fakeLayoutInfo(
+                    totalItemsCount = 5,
+                    viewportEndOffset = 1000,
+                    afterContentPadding = 20,
+                    lastVisibleIndex = 2,
+                    lastVisibleOffset = 0,
+                    lastVisibleSize = 200,
+                    reverseLayout = true,
+                ),
+            ),
+        )
 
         assertEquals(
             140,

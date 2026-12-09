@@ -268,6 +268,17 @@ class AgentTab(
     var reply by mutableStateOf("")
         internal set
 
+    internal val replyBuf = StringBuilder()
+
+    internal fun hasReplyText(): Boolean = replyBuf.any { !it.isWhitespace() }
+
+    internal fun currentReplyText(): String = replyBuf.toString()
+
+    internal fun clearReply() {
+        replyBuf.setLength(0)
+        if (reply.isNotEmpty()) reply = ""
+    }
+
     val approvals = mutableStateListOf<VoiceSession.Approval>()
 
     val queue = mutableStateListOf<QueuedPrompt>()
@@ -561,10 +572,12 @@ class AgentHub(
         t.speakReplies = speakReplies
         t.notice = null
         flushPendingText(t)
-        if (t.reply.isNotBlank()) {
-            t.transcript += VoiceSession.Entry("agent", t.reply.trim())
-            t.reply = ""
+        if (t.hasReplyText()) {
+            t.transcript += VoiceSession.Entry("agent", t.currentReplyText().trim())
+            t.clearReply()
             if (t.turns > 0) t.keptEarly = true
+        } else {
+            t.clearReply()
         }
         if (t.turns == 0) {
             t.steps.clear()
@@ -637,7 +650,7 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         val a = t.approvals.firstOrNull { it.id == id } ?: return
-        if (t.reply.isNotBlank()) {
+        if (t.hasReplyText()) {
             flushReply(t)
             t.keptEarly = true
         }
@@ -669,7 +682,7 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         val a = t.approvals.firstOrNull { it.id == id } ?: return
-        if (t.reply.isNotBlank()) {
+        if (t.hasReplyText()) {
             flushReply(t)
             t.keptEarly = true
         }
@@ -742,7 +755,7 @@ class AgentHub(
         if (t.approvals.isEmpty() && steerText.isNotEmpty() && t.handle?.sendSteer(steerText) == true) {
             t.queue.removeAt(idx)
             saveQueue(t)
-            if (t.reply.isNotBlank()) {
+            if (t.hasReplyText()) {
                 flushReply(t)
                 t.keptEarly = true
             }
@@ -848,7 +861,7 @@ class AgentHub(
         t.chat.reset()
         t.steps.clear()
         t.approvals.clear()
-        t.reply = ""
+        t.clearReply()
         t.notice = null
         t.sessionId = null
         t.sessionTitle = null
@@ -925,7 +938,7 @@ class AgentHub(
         text: String,
     ) {
         val t = tab(bin) ?: return
-        if (t.reply.isNotBlank()) {
+        if (t.hasReplyText()) {
             flushReply(t)
             t.keptEarly = true
         }
@@ -1006,7 +1019,7 @@ class AgentHub(
                 is LinkEvent.Text -> {
                     val d = e.text
                     t.afterTool = false
-                    t.reply += d
+                    t.replyBuf.append(d)
                     coalescerFor(t).append(d)
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.phase = VoiceSession.Phase.Working
@@ -1024,7 +1037,7 @@ class AgentHub(
                 }
                 LinkEvent.Working -> {
                     flushPendingText(t)
-                    if (t.reply.isNotBlank()) flushReply(t)
+                    if (t.hasReplyText()) flushReply(t)
                     t.afterTool = true
                     if (t.phase != VoiceSession.Phase.Approval) {
                         t.phase = VoiceSession.Phase.Working
@@ -1036,7 +1049,7 @@ class AgentHub(
                 }
                 is LinkEvent.Step -> {
                     flushPendingText(t)
-                    if (t.reply.isNotBlank()) flushReply(t)
+                    if (t.hasReplyText()) flushReply(t)
                     t.lastAct = e.act
                     if ((e.callId == null || e.callId != t.lastDiffCallId) && isReadingDiff(e)) {
                         t.lastDiffCallId = e.callId
@@ -1090,7 +1103,7 @@ class AgentHub(
                 }
                 is LinkEvent.Ask -> {
                     flushPendingText(t)
-                    if (t.reply.isNotBlank()) flushReply(t)
+                    if (t.hasReplyText()) flushReply(t)
                     val label = stepFormatter(e.act)
                     val a = VoiceSession.Approval(e.id, e.act, label, label, e.detail.take(400), e.key)
                     if (approvalMode.allowsAutomatically(e.act) || Steps.covered(e.key, t.always)) {
@@ -1123,10 +1136,11 @@ class AgentHub(
                     }
                 }
                 is LinkEvent.Done -> {
+                    flushPendingText(t)
                     val prompted = t.turns > 0
                     t.turns = (t.turns - 1).coerceAtLeast(0)
-                    val had = t.reply.isNotBlank() || t.keptEarly || t.transcript.lastOrNull()?.who == "image"
-                    val said = t.reply
+                    val had = t.hasReplyText() || t.keptEarly || t.transcript.lastOrNull()?.who == "image"
+                    val said = t.currentReplyText()
                     t.keptEarly = false
                     flushReply(t)
                     val chatErr = e.error?.let { VoiceSession.failure(it, said).take(200) }
@@ -1284,7 +1298,10 @@ class AgentHub(
         t.textCoalescer ?: DeckStreamCoalescer(
             windowMs = textCoalesceMs,
             schedule = scheduleMainDelayed,
-            onFlush = { batched -> t.chat.onText(batched) },
+            onFlush = { batched ->
+                t.reply = t.currentReplyText()
+                t.chat.onText(batched)
+            },
         ).also { t.textCoalescer = it }
 
     private fun flushPendingText(t: AgentTab) {
@@ -1293,11 +1310,11 @@ class AgentHub(
 
     private fun flushReply(t: AgentTab) {
         flushPendingText(t)
-        if (t.reply.isNotBlank()) {
-            t.transcript += VoiceSession.Entry("agent", t.reply.trim())
+        if (t.hasReplyText()) {
+            t.transcript += VoiceSession.Entry("agent", t.currentReplyText().trim())
             saveTranscript(t)
         }
-        t.reply = ""
+        t.clearReply()
         t.afterTool = false
     }
 
@@ -1395,9 +1412,12 @@ class AgentHub(
 
     private fun saveTranscript(t: AgentTab) {
         val dir = storageDir ?: return
-        val payload = JSONArray(t.transcript.takeLast(200).map { json("who" to it.who, "text" to it.text) }).toString()
+        val snapshot = t.transcript.takeLast(200)
         val target = File(dir, "transcript-${t.bin}.json")
-        files.execute { writeAtomic(target, payload) }
+        files.execute {
+            val payload = JSONArray(snapshot.map { json("who" to it.who, "text" to it.text) }).toString()
+            writeAtomic(target, payload)
+        }
         onTranscriptSaved?.invoke(t.bin, t.sessionId)
     }
 

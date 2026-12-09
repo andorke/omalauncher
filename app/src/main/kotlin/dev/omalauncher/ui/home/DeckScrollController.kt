@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
@@ -27,6 +28,11 @@ internal enum class DeckScrollMode {
 internal fun computeRemainingBottomPx(layoutInfo: LazyListLayoutInfo): Int {
     val total = layoutInfo.totalItemsCount
     if (total <= 0) return 0
+    if (layoutInfo.reverseLayout) {
+        val firstVisible = layoutInfo.visibleItemsInfo.firstOrNull() ?: return 0
+        if (firstVisible.index > 0) return Int.MAX_VALUE
+        return (-firstVisible.offset).coerceAtLeast(0)
+    }
     val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull() ?: return 0
     if (lastVisible.index < total - 1) return Int.MAX_VALUE
     val contentBottom = lastVisible.offset + lastVisible.size + layoutInfo.afterContentPadding
@@ -36,6 +42,7 @@ internal fun computeRemainingBottomPx(layoutInfo: LazyListLayoutInfo): Int {
 @Stable
 internal class DeckScrollController(
     val listState: LazyListState = LazyListState(),
+    val reverseLayout: Boolean = true,
 ) {
     var mode by mutableStateOf(DeckScrollMode.PinnedToBottom)
         private set
@@ -49,14 +56,31 @@ internal class DeckScrollController(
     var imeVisualShiftPx: Float = 0f
         private set
 
+    var imeShiftRevision by mutableIntStateOf(0)
+        private set
+
     private var activeJumpJob: Job? = null
     private var programmaticScrollDepth: Int = 0
 
     val isFollowing: Boolean
         get() = mode == DeckScrollMode.PinnedToBottom
 
+    val canScrollTowardBottom: Boolean
+        get() = if (reverseLayout) listState.canScrollBackward else listState.canScrollForward
+
+    val canScrollTowardTop: Boolean
+        get() = if (reverseLayout) listState.canScrollForward else listState.canScrollBackward
+
+    val isAwayFromBottomAnchor: Boolean
+        get() =
+            if (reverseLayout) {
+                listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+            } else {
+                listState.canScrollForward
+            }
+
     val showJumpButton: Boolean
-        get() = mode == DeckScrollMode.UserBrowsing && listState.canScrollForward
+        get() = mode == DeckScrollMode.UserBrowsing && canScrollTowardBottom
 
     val nestedScrollConnection: NestedScrollConnection =
         object : NestedScrollConnection {
@@ -68,8 +92,8 @@ internal class DeckScrollController(
                     val consumedY =
                         onUserDragDelta(
                             dyPx = available.y,
-                            canScrollForward = listState.canScrollForward,
-                            canScrollBackward = listState.canScrollBackward,
+                            canScrollForward = canScrollTowardBottom,
+                            canScrollBackward = canScrollTowardTop,
                         )
                     if (consumedY > 0f) return Offset(0f, consumedY)
                 }
@@ -82,7 +106,7 @@ internal class DeckScrollController(
                 source: NestedScrollSource,
             ): Offset {
                 if (source == NestedScrollSource.UserInput) {
-                    onUserPostScroll(available.y, listState.canScrollForward)
+                    onUserPostScroll(available.y, canScrollTowardBottom)
                 }
                 return Offset.Zero
             }
@@ -91,7 +115,7 @@ internal class DeckScrollController(
                 consumed: Velocity,
                 available: Velocity,
             ): Velocity {
-                onScrollSettled(listState.canScrollForward)
+                onScrollSettled(canScrollTowardBottom)
                 return Velocity.Zero
             }
         }
@@ -111,6 +135,7 @@ internal class DeckScrollController(
             if (imeVisualShiftPx > 0f && !canScrollBackward) {
                 val consumed = minOf(dyPx, imeVisualShiftPx)
                 imeVisualShiftPx = (imeVisualShiftPx - consumed).coerceAtLeast(0f)
+                imeShiftRevision++
                 return consumed
             }
         } else if (dyPx < 0f && !canScrollForward) {
@@ -149,6 +174,7 @@ internal class DeckScrollController(
         cancelActiveJump()
         hasUnreadBelow = false
         mode = DeckScrollMode.PinnedToBottom
+        imeShiftRevision++
     }
 
     fun computeImeShiftForDraw(overlapPx: Float): Float {
@@ -171,6 +197,18 @@ internal class DeckScrollController(
 
     suspend fun pinToBottomIfFollowing() {
         if (mode != DeckScrollMode.PinnedToBottom) return
+        if (reverseLayout) {
+            if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) return
+            programmaticScrollDepth++
+            try {
+                listState.scrollToItem(0, 0)
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                programmaticScrollDepth--
+            }
+            return
+        }
         val layoutInfo = listState.layoutInfo
         val total = layoutInfo.totalItemsCount
         if (total <= 0) return
@@ -205,25 +243,36 @@ internal class DeckScrollController(
                 programmaticScrollDepth++
                 var completed = false
                 try {
-                    val total = listState.layoutInfo.totalItemsCount
-                    if (total > 0) {
-                        val lastIdx = total - 1
-                        val lastVisibleIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                    if (reverseLayout) {
                         if (reducedMotion) {
-                            listState.scrollToItem(lastIdx)
-                            val rem = computeRemainingBottomPx(listState.layoutInfo)
-                            if (rem in 1 until Int.MAX_VALUE) listState.scrollBy(rem.toFloat())
+                            listState.scrollToItem(0, 0)
                         } else {
-                            if (lastIdx - lastVisibleIdx > 4) {
-                                listState.scrollToItem((lastIdx - 3).coerceAtLeast(0))
+                            if (listState.firstVisibleItemIndex > 4) {
+                                listState.scrollToItem(3, 0)
                             }
-                            val remBefore = computeRemainingBottomPx(listState.layoutInfo)
-                            if (remBefore == Int.MAX_VALUE) {
-                                listState.animateScrollToItem(lastIdx)
-                            }
-                            val remAfter = computeRemainingBottomPx(listState.layoutInfo)
-                            if (remAfter in 1 until Int.MAX_VALUE) {
-                                listState.animateScrollBy(remAfter.toFloat(), DeckOpenUiMotion.spatialStandard(false))
+                            listState.animateScrollToItem(0, 0)
+                        }
+                    } else {
+                        val total = listState.layoutInfo.totalItemsCount
+                        if (total > 0) {
+                            val lastIdx = total - 1
+                            val lastVisibleIdx = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                            if (reducedMotion) {
+                                listState.scrollToItem(lastIdx)
+                                val rem = computeRemainingBottomPx(listState.layoutInfo)
+                                if (rem in 1 until Int.MAX_VALUE) listState.scrollBy(rem.toFloat())
+                            } else {
+                                if (lastIdx - lastVisibleIdx > 4) {
+                                    listState.scrollToItem((lastIdx - 3).coerceAtLeast(0))
+                                }
+                                val remBefore = computeRemainingBottomPx(listState.layoutInfo)
+                                if (remBefore == Int.MAX_VALUE) {
+                                    listState.animateScrollToItem(lastIdx)
+                                }
+                                val remAfter = computeRemainingBottomPx(listState.layoutInfo)
+                                if (remAfter in 1 until Int.MAX_VALUE) {
+                                    listState.animateScrollBy(remAfter.toFloat(), DeckOpenUiMotion.spatialStandard(false))
+                                }
                             }
                         }
                     }
