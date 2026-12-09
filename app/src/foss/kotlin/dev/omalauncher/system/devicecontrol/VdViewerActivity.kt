@@ -288,14 +288,22 @@ private fun VdViewerScreen(
     var activeQuestionId by remember { mutableStateOf<String?>(null) }
     val indicatorViewState = remember { mutableStateOf<ActionIndicatorView?>(null) }
     val edgeViewState = remember { mutableStateOf<GeminiEdgeOverlayView?>(null) }
-    var lastTapSeq by remember { mutableIntStateOf(bridge.state.value.lastTap?.seq ?: -1) }
-    var lastSwipeSeq by remember { mutableIntStateOf(bridge.state.value.lastSwipe?.seq ?: -1) }
+    var lastTapSeq by remember { mutableIntStateOf(-1) }
+    var lastSwipeSeq by remember { mutableIntStateOf(-1) }
 
     val spec = bridge.displaySpec()
     val displayW = frameWidth.takeIf { it > 0 } ?: spec?.width ?: DeviceControlSession.DEFAULT_SCREEN_WIDTH
     val displayH = frameHeight.takeIf { it > 0 } ?: spec?.height ?: DeviceControlSession.DEFAULT_SCREEN_HEIGHT
     val manualMode = uiState.paused || uiState.phase == OverlayPhase.Manual
-    val latestPhase by rememberUpdatedState(uiState.phase)
+    val effectiveEdgePhase =
+        when {
+            uiState.phase == OverlayPhase.Exit -> OverlayPhase.Exit
+            uiState.heldForChat || uiState.pendingApproval != null || uiState.pendingQuestion != null -> OverlayPhase.AwaitingUser
+            manualMode -> OverlayPhase.Manual
+            uiState.phase == OverlayPhase.Idle -> OverlayPhase.Processing
+            else -> uiState.phase
+        }
+    val latestPhase by rememberUpdatedState(effectiveEdgePhase)
     val latestPalette by rememberUpdatedState(uiState.palette)
 
     val triggerHandOff: () -> Unit = {
@@ -340,10 +348,10 @@ private fun VdViewerScreen(
         }
     }
 
-    LaunchedEffect(edgeViewState.value, uiState.palette, uiState.paletteVersion, uiState.phase) {
+    LaunchedEffect(edgeViewState.value, uiState.palette, uiState.paletteVersion, effectiveEdgePhase) {
         val edge = edgeViewState.value ?: return@LaunchedEffect
         edge.setPalette(uiState.palette, bridge.themeAccentRgb())
-        edge.setPhase(uiState.phase)
+        edge.setPhase(effectiveEdgePhase)
     }
 
     DisposableEffect(lifecycleOwner, edgeViewState.value, indicatorViewState.value) {
@@ -382,7 +390,7 @@ private fun VdViewerScreen(
             displayW = displayW,
             displayH = displayH,
         )?.let { (vx, vy) ->
-            indicator.showTap(vx, vy)
+            indicator.showTap(vx, vy, tap.label, tap.isTyping)
         }
     }
 
@@ -410,7 +418,7 @@ private fun VdViewerScreen(
                 displayH = displayH,
             )
         if (p1 != null && p2 != null) {
-            indicator.showSwipe(p1.first, p1.second, p2.first, p2.second)
+            indicator.showSwipe(p1.first, p1.second, p2.first, p2.second, swipe.label)
         }
     }
 
@@ -532,7 +540,14 @@ private fun VdViewerScreen(
             factory = { ctx ->
                 GeminiEdgeOverlayView(ctx).apply {
                     setIntensity(GeminiEdgeOverlayView.VIEWER_INTENSITY)
+                    setPalette(uiState.palette, bridge.themeAccentRgb())
+                    setPhase(effectiveEdgePhase)
                 }.also { edgeViewState.value = it }
+            },
+            update = { view ->
+                view.setIntensity(GeminiEdgeOverlayView.VIEWER_INTENSITY)
+                view.setPalette(uiState.palette, bridge.themeAccentRgb())
+                view.setPhase(effectiveEdgePhase)
             },
             onRelease = { view ->
                 view.stopImmediately()
@@ -554,7 +569,7 @@ private fun VdViewerScreen(
         ) {
             val dotColor =
                 when {
-                    uiState.pendingApproval != null || uiState.pendingQuestion != null -> Color(0xFFF59E0B)
+                    uiState.heldForChat || uiState.pendingApproval != null || uiState.pendingQuestion != null -> Color(0xFFF59E0B)
                     manualMode -> Color(0xFF22C55E)
                     else -> Color(0xFF4D8EFF)
                 }
@@ -592,6 +607,51 @@ private fun VdViewerScreen(
                         text = stringResource(R.string.device_control_paused_short),
                         style = Mono.copy(color = Color(0xFF4ADE80), fontSize = TextSize.Small),
                         maxLines = 1,
+                    )
+                }
+            }
+
+            val actionLine = viewerActionLine(uiState)
+            if (uiState.heldForChat) {
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xE01A140A))
+                            .border(1.dp, Color(0x88F59E0B), RoundedCornerShape(14.dp))
+                            .clickable(onClick = onMinimize)
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    BasicText(
+                        text = uiState.heldQuestion.ifBlank { stringResource(R.string.device_control_notif_waiting_chat) },
+                        style = Mono.copy(color = Color(0xFFFEF3C7), fontSize = 11.sp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    BasicText(
+                        text = "${stringResource(R.string.device_control_notif_open_chat)} ↩",
+                        style = Mono.copy(color = Color(0xFFFBBF24), fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                    )
+                }
+            } else if (!manualMode && actionLine.isNotEmpty()) {
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xCC0E1018))
+                            .border(1.dp, Color(0x334D8EFF), RoundedCornerShape(12.dp))
+                            .blockMirrorTouches()
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    BasicText(
+                        text = actionLine,
+                        style = Mono.copy(color = Color(0xFFDCE7FF), fontSize = 11.sp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -728,6 +788,36 @@ private fun VdViewerScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun viewerActionLine(uiState: DeviceSessionUiState): String {
+    val action =
+        when (uiState.actionKind) {
+            DeviceActionKind.Starting -> stringResource(R.string.device_control_action_starting)
+            DeviceActionKind.Opening ->
+                if (uiState.actionTarget.isNotBlank()) {
+                    stringResource(R.string.device_control_action_opening, uiState.actionTarget)
+                } else {
+                    stringResource(R.string.device_control_action_starting)
+                }
+            DeviceActionKind.Observing -> stringResource(R.string.device_control_action_observing)
+            DeviceActionKind.Tapping ->
+                if (uiState.actionTarget.isNotBlank()) {
+                    stringResource(R.string.device_control_action_tapping, uiState.actionTarget)
+                } else {
+                    stringResource(R.string.device_control_action_tapping_generic)
+                }
+            DeviceActionKind.Typing -> stringResource(R.string.device_control_action_typing)
+            DeviceActionKind.Swiping -> stringResource(R.string.device_control_action_swiping)
+            DeviceActionKind.KeyPress -> stringResource(R.string.device_control_action_key)
+        }
+    val app = uiState.currentAppLabel.trim()
+    return if (app.isNotEmpty() && uiState.actionKind != DeviceActionKind.Opening) {
+        stringResource(R.string.device_control_confirm_action_in_app, app, action)
+    } else {
+        action
     }
 }
 

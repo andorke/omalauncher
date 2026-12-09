@@ -76,6 +76,8 @@ data class TapIndicator(
     val x: Int,
     val y: Int,
     val seq: Int,
+    val label: String = "",
+    val isTyping: Boolean = false,
 )
 
 data class SwipeIndicator(
@@ -84,6 +86,7 @@ data class SwipeIndicator(
     val x2: Int,
     val y2: Int,
     val seq: Int,
+    val label: String = "",
 )
 
 data class PendingApproval(

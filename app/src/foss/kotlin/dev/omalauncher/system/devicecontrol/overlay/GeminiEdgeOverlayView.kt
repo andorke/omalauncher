@@ -57,7 +57,7 @@ object GeminiEdgeShaders {
             OverlayPhase.Processing -> PhaseTargets(fade = 1f, warm = 0f, beam = 1.0f)
             OverlayPhase.Acting -> PhaseTargets(fade = 1f, warm = 0f, beam = 0.85f)
             OverlayPhase.AwaitingUser -> PhaseTargets(fade = 1f, warm = 1f, beam = 0.40f)
-            OverlayPhase.Manual -> PhaseTargets(fade = 0.24f, warm = 0f, beam = 0.15f)
+            OverlayPhase.Manual -> PhaseTargets(fade = 0.44f, warm = 0f, beam = 0.24f)
             OverlayPhase.Exit -> PhaseTargets(fade = 0f, warm = 0f, beam = 0f)
         }
 
@@ -214,22 +214,22 @@ object GeminiEdgeShaders {
 
             float pulseRate = uWarm > 0.5 ? 1.8 : 2.2;
             float pulse = 0.88 + 0.12 * sin(uTime * pulseRate);
-            float wideGlow = exp(-distIn / (15.0 * dpr)) * 0.28;
-            float crispEdge = (1.0 - smoothstep(0.0, 2.5 * dpr, distIn)) * 0.54;
+            float wideGlow = exp(-distIn / (21.0 * dpr)) * 0.42;
+            float crispEdge = (1.0 - smoothstep(0.0, 3.6 * dpr, distIn)) * 0.80;
             float3 rimCol = paletteGrad(angleNorm + uTime * 0.09);
-            float rimA = clamp((wideGlow + crispEdge) * pulse, 0.0, 0.72);
+            float rimA = clamp((wideGlow + crispEdge) * pulse, 0.0, 0.86);
 
-            float beamPhase = fract(uTime / 4.6);
+            float beamPhase = fract(uTime / 4.2);
             float beamDist = abs(fract(angleNorm - beamPhase + 0.5) - 0.5);
             float beamDist2 = abs(fract(angleNorm - beamPhase - 0.48 + 0.5) - 0.5);
             float beamArc = exp(-beamDist * beamDist * 38.0);
-            float beamArc2 = exp(-beamDist2 * beamDist2 * 52.0) * 0.60;
-            float beamBand = exp(-distIn / (18.0 * dpr));
-            float beamTight = 1.0 - smoothstep(0.0, 4.0 * dpr, distIn);
-            float beamA = clamp((beamArc + beamArc2) * (beamBand * 0.34 + beamTight * 0.48) * uBeamAmt, 0.0, 0.50);
-            float3 beamCol = mix(paletteGrad(angleNorm + uTime * 0.18), float3(1.0), 0.14);
+            float beamArc2 = exp(-beamDist2 * beamDist2 * 52.0) * 0.62;
+            float beamBand = exp(-distIn / (22.0 * dpr));
+            float beamTight = 1.0 - smoothstep(0.0, 5.0 * dpr, distIn);
+            float beamA = clamp((beamArc + beamArc2) * (beamBand * 0.46 + beamTight * 0.68) * uBeamAmt, 0.0, 0.72);
+            float3 beamCol = mix(paletteGrad(angleNorm + uTime * 0.18), float3(1.0), 0.20);
 
-            float innerShadow = clamp(exp(-distIn / (10.0 * dpr)) * 0.07 * max(uBeamAmt, 0.20), 0.0, 0.14);
+            float innerShadow = clamp(exp(-distIn / (11.0 * dpr)) * 0.09 * max(uBeamAmt, 0.20), 0.0, 0.16);
 
             float bt = clamp(uBurstT, 0.0, 1.0);
             float3 waveRgb = float3(0.0);
@@ -254,13 +254,13 @@ object GeminiEdgeShaders {
                 float wLeftB = (1.0 - smoothstep(-0.025, sBlur * 1.55, uv.x - 0.08 * sideY)) * sideY * envSide * 0.48;
                 float wRightB = (1.0 - smoothstep(-0.025, sBlur * 1.55, (1.0 - uv.x) - 0.08 * sideY)) * sideY * envSide * 0.48;
 
-                float auroraMask = clamp(wBottomA * 0.48 + wLeftA * 0.42 + wRightA * 0.42, 0.0, 0.60);
-                float deepMask = clamp(wBottomB * 0.34 + wLeftB * 0.30 + wRightB * 0.30, 0.0, 0.45);
+                float auroraMask = clamp(wBottomA * 0.56 + wLeftA * 0.48 + wRightA * 0.48, 0.0, 0.68);
+                float deepMask = clamp(wBottomB * 0.40 + wLeftB * 0.35 + wRightB * 0.35, 0.0, 0.52);
 
                 float3 colAurora = paletteGrad(uv.x * 0.65 + (1.0 - uv.y) * 0.45 + bt * 0.5);
                 float3 colDeep = mix(uC1, uC3, 0.35);
 
-                waveA = clamp(auroraMask + deepMask * (1.0 - auroraMask), 0.0, 0.48);
+                waveA = clamp(auroraMask + deepMask * (1.0 - auroraMask), 0.0, 0.58);
                 waveRgb = mix(colDeep, colAurora, clamp(auroraMask / max(waveA, 0.001), 0.0, 1.0));
             }
 
@@ -336,13 +336,13 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
     private val fallbackHaloPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 12f * density
-            maskFilter = BlurMaskFilter(11f * density, BlurMaskFilter.Blur.NORMAL)
+            strokeWidth = 15f * density
+            maskFilter = BlurMaskFilter(13f * density, BlurMaskFilter.Blur.NORMAL)
         }
     private val fallbackCrispPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 2.6f * density
+            strokeWidth = 3.2f * density
         }
     private var fallbackShader: SweepGradient? = null
     private var fallbackShaderW = 0
@@ -662,16 +662,16 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
         }
 
         fallbackHaloPaint.shader = sweep
-        fallbackHaloPaint.alpha = (effectiveAlpha * 95f).roundToInt().coerceIn(0, 255)
+        fallbackHaloPaint.alpha = (effectiveAlpha * 125f).roundToInt().coerceIn(0, 255)
         canvas.drawPath(fallbackPath, fallbackHaloPaint)
 
         fallbackCrispPaint.shader = sweep
-        fallbackCrispPaint.alpha = (effectiveAlpha * 145f).roundToInt().coerceIn(0, 255)
+        fallbackCrispPaint.alpha = (effectiveAlpha * 195f).roundToInt().coerceIn(0, 255)
         canvas.drawPath(fallbackPath, fallbackCrispPaint)
     }
 
     companion object {
-        const val DEFAULT_INTENSITY = 0.70f
-        const val VIEWER_INTENSITY = 0.68f
+        const val DEFAULT_INTENSITY = 0.88f
+        const val VIEWER_INTENSITY = 0.96f
     }
 }

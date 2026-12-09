@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.R
+import dev.omalauncher.system.devicecontrol.DeviceActionKind
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
@@ -79,12 +80,39 @@ fun VirtualScreenLiveChip(
                 nothing -> scheme.primary
                 else -> Palette.accent
             }
+        val actionDetail =
+            when (uiState.actionKind) {
+                DeviceActionKind.Starting -> ""
+                DeviceActionKind.Opening ->
+                    if (uiState.actionTarget.isNotBlank()) {
+                        stringResource(R.string.device_control_action_opening, uiState.actionTarget)
+                    } else {
+                        ""
+                    }
+                DeviceActionKind.Observing -> stringResource(R.string.device_control_action_observing)
+                DeviceActionKind.Tapping ->
+                    if (uiState.actionTarget.isNotBlank()) {
+                        stringResource(R.string.device_control_action_tapping, uiState.actionTarget)
+                    } else {
+                        stringResource(R.string.device_control_action_tapping_generic)
+                    }
+                DeviceActionKind.Typing -> stringResource(R.string.device_control_action_typing)
+                DeviceActionKind.Swiping -> stringResource(R.string.device_control_action_swiping)
+                DeviceActionKind.KeyPress -> stringResource(R.string.device_control_action_key)
+            }
         val statusLabel =
             when {
                 uiState.pendingApproval != null -> stringResource(R.string.device_control_notif_needs_confirmation)
                 uiState.pendingQuestion != null -> stringResource(R.string.device_control_notif_needs_reply)
-                uiState.heldForChat -> stringResource(R.string.device_control_notif_waiting_chat)
+                uiState.heldForChat -> uiState.heldQuestion.ifBlank { stringResource(R.string.device_control_notif_waiting_chat) }
+                uiState.step > 0 && actionDetail.isNotEmpty() ->
+                    stringResource(
+                        R.string.device_control_confirm_action_in_app,
+                        stringResource(R.string.device_control_step_n, uiState.step),
+                        actionDetail,
+                    )
                 uiState.step > 0 -> stringResource(R.string.device_control_chip_active, uiState.step)
+                actionDetail.isNotEmpty() -> actionDetail
                 else -> stringResource(R.string.device_control_notif_title_idle)
             }
 

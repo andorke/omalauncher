@@ -75,7 +75,7 @@ class OverlayStateTest {
         assertEquals(1f, awaiting.warm, 0.001f)
 
         val manual = GeminiEdgeShaders.targetsFor(OverlayPhase.Manual)
-        assertTrue(manual.fade in 0.15f..0.35f)
+        assertTrue(manual.fade in 0.35f..0.55f)
         assertEquals(0f, manual.warm, 0.001f)
 
         val exit = GeminiEdgeShaders.targetsFor(OverlayPhase.Exit)
@@ -163,13 +163,14 @@ class OverlayStateTest {
         assertEquals(0f, start.captionAlpha, 0.001f)
         assertFalse(start.finished)
 
-        val midPhase1 = VirtualScreenLaunchTimeline.sample(275L)
+        val midPhase1 = VirtualScreenLaunchTimeline.sample(250L)
         assertEquals(1, midPhase1.phase)
         assertTrue(midPhase1.edgeTraceProgress in 0.2f..0.99f)
         assertTrue(midPhase1.sweepAlpha > 0.1f)
         assertFalse(midPhase1.twinVisible)
+        assertEquals(0f, midPhase1.captionAlpha, 0.001f)
 
-        val midPhase2 = VirtualScreenLaunchTimeline.sample(825L)
+        val midPhase2 = VirtualScreenLaunchTimeline.sample(750L)
         assertEquals(2, midPhase2.phase)
         assertEquals(1f, midPhase2.edgeTraceProgress, 0.001f)
         assertTrue(midPhase2.twinVisible)
@@ -178,26 +179,24 @@ class OverlayStateTest {
         assertTrue(midPhase2.twinRotationZ in 0.2f..2.9f)
         assertTrue(midPhase2.twinShiftXFraction > 0f)
         assertTrue(midPhase2.twinShiftYFraction < 0f)
-        assertEquals(1f, midPhase2.captionAlpha, 0.001f)
-        assertEquals(0f, midPhase2.captionOffsetFraction, 0.001f)
+        assertEquals(0f, midPhase2.captionAlpha, 0.001f)
 
-        val phase3 = VirtualScreenLaunchTimeline.sample(1675L)
+        val phase3 = VirtualScreenLaunchTimeline.sample(1425L)
         assertEquals(3, phase3.phase)
         assertTrue(phase3.twinVisible)
         assertEquals(0.30f, phase3.twinScale, 0.01f)
         assertEquals(-16f, phase3.twinRotationY, 0.1f)
         assertEquals(3f, phase3.twinRotationZ, 0.1f)
         assertEquals(1f, phase3.twinAlpha, 0.01f)
-        assertEquals(1f, phase3.captionAlpha, 0.001f)
+        assertEquals(0f, phase3.captionAlpha, 0.001f)
         assertTrue(phase3.tapVisible)
         assertTrue(phase3.tapPulseProgress in 0.4f..0.6f)
 
-        val phase4 = VirtualScreenLaunchTimeline.sample(2475L)
+        val phase4 = VirtualScreenLaunchTimeline.sample(2050L)
         assertEquals(4, phase4.phase)
         assertTrue(phase4.twinScale in 0.16f..0.29f)
         assertTrue(phase4.twinAlpha in 0.05f..0.95f)
-        assertTrue(phase4.captionAlpha in 0.05f..0.95f)
-        assertTrue(phase4.captionOffsetFraction < 0f)
+        assertEquals(0f, phase4.captionAlpha, 0.001f)
         assertTrue(phase4.twinShiftYFraction < -0.24f)
         assertFalse(phase4.finished)
 
@@ -227,7 +226,7 @@ class OverlayStateTest {
                     phase = OverlayPhase.Invocation,
                 ),
             )
-        assertFalse(vdStart.triggerVirtualLaunch)
+        assertTrue(vdStart.triggerVirtualLaunch)
         assertFalse(vdStart.mountMainEdge)
         assertFalse(vdStart.mountBubble)
         assertFalse(vdStart.mountConfirm)
@@ -246,6 +245,33 @@ class OverlayStateTest {
         assertFalse(vdProcessing.mountBubble)
         assertFalse(vdProcessing.mountConfirm)
 
+        val vdHeld =
+            planner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.AwaitingUser,
+                    heldForChat = true,
+                    step = 2,
+                ),
+            )
+        assertFalse(vdHeld.triggerVirtualLaunch)
+        assertFalse(vdHeld.cancelVirtualLaunch)
+        assertFalse(vdHeld.mountMainEdge)
+
+        val vdResumedFromHold =
+            planner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.Processing,
+                    heldForChat = false,
+                    step = 0,
+                ),
+            )
+        assertFalse(vdResumedFromHold.triggerVirtualLaunch)
+        assertFalse(vdResumedFromHold.mountMainEdge)
+
         val vdRestartConflated =
             planner.plan(
                 DeviceSessionUiState(
@@ -255,7 +281,7 @@ class OverlayStateTest {
                     step = 0,
                 ),
             )
-        assertFalse(vdRestartConflated.triggerVirtualLaunch)
+        assertTrue(vdRestartConflated.triggerVirtualLaunch)
         assertFalse(vdRestartConflated.mountMainEdge)
 
         val vdExit =

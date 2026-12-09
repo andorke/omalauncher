@@ -13,22 +13,18 @@ import android.graphics.PathMeasure
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
-import android.text.TextUtils
 import android.util.AttributeSet
-import android.util.TypedValue
 import android.view.Choreographer
+import android.view.Display
 import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
-import dev.omalauncher.R
+import android.view.WindowManager
+import androidx.annotation.RequiresApi
 import dev.omalauncher.system.devicecontrol.OverlayPalette
 import kotlin.math.PI
 import kotlin.math.min
@@ -58,16 +54,13 @@ data class VirtualLaunchSample(
 )
 
 object VirtualScreenLaunchTimeline {
-    const val PHASE1_END_MS = 550L
-    const val PHASE2_END_MS = 1100L
-    const val PHASE3_END_MS = 2250L
-    const val TOTAL_DURATION_MS = 2700L
-    const val CAPTION_ENTER_START_MS = 260L
-    const val CAPTION_ENTER_END_MS = 680L
+    const val PHASE1_END_MS = 500L
+    const val PHASE2_END_MS = 1000L
+    const val PHASE3_END_MS = 1850L
+    const val TOTAL_DURATION_MS = 2250L
 
     fun sample(elapsedMs: Long): VirtualLaunchSample {
         val ms = elapsedMs.coerceAtLeast(0L)
-        val (captionAlpha, captionOffsetFraction, captionScale) = sampleCaption(ms)
         if (ms < PHASE1_END_MS) {
             val t = (ms / PHASE1_END_MS.toFloat()).coerceIn(0f, 1f)
             val eased = easeOutCubic(t)
@@ -76,8 +69,8 @@ object VirtualScreenLaunchTimeline {
                 elapsedMs = ms,
                 edgeTraceProgress = eased,
                 edgeGlowAlpha = smoothstep(0f, 0.18f, t),
-                sweepYFraction = 1f - eased * 0.62f,
-                sweepAlpha = sin(t * PI).toFloat() * 0.55f,
+                sweepYFraction = 1f - eased * 0.60f,
+                sweepAlpha = sin(t * PI).toFloat() * 0.36f,
                 twinVisible = false,
                 twinScale = 1f,
                 twinAlpha = 0f,
@@ -87,9 +80,9 @@ object VirtualScreenLaunchTimeline {
                 twinShiftYFraction = 0f,
                 tapPulseProgress = 0f,
                 tapVisible = false,
-                captionAlpha = captionAlpha,
-                captionOffsetFraction = captionOffsetFraction,
-                captionScale = captionScale,
+                captionAlpha = 0f,
+                captionOffsetFraction = 0f,
+                captionScale = 1f,
                 finished = false,
             )
         }
@@ -101,7 +94,7 @@ object VirtualScreenLaunchTimeline {
                 elapsedMs = ms,
                 edgeTraceProgress = 1f,
                 edgeGlowAlpha = (1f - t * 0.72f).coerceAtLeast(0f),
-                sweepYFraction = 0.38f,
+                sweepYFraction = 0.40f,
                 sweepAlpha = 0f,
                 twinVisible = true,
                 twinScale = lerp(1.0f, 0.30f, eased),
@@ -112,9 +105,9 @@ object VirtualScreenLaunchTimeline {
                 twinShiftYFraction = lerp(0f, -0.22f, eased),
                 tapPulseProgress = 0f,
                 tapVisible = false,
-                captionAlpha = captionAlpha,
-                captionOffsetFraction = captionOffsetFraction,
-                captionScale = captionScale,
+                captionAlpha = 0f,
+                captionOffsetFraction = 0f,
+                captionScale = 1f,
                 finished = false,
             )
         }
@@ -126,7 +119,7 @@ object VirtualScreenLaunchTimeline {
                 elapsedMs = ms,
                 edgeTraceProgress = 1f,
                 edgeGlowAlpha = (0.28f * (1f - t)).coerceAtLeast(0f),
-                sweepYFraction = 0.38f,
+                sweepYFraction = 0.40f,
                 sweepAlpha = 0f,
                 twinVisible = true,
                 twinScale = 0.30f,
@@ -137,9 +130,9 @@ object VirtualScreenLaunchTimeline {
                 twinShiftYFraction = -0.22f - hover,
                 tapPulseProgress = t,
                 tapVisible = true,
-                captionAlpha = captionAlpha,
-                captionOffsetFraction = captionOffsetFraction,
-                captionScale = captionScale,
+                captionAlpha = 0f,
+                captionOffsetFraction = 0f,
+                captionScale = 1f,
                 finished = false,
             )
         }
@@ -151,7 +144,7 @@ object VirtualScreenLaunchTimeline {
             elapsedMs = ms,
             edgeTraceProgress = 1f,
             edgeGlowAlpha = 0f,
-            sweepYFraction = 0.38f,
+            sweepYFraction = 0.40f,
             sweepAlpha = 0f,
             twinVisible = !finished,
             twinScale = lerp(0.30f, 0.16f, eased),
@@ -162,38 +155,10 @@ object VirtualScreenLaunchTimeline {
             twinShiftYFraction = lerp(-0.22f, -0.44f, eased),
             tapPulseProgress = 1f,
             tapVisible = false,
-            captionAlpha = captionAlpha,
-            captionOffsetFraction = captionOffsetFraction,
-            captionScale = captionScale,
+            captionAlpha = 0f,
+            captionOffsetFraction = 0f,
+            captionScale = 1f,
             finished = finished,
-        )
-    }
-
-    private fun sampleCaption(ms: Long): Triple<Float, Float, Float> {
-        if (ms <= CAPTION_ENTER_START_MS) {
-            return Triple(0f, 1f, 0.94f)
-        }
-        if (ms < CAPTION_ENTER_END_MS) {
-            val t = ((ms - CAPTION_ENTER_START_MS) / (CAPTION_ENTER_END_MS - CAPTION_ENTER_START_MS).toFloat()).coerceIn(0f, 1f)
-            val eased = easeOutCubic(t)
-            return Triple(
-                smoothstep(0f, 1f, t),
-                lerp(1f, 0f, eased),
-                lerp(0.94f, 1f, eased),
-            )
-        }
-        if (ms < PHASE3_END_MS) {
-            return Triple(1f, 0f, 1f)
-        }
-        if (ms >= TOTAL_DURATION_MS) {
-            return Triple(0f, -1.2f, 0.96f)
-        }
-        val t = ((ms - PHASE3_END_MS) / (TOTAL_DURATION_MS - PHASE3_END_MS).toFloat()).coerceIn(0f, 1f)
-        val eased = easeInCubic(t)
-        return Triple(
-            (1f - eased).coerceIn(0f, 1f),
-            lerp(0f, -1.2f, eased),
-            lerp(1f, 0.96f, eased),
         )
     }
 
@@ -233,14 +198,7 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
     private val density = resources.displayMetrics.density
-    private var cornerRadiusPx = 36f * density
-    private val launchLabel = context.getString(R.string.device_control_virtual_screen_launch)
-    private val launchHint = context.getString(R.string.device_control_virtual_screen_launch_hint)
-    private var goalText = ""
-    private var captionLayoutWidth = 0
-    private var captionGoalLayout: StaticLayout? = null
-    private var captionHintLayout: StaticLayout? = null
-    private var captionLayoutDirty = true
+    private val cornerRadiiPx = FloatArray(4) { 36f * density }
 
     private var palette = OverlayPalette.Aurora
     private var themeAccentRgb = floatArrayOf(0.478f, 0.635f, 0.969f)
@@ -258,10 +216,11 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     private val rightSegmentPath = Path()
     private val leftMeasure = PathMeasure()
     private val rightMeasure = PathMeasure()
+    private val twinPath = Path()
     private val pathRect = RectF()
     private var pathsBuiltW = 0
     private var pathsBuiltH = 0
-    private var pathsBuiltR = -1f
+    private var pathsDirty = true
 
     private var edgeGradient: SweepGradient? = null
     private var sweepGradient: LinearGradient? = null
@@ -275,14 +234,14 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
-            strokeWidth = 20f * density
-            maskFilter = BlurMaskFilter(18f * density, BlurMaskFilter.Blur.NORMAL)
+            strokeWidth = 15f * density
+            maskFilter = BlurMaskFilter(13f * density, BlurMaskFilter.Blur.NORMAL)
         }
     private val edgeCrispPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
-            strokeWidth = 4.2f * density
+            strokeWidth = 3.2f * density
         }
     private val sweepPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -298,7 +257,7 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     private val twinFillPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(218, 18, 22, 34)
+            color = Color.argb(214, 16, 20, 32)
         }
     private val twinSheenPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -307,98 +266,34 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     private val twinBorderHaloPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 14f * density
-            maskFilter = BlurMaskFilter(12f * density, BlurMaskFilter.Blur.NORMAL)
+            strokeWidth = 11f * density
+            maskFilter = BlurMaskFilter(10f * density, BlurMaskFilter.Blur.NORMAL)
         }
     private val twinBorderCrispPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 3.2f * density
+            strokeWidth = 2.8f * density
         }
     private val skeletonBarPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(68, 238, 240, 246)
+            color = Color.argb(64, 238, 240, 246)
         }
     private val skeletonAccentPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(95, 77, 142, 255)
-        }
-    private val labelPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(210, 238, 240, 246)
-            textSize = 24f * density
-            textAlign = Paint.Align.CENTER
+            color = Color.argb(92, 77, 142, 255)
         }
     private val tapRingPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.5f * density
+            strokeWidth = 4.0f * density
             color = Color.rgb(77, 142, 255)
         }
     private val tapDotPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = Color.WHITE
-        }
-
-    private val captionRect = RectF()
-    private val sparklePath = Path()
-    private val captionSheenMatrix = Matrix()
-    private val captionSheenShader =
-        LinearGradient(
-            0f,
-            0f,
-            0f,
-            1f,
-            Color.WHITE,
-            Color.TRANSPARENT,
-            Shader.TileMode.CLAMP,
-        )
-    private val captionHaloPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 10f * density
-            maskFilter = BlurMaskFilter(14f * density, BlurMaskFilter.Blur.NORMAL)
-        }
-    private val captionFillPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(232, 14, 18, 30)
-        }
-    private val captionSheenPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            shader = captionSheenShader
-        }
-    private val captionBorderPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * density
-        }
-    private val captionSparklePaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-    private val captionEyebrowPaint =
-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, resources.displayMetrics)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            letterSpacing = 0.05f
-            textAlign = Paint.Align.LEFT
-        }
-    private val captionGoalPaint =
-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(245, 248, 255)
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16.5f, resources.displayMetrics)
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
-    private val captionHintPaint =
-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(174, 188, 214)
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, resources.displayMetrics)
-            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         }
 
     private val frameCallback =
@@ -424,14 +319,11 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         isClickable = false
         isFocusable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        refreshCornerRadii()
     }
 
     fun setGoal(goal: String) {
-        val normalized = normalizeLaunchGoal(goal)
-        if (goalText == normalized) return
-        goalText = normalized
-        captionLayoutDirty = true
-        invalidate()
+        normalizeLaunchGoal(goal)
     }
 
     fun setPalette(
@@ -471,13 +363,13 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        updateCornerRadius(insets)
+        refreshCornerRadii(insets)
         return super.onApplyWindowInsets(insets)
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        rootWindowInsets?.let(::updateCornerRadius)
+        refreshCornerRadii(rootWindowInsets)
         if (running) {
             Choreographer.getInstance().postFrameCallback(frameCallback)
         }
@@ -497,8 +389,8 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     ) {
         super.onSizeChanged(w, h, oldw, oldh)
         gradientDirty = true
-        pathsBuiltW = 0
-        captionLayoutDirty = true
+        pathsDirty = true
+        refreshCornerRadii(rootWindowInsets)
         if (w > 0 && h > 0) {
             twinSheenPaint.shader =
                 LinearGradient(
@@ -506,7 +398,7 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
                     0f,
                     w.toFloat(),
                     h * 0.65f,
-                    Color.argb(46, 255, 255, 255),
+                    Color.argb(40, 255, 255, 255),
                     Color.TRANSPARENT,
                     Shader.TileMode.CLAMP,
                 )
@@ -520,7 +412,7 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         ensureGeometry(w, h)
         ensureGradient(w, h)
         val gradient = edgeGradient ?: return
-        val angleDeg = (currentSample.elapsedMs / 1600f) * 360f
+        val angleDeg = (currentSample.elapsedMs / 1800f) * 360f
         gradientMatrix.setRotate(angleDeg, w * 0.5f, h * 0.5f)
         gradient.setLocalMatrix(gradientMatrix)
 
@@ -533,165 +425,6 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         if (currentSample.twinVisible && currentSample.twinAlpha > 0.01f) {
             drawMiniatureTwin(canvas, w.toFloat(), h.toFloat(), gradient, currentSample)
         }
-        if (currentSample.captionAlpha > 0.01f) {
-            drawLaunchCaption(canvas, w.toFloat(), h.toFloat(), gradient, currentSample)
-        }
-    }
-
-    private fun drawLaunchCaption(
-        canvas: Canvas,
-        w: Float,
-        h: Float,
-        gradient: SweepGradient,
-        sample: VirtualLaunchSample,
-    ) {
-        val alphaFactor = sample.captionAlpha.coerceIn(0f, 1f)
-        val cardW = min(w * 0.84f, 344f * density).coerceAtLeast(160f * density)
-        val padH = 20f * density
-        val padV = 15f * density
-        val contentW = (cardW - padH * 2f).roundToInt().coerceAtLeast(1)
-        ensureCaptionLayouts(contentW)
-
-        val eyebrowMetrics = captionEyebrowPaint.fontMetrics
-        val eyebrowH = (eyebrowMetrics.descent - eyebrowMetrics.ascent).coerceAtLeast(1f)
-        val goalLayout = captionGoalLayout
-        val hintLayout = captionHintLayout
-        val gapAfterEyebrow = if (goalLayout != null) 7f * density else 6f * density
-        val gapAfterGoal = if (goalLayout != null && hintLayout != null) 6f * density else 0f
-        val contentH =
-            eyebrowH +
-                (if (goalLayout != null) gapAfterEyebrow + goalLayout.height else 0f) +
-                (if (hintLayout != null) (if (goalLayout != null) gapAfterGoal else gapAfterEyebrow) + hintLayout.height else 0f)
-        val cardH = contentH + padV * 2f
-
-        val cx = w * 0.5f
-        val cy = h * 0.60f + sample.captionOffsetFraction * 26f * density
-        val left = cx - cardW * 0.5f
-        val top = cy - cardH * 0.5f
-        val radius = 24f * density
-        captionRect.set(left, top, left + cardW, top + cardH)
-
-        canvas.save()
-        canvas.scale(sample.captionScale, sample.captionScale, cx, cy)
-
-        captionHaloPaint.shader = gradient
-        captionHaloPaint.alpha = (alphaFactor * 115f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(captionRect, radius, radius, captionHaloPaint)
-
-        captionFillPaint.alpha = (alphaFactor * 234f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(captionRect, radius, radius, captionFillPaint)
-
-        captionSheenMatrix.setScale(1f, (cardH * 0.7f).coerceAtLeast(1f))
-        captionSheenMatrix.postTranslate(left, top)
-        captionSheenShader.setLocalMatrix(captionSheenMatrix)
-        captionSheenPaint.alpha = (alphaFactor * 30f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(captionRect, radius, radius, captionSheenPaint)
-
-        captionBorderPaint.shader = gradient
-        captionBorderPaint.alpha = (alphaFactor * 238f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(captionRect, radius, radius, captionBorderPaint)
-
-        val accentColor = blendWithWhite(paletteStops.c2, 0.35f)
-        captionSparklePaint.color = accentColor
-        captionSparklePaint.alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
-        captionEyebrowPaint.color = accentColor
-        captionEyebrowPaint.alpha = (alphaFactor * 250f).roundToInt().coerceIn(0, 255)
-
-        val sparkleRadius = 6f * density
-        val sparkleGap = 7f * density
-        val eyebrowTextW = captionEyebrowPaint.measureText(launchLabel)
-        val rowW = sparkleRadius * 2f + sparkleGap + eyebrowTextW
-        val rowStartX = cx - rowW * 0.5f
-        val eyebrowTop = top + padV
-        drawSparkle(canvas, rowStartX + sparkleRadius, eyebrowTop + eyebrowH * 0.5f, sparkleRadius)
-        canvas.drawText(
-            launchLabel,
-            rowStartX + sparkleRadius * 2f + sparkleGap,
-            eyebrowTop - eyebrowMetrics.ascent,
-            captionEyebrowPaint,
-        )
-
-        var nextY = eyebrowTop + eyebrowH + gapAfterEyebrow
-        if (goalLayout != null) {
-            captionGoalPaint.alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
-            canvas.save()
-            canvas.translate(left + padH, nextY)
-            goalLayout.draw(canvas)
-            canvas.restore()
-            nextY += goalLayout.height + gapAfterGoal
-        }
-        if (hintLayout != null) {
-            captionHintPaint.alpha = (alphaFactor * 225f).roundToInt().coerceIn(0, 255)
-            canvas.save()
-            canvas.translate(left + padH, nextY)
-            hintLayout.draw(canvas)
-            canvas.restore()
-        }
-
-        canvas.restore()
-    }
-
-    private fun ensureCaptionLayouts(contentW: Int) {
-        if (!captionLayoutDirty && captionLayoutWidth == contentW) return
-        captionLayoutWidth = contentW
-        captionLayoutDirty = false
-        captionGoalLayout =
-            if (goalText.isNotEmpty()) {
-                StaticLayout.Builder
-                    .obtain(goalText, 0, goalText.length, captionGoalPaint, contentW)
-                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                    .setLineSpacing(0f, 1.18f)
-                    .setIncludePad(false)
-                    .setMaxLines(2)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .build()
-            } else {
-                null
-            }
-        captionHintLayout =
-            if (launchHint.isNotBlank()) {
-                StaticLayout.Builder
-                    .obtain(launchHint, 0, launchHint.length, captionHintPaint, contentW)
-                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                    .setIncludePad(false)
-                    .setMaxLines(1)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .build()
-            } else {
-                null
-            }
-    }
-
-    private fun drawSparkle(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        radius: Float,
-    ) {
-        val inner = radius * 0.28f
-        sparklePath.reset()
-        sparklePath.moveTo(cx, cy - radius)
-        sparklePath.quadTo(cx + inner * 0.35f, cy - inner * 0.35f, cx + radius, cy)
-        sparklePath.quadTo(cx + inner * 0.35f, cy + inner * 0.35f, cx, cy + radius)
-        sparklePath.quadTo(cx - inner * 0.35f, cy + inner * 0.35f, cx - radius, cy)
-        sparklePath.quadTo(cx - inner * 0.35f, cy - inner * 0.35f, cx, cy - radius)
-        sparklePath.close()
-        canvas.drawPath(sparklePath, captionSparklePaint)
-    }
-
-    private fun blendWithWhite(
-        rgb: FloatArray,
-        amount: Float,
-    ): Int {
-        val r = (rgb.getOrElse(0) { 0.4f } * (1f - amount) + amount).coerceIn(0f, 1f)
-        val g = (rgb.getOrElse(1) { 0.7f } * (1f - amount) + amount).coerceIn(0f, 1f)
-        val b = (rgb.getOrElse(2) { 1f } * (1f - amount) + amount).coerceIn(0f, 1f)
-        return Color.rgb((r * 255f).roundToInt(), (g * 255f).roundToInt(), (b * 255f).roundToInt())
-    }
-
-    companion object {
-        fun normalizeLaunchGoal(goal: String): String =
-            goal.trim().replace(Regex("\\s+"), " ")
     }
 
     private fun drawUpwardSweep(
@@ -730,12 +463,12 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         rightMeasure.getSegment(0f, rightMeasure.length * sample.edgeTraceProgress, rightSegmentPath, true)
 
         edgeHaloPaint.shader = gradient
-        edgeHaloPaint.alpha = (sample.edgeGlowAlpha * 175f).roundToInt().coerceIn(0, 255)
+        edgeHaloPaint.alpha = (sample.edgeGlowAlpha * 125f).roundToInt().coerceIn(0, 255)
         canvas.drawPath(leftSegmentPath, edgeHaloPaint)
         canvas.drawPath(rightSegmentPath, edgeHaloPaint)
 
         edgeCrispPaint.shader = gradient
-        edgeCrispPaint.alpha = (sample.edgeGlowAlpha * 245f).roundToInt().coerceIn(0, 255)
+        edgeCrispPaint.alpha = (sample.edgeGlowAlpha * 195f).roundToInt().coerceIn(0, 255)
         canvas.drawPath(leftSegmentPath, edgeCrispPaint)
         canvas.drawPath(rightSegmentPath, edgeCrispPaint)
     }
@@ -749,7 +482,6 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     ) {
         val cx = w * 0.5f
         val cy = h * 0.5f
-        val radius = min(cornerRadiusPx, min(w, h) * 0.5f)
         val alphaFactor = sample.twinAlpha.coerceIn(0f, 1f)
 
         canvas.save()
@@ -767,12 +499,11 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         canvas.concat(cameraMatrix)
         canvas.scale(sample.twinScale, sample.twinScale, cx, cy)
 
-        twinRect.set(0f, 0f, w, h)
-        twinFillPaint.alpha = (alphaFactor * 224f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(twinRect, radius, radius, twinFillPaint)
+        twinFillPaint.alpha = (alphaFactor * 214f).roundToInt().coerceIn(0, 255)
+        canvas.drawPath(twinPath, twinFillPaint)
 
-        twinSheenPaint.alpha = (alphaFactor * 200f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(twinRect, radius, radius, twinSheenPaint)
+        twinSheenPaint.alpha = (alphaFactor * 180f).roundToInt().coerceIn(0, 255)
+        canvas.drawPath(twinPath, twinSheenPaint)
 
         drawSkeletonInsideTwin(canvas, w, h, alphaFactor)
 
@@ -781,12 +512,12 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         }
 
         twinBorderHaloPaint.shader = gradient
-        twinBorderHaloPaint.alpha = (alphaFactor * 185f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(twinRect, radius, radius, twinBorderHaloPaint)
+        twinBorderHaloPaint.alpha = (alphaFactor * 132f).roundToInt().coerceIn(0, 255)
+        canvas.drawPath(twinPath, twinBorderHaloPaint)
 
         twinBorderCrispPaint.shader = gradient
-        twinBorderCrispPaint.alpha = (alphaFactor * 250f).roundToInt().coerceIn(0, 255)
-        canvas.drawRoundRect(twinRect, radius, radius, twinBorderCrispPaint)
+        twinBorderCrispPaint.alpha = (alphaFactor * 195f).roundToInt().coerceIn(0, 255)
+        canvas.drawPath(twinPath, twinBorderCrispPaint)
 
         canvas.restore()
     }
@@ -798,12 +529,8 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         alphaFactor: Float,
     ) {
         val padX = w * 0.08f
-        val barAlpha = (alphaFactor * 74f).roundToInt().coerceIn(0, 255)
-        val accentAlpha = (alphaFactor * 115f).roundToInt().coerceIn(0, 255)
-
-        skeletonBarPaint.alpha = barAlpha
-        skeletonAccentPaint.alpha = accentAlpha
-        labelPaint.alpha = (alphaFactor * 220f).roundToInt().coerceIn(0, 255)
+        skeletonBarPaint.alpha = (alphaFactor * 70f).roundToInt().coerceIn(0, 255)
+        skeletonAccentPaint.alpha = (alphaFactor * 108f).roundToInt().coerceIn(0, 255)
 
         skeletonRect.set(w * 0.34f, h * 0.06f, w * 0.66f, h * 0.075f)
         canvas.drawRoundRect(skeletonRect, h * 0.01f, h * 0.01f, skeletonBarPaint)
@@ -827,8 +554,6 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
 
         skeletonRect.set(padX, h * 0.70f, w * 0.58f, h * 0.735f)
         canvas.drawRoundRect(skeletonRect, w * 0.02f, w * 0.02f, skeletonBarPaint)
-
-        canvas.drawText(launchLabel, w * 0.5f, h * 0.88f, labelPaint)
     }
 
     private fun drawTwinTapIndicator(
@@ -840,12 +565,12 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     ) {
         val p = progress.coerceIn(0f, 1f)
         val ease = 1f - (1f - p) * (1f - p) * (1f - p)
-        val ringAlpha = ((1f - p) * alphaFactor * 240f).roundToInt().coerceIn(0, 255)
+        val ringAlpha = ((1f - p) * alphaFactor * 225f).roundToInt().coerceIn(0, 255)
         val ringRadius = (18f + 78f * ease) * density
         tapRingPaint.color = GeminiEdgeShaders.rgbToColor(paletteStops.c2, alpha = ringAlpha / 255f)
         canvas.drawCircle(x, y, ringRadius, tapRingPaint)
 
-        val dotAlpha = ((1f - p * 0.65f) * alphaFactor * 255f).roundToInt().coerceIn(0, 255)
+        val dotAlpha = ((1f - p * 0.65f) * alphaFactor * 240f).roundToInt().coerceIn(0, 255)
         tapDotPaint.alpha = dotAlpha
         canvas.drawCircle(x, y, (14f * (1f - p * 0.35f)) * density, tapDotPaint)
     }
@@ -854,37 +579,57 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         w: Int,
         h: Int,
     ) {
-        val r = min(cornerRadiusPx, min(w, h) * 0.5f)
-        if (pathsBuiltW == w && pathsBuiltH == h && pathsBuiltR == r) return
+        if (!pathsDirty && pathsBuiltW == w && pathsBuiltH == h) return
         pathsBuiltW = w
         pathsBuiltH = h
-        pathsBuiltR = r
+        pathsDirty = false
 
         val wf = w.toFloat()
         val hf = h.toFloat()
+        val maxR = min(wf, hf) * 0.5f
+        val tl = cornerRadiiPx[0].coerceIn(0f, maxR)
+        val tr = cornerRadiiPx[1].coerceIn(0f, maxR)
+        val br = cornerRadiiPx[2].coerceIn(0f, maxR)
+        val bl = cornerRadiiPx[3].coerceIn(0f, maxR)
         val midX = wf * 0.5f
 
         leftHalfPath.reset()
         leftHalfPath.moveTo(midX, hf)
-        leftHalfPath.lineTo(r, hf)
-        pathRect.set(0f, hf - 2f * r, 2f * r, hf)
-        leftHalfPath.arcTo(pathRect, 90f, 90f, false)
-        leftHalfPath.lineTo(0f, r)
-        pathRect.set(0f, 0f, 2f * r, 2f * r)
-        leftHalfPath.arcTo(pathRect, 180f, 90f, false)
+        leftHalfPath.lineTo(bl, hf)
+        if (bl > 0f) {
+            pathRect.set(0f, hf - 2f * bl, 2f * bl, hf)
+            leftHalfPath.arcTo(pathRect, 90f, 90f, false)
+        }
+        leftHalfPath.lineTo(0f, tl)
+        if (tl > 0f) {
+            pathRect.set(0f, 0f, 2f * tl, 2f * tl)
+            leftHalfPath.arcTo(pathRect, 180f, 90f, false)
+        }
         leftHalfPath.lineTo(midX, 0f)
         leftMeasure.setPath(leftHalfPath, false)
 
         rightHalfPath.reset()
         rightHalfPath.moveTo(midX, hf)
-        rightHalfPath.lineTo(wf - r, hf)
-        pathRect.set(wf - 2f * r, hf - 2f * r, wf, hf)
-        rightHalfPath.arcTo(pathRect, 90f, -90f, false)
-        rightHalfPath.lineTo(wf, r)
-        pathRect.set(wf - 2f * r, 0f, wf, 2f * r)
-        rightHalfPath.arcTo(pathRect, 0f, -90f, false)
+        rightHalfPath.lineTo(wf - br, hf)
+        if (br > 0f) {
+            pathRect.set(wf - 2f * br, hf - 2f * br, wf, hf)
+            rightHalfPath.arcTo(pathRect, 90f, -90f, false)
+        }
+        rightHalfPath.lineTo(wf, tr)
+        if (tr > 0f) {
+            pathRect.set(wf - 2f * tr, 0f, wf, 2f * tr)
+            rightHalfPath.arcTo(pathRect, 0f, -90f, false)
+        }
         rightHalfPath.lineTo(midX, 0f)
         rightMeasure.setPath(rightHalfPath, false)
+
+        twinRect.set(0f, 0f, wf, hf)
+        twinPath.reset()
+        twinPath.addRoundRect(
+            twinRect,
+            floatArrayOf(tl, tl, tr, tr, br, br, bl, bl),
+            Path.Direction.CW,
+        )
     }
 
     private fun ensureGradient(
@@ -897,8 +642,8 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         val c3 = GeminiEdgeShaders.rgbToColor(paletteStops.c3)
         val c4 = GeminiEdgeShaders.rgbToColor(paletteStops.c4)
         edgeGradient = SweepGradient(w * 0.5f, h * 0.5f, intArrayOf(c1, c2, c3, c4, c1), null)
-        val sweepC1 = GeminiEdgeShaders.rgbToColor(paletteStops.c1, alpha = 0.60f)
-        val sweepC2 = GeminiEdgeShaders.rgbToColor(paletteStops.c2, alpha = 0.35f)
+        val sweepC1 = GeminiEdgeShaders.rgbToColor(paletteStops.c1, alpha = 0.45f)
+        val sweepC2 = GeminiEdgeShaders.rgbToColor(paletteStops.c2, alpha = 0.25f)
         sweepGradient =
             LinearGradient(
                 0f,
@@ -914,23 +659,50 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         gradientDirty = false
     }
 
-    private fun updateCornerRadius(insets: WindowInsets) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val detected =
-                listOf(
-                    RoundedCorner.POSITION_TOP_LEFT,
-                    RoundedCorner.POSITION_TOP_RIGHT,
-                    RoundedCorner.POSITION_BOTTOM_LEFT,
-                    RoundedCorner.POSITION_BOTTOM_RIGHT,
-                ).mapNotNull { pos -> insets.getRoundedCorner(pos)?.radius?.takeIf { it > 0 } }
-                    .maxOrNull()
-                    ?.toFloat()
-            if (detected != null) {
-                cornerRadiusPx = detected
-                pathsBuiltW = 0
-            }
+    private fun refreshCornerRadii(insets: WindowInsets? = null) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val fromInsets = insets?.let(::readCornersFromInsets)
+        val fromRoot = rootWindowInsets?.let(::readCornersFromInsets)
+        val fromMetrics =
+            runCatching {
+                context.getSystemService(WindowManager::class.java)
+                    ?.currentWindowMetrics
+                    ?.windowInsets
+                    ?.let(::readCornersFromInsets)
+            }.getOrNull()
+        val fromDisplay =
+            runCatching {
+                val activeDisplay: Display? = display ?: context.display
+                activeDisplay?.let(::readCornersFromDisplay)
+            }.getOrNull()
+        val chosen =
+            listOfNotNull(fromInsets, fromRoot, fromMetrics, fromDisplay)
+                .firstOrNull { radii -> radii.any { it > 0f } }
+                ?: return
+        if (!cornerRadiiPx.contentEquals(chosen)) {
+            chosen.copyInto(cornerRadiiPx)
+            pathsDirty = true
+            invalidate()
         }
     }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun readCornersFromInsets(insets: WindowInsets): FloatArray =
+        floatArrayOf(
+            insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f,
+            insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f,
+            insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f,
+            insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f,
+        )
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun readCornersFromDisplay(display: Display): FloatArray =
+        floatArrayOf(
+            display.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f,
+            display.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f,
+            display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f,
+            display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f,
+        )
 
     private fun isAnimatorDisabled(): Boolean =
         runCatching {
@@ -945,5 +717,10 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         val cb = onCompleteCallback
         onCompleteCallback = null
         cb?.invoke()
+    }
+
+    companion object {
+        fun normalizeLaunchGoal(goal: String): String =
+            goal.trim().replace(Regex("\\s+"), " ")
     }
 }

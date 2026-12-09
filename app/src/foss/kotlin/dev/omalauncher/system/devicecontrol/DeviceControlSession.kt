@@ -1357,6 +1357,8 @@ class DeviceControlSession internal constructor(
         reason: String?,
         isPaymentTap: Boolean,
     ): SessionReply {
+        val tapLabel: String
+        val preTapPoint: Pair<Int, Int>?
         val (nodes, scale, w, h) =
             synchronized(stateLock) {
                 if (session.stopping || activeSession !== session) return stoppedByUserReply()
@@ -1365,21 +1367,35 @@ class DeviceControlSession internal constructor(
                     return errorReply("repeated_payment_blocked", "payment action already tapped; observe a changed screen first")
                 }
                 session.lastActivityMs = nowMs()
+                val targetNode =
+                    index?.let { session.lastNodes[it] }
+                        ?: text?.takeIf { it.isNotBlank() }?.let { ElementResolver.resolve(it, session.lastNodes.values) }
                 val tapThought =
                     reason?.takeIf { it.isNotBlank() }
                         ?: text?.takeIf { it.isNotBlank() }
-                        ?: index?.let { idx ->
-                            session.lastNodes[idx]?.let { n ->
-                                if (n.isPassword) null else n.text?.takeIf { it.isNotBlank() } ?: n.desc
-                            }
+                        ?: targetNode?.let { n ->
+                            if (n.isPassword) null else n.text?.takeIf { it.isNotBlank() } ?: n.desc
                         }
                         ?: ""
+                tapLabel = tapThought.trim().take(28)
+                preTapPoint =
+                    targetNode?.bounds?.takeIf { !it.isEmpty }?.let { it.centerX to it.centerY }
+                        ?: if (x != null && y != null) {
+                            ScreenScale.toDevice(x, y, session.lastScale)
+                        } else {
+                            null
+                        }
+                val preIndicator =
+                    preTapPoint?.let { (px, py) ->
+                        TapIndicator(px, py, ++session.indicatorSeq, label = tapLabel)
+                    }
                 updateUiLocked(session) {
                     copy(
                         phase = OverlayPhase.Acting,
                         thought = tapThought.ifBlank { thought },
                         actionKind = DeviceActionKind.Tapping,
                         actionTarget = tapThought.trim().take(48),
+                        lastTap = preIndicator ?: lastTap,
                     )
                 }
                 ActSnapshot(session.lastNodes, session.lastScale, session.screenWidth, session.screenHeight)
@@ -1404,8 +1420,12 @@ class DeviceControlSession internal constructor(
                     session.paymentClickedSinceObserve = true
                 }
                 val tapIndicator =
-                    result.tappedAt?.let { (tx, ty) ->
-                        TapIndicator(tx, ty, ++session.indicatorSeq)
+                    if (preTapPoint == null) {
+                        result.tappedAt?.let { (tx, ty) ->
+                            TapIndicator(tx, ty, ++session.indicatorSeq, label = tapLabel)
+                        }
+                    } else {
+                        null
                     }
                 updateUiLocked(session) {
                     copy(
@@ -1449,16 +1469,26 @@ class DeviceControlSession internal constructor(
         index: Int?,
         submit: Boolean,
     ): SessionReply {
+        val preTypePoint: Pair<Int, Int>?
         val (nodes, _, w, h) =
             synchronized(stateLock) {
                 if (session.stopping || activeSession !== session) return stoppedByUserReply()
                 if (session.steps >= session.maxSteps) return maxStepsReply(session.maxSteps)
                 session.lastActivityMs = nowMs()
+                preTypePoint =
+                    index?.let { idx ->
+                        session.lastNodes[idx]?.bounds?.takeIf { !it.isEmpty }?.let { it.centerX to it.centerY }
+                    }
+                val preIndicator =
+                    preTypePoint?.let { (px, py) ->
+                        TapIndicator(px, py, ++session.indicatorSeq, label = "⌨", isTyping = true)
+                    }
                 updateUiLocked(session) {
                     copy(
                         phase = OverlayPhase.Acting,
                         actionKind = DeviceActionKind.Typing,
                         actionTarget = "",
+                        lastTap = preIndicator ?: lastTap,
                     )
                 }
                 ActSnapshot(session.lastNodes, session.lastScale, session.screenWidth, session.screenHeight)
@@ -1480,8 +1510,12 @@ class DeviceControlSession internal constructor(
                 session.lastSwipeKey = null
                 session.lastActivityMs = nowMs()
                 val tapIndicator =
-                    result.tappedAt?.let { (tx, ty) ->
-                        TapIndicator(tx, ty, ++session.indicatorSeq)
+                    if (preTypePoint == null) {
+                        result.tappedAt?.let { (tx, ty) ->
+                            TapIndicator(tx, ty, ++session.indicatorSeq, label = "⌨", isTyping = true)
+                        }
+                    } else {
+                        null
                     }
                 updateUiLocked(session) {
                     copy(
@@ -1571,6 +1605,7 @@ class DeviceControlSession internal constructor(
         escalateScroll: Boolean,
         isPaymentSwipe: Boolean,
     ): SessionReply {
+        val preSwipePoints: IntArray?
         val (_, scale, w, h) =
             synchronized(stateLock) {
                 if (session.stopping || activeSession !== session) return stoppedByUserReply()
@@ -1579,11 +1614,27 @@ class DeviceControlSession internal constructor(
                     return errorReply("repeated_payment_blocked", "payment action already triggered; observe a changed screen first")
                 }
                 session.lastActivityMs = nowMs()
+                preSwipePoints =
+                    when {
+                        coords != null && coords.size == 4 -> {
+                            val (dx1, dy1) = ScreenScale.toDevice(coords[0], coords[1], session.lastScale)
+                            val (dx2, dy2) = ScreenScale.toDevice(coords[2], coords[3], session.lastScale)
+                            intArrayOf(dx1, dy1, dx2, dy2)
+                        }
+                        !direction.isNullOrBlank() ->
+                            SwipeGeometry.directional(direction, strength, session.screenWidth, session.screenHeight)
+                        else -> null
+                    }
+                val preIndicator =
+                    preSwipePoints?.let { pts ->
+                        SwipeIndicator(pts[0], pts[1], pts[2], pts[3], ++session.indicatorSeq)
+                    }
                 updateUiLocked(session) {
                     copy(
                         phase = OverlayPhase.Acting,
                         actionKind = DeviceActionKind.Swiping,
                         actionTarget = "",
+                        lastSwipe = preIndicator ?: lastSwipe,
                     )
                 }
                 ActSnapshot(session.lastNodes, session.lastScale, session.screenWidth, session.screenHeight)
@@ -1608,8 +1659,12 @@ class DeviceControlSession internal constructor(
                     session.paymentClickedSinceObserve = true
                 }
                 val indicator =
-                    result.swipePoints?.takeIf { it.size == 4 }?.let { pts ->
-                        SwipeIndicator(pts[0], pts[1], pts[2], pts[3], ++session.indicatorSeq)
+                    if (preSwipePoints == null) {
+                        result.swipePoints?.takeIf { it.size == 4 }?.let { pts ->
+                            SwipeIndicator(pts[0], pts[1], pts[2], pts[3], ++session.indicatorSeq)
+                        }
+                    } else {
+                        null
                     }
                 updateUiLocked(session) {
                     copy(

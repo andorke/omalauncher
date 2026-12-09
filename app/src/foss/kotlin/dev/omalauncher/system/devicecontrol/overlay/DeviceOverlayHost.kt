@@ -57,7 +57,9 @@ class OverlayHostPlanner {
                 state.phase != OverlayPhase.Exit &&
                 state.phase != OverlayPhase.Idle
 
-        val triggerVirtualLaunch = false
+        val triggerVirtualLaunch =
+            isVirtualRunning &&
+                (!virtualSessionActive || (state.phase == OverlayPhase.Invocation && previousPhase != OverlayPhase.Invocation))
         val cancelVirtualLaunch =
             virtualSessionActive &&
                 (!state.active || state.mode != DisplayMode.Virtual || state.phase == OverlayPhase.Exit || state.phase == OverlayPhase.Idle)
@@ -285,7 +287,7 @@ class DeviceOverlayHost(
             lastTapSeq = -1
         } else if (tap.seq != lastTapSeq) {
             lastTapSeq = tap.seq
-            indicator.showTap(tap.x.toFloat(), tap.y.toFloat())
+            indicator.showTap(tap.x.toFloat(), tap.y.toFloat(), tap.label, tap.isTyping)
         }
         val swipe = state.lastSwipe
         if (swipe == null) {
@@ -297,6 +299,7 @@ class DeviceOverlayHost(
                 swipe.y1.toFloat(),
                 swipe.x2.toFloat(),
                 swipe.y2.toFloat(),
+                swipe.label,
             )
         }
     }
