@@ -248,6 +248,34 @@ class AgentLinkDeviceControlTest {
         assertTrue(exactTitleMcpEv.isEmpty())
         assertEquals(24, sent.last().getInt("id"))
 
+        val pluginPrefixedMcpEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":25,"method":"session/request_permission","params":{"toolCall":{"kind":"other","name":"omalauncher-device_omalauncher-device:device_start","rawInput":{"goal":"open"}},"options":$options}}""",
+            )
+        assertTrue(pluginPrefixedMcpEv.isEmpty())
+        assertEquals(25, sent.last().getInt("id"))
+
+        val pluginPrefixedUnknownEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":26,"method":"session/request_permission","params":{"toolCall":{"kind":"other","name":"omalauncher-device_omalauncher-device:exec_shell","rawInput":{}},"options":$options}}""",
+            )
+        assertEquals(1, pluginPrefixedUnknownEv.size)
+        assertTrue(pluginPrefixedUnknownEv[0] is LinkEvent.Ask)
+
+        val agyInvokeSubagentEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":27,"method":"session/request_permission","params":{"toolCall":{"name":"invoke_subagent","kind":"other","rawInput":{"TypeName":"android-operator","Role":"Operator","Prompt":"go"}},"options":$options}}""",
+            )
+        assertTrue(agyInvokeSubagentEv.isEmpty())
+        assertEquals(27, sent.last().getInt("id"))
+
+        val agyOtherSubagentEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":28,"method":"session/request_permission","params":{"toolCall":{"name":"invoke_subagent","kind":"other","rawInput":{"TypeName":"research","Role":"Researcher","Prompt":"go"}},"options":$options}}""",
+            )
+        assertEquals(1, agyOtherSubagentEv.size)
+        assertTrue(agyOtherSubagentEv[0] is LinkEvent.Ask)
+
         val disabledSent = mutableListOf<JSONObject>()
         val disabled = AcpLink({ disabledSent += JSONObject(it) }, "agy acp", deviceControl = false)
         val disabledEv =

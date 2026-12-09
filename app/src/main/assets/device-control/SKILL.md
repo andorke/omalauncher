@@ -18,7 +18,7 @@ Invoke subagent `android-operator` with a concise, self-contained task brief con
 
 1. **Goal**: the exact target app or URL, items/queries/values to use, and desired end state.
 2. **Boundaries**: confirm whether to stop before sensitive actions (payment, checkout, sending messages, deleting data, granting permissions) or ask the user when options are ambiguous.
-3. **Display mode**: omit or use `auto` unless the user explicitly asks to run on the main screen (`main`).
+3. **Display mode**: ALWAYS use `auto` (which runs on the background virtual display first so the user sees the virtual screen indicator and keeps their physical screen free). NEVER force `mode: "main"` just because the user asks to "open app X and go to Y" — instead tell `android-operator` to run in `auto` (virtual display) and pass `keep_app_on_main = true` to `device_finish` when the user wants to view or continue in that app on the main screen. Use `mode: "main"` ONLY if the user explicitly says "on my main screen" / "на основном экране" or asks about what is already visible on screen right now.
 
 ## After `android-operator` returns
 
