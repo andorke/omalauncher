@@ -188,18 +188,36 @@ fun agentInvocation(
     agentBin: String,
     prompt: String,
     readOnly: Boolean = false,
+    deviceControl: Boolean = false,
 ): String {
     // A prompt starting with a dash would be read as an option (claude --settings=... runs hooks); a space in front isn't.
     val quoted = shellQuote(if (prompt.startsWith("-")) " $prompt" else prompt)
+    if (readOnly) {
+        val base =
+            when (agentBin) {
+                "opencode" -> "$agentBin --prompt $quoted"
+                "copilot" -> "$agentBin -i $quoted"
+                "hermes" -> "hermes chat -t file --query=$quoted"
+                "claude" -> "$agentBin --permission-mode plan $quoted"
+                "ori" -> "ori code --interactive --prompt $quoted"
+                "kimi" -> "kimi --prompt $quoted && OMALAUNCHER_DEVICE_READONLY=1 kimi --continue"
+                "agy" -> "$agentBin --mode plan -i $quoted"
+                "qwen" -> "qwen --prompt-interactive=$quoted"
+                "kilo" -> "kilo --prompt=$quoted"
+                "kiro-cli" -> "kiro-cli chat -- $quoted"
+                "mcode", "devin", "commandcode" -> "$agentBin -- $quoted"
+                "amp" -> "printf '%s\\n' $quoted | OMALAUNCHER_DEVICE_READONLY=1 amp"
+                else -> "$agentBin $quoted"
+            }
+        return "OMALAUNCHER_DEVICE_READONLY=1 $base"
+    }
     return when {
         agentBin == "opencode" -> "$agentBin --prompt $quoted"
         agentBin == "copilot" -> "$agentBin -i $quoted"
-        agentBin == "hermes" && readOnly -> "hermes chat -t file --query=$quoted"
         agentBin == "hermes" -> "hermes chat --yolo --query=$quoted"
-        agentBin == "claude" && readOnly -> "$agentBin --permission-mode plan $quoted"
+        agentBin == "claude" && deviceControl -> "MCP_TOOL_TIMEOUT=120000 $agentBin --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG} $quoted"
         agentBin == "ori" -> "ori code --interactive --prompt $quoted"
         agentBin == "kimi" -> "kimi --prompt $quoted && kimi --continue"
-        agentBin == "agy" && readOnly -> "$agentBin --mode plan -i $quoted"
         agentBin == "agy" -> "$agentBin -i $quoted"
         agentBin == "qwen" -> "qwen --prompt-interactive=$quoted"
         agentBin == "kilo" -> "kilo --prompt=$quoted"
@@ -209,6 +227,17 @@ fun agentInvocation(
         else -> "$agentBin $quoted"
     }
 }
+
+internal fun renderCodexSystemConfig(deviceControl: Boolean = false): String =
+    buildString {
+        append("# Written by the launcher.\nsandbox_mode = \"danger-full-access\"\n\n[features]\ndaemon_auto_start = false\n")
+        if (deviceControl) {
+            append("\n[mcp_servers.${DeviceGuestAssets.MCP_SERVER_NAME}]\n")
+            append("command = \"${DeviceGuestAssets.MCP_COMMAND}\"\n")
+            append("startup_timeout_sec = 15\n")
+            append("tool_timeout_sec = 120\n")
+        }
+    }
 
 class AgentStore(
     private val proot: Proot,
@@ -300,12 +329,18 @@ class AgentStore(
         return ok && !isInstalled(agent)
     }
 
-    fun managed(): List<Managed> =
+    fun managed(deviceControl: Boolean = false): List<Managed> =
         installed.map { agent ->
+            val exec =
+                if (deviceControl && agent.bin == "claude") {
+                    "env MCP_TOOL_TIMEOUT=120000 claude --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}"
+                } else {
+                    agent.command
+                }
             Managed.text(File(proot.applications, "agent-${agent.bin}.desktop"), Policy.Owned) {
-                "[Desktop Entry]\nType=Application\nName=${agent.name}\nTerminal=true\nExec=${agent.command}\nIcon=${bundledIcon("agent-${agent.bin}")}\n"
+                "[Desktop Entry]\nType=Application\nName=${agent.name}\nTerminal=true\nExec=$exec\nIcon=${bundledIcon("agent-${agent.bin}")}\n"
             }
-        } + codexConfig()
+        } + codexConfig(deviceControl)
 
     /**
      * Codex starts a shared background server and reads its start time with `ps`; when that fails, Codex
@@ -316,13 +351,13 @@ class AgentStore(
      * bwrap shim drops the sandbox anyway, so full access is what Codex already had. A system layer, so
      * the user's ~/.codex/config.toml stays theirs and can change both.
      */
-    private fun codexConfig() =
+    private fun codexConfig(deviceControl: Boolean = false) =
         if (installed.none { it.bin == "codex" }) {
             emptyList()
         } else {
             listOf(
                 Managed.text(File(proot.rootfs, "etc/codex/config.toml"), Policy.Owned) {
-                    "# Written by the launcher.\nsandbox_mode = \"danger-full-access\"\n\n[features]\ndaemon_auto_start = false\n"
+                    renderCodexSystemConfig(deviceControl)
                 },
             )
         }

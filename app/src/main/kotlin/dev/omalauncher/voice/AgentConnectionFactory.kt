@@ -14,6 +14,7 @@ class AgentConnectionFactory(
     private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-conn-write").apply { isDaemon = true } },
     private val killer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-conn-kill").apply { isDaemon = true } },
     private val dispatchOnMain: Boolean = true,
+    private val deviceControlAvailable: Boolean = false,
 ) {
     fun open(
         bin: String,
@@ -56,6 +57,7 @@ class AgentConnectionFactory(
                     }
                 },
                 prompt,
+                deviceControl = deviceControlAvailable,
             ) ?: return null
         val command = commandOverride ?: link.command(resume, effort)
         val started =

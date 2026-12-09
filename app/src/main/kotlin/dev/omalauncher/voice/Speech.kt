@@ -588,5 +588,11 @@ class Speech(
 
         /** The phone has one microphone, and a second recognizer would get nothing. */
         private var active: Speech? = null
+
+        @MainThread
+        fun cancelActive() {
+            active?.cancel()
+            active = null
+        }
     }
 }

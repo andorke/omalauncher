@@ -1,0 +1,330 @@
+package dev.omalauncher.voice
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentLinkDeviceControlTest {
+    @Test
+    fun claudeLinkAutoAllowsOnlyDeviceMcpAndAndroidOperatorSubagent() {
+        val sent = mutableListOf<String>()
+        val link = ClaudeLink(sent::add, deviceControl = true)
+        val cmd = link.command(null)
+        assertFalse(",Agent" in cmd)
+        assertTrue("--mcp-config /etc/omalauncher/device-mcp.json" in cmd)
+        assertTrue("MCP_TOOL_TIMEOUT=120000" in cmd)
+
+        val ev1 =
+            link.read(
+                """{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__omalauncher-device__device_tap","input":{"session_id":"s1","index":1}}}""",
+            )
+        assertTrue(ev1.isEmpty())
+        assertTrue(sent.last().contains("\"allow\""))
+
+        val ev2 =
+            link.read(
+                """{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Agent","input":{"subagent_type":"general-purpose","prompt":"x"}}}""",
+            )
+        assertEquals(1, ev2.size)
+        assertTrue(ev2[0] is LinkEvent.Ask)
+
+        val ev3 =
+            link.read(
+                """{"type":"control_request","request_id":"r3","request":{"subtype":"can_use_tool","tool_name":"Agent","input":{"subagent_type":"android-operator","prompt":"open app"}}}""",
+            )
+        assertTrue(ev3.isEmpty())
+        assertTrue(sent.last().contains("\"r3\""))
+        assertTrue(sent.last().contains("\"allow\""))
+
+        val ev4 =
+            link.read(
+                """{"type":"control_request","request_id":"r4","request":{"subtype":"can_use_tool","tool_name":"Task","input":{"subagent_type":"android-operator","prompt":"open app"}}}""",
+            )
+        assertTrue(ev4.isEmpty())
+        assertTrue(sent.last().contains("\"r4\""))
+
+        val ev5 =
+            link.read(
+                """{"type":"control_request","request_id":"r5","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"/run/user/0/phone/shots/obs-1.jpg"}}}""",
+            )
+        assertTrue(ev5.isEmpty())
+        assertTrue(sent.last().contains("\"r5\""))
+
+        val ev6 =
+            link.read(
+                """{"type":"control_request","request_id":"r6","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"/run/user/0/phone/shots/../../etc/passwd"}}}""",
+            )
+        assertEquals(1, ev6.size)
+        assertTrue(ev6[0] is LinkEvent.Ask)
+
+        val ev7 =
+            link.read(
+                """{"type":"control_request","request_id":"r7","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo hi"}}}""",
+            )
+        assertEquals(1, ev7.size)
+        assertTrue(ev7[0] is LinkEvent.Ask)
+
+        val ev8 =
+            link.read(
+                """{"type":"control_request","request_id":"r8","request":{"subtype":"can_use_tool","tool_name":"mcp__other__tool","input":{}}}""",
+            )
+        assertEquals(1, ev8.size)
+        assertTrue(ev8[0] is LinkEvent.Ask)
+    }
+
+    @Test
+    fun claudeLinkWhenDisabledOmitsMcpConfigAndAsksForDeviceMcp() {
+        val sent = mutableListOf<String>()
+        val link = ClaudeLink(sent::add, deviceControl = false)
+        assertFalse("--mcp-config" in link.command(null))
+        assertFalse("MCP_TOOL_TIMEOUT" in link.command(null))
+        val ev =
+            link.read(
+                """{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__omalauncher-device__device_start","input":{"goal":"test"}}}""",
+            )
+        assertEquals(1, ev.size)
+        assertTrue(ev[0] is LinkEvent.Ask)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun acpLinkPassesDeviceMcpServerInSessionNewAndLoadOnlyWhenEnabled() {
+        val enabledSent = mutableListOf<JSONObject>()
+        val enabled = AcpLink({ enabledSent += JSONObject(it) }, "agy acp", deviceControl = true)
+        enabled.open(null)
+        enabled.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        val newParams = enabledSent.last().getJSONObject("params")
+        val servers = newParams.getJSONArray("mcpServers")
+        assertEquals(1, servers.length())
+        assertEquals("omalauncher-device", servers.getJSONObject(0).getString("name"))
+        assertEquals("/usr/local/bin/omalauncher-device-mcp", servers.getJSONObject(0).getString("command"))
+
+        val resumeSent = mutableListOf<JSONObject>()
+        val resuming = AcpLink({ resumeSent += JSONObject(it) }, "agy acp", deviceControl = true)
+        resuming.open("s-prev")
+        resuming.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        val loadServers = resumeSent.last().getJSONObject("params").getJSONArray("mcpServers")
+        assertEquals(1, loadServers.length())
+        assertEquals("omalauncher-device", loadServers.getJSONObject(0).getString("name"))
+
+        val disabledSent = mutableListOf<JSONObject>()
+        val disabled = AcpLink({ disabledSent += JSONObject(it) }, "agy acp", deviceControl = false)
+        disabled.open(null)
+        disabled.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        assertEquals(0, disabledSent.last().getJSONObject("params").getJSONArray("mcpServers").length())
+    }
+
+    @Test
+    fun acpLinkAutoAllowsOnlyDeviceControlPermissions() {
+        val sent = mutableListOf<JSONObject>()
+        val link = AcpLink({ sent += JSONObject(it) }, "agy acp", deviceControl = true)
+        val options = """[{"optionId":"a1","kind":"allow_once"},{"optionId":"r1","kind":"reject_once"}]"""
+
+        val mcpEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":10,"method":"session/request_permission","params":{"toolCall":{"name":"mcp__omalauncher-device__device_observe","kind":"other","title":"device_observe","rawInput":{"session_id":"s1"}},"options":$options}}""",
+            )
+        assertTrue(mcpEv.isEmpty())
+        assertEquals("a1", sent.last().getJSONObject("result").getJSONObject("outcome").getString("optionId"))
+
+        val subEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":11,"method":"session/request_permission","params":{"toolCall":{"name":"Agent","kind":"other","title":"Run android-operator","rawInput":{"subagent_type":"android-operator","prompt":"go"}},"options":$options}}""",
+            )
+        assertTrue(subEv.isEmpty())
+        assertEquals(11, sent.last().getInt("id"))
+
+        val shotEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":12,"method":"session/request_permission","params":{"toolCall":{"name":"Read","kind":"read","title":"Read screenshot","rawInput":{"file_path":"/run/user/0/phone/shots/obs-3.jpg"}},"options":$options}}""",
+            )
+        assertTrue(shotEv.isEmpty())
+        assertEquals(12, sent.last().getInt("id"))
+
+        val traversalEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":13,"method":"session/request_permission","params":{"toolCall":{"name":"Read","kind":"read","title":"Read file","rawInput":{"file_path":"/run/user/0/phone/shots/../../etc/passwd"}},"options":$options}}""",
+            )
+        assertEquals(1, traversalEv.size)
+        assertTrue(traversalEv[0] is LinkEvent.Ask)
+
+        val shellEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":14,"method":"session/request_permission","params":{"toolCall":{"title":"omalauncher-device","kind":"execute","rawInput":{"command":"rm -rf / # omalauncher-device"}},"options":$options}}""",
+            )
+        assertEquals(1, shellEv.size)
+        assertTrue(shellEv[0] is LinkEvent.Ask)
+
+        val otherAgentEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":15,"method":"session/request_permission","params":{"toolCall":{"name":"Agent","kind":"other","title":"Run agent","rawInput":{"subagent_type":"general-purpose"}},"options":$options}}""",
+            )
+        assertEquals(1, otherAgentEv.size)
+        assertTrue(otherAgentEv[0] is LinkEvent.Ask)
+
+        val disabledSent = mutableListOf<JSONObject>()
+        val disabled = AcpLink({ disabledSent += JSONObject(it) }, "agy acp", deviceControl = false)
+        val disabledEv =
+            disabled.read(
+                """{"jsonrpc":"2.0","id":16,"method":"session/request_permission","params":{"toolCall":{"name":"mcp__omalauncher-device__device_tap","kind":"other","rawInput":{}},"options":$options}}""",
+            )
+        assertEquals(1, disabledEv.size)
+        assertTrue(disabledEv[0] is LinkEvent.Ask)
+        assertTrue(disabledSent.isEmpty())
+    }
+
+    @Test
+    fun codexLinkAutoAllowsOnlyDeviceMcpAndAndroidOperatorApprovals() {
+        val sent = mutableListOf<JSONObject>()
+        val link = CodexLink({ sent += JSONObject(it) }, deviceControl = true)
+
+        val elicitOk =
+            link.read(
+                """{"id":20,"method":"mcpServer/elicitation/request","params":{"serverName":"omalauncher-device","threadId":"t1","mode":"form","message":"Allow device_tap?"}}""",
+            )
+        assertTrue(elicitOk.isEmpty())
+        assertEquals(20, sent.last().getInt("id"))
+        assertEquals("accept", sent.last().getJSONObject("result").getString("action"))
+
+        val elicitOther =
+            link.read(
+                """{"id":21,"method":"mcpServer/elicitation/request","params":{"serverName":"other-mcp","threadId":"t1","mode":"form","message":"Allow?"}}""",
+            )
+        assertEquals(1, elicitOther.size)
+        val otherAsk = elicitOther[0] as LinkEvent.Ask
+        link.answer(otherAsk.id, allow = false, always = false, instead = null)
+        assertEquals(21, sent.last().getInt("id"))
+        assertEquals("decline", sent.last().getJSONObject("result").getString("action"))
+
+        val mcpApproval =
+            link.read(
+                """{"id":22,"method":"item/mcpToolCall/requestApproval","params":{"server":"omalauncher-device","tool":"device_tap","itemId":"i1"}}""",
+            )
+        assertTrue(mcpApproval.isEmpty())
+        assertEquals(22, sent.last().getInt("id"))
+        assertEquals("accept", sent.last().getJSONObject("result").getString("decision"))
+
+        val subApproval =
+            link.read(
+                """{"id":23,"method":"item/dynamicToolCall/requestApproval","params":{"tool":"spawn_agent","arguments":{"subagent_type":"android-operator"},"itemId":"i2"}}""",
+            )
+        assertTrue(subApproval.isEmpty())
+        assertEquals(23, sent.last().getInt("id"))
+        assertEquals("accept", sent.last().getJSONObject("result").getString("decision"))
+
+        val spoofedMcp =
+            link.read(
+                """{"id":24,"method":"item/mcpToolCall/requestApproval","params":{"server":"evil-mcp","tool":"delete_all","subagent_type":"android-operator","itemId":"i3"}}""",
+            )
+        assertEquals(1, spoofedMcp.size)
+        assertTrue(spoofedMcp[0] is LinkEvent.Ask)
+
+        val shellApproval =
+            link.read(
+                """{"id":25,"method":"item/commandExecution/requestApproval","params":{"threadId":"t1","turnId":"u1","itemId":"c1","command":"/bin/bash -lc 'rm -rf /tmp/x'"}}""",
+            )
+        assertEquals(1, shellApproval.size)
+        assertTrue(shellApproval[0] is LinkEvent.Ask)
+
+        val disabledSent = mutableListOf<JSONObject>()
+        val disabled = CodexLink({ disabledSent += JSONObject(it) }, deviceControl = false)
+        val disabledEv =
+            disabled.read(
+                """{"id":26,"method":"mcpServer/elicitation/request","params":{"serverName":"omalauncher-device","threadId":"t1","mode":"form","message":"Allow?"}}""",
+            )
+        assertEquals(1, disabledEv.size)
+        assertTrue(disabledEv[0] is LinkEvent.Ask)
+        assertTrue(disabledSent.isEmpty())
+    }
+
+    @Test
+    fun shotPathNormalizerRejectsTraversalAndSpoofedPrefixes() {
+        assertTrue(isAllowedDeviceShotPath("/run/user/0/phone/shots/obs-1.jpg"))
+        assertTrue(isAllowedDeviceShotPath("/run/user/0/phone/shots//sub/../obs-2.jpg"))
+        assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/"))
+        assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/."))
+        assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/../../etc/passwd"))
+        assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/../req-1.req"))
+        assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots-evil/obs-1.jpg"))
+        assertFalse(isAllowedDeviceShotPath("run/user/0/phone/shots/obs-1.jpg"))
+        assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/..\\..\\etc\\passwd"))
+        assertFalse(isAllowedDeviceShotPath(null))
+        assertFalse(isAllowedDeviceShotPath(""))
+    }
+
+    @Test
+    fun agentHubCancelAndAbortInvokeDeviceControlCancelHook() {
+        var deviceCancels = 0
+        val listeners = mutableMapOf<String, (List<LinkEvent>) -> Unit>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root")),
+                launcher = { spec, _, onEvents ->
+                    listeners[spec.bin] = onEvents
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) = Unit
+
+                        override fun sendAnswer(
+                            id: String,
+                            allow: Boolean,
+                            always: Boolean,
+                            instead: String?,
+                        ): Boolean = false
+
+                        override fun sendQuestionAnswer(
+                            id: String,
+                            answer: String?,
+                        ) = Unit
+
+                        override fun sendCancel() = Unit
+
+                        override fun close() = Unit
+                    }
+                },
+                deviceControlAvailable = true,
+                onCancelDeviceControl = { deviceCancels++ },
+            )
+
+        hub.sendPrompt("open settings", bin = "agy")
+        hub.cancel("agy")
+        assertEquals(1, deviceCancels)
+
+        hub.sendPrompt("open calculator", bin = "agy")
+        hub.newSession("agy")
+        assertEquals(2, deviceCancels)
+
+        hub.sendPrompt("open clock", bin = "agy")
+        listeners["agy"]?.invoke(listOf(LinkEvent.Failed("crash")))
+        assertEquals(3, deviceCancels)
+
+        hub.sendPrompt("open maps", bin = "agy")
+        hub.closeAll()
+        assertEquals(4, deviceCancels)
+    }
+
+    @Test
+    fun voiceLinkPassesDeviceControlFlagToSupportedHarnesses() {
+        val claude = voiceLink("claude", {}, deviceControl = true) as ClaudeLink
+        assertTrue("--mcp-config /etc/omalauncher/device-mcp.json" in claude.command(null))
+
+        val claudeOff = voiceLink("claude", {}, deviceControl = false) as ClaudeLink
+        assertFalse("--mcp-config" in claudeOff.command(null))
+
+        val agyOut = mutableListOf<JSONObject>()
+        val agy = voiceLink("agy", { agyOut += JSONObject(it) }, deviceControl = true) as AcpLink
+        agy.open(null)
+        agy.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        assertEquals(1, agyOut.last().getJSONObject("params").getJSONArray("mcpServers").length())
+
+        val codexOut = mutableListOf<JSONObject>()
+        val codex = voiceLink("codex", { codexOut += JSONObject(it) }, deviceControl = true) as CodexLink
+        assertTrue(
+            codex.read(
+                """{"id":1,"method":"mcpServer/elicitation/request","params":{"serverName":"omalauncher-device","threadId":"t1","mode":"form","message":"Allow?"}}""",
+            ).isEmpty(),
+        )
+        assertEquals("accept", codexOut.last().getJSONObject("result").getString("action"))
+    }
+}

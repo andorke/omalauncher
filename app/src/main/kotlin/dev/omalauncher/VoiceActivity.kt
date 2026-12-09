@@ -54,10 +54,12 @@ class VoiceActivity : InstantActivity() {
         super.onStart()
         if (isFinishing || shown) return
         shown = true
+        runtime.attachVoiceActivity(this)
         runtime.voice.opened()
     }
 
     override fun onStop() {
+        runtime.detachVoiceActivity(this)
         if (shown) {
             shown = false
             runtime.voice.closed()

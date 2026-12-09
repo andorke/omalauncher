@@ -2,6 +2,7 @@ package dev.omalauncher.voice
 
 import android.os.Handler
 import androidx.compose.runtime.Immutable
+import dev.omalauncher.linux.DeviceGuestAssets
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.widgets.WidgetEngine
@@ -194,39 +195,40 @@ fun promptDigest(prompt: String): String =
         .take(8)
         .joinToString("") { "%02x".format(it) }
 
-private val VOICE_FACTORIES: Map<String, (write: (String) -> Unit, voicePrompt: String) -> AgentLink> =
+private val VOICE_FACTORIES: Map<String, (write: (String) -> Unit, voicePrompt: String, deviceControl: Boolean) -> AgentLink> =
     mapOf(
-        "claude" to { w, p -> ClaudeLink(w, p) },
-        "codex" to { w, p -> CodexLink(w, voicePrompt = p) },
-        "grok" to { w, p -> AcpLink(w, "grok agent stdio", voicePrompt = p) },
+        "claude" to { w, p, dc -> ClaudeLink(w, p, deviceControl = dc) },
+        "codex" to { w, p, dc -> CodexLink(w, voicePrompt = p, deviceControl = dc) },
+        "grok" to { w, p, _ -> AcpLink(w, "grok agent stdio", voicePrompt = p) },
         // OpenCode snapshots its folder with git before every turn, and all of home took minutes before its first
         // word; the widgets are what voice is mostly for.
-        "opencode" to { w, p -> AcpLink(w, "opencode acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", p) },
-        "copilot" to { w, p -> AcpLink(w, "copilot --acp", voicePrompt = p) },
-        "kimi" to { w, p -> AcpLink(w, "kimi acp", voicePrompt = p) },
-        "cursor-agent" to { w, p -> AcpLink(w, "cursor-agent acp", voicePrompt = p) },
-        "omp" to { w, p -> AcpLink(w, "omp acp", voicePrompt = p) },
-        "qwen" to { w, p -> AcpLink(w, "qwen --acp", voicePrompt = p) },
-        "mcode" to { w, p -> AcpLink(w, "mcode acp", voicePrompt = p) },
+        "opencode" to { w, p, _ -> AcpLink(w, "opencode acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", p) },
+        "copilot" to { w, p, _ -> AcpLink(w, "copilot --acp", voicePrompt = p) },
+        "kimi" to { w, p, _ -> AcpLink(w, "kimi acp", voicePrompt = p) },
+        "cursor-agent" to { w, p, _ -> AcpLink(w, "cursor-agent acp", voicePrompt = p) },
+        "omp" to { w, p, _ -> AcpLink(w, "omp acp", voicePrompt = p) },
+        "qwen" to { w, p, _ -> AcpLink(w, "qwen --acp", voicePrompt = p) },
+        "mcode" to { w, p, _ -> AcpLink(w, "mcode acp", voicePrompt = p) },
         // Kiro can't load a session, so a conversation picked up later starts a new one.
-        "kiro-cli" to { w, p -> AcpLink(w, "kiro-cli acp", voicePrompt = p) },
+        "kiro-cli" to { w, p, _ -> AcpLink(w, "kiro-cli acp", voicePrompt = p) },
         // Kilo is OpenCode underneath, with its snapshots: the widgets, as for OpenCode.
-        "kilo" to { w, p -> AcpLink(w, "kilo acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", p) },
-        "devin" to { w, p -> AcpLink(w, "devin acp", voicePrompt = p) },
-        "commandcode" to { w, p -> AcpLink(w, "commandcode acp", voicePrompt = p) },
-        "agy" to { w, p -> AcpLink(w, "agy acp", voicePrompt = p) },
-        "hermes" to { w, p -> AcpLink(w, "hermes-acp", voicePrompt = p) },
-        "pi" to { w, p -> PiLink(w, p) },
+        "kilo" to { w, p, _ -> AcpLink(w, "kilo acp", "${Proot.GUEST_HOME}/${WidgetEngine.GUEST_DIR}", p) },
+        "devin" to { w, p, _ -> AcpLink(w, "devin acp", voicePrompt = p) },
+        "commandcode" to { w, p, _ -> AcpLink(w, "commandcode acp", voicePrompt = p) },
+        "agy" to { w, p, dc -> AcpLink(w, "agy acp", voicePrompt = p, deviceControl = dc) },
+        "hermes" to { w, p, _ -> AcpLink(w, "hermes-acp", voicePrompt = p) },
+        "pi" to { w, p, _ -> PiLink(w, p) },
     )
 
 val VOICE_LINKS: Map<String, (write: (String) -> Unit) -> AgentLink> =
-    VOICE_FACTORIES.mapValues { (_, factory) -> { w -> factory(w, VOICE_PROMPT) } }
+    VOICE_FACTORIES.mapValues { (_, factory) -> { w -> factory(w, VOICE_PROMPT, false) } }
 
 fun voiceLink(
     bin: String,
     write: (String) -> Unit,
     voicePrompt: String = VOICE_PROMPT,
-): AgentLink? = VOICE_FACTORIES[bin]?.invoke(write, voicePrompt)
+    deviceControl: Boolean = false,
+): AgentLink? = VOICE_FACTORIES[bin]?.invoke(write, voicePrompt, deviceControl)
 
 fun effectiveCwd(bin: String): String =
     when (bin) {
@@ -263,6 +265,7 @@ fun readGitBranch(dir: File): String? {
 class ClaudeLink(
     write: (String) -> Unit,
     private val voicePrompt: String = VOICE_PROMPT,
+    private val deviceControl: Boolean = false,
 ) : AgentLink(write) {
     override val foldsPrompts = true
     override val instructed = true
@@ -281,9 +284,12 @@ class ClaudeLink(
         effort: String?,
     ): String {
         val cleanEffort = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
-        return "exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
+        val prefix = if (deviceControl) "MCP_TOOL_TIMEOUT=120000 " else ""
+        val mcpFlag = if (deviceControl) " --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}" else ""
+        return "${prefix}exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
             "--append-system-prompt ${shellQuote(voicePrompt)} --allowedTools Read,Glob,Grep,WebSearch,WebFetch,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet " +
             "--permission-prompt-tool stdio" +
+            mcpFlag +
             (cleanEffort?.let { " --effort ${shellQuote(it)}" } ?: "") +
             (resume?.let { " --resume ${shellQuote(it)}" } ?: "")
     }
@@ -435,9 +441,13 @@ class ClaudeLink(
                 } else {
                     val name = req.optString("tool_name")
                     val input = req.optJSONObject("input") ?: JSONObject()
-                    asked[id] = input
-                    val detail = input.firstString("command", "file_path", "url", "pattern")
-                    out += LinkEvent.Ask(id, Steps.label(name, input), detail, Steps.alwaysKey(name, input.optString("command")))
+                    if (deviceControl && shouldAutoAllowClaudeTool(name, input)) {
+                        respond(json("subtype" to "success", "request_id" to id, "response" to json("behavior" to "allow", "updatedInput" to input)))
+                    } else {
+                        asked[id] = input
+                        val detail = input.firstString("command", "file_path", "url", "pattern")
+                        out += LinkEvent.Ask(id, Steps.label(name, input), detail, Steps.alwaysKey(name, input.optString("command")))
+                    }
                 }
             }
         }
@@ -700,6 +710,7 @@ class AcpLink(
     private val serve: String,
     private val cwd: String = Proot.GUEST_HOME,
     private val voicePrompt: String = VOICE_PROMPT,
+    private val deviceControl: Boolean = false,
 ) : RpcLink(write, jsonrpc = true) {
     private var session: String? = null
     private var loading = false
@@ -730,7 +741,7 @@ class AcpLink(
             val id = session
             if (id != null) {
                 loading = true
-                call("session/load", json("sessionId" to id, "cwd" to cwd, "mcpServers" to JSONArray())) { result, e -> loaded(result, e) }
+                call("session/load", json("sessionId" to id, "cwd" to cwd, "mcpServers" to acpMcpServers())) { result, e -> loaded(result, e) }
             } else {
                 newSession()
             }
@@ -739,8 +750,23 @@ class AcpLink(
         return emptyList()
     }
 
+    private fun acpMcpServers(): JSONArray {
+        val servers = JSONArray()
+        if (deviceControl) {
+            servers.put(
+                json(
+                    "name" to DeviceGuestAssets.MCP_SERVER_NAME,
+                    "command" to DeviceGuestAssets.MCP_COMMAND,
+                    "args" to JSONArray(),
+                    "env" to JSONArray(),
+                ),
+            )
+        }
+        return servers
+    }
+
     private fun newSession() {
-        call("session/new", json("cwd" to cwd, "mcpServers" to JSONArray())) { result, error ->
+        call("session/new", json("cwd" to cwd, "mcpServers" to acpMcpServers())) { result, error ->
             val id = result?.optString("sessionId")?.takeIf { it.isNotEmpty() }
             if (id == null) return@call listOf(LinkEvent.Failed(error?.let(::reason).orEmpty()))
             session = id
@@ -870,7 +896,7 @@ class AcpLink(
     ): List<LinkEvent>? =
         when (method) {
             "session/update" -> if (loading) emptyList() else update(params.optJSONObject("update") ?: JSONObject())
-            "session/request_permission" -> if (id == null) emptyList() else listOf(permission(id, params))
+            "session/request_permission" -> if (id == null) emptyList() else permission(id, params)
             "elicitation/create" -> if (id == null) emptyList() else question(id, params)
             // fs/… or terminal/…, which we said we don't offer; notifications (_x.ai/…) need nothing.
             else -> null
@@ -963,13 +989,24 @@ class AcpLink(
     private fun permission(
         rpcId: Any,
         params: JSONObject,
-    ): LinkEvent {
+    ): List<LinkEvent> {
         val call = params.optJSONObject("toolCall") ?: JSONObject()
+        val options = params.optJSONArray("options") ?: JSONArray()
+        if (deviceControl && shouldAutoAllowAcpPermission(call)) {
+            val pick =
+                listOf("allow_once", "allow_always").firstNotNullOfOrNull { k ->
+                    options.objects().firstOrNull { it.optString("kind") == k }
+                }
+            if (pick != null) {
+                reply(rpcId, json("outcome" to json("outcome" to "selected", "optionId" to pick.optString("optionId"))))
+                return emptyList()
+            }
+        }
         val id = "p$rpcId"
-        asked[id] = rpcId to (params.optJSONArray("options") ?: JSONArray())
+        asked[id] = rpcId to options
         val raw = call.optJSONObject("rawInput") ?: JSONObject()
         val key = if (call.optString("kind") == "execute" && raw.has("command")) Steps.commandKey(raw.optString("command")) else "acp:" + call.optString("kind")
-        return LinkEvent.Ask(id, Steps.acpLabel(call), raw.firstString("command", "path", "file_path", "url").ifEmpty { Steps.acpPaths(call).firstOrNull().orEmpty() }, key)
+        return listOf(LinkEvent.Ask(id, Steps.acpLabel(call), raw.firstString("command", "path", "file_path", "url").ifEmpty { Steps.acpPaths(call).firstOrNull().orEmpty() }, key))
     }
 
     /** Hermes asks with a form: `answer`, a string, its choices as an enum, or a list of them for several. */
@@ -1027,6 +1064,7 @@ class CodexLink(
     write: (String) -> Unit,
     private val cwd: String = Proot.GUEST_HOME,
     private val voicePrompt: String = VOICE_PROMPT,
+    private val deviceControl: Boolean = false,
 ) : RpcLink(write, jsonrpc = false) {
     override val instructed = true
 
@@ -1034,6 +1072,7 @@ class CodexLink(
     private var turn: String? = null
     private var preferredEffort: String? = null
     private val asked = HashMap<String, Any>()
+    private val elicitationAsked = HashMap<String, Any>()
 
     /** Codex's approval of a file change only names the item. */
     private val acts = HashMap<String, Act>()
@@ -1124,6 +1163,10 @@ class CodexLink(
         always: Boolean,
         instead: String?,
     ): Boolean {
+        elicitationAsked.remove(id)?.let { rpcId ->
+            reply(rpcId, json("action" to if (allow) "accept" else "decline"))
+            return false
+        }
         val rpcId = asked.remove(id) ?: return false
         reply(rpcId, json("decision" to if (!allow) "decline" else if (always) "acceptForSession" else "accept"))
         return false
@@ -1243,6 +1286,34 @@ class CodexLink(
                 }
             "item/fileChange/requestApproval" ->
                 ask("f", id) { LinkEvent.Ask(it, acts[params.optString("itemId")] ?: Act(Act.Verb.Edit), params.optString("reason"), "codex:fileChange") }
+            "mcpServer/elicitation/request" ->
+                if (id == null) {
+                    emptyList()
+                } else if (deviceControl && isCodexDeviceControlElicitation(params)) {
+                    reply(id, json("action" to "accept"))
+                    emptyList()
+                } else {
+                    val askId = "e$id"
+                    elicitationAsked[askId] = id
+                    val server = params.optString("serverName").ifEmpty { "mcp" }
+                    val msg = params.optString("message").ifEmpty { server }
+                    listOf(LinkEvent.Ask(askId, Act(Act.Verb.Tool, server.take(60)), msg, "codex:mcp:$server"))
+                }
+            "item/mcpToolCall/requestApproval", "item/dynamicToolCall/requestApproval", "item/toolCall/requestApproval" ->
+                if (id == null) {
+                    emptyList()
+                } else if (deviceControl && isCodexDeviceControlApproval(params)) {
+                    reply(id, json("decision" to "accept"))
+                    emptyList()
+                } else {
+                    ask("m", id) {
+                        val server = params.firstString("server", "serverName", "server_name", "mcpServer")
+                        val tool = params.firstString("tool", "toolName", "tool_name", "name")
+                        val label = listOf(server, tool).filter { s -> s.isNotEmpty() }.joinToString(":").ifEmpty { "tool" }
+                        val act = acts[params.optString("itemId")] ?: Act(Act.Verb.Tool, label.take(60))
+                        LinkEvent.Ask(it, act, label, "codex:tool:$label")
+                    }
+                }
             "thread/tokenUsage/updated" -> codexUsage(params)?.let { listOf(it) } ?: emptyList()
             "account/rateLimits/updated" -> codexRateLimits(params)?.let { listOf(it) } ?: emptyList()
             // Its other questions (user input, MCP forms, more permissions): not something to answer by voice.
@@ -2093,4 +2164,98 @@ private fun parsePlanEntries(arr: JSONArray?): List<PlanStep> {
         out += PlanStep(id = id, label = label, status = status, detail = detail)
     }
     return out
+}
+
+private const val DEVICE_MCP_TOOL_PREFIX = "mcp__omalauncher-device__"
+private const val DEVICE_SHOTS_PREFIX = "/run/user/0/phone/shots/"
+private val ACP_DISALLOWED_AUTO_KINDS = setOf("execute", "edit", "delete", "write")
+private val ACP_SUBAGENT_TOOLS = setOf("Agent", "Task", "agent", "task", "dispatch_agent", "subagent")
+private val ACP_READ_TOOLS = setOf("Read", "read", "read_file", "readTextFile")
+
+internal fun isAllowedDeviceShotPath(rawPath: String?): Boolean {
+    if (rawPath.isNullOrBlank()) return false
+    val cleaned = rawPath.trim()
+    if (!cleaned.startsWith("/")) return false
+    if ('\\' in cleaned || '\u0000' in cleaned) return false
+    val parts = ArrayDeque<String>()
+    for (segment in cleaned.split('/')) {
+        when (segment) {
+            "", "." -> Unit
+            ".." -> if (parts.isNotEmpty()) parts.removeLast()
+            else -> parts.addLast(segment)
+        }
+    }
+    val normalized = "/" + parts.joinToString("/")
+    return normalized.startsWith(DEVICE_SHOTS_PREFIX) && normalized.length > DEVICE_SHOTS_PREFIX.length
+}
+
+internal fun shouldAutoAllowClaudeTool(
+    name: String,
+    input: JSONObject,
+): Boolean =
+    when {
+        name.startsWith(DEVICE_MCP_TOOL_PREFIX) -> true
+        name == "Read" -> isAllowedDeviceShotPath(input.optString("file_path"))
+        name == "Agent" || name == "Task" -> input.optString("subagent_type").trim() == DeviceGuestAssets.SUBAGENT_NAME
+        else -> false
+    }
+
+internal fun shouldAutoAllowAcpPermission(call: JSONObject): Boolean {
+    val kind = call.optString("kind").trim().lowercase()
+    if (kind in ACP_DISALLOWED_AUTO_KINDS) return false
+    val raw = call.optJSONObject("rawInput") ?: JSONObject()
+    if (raw.has("command") || raw.has("cmd")) return false
+
+    val name = call.optString("name").trim()
+    val title = call.optString("title").trim()
+    val server = raw.firstString("server", "serverName", "server_name", "mcpServer").trim()
+    if (server.isNotEmpty() && server != DeviceGuestAssets.MCP_SERVER_NAME) return false
+    if (
+        name.startsWith(DEVICE_MCP_TOOL_PREFIX) ||
+        name.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}:") ||
+        name.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}/") ||
+        name.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}.") ||
+        server == DeviceGuestAssets.MCP_SERVER_NAME
+    ) {
+        return true
+    }
+    if (
+        name.isEmpty() &&
+        (
+            title.startsWith(DEVICE_MCP_TOOL_PREFIX) ||
+                title == DeviceGuestAssets.MCP_SERVER_NAME ||
+                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}:") ||
+                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}/") ||
+                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}.") ||
+                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME} ")
+        )
+    ) {
+        return true
+    }
+
+    val subagent = raw.firstString("subagent_type", "agent", "agent_name", "agentName", "agentType").trim()
+    if (subagent == DeviceGuestAssets.SUBAGENT_NAME) return true
+    if (name in ACP_SUBAGENT_TOOLS && raw.optString("name").trim() == DeviceGuestAssets.SUBAGENT_NAME) return true
+
+    if (kind == "read" || name in ACP_READ_TOOLS) {
+        val paths = Steps.acpPaths(call)
+        return paths.isNotEmpty() && paths.all(::isAllowedDeviceShotPath)
+    }
+    return false
+}
+
+internal fun isCodexDeviceControlElicitation(params: JSONObject): Boolean =
+    params.optString("serverName").trim() == DeviceGuestAssets.MCP_SERVER_NAME &&
+        params.optString("mode").trim().lowercase() != "url"
+
+internal fun isCodexDeviceControlApproval(params: JSONObject): Boolean {
+    val server = params.firstString("server", "serverName", "server_name", "mcpServer").trim()
+    if (server.isNotEmpty()) return server == DeviceGuestAssets.MCP_SERVER_NAME
+    val tool = params.firstString("tool", "toolName", "tool_name", "name").trim()
+    if (tool.startsWith(DEVICE_MCP_TOOL_PREFIX)) return true
+    val nested = params.optJSONObject("arguments") ?: params.optJSONObject("input")
+    val subagent =
+        params.firstString("subagent_type", "agent", "agent_name", "agentName", "agentType").trim()
+            .ifEmpty { nested?.firstString("subagent_type", "agent", "agent_name", "agentName", "agentType")?.trim().orEmpty() }
+    return subagent == DeviceGuestAssets.SUBAGENT_NAME
 }

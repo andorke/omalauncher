@@ -1,0 +1,27 @@
+---
+name: android-device-control
+description: Control Android apps and device UI on this phone (open apps, search, browse screens, fill forms, add items to cart, change app settings). Use whenever the user asks to perform an interactive task inside an Android app rather than using a direct CLI shortcut.
+---
+
+# Android Device Control
+
+Always delegate interactive Android UI tasks to the `android-operator` subagent instead of calling `device_*` MCP tools directly from the main conversation. Delegating keeps screenshots, observation trees, and step-by-step UI loops out of the main chat context.
+
+## When to use
+
+- Delegate to `android-operator` when the request requires navigating or acting inside an Android app (e.g. searching products, adding items to a cart, checking in-app state, changing app or system UI settings).
+- Prefer direct `omalauncher` CLI commands when a non-UI shortcut already covers the task (battery, volume, clipboard, notifications, calendar, SMS, contacts, media, launching a URL without interaction).
+
+## How to delegate
+
+Invoke subagent `android-operator` with a concise, self-contained task brief containing:
+
+1. **Goal**: the exact target app or URL, items/queries/values to use, and desired end state.
+2. **Boundaries**: confirm whether to stop before sensitive actions (payment, checkout, sending messages, deleting data, granting permissions) or ask the user when options are ambiguous.
+3. **Display mode**: omit or use `auto` unless the user explicitly asks to run on the main screen (`main`).
+
+## After `android-operator` returns
+
+- Summarize the final outcome concisely for the user: what succeeded, key observed details, or why the task stopped (`handed_off_to_user`, `approval_denied`, `secure_black_frame`, `stopped_by_user`, or `needs_user`).
+- Do not repeat raw UI dumps, screenshot paths, or internal tool traces in the final reply.
+- If the user asks a follow-up UI action on the phone, delegate again to `android-operator`.

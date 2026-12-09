@@ -44,6 +44,7 @@ class VoiceSession(
     private val agents: AgentStore,
     private val speaker: Speaker,
     private val hub: AgentHub? = null,
+    private val deviceControlAvailable: Boolean = false,
     private val keepHubAlive: () -> Boolean = { true },
 ) {
     enum class Phase { Off, Starting, Idle, Thinking, Working, Approval }
@@ -256,6 +257,19 @@ class VoiceSession(
 
     var typing by mutableStateOf(false)
         private set
+
+    var sttPausedForDeviceControl by mutableStateOf(false)
+        private set
+
+    fun pauseSttForDeviceControl() {
+        sttPausedForDeviceControl = true
+        Speech.cancelActive()
+        speaker.stop()
+    }
+
+    fun resumeSttAfterDeviceControl() {
+        sttPausedForDeviceControl = false
+    }
 
     private var toldTyping = false
 
@@ -863,7 +877,7 @@ class VoiceSession(
         val a = agent ?: return
         var to: Process? = null
         val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home))
-        val l = voiceLink(a.bin, { line -> to?.let { p -> writer.execute { write(p, line) } } }, prompt) ?: return
+        val l = voiceLink(a.bin, { line -> to?.let { p -> writer.execute { write(p, line) } } }, prompt, deviceControl = deviceControlAvailable) ?: return
         link = l
         toldTyping = false
         sent = 0

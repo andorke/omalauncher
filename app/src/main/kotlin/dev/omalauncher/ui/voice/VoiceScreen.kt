@@ -241,6 +241,7 @@ fun VoiceScreen(
     // A recognizer may have been installed or picked meanwhile.
     val canHear = remember(shown) { speech.available }
     LaunchedEffect(shown) { if (!shown) speech.cancel() }
+    LaunchedEffect(session.sttPausedForDeviceControl) { if (session.sttPausedForDeviceControl) speech.cancel() }
     LaunchedEffect(session.voiceAgents.map { it.bin }) { session.wake() }
 
     fun listen() {
@@ -261,7 +262,7 @@ fun VoiceScreen(
 
     LaunchedEffect(opens) {
         while (session.phase == Phase.Starting) delay(100)
-        if (session.agent != null && canHear && !typing && !speech.listening) talk()
+        if (session.agent != null && canHear && !typing && !speech.listening && !session.sttPausedForDeviceControl) talk()
     }
     LaunchedEffect(typing, session.agent != null) { if (typing && session.agent != null) runCatching { field.requestFocus() } }
 
