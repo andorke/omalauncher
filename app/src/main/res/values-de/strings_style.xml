@@ -195,4 +195,24 @@
     <string name="style_shape_cookie4">keks 4</string>
     <string name="style_shape_cookie7">keks 7</string>
     <string name="style_shape_arch">bogen</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">Leitet OpenCode über eine lokale Host-Bridge an GigaChat-4 weiter. Deine Zugangsdaten bleiben verschlüsselt auf Android außerhalb von Linux.</string>
+    <string name="agents_gigachat_enabled">aktivieren</string>
+    <string name="agents_gigachat_on">an</string>
+    <string name="agents_gigachat_off">aus</string>
+    <string name="agents_gigachat_contour">umgebung</string>
+    <string name="agents_gigachat_model">modell</string>
+    <string name="agents_gigachat_default">als standardmodell nutzen</string>
+    <string name="agents_gigachat_login">login</string>
+    <string name="agents_gigachat_password">passwort</string>
+    <string name="agents_gigachat_password_saved">gespeichert · leer lassen zum behalten</string>
+    <string name="agents_gigachat_test">testen</string>
+    <string name="agents_gigachat_testing">prüft…</string>
+    <string name="agents_gigachat_clear">löschen</string>
+    <string name="agents_gigachat_save">speichern</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">verbunden · %1$d modelle (%2$s)</string>
+    <string name="agents_gigachat_test_failed">fehlgeschlagen: %1$s</string>
+    <string name="agents_gigachat_save_failed">konnte nicht speichern: %1$s</string>
 </resources>

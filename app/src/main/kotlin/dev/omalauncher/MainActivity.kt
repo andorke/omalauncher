@@ -125,6 +125,9 @@ class MainActivity : ComponentActivity() {
     /** Debug builds: `--es exec foot`, or `--es theme kanagawa` (scripts/collage-captures.sh). */
     private fun handleDebugExec(intent: Intent) {
         if (!BuildConfig.DEBUG) return
+        if (intent.getBooleanExtra("sync_gigachat", false)) {
+            lifecycleScope.launch(Dispatchers.IO) { runtime.gigaChat.applyDebugImportNow() }
+        }
         intent.getStringExtra("exec")?.let(runtime::launchApp)
         intent.getStringExtra("theme")?.let { name ->
             lifecycleScope.launch {

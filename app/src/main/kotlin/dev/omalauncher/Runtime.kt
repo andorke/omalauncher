@@ -29,6 +29,7 @@ import dev.omalauncher.linux.FILES_COMMAND
 import dev.omalauncher.linux.TERMINAL_COMMAND
 import dev.omalauncher.linux.VOICE_COMMAND
 import dev.omalauncher.linux.Gpu
+import dev.omalauncher.linux.GigaChatController
 import dev.omalauncher.linux.LinuxApp
 import dev.omalauncher.linux.LinuxDns
 import dev.omalauncher.linux.LinuxState
@@ -119,6 +120,7 @@ import dev.omalauncher.apps.AppUsage
 import dev.omalauncher.apps.androidAppKey
 import dev.omalauncher.apps.androidShortcutKey
 import dev.omalauncher.linux.LinuxAppCatalog
+import dev.omalauncher.overlay.OverlayDiagnostics
 import dev.omalauncher.storage.LauncherData
 import dev.omalauncher.overlay.OverlayDiagnostics
 import dev.omalauncher.storage.PhoneFolders
@@ -134,6 +136,7 @@ class Runtime(
     val keyboard = KeyboardBridge(wm, guestImages)
     val terminals = TerminalTiles(this)
     val style = StyleStore(context)
+    val overlay = OverlayDiagnostics(BuildConfig.DEBUG)
     val terminalFont = TerminalFont(proot, style)
     val overlay = OverlayDiagnostics(BuildConfig.DEBUG)
     val launcherFont = LauncherFont(proot, style, context.resources).also { it.restore() }
@@ -161,6 +164,16 @@ class Runtime(
     /** `omalauncher` in the guest; `phone` is its old name. */
     internal val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }, { assistantTasks.tasksBridge }) }
     val proxyBridge by lazy { ProxyBridge(context, proot, scope) }
+
+    private val gigaChatLazy: Lazy<GigaChatController> =
+        lazy {
+            GigaChatController.create(context, proot) { linux }.also { controller ->
+                controller.onSessionInvalidated = {
+                    if (agentHubLazy.isInitialized()) agentHub.release("opencode")
+                }
+            }
+        }
+    val gigaChat: GigaChatController by gigaChatLazy
 
     /** Computers linked through the Omarchy plugin, over SSH to the guest. */
     val computerLink: ComputerLink by lazy { ComputerLink(context, proot, widgets, themes, scope, { deviceSync.devices.isNotEmpty() }).also { it.onPauseChanged = { deviceSync.pauseChanged() } } }
@@ -247,6 +260,7 @@ class Runtime(
     fun expandNotificationShade() = notificationShade.expand()
 
     init {
+        proot.extraEnv = { if (gigaChatLazy.isInitialized()) gigaChat.bridgeEnv() else emptyList() }
         agents.release = { agent ->
             val releasedHub = agentHubLazy.isInitialized() && agentHub.release(agent.bin)
             val releasedVoice = voiceSession.isInitialized() && voice.release(agent.bin)
@@ -398,6 +412,7 @@ class Runtime(
             withContext(Dispatchers.IO) {
                 launcherFiles.sync()
                 agents.load()
+                gigaChat.load()
             }
             if (bootstrap.wanted) scope.launch { linuxApps.refresh() } else linuxApps.listed = true
             widgets.start()
@@ -472,6 +487,7 @@ class Runtime(
                 audio.stop()
                 sessionBus.stop()
                 proxyBridge.stop()
+                if (gigaChatLazy.isInitialized()) gigaChat.stop()
                 computerLink.linuxChanged(false)
                 deviceSync.linuxChanged(false)
                 withContext(Dispatchers.IO) { proot.stop() }
@@ -525,6 +541,7 @@ class Runtime(
                 audio.stop()
                 sessionBus.stop()
                 proxyBridge.stop()
+                if (gigaChatLazy.isInitialized()) gigaChat.stop()
                 computerLink.linuxChanged(false)
                 deviceSync.linuxChanged(false)
                 withContext(Dispatchers.IO) { proot.killAll() }
@@ -586,6 +603,7 @@ class Runtime(
             audio.start()
             sessionBus.start()
             proxyBridge.start()
+            gigaChat.onLinuxReady()
             synchronized(server) { server.input.setKeymap(proot.keymap.path) }
             agents.load()
         }

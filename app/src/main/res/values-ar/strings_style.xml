@@ -240,4 +240,24 @@
     <string name="style_shape_cookie4">بسكويت 4</string>
     <string name="style_shape_cookie7">بسكويت 7</string>
     <string name="style_shape_arch">قوس</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">يوجّه OpenCode إلى GigaChat-4 عبر جسر محلي على Android. تبقى بيانات الدخول مشفّرة خارج Linux.</string>
+    <string name="agents_gigachat_enabled">تفعيل</string>
+    <string name="agents_gigachat_on">مفعّل</string>
+    <string name="agents_gigachat_off">معطّل</string>
+    <string name="agents_gigachat_contour">البيئة</string>
+    <string name="agents_gigachat_model">النموذج</string>
+    <string name="agents_gigachat_default">استخدام كنموذج افتراضي</string>
+    <string name="agents_gigachat_login">اسم المستخدم</string>
+    <string name="agents_gigachat_password">كلمة المرور</string>
+    <string name="agents_gigachat_password_saved">محفوظة · اتركه فارغاً للإبقاء عليها</string>
+    <string name="agents_gigachat_test">اختبار</string>
+    <string name="agents_gigachat_testing">جارٍ الاختبار…</string>
+    <string name="agents_gigachat_clear">مسح</string>
+    <string name="agents_gigachat_save">حفظ</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">متصل · %1$d نماذج (%2$s)</string>
+    <string name="agents_gigachat_test_failed">فشل: %1$s</string>
+    <string name="agents_gigachat_save_failed">تعذّر الحفظ: %1$s</string>
 </resources>

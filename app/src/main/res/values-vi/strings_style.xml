@@ -230,4 +230,24 @@
     <string name="style_shape_cookie4">bánh 4</string>
     <string name="style_shape_cookie7">bánh 7</string>
     <string name="style_shape_arch">vòm</string>
+    <string name="agents_gigachat">gigachat</string>
+    <string name="agents_gigachat_title">opencode · gigachat</string>
+    <string name="agents_gigachat_intro">Định tuyến OpenCode tới GigaChat-4 qua cầu nối cục bộ trên Android. Thông tin đăng nhập được mã hóa bên ngoài Linux.</string>
+    <string name="agents_gigachat_enabled">bật</string>
+    <string name="agents_gigachat_on">bật</string>
+    <string name="agents_gigachat_off">tắt</string>
+    <string name="agents_gigachat_contour">môi trường</string>
+    <string name="agents_gigachat_model">mô hình</string>
+    <string name="agents_gigachat_default">đặt làm mô hình mặc định</string>
+    <string name="agents_gigachat_login">tài khoản</string>
+    <string name="agents_gigachat_password">mật khẩu</string>
+    <string name="agents_gigachat_password_saved">đã lưu · để trống nếu giữ nguyên</string>
+    <string name="agents_gigachat_test">kiểm tra</string>
+    <string name="agents_gigachat_testing">đang kiểm tra…</string>
+    <string name="agents_gigachat_clear">xóa</string>
+    <string name="agents_gigachat_save">lưu</string>
+    <string name="agents_gigachat_status_active">GigaChat · %1$s · %2$s</string>
+    <string name="agents_gigachat_test_ok">đã kết nối · %1$d mô hình (%2$s)</string>
+    <string name="agents_gigachat_test_failed">lỗi: %1$s</string>
+    <string name="agents_gigachat_save_failed">không thể lưu: %1$s</string>
 </resources>

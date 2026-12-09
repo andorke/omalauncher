@@ -39,6 +39,8 @@ class Proot(
 
     @Volatile var graphicsEnv: List<String> = SOFTWARE_ENV
 
+    @Volatile var extraEnv: () -> List<String> = { emptyList() }
+
     private val prefs = LauncherData.prefs(context)
 
     var cpuPinning by mutableStateOf(prefs.getBoolean(CPU_PINNING, true))
@@ -221,7 +223,7 @@ class Proot(
                 "QT_QPA_PLATFORM=wayland",
                 "MOZ_ENABLE_WAYLAND=1",
                 "SDL_VIDEODRIVER=wayland",
-            ) + graphicsEnv +
+            ) + graphicsEnv + extraEnv() +
             // Only once the library is there: the dynamic linker complains on every start about one it can't find.
             (if (cpuPinning && fastLane.isFile) listOf("LD_PRELOAD=$FAST_LANE") else emptyList()) +
             listOf("/bin/sh", "-c", script)
