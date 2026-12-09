@@ -129,7 +129,6 @@ import dev.omalauncher.apps.androidShortcutKey
 import dev.omalauncher.linux.LinuxAppCatalog
 import dev.omalauncher.overlay.OverlayDiagnostics
 import dev.omalauncher.storage.LauncherData
-import dev.omalauncher.overlay.OverlayDiagnostics
 import dev.omalauncher.storage.PhoneFolders
 import dev.omalauncher.ui.applyDotIconLook
 
@@ -145,7 +144,6 @@ class Runtime(
     val style = StyleStore(context)
     val overlay = OverlayDiagnostics(BuildConfig.DEBUG)
     val terminalFont = TerminalFont(proot, style)
-    val overlay = OverlayDiagnostics(BuildConfig.DEBUG)
     val launcherFont = LauncherFont(proot, style, context.resources).also { it.restore() }
     val gestures = Gestures(context, style)
     val linuxApps = LinuxAppCatalog(context, proot)
