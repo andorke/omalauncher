@@ -1076,6 +1076,9 @@ fun AgentDeckView(
 
                 if (snapActive) {
                     val snapSpherePool = remember { ArrayList<ProjectedSphere>(280) }
+                    val snapDustBackPath = remember { Path() }
+                    val snapDustFrontPath = remember { Path() }
+                    val snapDustPoseBuf = remember { FloatArray(10) }
                     val snapAccent = if (LauncherStyle.isNothing) scheme.primary else LauncherStyle.signalColor
                     val badgeHalfW = with(density) { 46.dp.toPx() }
                     val badgeH = with(density) { 26.dp.toPx() }
@@ -1089,6 +1092,14 @@ fun AgentDeckView(
                                 centerYRatio = 0.48f,
                             )
                             val stageSizeDp = with(density) { stage.width.toDp() }
+                            Canvas(Modifier.fillMaxSize()) {
+                                drawGooseClayTo2dBackOverlay(
+                                    sample = sampleGooseClayTo2d(snapElapsedState.floatValue),
+                                    squareBounds = snapSquareBounds,
+                                    deckHeight = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(1f),
+                                    flakePath = snapDustBackPath,
+                                )
+                            }
                             GooseClayStageVideo(
                                 clip = GooseClayClipId.V4_TO2D,
                                 playing = gooseProjection.claySnapV4Playing.value,
@@ -1115,6 +1126,9 @@ fun AgentDeckView(
                                     squareBounds = snapSquareBounds,
                                     deckHeight = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(1f),
                                     assemblyPlan = snapAssemblyPlan,
+                                    accent = snapAccent,
+                                    flakePath = snapDustFrontPath,
+                                    poseBuf = snapDustPoseBuf,
                                 )
                             } else {
                                 drawThanosSnapOverlay(

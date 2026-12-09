@@ -1,11 +1,13 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 class GooseClayMachineTest {
     @Test
@@ -194,5 +196,74 @@ class GooseClayMachineTest {
         val loud = machine.step(0.05f, audioLevel = 1.0f, voiceReactive = true)
         assertEquals(GooseClayClipId.R04_VOICE, loud.primaryClip)
         assertTrue(loud.scaleY >= 1.0f)
+    }
+
+    @Test
+    fun infinityDriftSpawnsAcrossFullSilhouetteFliesMultiDirectionallyAndConvergesToLedTargets() {
+        var minBodyX = 1f
+        var maxBodyX = 0f
+        var minBodyY = 1f
+        var maxBodyY = 0f
+        for (i in 0 until V4_BODY_SILHOUETTE_XY.size step 2) {
+            minBodyX = minOf(minBodyX, V4_BODY_SILHOUETTE_XY[i])
+            maxBodyX = maxOf(maxBodyX, V4_BODY_SILHOUETTE_XY[i])
+            minBodyY = minOf(minBodyY, V4_BODY_SILHOUETTE_XY[i + 1])
+            maxBodyY = maxOf(maxBodyY, V4_BODY_SILHOUETTE_XY[i + 1])
+        }
+        assertTrue(maxBodyX - minBodyX >= 0.42f)
+        assertTrue(maxBodyY - minBodyY >= 0.65f)
+
+        val stage = Rect(56f, 158f, 304f, 406f)
+        val sq = Rect(138f, 28f, 222f, 112f)
+        val pad = 4f
+        val cell = (sq.width - pad * 2f) / GooseKingFrames.SIZE
+        val plan = buildThanosAssemblyPlan(GooseKingFrames.render(GooseState.Ready, timeSec = 0f))
+        assertTrue(plan.size > 90)
+
+        var minStartX = Float.MAX_VALUE
+        var maxStartX = Float.MIN_VALUE
+        var minStartY = Float.MAX_VALUE
+        var maxStartY = Float.MIN_VALUE
+        var midLeftCount = 0
+        var midRightCount = 0
+        val zonesSeen = HashSet<Int>()
+
+        for (px in plan) {
+            val tx = sq.left + pad + (px.gx + 0.5f) * cell
+            val ty = sq.top + pad + (px.gy + 0.5f) * cell
+            val start = evaluateInfinityDriftLedSample(px.gx, px.gy, px.code, 0f, 0.3f, stage, tx, ty, 1f)
+            val mid = evaluateInfinityDriftLedSample(px.gx, px.gy, px.code, 0.45f, 0.85f, stage, tx, ty, 1f)
+            val end = evaluateInfinityDriftLedSample(px.gx, px.gy, px.code, 1f, 1.55f, stage, tx, ty, 1f)
+
+            assertFalse(start.x.isNaN() || start.y.isNaN())
+            assertFalse(mid.x.isNaN() || mid.y.isNaN())
+            assertFalse(end.x.isNaN() || end.y.isNaN())
+            assertEquals(start.startX, start.x, 0.01f)
+            assertEquals(start.startY, start.y, 0.01f)
+            assertTrue(abs(end.x - tx) < 0.05f)
+            assertTrue(abs(end.y - ty) < 0.05f)
+            assertTrue(start.shardMix > 0.9f)
+            assertTrue(end.shardMix < 0.01f)
+
+            minStartX = minOf(minStartX, start.x)
+            maxStartX = maxOf(maxStartX, start.x)
+            minStartY = minOf(minStartY, start.y)
+            maxStartY = maxOf(maxStartY, start.y)
+            zonesSeen += start.zone
+            if (mid.x < stage.center.x - 42f) midLeftCount++
+            if (mid.x > stage.center.x + 42f) midRightCount++
+        }
+
+        assertTrue(zonesSeen.size >= 5)
+        assertTrue(maxStartX - minStartX >= stage.width * 0.40f)
+        assertTrue(maxStartY - minStartY >= stage.height * 0.58f)
+        assertTrue(midLeftCount >= 18)
+        assertTrue(midRightCount >= 18)
+
+        assertEquals(0, countActiveThanosAshFlakes(0f, frontPass = true))
+        assertTrue(countActiveThanosAshFlakes(0.75f, frontPass = false) >= 25)
+        assertTrue(countActiveThanosAshFlakes(0.75f, frontPass = true) >= 55)
+        assertEquals(0, countActiveThanosAshFlakes(2.15f, frontPass = true))
+        assertEquals(0, countActiveThanosAshFlakes(2.15f, frontPass = false))
     }
 }

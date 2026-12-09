@@ -362,8 +362,9 @@ internal fun buildThanosAssemblyPlan(frame: ByteArray): List<ThanosAssemblyPixel
             val v = voxels[bestIdx]
             val thresh = voxelDissolveThreshold(v, bestIdx)
             val hash = ((gx * 31 + gy * 17 + bestIdx * 13) and 0x7FFF) / 32767f
-            val flightDur = 0.42f + hash * 0.34f
-            val rawLaunch = 0.80f + thresh * 0.94f
+            val wave = ((((n - 1 - gy).toFloat() / (n - 1)) * 0.62f + (gx.toFloat() / (n - 1)) * 0.38f)).coerceIn(0f, 1f)
+            val flightDur = 0.68f + hash * 0.30f
+            val rawLaunch = 0.80f + wave * 0.56f + thresh * 0.22f
             val launchSec = min(rawLaunch, 2.48f - flightDur).coerceAtLeast(0.82f)
             out +=
                 ThanosAssemblyPixel(
