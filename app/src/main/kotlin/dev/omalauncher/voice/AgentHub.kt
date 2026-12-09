@@ -318,6 +318,8 @@ class AgentHub(
         val noop: () -> Unit = {}
         noop
     },
+    val deviceControlAvailable: Boolean = false,
+    private val onCancelDeviceControl: () -> Unit = {},
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -790,6 +792,7 @@ class AgentHub(
 
     fun cancel(bin: String = activeBin) {
         val t = tab(bin) ?: return
+        if (t.turns > 0 || t.bin == activeBin) onCancelDeviceControl()
         t.proxyWaitJob?.cancel()
         t.proxyWaitJob = null
         for (a in t.approvals.toList()) {
@@ -877,7 +880,8 @@ class AgentHub(
     }
 
     fun closeAll() {
-        for (t in tabs) closeTab(t)
+        for (t in tabs) closeTab(t, notifyDeviceCancel = false)
+        onCancelDeviceControl()
     }
 
     fun refreshBranch(tab: AgentTab) {
@@ -958,13 +962,18 @@ class AgentHub(
         saveTranscript(t)
     }
 
-    private fun closeTab(t: AgentTab) {
+    private fun closeTab(
+        t: AgentTab,
+        notifyDeviceCancel: Boolean = true,
+    ) {
         t.generation++
         t.proxyWaitJob?.cancel()
         t.proxyWaitJob = null
         val h = t.handle
+        val hadTurns = t.turns > 0
         t.handle = null
-        if (t.turns > 0) saveSession(t, busy = true)
+        if (hadTurns) saveSession(t, busy = true)
+        if (notifyDeviceCancel && (hadTurns || (h != null && t.bin == activeBin))) onCancelDeviceControl()
         t.approvals.clear()
         t.turns = 0
         flushReply(t)
@@ -1590,10 +1599,12 @@ class AgentHub(
             proot: Proot,
             agents: AgentStore,
             proxyBridge: ProxyBridge? = null,
+            deviceControlAvailable: Boolean = false,
+            onCancelDeviceControl: () -> Unit = {},
             mascotNameProvider: () -> String? = { null },
         ): AgentHub {
             val main = Handler(Looper.getMainLooper())
-            val factory = AgentConnectionFactory(proot, main = main)
+            val factory = AgentConnectionFactory(proot, main = main, deviceControlAvailable = deviceControlAvailable)
             val storage = File(context.filesDir, "voice")
 
             return AgentHub(
@@ -1633,6 +1644,8 @@ class AgentHub(
                     val cancel: () -> Unit = { main.removeCallbacks(runnable) }
                     cancel
                 },
+                deviceControlAvailable = deviceControlAvailable,
+                onCancelDeviceControl = onCancelDeviceControl,
             )
         }
 

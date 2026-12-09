@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">шаг %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">пауза</string>
+    <string name="device_control_resume">продолжить</string>
+    <string name="device_control_stop">стоп</string>
+    <string name="device_control_paused_short">на паузе</string>
+    <string name="device_control_confirm_badge">нужно подтверждение</string>
+    <string name="device_control_confirm_title">разрешить важное действие?</string>
+    <string name="device_control_confirm_action">действие: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">разрешить</string>
+    <string name="device_control_on_screen">на экран</string>
+    <string name="device_control_deny">отклонить</string>
+    <string name="device_control_question_badge">агент спрашивает</string>
+    <string name="device_control_reply_hint">введите ответ</string>
+    <string name="device_control_send">отправить</string>
+    <string name="device_control_virtual_screen_launch">второй экран</string>
+
+    <string name="device_control_channel_ongoing">виртуальный экран</string>
+    <string name="device_control_channel_ongoing_desc">активные сессии агента на виртуальном экране</string>
+    <string name="device_control_channel_alert">подтверждения агента</string>
+    <string name="device_control_channel_alert_desc">срочные запросы подтверждения и вопросы агента</string>
+    <string name="device_control_notif_title">виртуальный экран · шаг %1$d</string>
+    <string name="device_control_notif_title_idle">виртуальный экран активен</string>
+    <string name="device_control_notif_paused">пауза · нажмите «смотреть» для управления</string>
+    <string name="device_control_notif_needs_confirmation">нужно подтверждение</string>
+    <string name="device_control_notif_needs_reply">агент ждёт ответ</string>
+    <string name="device_control_notif_watch">смотреть</string>
+
+    <string name="device_control_viewer_title">виртуальный экран</string>
+    <string name="device_control_take_control">взять управление</string>
+    <string name="device_control_keyboard">клавиатура</string>
+    <string name="device_control_input_hint">введите текст для виртуального экрана</string>
+    <string name="device_control_enter">ввод</string>
+    <string name="device_control_back">назад</string>
+    <string name="device_control_waiting_frame">ожидание кадра виртуального экрана…</string>
+    <string name="device_control_manual_banner">ручное управление · нажимайте и листайте на зеркале</string>
+    <string name="device_control_chip_active">виртуальный экран · шаг %1$d</string>
+    <string name="device_control_chip_open">открыть</string>
+
+    <string name="device_control_settings_title">управление устройством</string>
+    <string name="device_control_settings_subtitle">позволяет агентам работать с приложениями на виртуальном или основном экране</string>
+    <string name="device_control_display_mode">режим дисплея</string>
+    <string name="device_control_mode_auto">авто (виртуальный → основной)</string>
+    <string name="device_control_mode_main">только основной экран</string>
+    <string name="device_control_confirm_sensitive">подтверждать опасные действия</string>
+    <string name="device_control_confirm_sensitive_desc">пауза перед оплатой, заказом, удалением или отправкой</string>
+    <string name="device_control_palette">анимация периметра</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">цвета темы Omarchy</string>
+    <string name="device_control_max_steps">максимум шагов за задачу</string>
+    <string name="device_control_max_steps_value">%1$d шагов</string>
+    <string name="device_control_status_ready">готово · Shizuku и спецвозможности включены</string>
+    <string name="device_control_status_main_only">только основной экран · включите Shizuku для виртуального экрана</string>
+    <string name="device_control_status_needs_a11y">включите спецвозможности для управления устройством</string>
+    <string name="device_control_status_unsupported_api">требуется Android 11 или новее</string>
+    <string name="device_control_test_vd">проверить виртуальный экран</string>
+    <string name="device_control_testing_vd">проверка виртуального экрана…</string>
+    <string name="device_control_test_vd_ok">виртуальный экран работает · %1$s</string>
+    <string name="device_control_test_vd_failed">ошибка виртуального экрана · %1$s</string>
+</resources>

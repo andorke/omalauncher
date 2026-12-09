@@ -30,6 +30,7 @@ import dev.omalauncher.storage.PhoneFolders
 import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.ShizukuHost
 import dev.omalauncher.system.ShizukuState
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.system.declares
@@ -89,6 +90,7 @@ class PhoneBridge(
     private val scope: CoroutineScope,
     private val styleStore: () -> StyleStore? = { null },
     private val assistantTasks: () -> dev.omalauncher.assistant.AssistantTasksBridge? = { null },
+    private val deviceControl: DeviceControlHost? = null,
 ) {
     private val inbox = File(proot.runtimeDir, "phone")
     private val phoneControl = PhoneControlHost(context)
@@ -97,13 +99,18 @@ class PhoneBridge(
 
     fun managed(): List<Managed> {
         val bin = File(proot.rootfs, "usr/local/bin")
-        return listOf(
-            Managed.asset(context, SCRIPT, File(bin, COMMAND), Policy.Owned, executable = true),
-            // Agents told about `phone` in 0.20, and AGENTS.md files edited since, still call it that.
-            Managed.text(File(bin, OLD_COMMAND), Policy.Owned, executable = true) {
-                "#!/bin/sh\n# omalauncher: phone was the name of omalauncher until 0.20\nexec $COMMAND \"$@\"\n"
-            },
-        )
+        val files =
+            mutableListOf(
+                Managed.asset(context, SCRIPT, File(bin, COMMAND), Policy.Owned, executable = true),
+                // Agents told about `phone` in 0.20, and AGENTS.md files edited since, still call it that.
+                Managed.text(File(bin, OLD_COMMAND), Policy.Owned, executable = true) {
+                    "#!/bin/sh\n# omalauncher: phone was the name of omalauncher until 0.20\nexec $COMMAND \"$@\"\n"
+                },
+            )
+        if (shouldInstallDeviceMcp(deviceControl)) {
+            files += Managed.asset(context, DEVICE_MCP_SCRIPT, File(bin, DEVICE_MCP_COMMAND), Policy.Owned, executable = true)
+        }
+        return files
     }
 
     @AnyThread
@@ -182,6 +189,8 @@ class PhoneBridge(
                     "link" -> link().handle(args.drop(1), deviceSync())
                     "devices" -> link().devices(args.drop(1), deviceSync())
                     "tasks" -> assistantTasks()?.handle(args.drop(1)) ?: Answer.Error("tasks bridge unavailable")
+                    "device-mcp" -> withContext(Dispatchers.IO) { handleDeviceMcp(deviceControl, args.drop(1)) }
+                    "device-mcp-close" -> withContext(Dispatchers.IO) { handleDeviceMcpClose(deviceControl, args.drop(1)) }
                     else -> Answer.Usage("unknown command '${args[0]}'")
                 }
             } catch (e: Exception) {
@@ -652,6 +661,10 @@ class PhoneBridge(
             value: Value?,
         ) : Answer("ok" + (value?.let { "\n" + (Json.write(it) ?: "null") } ?: ""))
 
+        class Raw(
+            payload: String,
+        ) : Answer("ok" + if (payload.isEmpty()) "" else "\n$payload")
+
         /** Nothing to say: exit code 1. */
         class Error(
             message: String,
@@ -679,6 +692,8 @@ class PhoneBridge(
         const val COMMAND = "omalauncher"
         const val OLD_COMMAND = "phone"
         const val SCRIPT = "$COMMAND.sh"
+        const val DEVICE_MCP_COMMAND = "omalauncher-device-mcp"
+        const val DEVICE_MCP_SCRIPT = "$DEVICE_MCP_COMMAND.sh"
         val COMMANDS =
             listOf(
                 "location",
@@ -728,6 +743,40 @@ class PhoneBridge(
         val CONTROLS = Aap.MODES + listOf("next", "conversation", "oneBud", "earDetection", "adaptiveLevel")
         private val ALLOWED_URL_SCHEMES = setOf("http", "https", "tel", "mailto", "geo", "tg", "sms")
         private val VOLUME_STREAMS = setOf("media", "ring", "alarm", "notification", "call")
+
+        fun shouldInstallDeviceMcp(host: DeviceControlHost?): Boolean = host?.available == true
+
+        fun parseReadOnlyFlag(raw: String?): Boolean =
+            when (raw?.trim()?.lowercase()) {
+                "1", "true", "yes", "on" -> true
+                else -> false
+            }
+
+        suspend fun handleDeviceMcp(
+            host: DeviceControlHost?,
+            args: List<String>,
+        ): Answer {
+            if (host == null || !host.available) {
+                return Answer.Denied("device control is only available in the foss build")
+            }
+            if (args.size != 3 || args[0].isBlank()) {
+                return Answer.Usage("device-mcp <pid> <readonly> <json>")
+            }
+            val reply = host.handleMcp(args[0], args[2], parseReadOnlyFlag(args[1]))
+            return if (reply.isNullOrEmpty()) Answer.Ok(null) else Answer.Raw(reply)
+        }
+
+        suspend fun handleDeviceMcpClose(
+            host: DeviceControlHost?,
+            args: List<String>,
+        ): Answer {
+            if (host == null || !host.available) {
+                return Answer.Ok(null)
+            }
+            val clientPid = args.firstOrNull()?.takeIf { it.isNotBlank() } ?: return Answer.Usage("device-mcp-close <pid>")
+            host.handleMcpClose(clientPid)
+            return Answer.Ok(null)
+        }
 
         fun isAllowedUrlScheme(uri: String): Boolean {
             val idx = uri.indexOf(':')

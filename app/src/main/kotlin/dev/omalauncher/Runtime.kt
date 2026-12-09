@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import android.view.KeyEvent
+import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +37,7 @@ import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.OpenBridge
 import dev.omalauncher.linux.PhoneBridge
 import dev.omalauncher.linux.ComputerLink
+import dev.omalauncher.linux.DeviceGuestAssets
 import dev.omalauncher.linux.DeviceSync
 import dev.omalauncher.linux.Pacman
 import dev.omalauncher.linux.Proot
@@ -75,9 +77,13 @@ import dev.omalauncher.assistant.TaskSourceType
 import dev.omalauncher.assistant.TaskWakeScheduler
 import dev.omalauncher.assistant.WorkManagerTaskWakeBackend
 import dev.omalauncher.system.postNotification
+import dev.omalauncher.system.ShizukuHost
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
+import dev.omalauncher.system.devicecontrol.DeviceControlHostImpl
 import dev.omalauncher.voice.AgentConnectionFactory
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.Speaker
+import dev.omalauncher.voice.Speech
 import dev.omalauncher.voice.VoiceSession
 import dev.omalauncher.ui.home.TerminalTiles
 import dev.omalauncher.ui.terminal.TerminalWindows
@@ -113,6 +119,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import dev.omalauncher.apps.AndroidAppCatalog
@@ -162,7 +169,7 @@ class Runtime(
     val phoneFolders = PhoneFolders(context)
 
     /** `omalauncher` in the guest; `phone` is its old name. */
-    internal val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }, { assistantTasks.tasksBridge }) }
+    internal val phoneBridge by lazy { PhoneBridge(context, proot, location, calendar, { widgets }, androidApps, phoneFolders, { computerLink }, { deviceSync }, { proxyBridge }, scope, { style }, { assistantTasks.tasksBridge }, deviceControl) }
     val proxyBridge by lazy { ProxyBridge(context, proot, scope) }
 
     private val gigaChatLazy: Lazy<GigaChatController> =
@@ -184,7 +191,15 @@ class Runtime(
 
     private val agentHubLazy: Lazy<AgentHub> =
         lazy {
-            AgentHub.create(context, proot, agents, proxyBridge) { style.style[Style.MASCOT_NAME] }.also { hub ->
+            AgentHub.create(
+                context = context,
+                proot = proot,
+                agents = agents,
+                proxyBridge = proxyBridge,
+                deviceControlAvailable = deviceControl.available,
+                onCancelDeviceControl = { deviceControl.cancelActiveSession() },
+                mascotNameProvider = { style.style[Style.MASCOT_NAME] },
+            ).also { hub ->
                 hub.onTranscriptSaved = { _, _ ->
                     if (assistantTasksLazy.isInitialized()) {
                         assistantTasks.onEventTrigger("transcript_updated", linux)
@@ -243,8 +258,42 @@ class Runtime(
 
     val deckAttachments by lazy { dev.omalauncher.voice.DeckAttachmentStore(context, proot) }
 
-    private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker, agentHub) { style.style[Style.AGENT_DECK] == "on" } }
+    private val voiceSession =
+        lazy {
+            VoiceSession(
+                context = context,
+                proot = proot,
+                agents = agents,
+                speaker = speaker,
+                hub = agentHub,
+                deviceControlAvailable = deviceControl.available,
+                initialSttPausedForDeviceControl = mainDeviceControlActive,
+            ) { style.style[Style.AGENT_DECK] == "on" }
+        }
     val voice by voiceSession
+
+    @Volatile
+    private var activeVoiceActivity = WeakReference<VoiceActivity>(null)
+
+    @Volatile
+    private var mainDeviceControlActive = false
+
+    @MainThread
+    fun attachVoiceActivity(activity: VoiceActivity) {
+        activeVoiceActivity = WeakReference(activity)
+        if (mainDeviceControlActive) {
+            if (voiceSession.isInitialized()) {
+                voice.pauseSttForDeviceControl(backgroundedVoice = false)
+            } else {
+                Speech.cancelActive()
+            }
+        }
+    }
+
+    @MainThread
+    fun detachVoiceActivity(activity: VoiceActivity) {
+        if (activeVoiceActivity.get() === activity) activeVoiceActivity.clear()
+    }
 
     val glance by lazy { GlanceStore(context, calendar, location, widgets.services, scope) }
 
@@ -256,6 +305,36 @@ class Runtime(
             scope,
         )
     }
+
+    private val deviceControlLazy: Lazy<DeviceControlHost> =
+        lazy {
+            DeviceControlHostImpl(
+                context = context,
+                proot = proot,
+                shizuku = ShizukuHost(context),
+                androidApps = androidApps,
+                scope = scope,
+                onMainSessionStart = {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        mainDeviceControlActive = true
+                        val activity = activeVoiceActivity.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+                        if (voiceSession.isInitialized()) {
+                            voice.pauseSttForDeviceControl(backgroundedVoice = activity != null)
+                        } else {
+                            Speech.cancelActive()
+                        }
+                        activity?.let { runCatching { it.moveTaskToBack(true) } }
+                    }
+                },
+                onMainSessionEnd = {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        mainDeviceControlActive = false
+                        if (voiceSession.isInitialized()) voice.resumeSttAfterDeviceControl()
+                    }
+                },
+            )
+        }
+    val deviceControl: DeviceControlHost by deviceControlLazy
 
     fun expandNotificationShade() = notificationShade.expand()
 
@@ -292,9 +371,10 @@ class Runtime(
                 { deviceSync.managed() },
                 proot::managed,
                 pacman::managed,
-                agents::managed,
+                { agents.managed(deviceControl.available) },
+                { DeviceGuestAssets.managed(context, proot, deviceControl.available) },
                 themes::managed,
-                widgets::guestManaged,
+                { widgets.guestManaged(deviceControl.available) },
             ),
         )
     val bootstrap = Bootstrap(context, proot, agents, pacman, provisioner)
@@ -482,6 +562,7 @@ class Runtime(
                 before?.join()
                 linux = false
                 if (agentHubLazy.isInitialized()) agentHub.closeAll()
+                if (deviceControlLazy.isInitialized()) deviceControl.cancelActiveSession()
                 if (assistantTasksLazy.isInitialized()) assistantTasks.onLinuxUnavailable()
                 widgets.linuxChanged(false)
                 audio.stop()
@@ -535,6 +616,7 @@ class Runtime(
             scope.launch {
                 linux = false
                 if (agentHubLazy.isInitialized()) agentHub.closeAll()
+                if (deviceControlLazy.isInitialized()) deviceControl.cancelActiveSession()
                 if (assistantTasksLazy.isInitialized()) assistantTasks.onLinuxUnavailable()
                 launcherFont.forget()
                 widgets.linuxChanged(false)

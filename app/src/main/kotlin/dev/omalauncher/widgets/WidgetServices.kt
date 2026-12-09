@@ -966,7 +966,7 @@ class WidgetServices(
         val agents = runtime.agents
         val agent = bin?.let { b -> agents.installed.firstOrNull { it.bin == b } } ?: agents.default
         if (agent == null) return launcherAction?.invoke("agents") ?: runtime.openSettings(SettingsPage.Agents)
-        runtime.terminal("${agentInvocation(agent.bin, p)}; exec bash", agent.name, agent)
+        runtime.terminal("${agentInvocation(agent.bin, p, deviceControl = runtime.deviceControl.available)}; exec bash", agent.name, agent)
     }
 
     override fun clipboardText(): String = context.clipboardText(MAX_TEXT)

@@ -281,7 +281,7 @@ internal fun PromptBar(
             return
         }
         dotField?.trigger(0.85f, 0.94f)
-        runtime.terminal("${agentInvocation(target.bin, p)}; exec bash", target.name, target)
+        runtime.terminal("${agentInvocation(target.bin, p, deviceControl = runtime.deviceControl.available)}; exec bash", target.name, target)
         state.query = ""
         focusManager.clearFocus()
         keyboard?.hide()

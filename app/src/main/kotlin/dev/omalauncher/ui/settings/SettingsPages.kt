@@ -19,6 +19,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import dev.omalauncher.Runtime
+import dev.omalauncher.linux.agentLaunchCommand
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.ui.LocalPanelBack
 import dev.omalauncher.ui.Palette
@@ -150,7 +151,7 @@ private fun SettingsPage(
                     onDismiss = close,
                     onOpen = { agent ->
                         close()
-                        runtime.terminal(agent.command, agent.name, agent)
+                        runtime.terminal(agentLaunchCommand(agent, runtime.deviceControl.available), agent.name, agent)
                     },
                 )
             }

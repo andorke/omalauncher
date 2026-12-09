@@ -425,7 +425,7 @@ class WidgetEngine(
     ) = withContext(Dispatchers.IO) {
         val name = agentWidgetFile(agent)
         setPage(name, page)
-        File(dir, name).writeText(agentWidget(agent))
+        File(dir, name).writeText(agentWidget(agent, runtime.deviceControl.available))
     }
 
     suspend fun addTerminalWidget(page: Int) =
@@ -1054,10 +1054,10 @@ class WidgetEngine(
     }
 
     /** Agents run in a project of their own read only their own global file, which points at the guide. */
-    fun guestManaged(): List<Managed> =
-        listOf(Managed.text(File(proot.home, GUEST_GUIDE), Policy.Owned) { agentGuide(limits) }) +
+    fun guestManaged(deviceControlAvailable: Boolean = runtime.deviceControl.available): List<Managed> =
+        listOf(Managed.text(File(proot.home, GUEST_GUIDE), Policy.Owned) { agentGuide(limits, deviceControlAvailable) }) +
             listOf(Managed.text(File(proot.home, GUEST_USER_PROMPT), Policy.Seeded) { USER_PROMPT_TEMPLATE }) +
-            listOf("AGENTS.md", "CLAUDE.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { agentGuideCopy(limits) } } +
+            listOf("AGENTS.md", "CLAUDE.md").map { Managed.text(File(proot.home, it), Policy.Seeded) { agentGuideCopy(limits, deviceControlAvailable) } } +
             AGENT_GLOBAL_FILES.map { Managed.text(File(proot.home, it), Policy.Seeded) { AGENT_GLOBAL_POINTER } } +
             listOf("owl-check", "owl-send").map { bin ->
                 Managed.asset(context, "$bin.sh", File(proot.rootfs, "usr/local/bin/$bin"), Policy.Owned, executable = true)
@@ -1228,10 +1228,35 @@ class WidgetEngine(
             возвращает JSON (`omalauncher-sync --help`; `--device=<name>` выбирает устройство).
             """.trimIndent() + "\n"
 
-        internal fun agentGuide(limits: BuildLimits) = AGENT_GUIDE + limits.guide
+        private val DEVICE_CONTROL_GUIDE =
+            "\n## Управление Android-приложениями\n\n" +
+                "Чтобы взаимодействовать с экраном и Android-приложениями (открывать приложения, искать, заполнять формы, нажимать кнопки), " +
+                "всегда используй скилл `android-device-control` и делегируй задачу субагенту `android-operator` (он имеет приоритет над `omalauncher ui` и старыми CLI-агентами). " +
+                "Запускай его в `mode=\"auto\"` (виртуальный экран по умолчанию — телефон пользователя остаётся свободным; если готовый экран приложения нужно оставить у пользователя перед глазами, завершай через `device_finish(..., keep_app_on_main=true)` вместо старта в `mode=\"main\"`).\n\n" +
+                "Сноска для низкоуровневых скриптов и виджетов: CLI `omalauncher ui <tree|tap|click|text|swipe|key|wait>` оставлен для " +
+                "обратной совместимости скриптов (при активной сессии `android-operator` мутирующие команды `omalauncher ui` возвращают `busy`).\n"
 
-        private fun agentGuideCopy(limits: BuildLimits) =
-            agentGuide(limits).replaceFirst(
+        private const val INLINE_UI_LINE =
+            "`omalauncher ui <tree|tap|click|text|swipe|key|wait>` (в foss-сборке при включённом Accessibility),\n"
+
+        internal fun agentGuide(
+            limits: BuildLimits,
+            deviceControlAvailable: Boolean = false,
+        ): String {
+            val base =
+                if (deviceControlAvailable) {
+                    AGENT_GUIDE.replace(INLINE_UI_LINE, "") + DEVICE_CONTROL_GUIDE
+                } else {
+                    AGENT_GUIDE
+                }
+            return base + limits.guide
+        }
+
+        private fun agentGuideCopy(
+            limits: BuildLimits,
+            deviceControlAvailable: Boolean = false,
+        ) =
+            agentGuide(limits, deviceControlAvailable).replaceFirst(
                 "\n\n## Этот Linux",
                 "\n\nЛаунчер обновляет этот файл, пока ты его не редактировал; эталон ~/$GUEST_GUIDE всегда соответствует " +
                     "установленной версии лаунчера.\n\n## Этот Linux",

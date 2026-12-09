@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">passo %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">pausa</string>
+    <string name="device_control_resume">riprendi</string>
+    <string name="device_control_stop">ferma</string>
+    <string name="device_control_paused_short">in pausa</string>
+    <string name="device_control_confirm_badge">conferma richiesta</string>
+    <string name="device_control_confirm_title">consentire l\'azione sensibile?</string>
+    <string name="device_control_confirm_action">azione: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">consenti</string>
+    <string name="device_control_on_screen">su schermo</string>
+    <string name="device_control_deny">rifiuta</string>
+    <string name="device_control_question_badge">l\'agente chiede</string>
+    <string name="device_control_reply_hint">scrivi la tua risposta</string>
+    <string name="device_control_send">invia</string>
+    <string name="device_control_virtual_screen_launch">schermo virtuale</string>
+
+    <string name="device_control_channel_ongoing">schermo virtuale</string>
+    <string name="device_control_channel_ongoing_desc">sessioni attive dell\'agente sullo schermo virtuale</string>
+    <string name="device_control_channel_alert">conferme dell\'agente</string>
+    <string name="device_control_channel_alert_desc">richieste urgenti di approvazione e domande dell\'agente</string>
+    <string name="device_control_notif_title">schermo virtuale · passo %1$d</string>
+    <string name="device_control_notif_title_idle">schermo virtuale attivo</string>
+    <string name="device_control_notif_paused">in pausa · tocca guarda per controllare</string>
+    <string name="device_control_notif_needs_confirmation">richiede conferma</string>
+    <string name="device_control_notif_needs_reply">l\'agente attende una risposta</string>
+    <string name="device_control_notif_watch">guarda</string>
+
+    <string name="device_control_viewer_title">schermo virtuale</string>
+    <string name="device_control_take_control">prendi il controllo</string>
+    <string name="device_control_keyboard">tastiera</string>
+    <string name="device_control_input_hint">scrivi testo per lo schermo virtuale</string>
+    <string name="device_control_enter">invio</string>
+    <string name="device_control_back">indietro</string>
+    <string name="device_control_waiting_frame">in attesa dello schermo virtuale…</string>
+    <string name="device_control_manual_banner">controllo manuale · tocca o scorri sullo specchio</string>
+    <string name="device_control_chip_active">schermo virtuale · passo %1$d</string>
+    <string name="device_control_chip_open">apri</string>
+
+    <string name="device_control_settings_title">controllo dispositivo</string>
+    <string name="device_control_settings_subtitle">consente agli agenti di usare app su uno schermo virtuale o principale</string>
+    <string name="device_control_display_mode">modalità schermo</string>
+    <string name="device_control_mode_auto">auto (virtuale → principale)</string>
+    <string name="device_control_mode_main">solo schermo principale</string>
+    <string name="device_control_confirm_sensitive">conferma azioni sensibili</string>
+    <string name="device_control_confirm_sensitive_desc">pausa prima di pagamenti, ordini, eliminazioni o invii</string>
+    <string name="device_control_palette">animazione bordo</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">colori del tema Omarchy</string>
+    <string name="device_control_max_steps">passi max per attività</string>
+    <string name="device_control_max_steps_value">%1$d passi</string>
+    <string name="device_control_status_ready">pronto · Shizuku e accessibilità attivi</string>
+    <string name="device_control_status_main_only">solo schermo principale · attiva Shizuku per lo schermo virtuale</string>
+    <string name="device_control_status_needs_a11y">attiva il servizio di accessibilità per il controllo dispositivo</string>
+    <string name="device_control_status_unsupported_api">richiede Android 11 o successivo</string>
+    <string name="device_control_test_vd">prova schermo virtuale</string>
+    <string name="device_control_testing_vd">verifica schermo virtuale…</string>
+    <string name="device_control_test_vd_ok">lo schermo virtuale funziona · %1$s</string>
+    <string name="device_control_test_vd_failed">test schermo virtuale non riuscito · %1$s</string>
+</resources>

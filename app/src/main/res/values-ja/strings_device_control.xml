@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">ステップ %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">一時停止</string>
+    <string name="device_control_resume">再開</string>
+    <string name="device_control_stop">停止</string>
+    <string name="device_control_paused_short">一時停止中</string>
+    <string name="device_control_confirm_badge">確認が必要</string>
+    <string name="device_control_confirm_title">重要な操作を許可しますか？</string>
+    <string name="device_control_confirm_action">操作：%1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">許可</string>
+    <string name="device_control_on_screen">メイン画面へ</string>
+    <string name="device_control_deny">拒否</string>
+    <string name="device_control_question_badge">エージェントからの質問</string>
+    <string name="device_control_reply_hint">返信を入力</string>
+    <string name="device_control_send">送信</string>
+    <string name="device_control_virtual_screen_launch">仮想画面</string>
+
+    <string name="device_control_channel_ongoing">仮想画面</string>
+    <string name="device_control_channel_ongoing_desc">仮想画面で実行中のエージェントセッション</string>
+    <string name="device_control_channel_alert">エージェントの確認</string>
+    <string name="device_control_channel_alert_desc">重要な承認リクエストとエージェントからの質問</string>
+    <string name="device_control_notif_title">仮想画面 · ステップ %1$d</string>
+    <string name="device_control_notif_title_idle">仮想画面が動作中</string>
+    <string name="device_control_notif_paused">一時停止中 · 表示をタップして操作</string>
+    <string name="device_control_notif_needs_confirmation">確認が必要です</string>
+    <string name="device_control_notif_needs_reply">エージェントが返信を待っています</string>
+    <string name="device_control_notif_watch">表示</string>
+
+    <string name="device_control_viewer_title">仮想画面</string>
+    <string name="device_control_take_control">操作を引き継ぐ</string>
+    <string name="device_control_keyboard">キーボード</string>
+    <string name="device_control_input_hint">仮想画面に入力するテキスト</string>
+    <string name="device_control_enter">決定</string>
+    <string name="device_control_back">戻る</string>
+    <string name="device_control_waiting_frame">仮想画面を待機中…</string>
+    <string name="device_control_manual_banner">手動操作中 · ミラーをタップまたはスワイプ</string>
+    <string name="device_control_chip_active">仮想画面 · ステップ %1$d</string>
+    <string name="device_control_chip_open">開く</string>
+
+    <string name="device_control_settings_title">デバイス操作</string>
+    <string name="device_control_settings_subtitle">エージェントが仮想画面またはメイン画面でアプリを操作できるようにします</string>
+    <string name="device_control_display_mode">表示モード</string>
+    <string name="device_control_mode_auto">自動（仮想 → メイン）</string>
+    <string name="device_control_mode_main">メイン画面のみ</string>
+    <string name="device_control_confirm_sensitive">重要な操作を確認</string>
+    <string name="device_control_confirm_sensitive_desc">支払い・注文・削除・送信の前に一時停止します</string>
+    <string name="device_control_palette">外周アニメーション</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">Omarchy テーマカラー</string>
+    <string name="device_control_max_steps">タスクあたりの最大ステップ</string>
+    <string name="device_control_max_steps_value">%1$d ステップ</string>
+    <string name="device_control_status_ready">準備完了 · Shizuku とユーザー補助が有効</string>
+    <string name="device_control_status_main_only">メイン画面のみ · 仮想画面には Shizuku を有効化</string>
+    <string name="device_control_status_needs_a11y">デバイス操作にはユーザー補助サービスを有効にしてください</string>
+    <string name="device_control_status_unsupported_api">Android 11 以降が必要です</string>
+    <string name="device_control_test_vd">仮想画面をテスト</string>
+    <string name="device_control_testing_vd">仮想画面をテスト中…</string>
+    <string name="device_control_test_vd_ok">仮想画面は正常です · %1$s</string>
+    <string name="device_control_test_vd_failed">仮想画面のテストに失敗 · %1$s</string>
+</resources>

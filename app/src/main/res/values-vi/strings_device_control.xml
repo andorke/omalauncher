@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">bước %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">tạm dừng</string>
+    <string name="device_control_resume">tiếp tục</string>
+    <string name="device_control_stop">dừng</string>
+    <string name="device_control_paused_short">đã tạm dừng</string>
+    <string name="device_control_confirm_badge">cần xác nhận</string>
+    <string name="device_control_confirm_title">cho phép thao tác nhạy cảm?</string>
+    <string name="device_control_confirm_action">thao tác: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">cho phép</string>
+    <string name="device_control_on_screen">lên màn hình chính</string>
+    <string name="device_control_deny">từ chối</string>
+    <string name="device_control_question_badge">tác nhân hỏi</string>
+    <string name="device_control_reply_hint">nhập câu trả lời</string>
+    <string name="device_control_send">gửi</string>
+    <string name="device_control_virtual_screen_launch">màn hình ảo</string>
+
+    <string name="device_control_channel_ongoing">màn hình ảo</string>
+    <string name="device_control_channel_ongoing_desc">phiên tác nhân đang chạy trên màn hình ảo</string>
+    <string name="device_control_channel_alert">xác nhận của tác nhân</string>
+    <string name="device_control_channel_alert_desc">yêu cầu phê duyệt khẩn cấp và câu hỏi từ tác nhân</string>
+    <string name="device_control_notif_title">màn hình ảo · bước %1$d</string>
+    <string name="device_control_notif_title_idle">màn hình ảo đang hoạt động</string>
+    <string name="device_control_notif_paused">đã tạm dừng · chạm xem để điều khiển</string>
+    <string name="device_control_notif_needs_confirmation">cần xác nhận</string>
+    <string name="device_control_notif_needs_reply">tác nhân cần câu trả lời của bạn</string>
+    <string name="device_control_notif_watch">xem</string>
+
+    <string name="device_control_viewer_title">màn hình ảo</string>
+    <string name="device_control_take_control">tiếp quản</string>
+    <string name="device_control_keyboard">bàn phím</string>
+    <string name="device_control_input_hint">nhập văn bản cho màn hình ảo</string>
+    <string name="device_control_enter">enter</string>
+    <string name="device_control_back">quay lại</string>
+    <string name="device_control_waiting_frame">đang chờ màn hình ảo…</string>
+    <string name="device_control_manual_banner">điều khiển thủ công · chạm hoặc vuốt trên màn hình phản chiếu</string>
+    <string name="device_control_chip_active">màn hình ảo · bước %1$d</string>
+    <string name="device_control_chip_open">mở</string>
+
+    <string name="device_control_settings_title">điều khiển thiết bị</string>
+    <string name="device_control_settings_subtitle">cho phép tác nhân thao tác ứng dụng trên màn hình ảo hoặc chính</string>
+    <string name="device_control_display_mode">chế độ màn hình</string>
+    <string name="device_control_mode_auto">tự động (ảo → chính)</string>
+    <string name="device_control_mode_main">chỉ màn hình chính</string>
+    <string name="device_control_confirm_sensitive">xác nhận thao tác nhạy cảm</string>
+    <string name="device_control_confirm_sensitive_desc">tạm dừng trước khi thanh toán, đặt hàng, xóa hoặc gửi</string>
+    <string name="device_control_palette">hiệu ứng viền</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">màu chủ đề Omarchy</string>
+    <string name="device_control_max_steps">số bước tối đa mỗi tác vụ</string>
+    <string name="device_control_max_steps_value">%1$d bước</string>
+    <string name="device_control_status_ready">sẵn sàng · Shizuku và trợ năng đã bật</string>
+    <string name="device_control_status_main_only">chỉ màn hình chính · bật Shizuku cho màn hình ảo</string>
+    <string name="device_control_status_needs_a11y">bật dịch vụ trợ năng để điều khiển thiết bị</string>
+    <string name="device_control_status_unsupported_api">yêu cầu Android 11 trở lên</string>
+    <string name="device_control_test_vd">kiểm tra màn hình ảo</string>
+    <string name="device_control_testing_vd">đang kiểm tra màn hình ảo…</string>
+    <string name="device_control_test_vd_ok">màn hình ảo hoạt động tốt · %1$s</string>
+    <string name="device_control_test_vd_failed">kiểm tra màn hình ảo thất bại · %1$s</string>
+</resources>

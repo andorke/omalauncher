@@ -44,6 +44,8 @@ class VoiceSession(
     private val agents: AgentStore,
     private val speaker: Speaker,
     private val hub: AgentHub? = null,
+    private val deviceControlAvailable: Boolean = false,
+    initialSttPausedForDeviceControl: Boolean = false,
     private val keepHubAlive: () -> Boolean = { true },
 ) {
     enum class Phase { Off, Starting, Idle, Thinking, Working, Approval }
@@ -257,6 +259,25 @@ class VoiceSession(
     var typing by mutableStateOf(false)
         private set
 
+    var sttPausedForDeviceControl by mutableStateOf(initialSttPausedForDeviceControl)
+        private set
+
+    private var backgroundedForDeviceControl = false
+
+    private val canSpeakFromHub: Boolean
+        get() = screens > 0 || backgroundedForDeviceControl
+
+    fun pauseSttForDeviceControl(backgroundedVoice: Boolean = false) {
+        sttPausedForDeviceControl = true
+        if (backgroundedVoice && screens > 0) backgroundedForDeviceControl = true
+        Speech.cancelActive()
+        speaker.stop()
+    }
+
+    fun resumeSttAfterDeviceControl() {
+        sttPausedForDeviceControl = false
+    }
+
     private var toldTyping = false
 
     var canResume by mutableStateOf(false)
@@ -343,7 +364,7 @@ class VoiceSession(
                     chunk: String,
                     speak: Boolean,
                 ) {
-                    if (bin != agent?.bin || !speak || screens == 0) return
+                    if (bin != agent?.bin || !speak || !canSpeakFromHub) return
                     buffer += chunk
                     handOver(final = false)
                 }
@@ -352,7 +373,7 @@ class VoiceSession(
                     bin: String,
                     speak: Boolean,
                 ) {
-                    if (bin != agent?.bin || !speak || screens == 0) return
+                    if (bin != agent?.bin || !speak || !canSpeakFromHub) return
                     handOver(final = true)
                 }
 
@@ -361,7 +382,7 @@ class VoiceSession(
                     approval: Approval,
                     speak: Boolean,
                 ) {
-                    if (bin != agent?.bin || !speak || screens == 0) return
+                    if (bin != agent?.bin || !speak || !canSpeakFromHub) return
                     announce(approval)
                 }
 
@@ -374,7 +395,9 @@ class VoiceSession(
                     speak: Boolean,
                 ) {
                     if (bin != agent?.bin) return
-                    if (speak && screens > 0) {
+                    val speakNow = speak && canSpeakFromHub
+                    backgroundedForDeviceControl = false
+                    if (speakNow) {
                         handOver(final = true)
                         if (error != null) say(spoken(R.string.voice_say_failed))
                     } else {
@@ -418,6 +441,7 @@ class VoiceSession(
 
     fun opened() {
         screens++
+        backgroundedForDeviceControl = false
         main.removeCallbacks(idleStop)
         wake()
     }
@@ -607,6 +631,7 @@ class VoiceSession(
 
     fun hush() {
         hushed = true
+        backgroundedForDeviceControl = false
         speaker.stop()
     }
 
@@ -618,6 +643,7 @@ class VoiceSession(
     }
 
     fun stop() {
+        backgroundedForDeviceControl = false
         speaker.stop()
         if (hub != null) {
             agent?.let { hub.cancel(it.bin) }
@@ -863,7 +889,7 @@ class VoiceSession(
         val a = agent ?: return
         var to: Process? = null
         val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home))
-        val l = voiceLink(a.bin, { line -> to?.let { p -> writer.execute { write(p, line) } } }, prompt) ?: return
+        val l = voiceLink(a.bin, { line -> to?.let { p -> writer.execute { write(p, line) } } }, prompt, deviceControl = deviceControlAvailable) ?: return
         link = l
         toldTyping = false
         sent = 0

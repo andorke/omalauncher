@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">گام %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">مکث</string>
+    <string name="device_control_resume">ادامه</string>
+    <string name="device_control_stop">توقف</string>
+    <string name="device_control_paused_short">متوقف</string>
+    <string name="device_control_confirm_badge">نیاز به تأیید</string>
+    <string name="device_control_confirm_title">اجازه به اقدام حساس؟</string>
+    <string name="device_control_confirm_action">اقدام: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">اجازه</string>
+    <string name="device_control_on_screen">روی صفحه</string>
+    <string name="device_control_deny">رد</string>
+    <string name="device_control_question_badge">پرسش عامل</string>
+    <string name="device_control_reply_hint">پاسخ خود را بنویسید</string>
+    <string name="device_control_send">ارسال</string>
+    <string name="device_control_virtual_screen_launch">صفحه مجازی</string>
+
+    <string name="device_control_channel_ongoing">صفحه مجازی</string>
+    <string name="device_control_channel_ongoing_desc">نشست‌های فعال عامل روی صفحه مجازی</string>
+    <string name="device_control_channel_alert">تأییدهای عامل</string>
+    <string name="device_control_channel_alert_desc">درخواست‌های فوری تأیید و پرسش‌های عامل</string>
+    <string name="device_control_notif_title">صفحه مجازی · گام %1$d</string>
+    <string name="device_control_notif_title_idle">صفحه مجازی فعال است</string>
+    <string name="device_control_notif_paused">متوقف · برای کنترل روی مشاهده بزنید</string>
+    <string name="device_control_notif_needs_confirmation">نیاز به تأیید</string>
+    <string name="device_control_notif_needs_reply">عامل منتظر پاسخ شماست</string>
+    <string name="device_control_notif_watch">مشاهده</string>
+
+    <string name="device_control_viewer_title">صفحه مجازی</string>
+    <string name="device_control_take_control">در دست گرفتن کنترل</string>
+    <string name="device_control_keyboard">صفحه‌کلید</string>
+    <string name="device_control_input_hint">متن را برای صفحه مجازی بنویسید</string>
+    <string name="device_control_enter">ورود</string>
+    <string name="device_control_back">بازگشت</string>
+    <string name="device_control_waiting_frame">در انتظار صفحه مجازی…</string>
+    <string name="device_control_manual_banner">کنترل دستی · روی تصویر لمس کنید یا بکشید</string>
+    <string name="device_control_chip_active">صفحه مجازی · گام %1$d</string>
+    <string name="device_control_chip_open">باز کردن</string>
+
+    <string name="device_control_settings_title">کنترل دستگاه</string>
+    <string name="device_control_settings_subtitle">اجازه به عامل‌ها برای کار با برنامه‌ها در صفحه مجازی یا اصلی</string>
+    <string name="device_control_display_mode">حالت نمایش</string>
+    <string name="device_control_mode_auto">خودکار (مجازی ← اصلی)</string>
+    <string name="device_control_mode_main">فقط صفحه اصلی</string>
+    <string name="device_control_confirm_sensitive">تأیید اقدام‌های حساس</string>
+    <string name="device_control_confirm_sensitive_desc">مکث پیش از پرداخت، سفارش، حذف یا ارسال</string>
+    <string name="device_control_palette">انیمیشن حاشیه</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">رنگ‌های پوسته Omarchy</string>
+    <string name="device_control_max_steps">حداکثر گام در هر کار</string>
+    <string name="device_control_max_steps_value">%1$d گام</string>
+    <string name="device_control_status_ready">آماده · Shizuku و دسترسی‌پذیری فعال است</string>
+    <string name="device_control_status_main_only">فقط صفحه اصلی · برای صفحه مجازی Shizuku را فعال کنید</string>
+    <string name="device_control_status_needs_a11y">برای کنترل دستگاه، سرویس دسترسی‌پذیری را فعال کنید</string>
+    <string name="device_control_status_unsupported_api">نیازمند Android 11 یا جدیدتر</string>
+    <string name="device_control_test_vd">آزمایش صفحه مجازی</string>
+    <string name="device_control_testing_vd">در حال آزمایش صفحه مجازی…</string>
+    <string name="device_control_test_vd_ok">صفحه مجازی کار می‌کند · %1$s</string>
+    <string name="device_control_test_vd_failed">آزمایش صفحه مجازی ناموفق بود · %1$s</string>
+</resources>

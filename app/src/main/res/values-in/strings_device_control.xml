@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">langkah %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">jeda</string>
+    <string name="device_control_resume">lanjutkan</string>
+    <string name="device_control_stop">hentikan</string>
+    <string name="device_control_paused_short">dijeda</string>
+    <string name="device_control_confirm_badge">perlu konfirmasi</string>
+    <string name="device_control_confirm_title">izinkan tindakan sensitif?</string>
+    <string name="device_control_confirm_action">tindakan: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">izinkan</string>
+    <string name="device_control_on_screen">ke layar utama</string>
+    <string name="device_control_deny">tolak</string>
+    <string name="device_control_question_badge">agen bertanya</string>
+    <string name="device_control_reply_hint">ketik jawabanmu</string>
+    <string name="device_control_send">kirim</string>
+    <string name="device_control_virtual_screen_launch">layar virtual</string>
+
+    <string name="device_control_channel_ongoing">layar virtual</string>
+    <string name="device_control_channel_ongoing_desc">sesi agen aktif di layar virtual</string>
+    <string name="device_control_channel_alert">konfirmasi agen</string>
+    <string name="device_control_channel_alert_desc">permintaan persetujuan mendesak dan pertanyaan agen</string>
+    <string name="device_control_notif_title">layar virtual · langkah %1$d</string>
+    <string name="device_control_notif_title_idle">layar virtual aktif</string>
+    <string name="device_control_notif_paused">dijeda · ketuk lihat untuk mengontrol</string>
+    <string name="device_control_notif_needs_confirmation">perlu konfirmasi</string>
+    <string name="device_control_notif_needs_reply">agen menunggu jawabanmu</string>
+    <string name="device_control_notif_watch">lihat</string>
+
+    <string name="device_control_viewer_title">layar virtual</string>
+    <string name="device_control_take_control">ambil alih</string>
+    <string name="device_control_keyboard">papan ketik</string>
+    <string name="device_control_input_hint">ketik teks untuk layar virtual</string>
+    <string name="device_control_enter">enter</string>
+    <string name="device_control_back">kembali</string>
+    <string name="device_control_waiting_frame">menunggu layar virtual…</string>
+    <string name="device_control_manual_banner">kontrol manual · ketuk atau geser di cermin</string>
+    <string name="device_control_chip_active">layar virtual · langkah %1$d</string>
+    <string name="device_control_chip_open">buka</string>
+
+    <string name="device_control_settings_title">kontrol perangkat</string>
+    <string name="device_control_settings_subtitle">izinkan agen mengoperasikan aplikasi di layar virtual atau utama</string>
+    <string name="device_control_display_mode">mode tampilan</string>
+    <string name="device_control_mode_auto">otomatis (virtual → utama)</string>
+    <string name="device_control_mode_main">layar utama saja</string>
+    <string name="device_control_confirm_sensitive">konfirmasi tindakan sensitif</string>
+    <string name="device_control_confirm_sensitive_desc">jeda sebelum pembayaran, pesanan, penghapusan, atau pengiriman</string>
+    <string name="device_control_palette">animasi tepi</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">warna tema Omarchy</string>
+    <string name="device_control_max_steps">maks langkah per tugas</string>
+    <string name="device_control_max_steps_value">%1$d langkah</string>
+    <string name="device_control_status_ready">siap · Shizuku dan aksesibilitas aktif</string>
+    <string name="device_control_status_main_only">layar utama saja · aktifkan Shizuku untuk layar virtual</string>
+    <string name="device_control_status_needs_a11y">aktifkan layanan aksesibilitas untuk kontrol perangkat</string>
+    <string name="device_control_status_unsupported_api">memerlukan Android 11 atau lebih baru</string>
+    <string name="device_control_test_vd">uji layar virtual</string>
+    <string name="device_control_testing_vd">menguji layar virtual…</string>
+    <string name="device_control_test_vd_ok">layar virtual berfungsi · %1$s</string>
+    <string name="device_control_test_vd_failed">uji layar virtual gagal · %1$s</string>
+</resources>

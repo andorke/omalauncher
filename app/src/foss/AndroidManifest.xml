@@ -45,5 +45,21 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/phone_control_service" />
         </service>
+        <service
+            android:name="dev.omalauncher.system.devicecontrol.VdSessionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="virtual_display_agent_session" />
+        </service>
+        <activity
+            android:name="dev.omalauncher.system.devicecontrol.VdViewerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.Omalauncher.Window"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

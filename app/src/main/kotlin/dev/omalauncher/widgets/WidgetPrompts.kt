@@ -3,6 +3,7 @@ package dev.omalauncher.widgets
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.agentInvocation
+import dev.omalauncher.linux.agentLaunchCommand
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.widgets.lang.OwlKind
 
@@ -164,7 +165,10 @@ fun fixDependenciesCommand(
         "Последние строки pacman:\n$log\n",
 )
 
-fun agentWidget(agent: Agent) =
+fun agentWidget(
+    agent: Agent,
+    deviceControl: Boolean = false,
+) =
     """
     widget "${agent.bin}" {
       size: 6x6
@@ -174,6 +178,6 @@ fun agentWidget(agent: Agent) =
       meta { owl: 2; description: "${agent.name} in a terminal on the home screen" }
 
       // Tap to type; tap outside or press Back to let go. When ${agent.name} exits, the shell stays.
-      Terminal { command: 'cd ~ && ${agent.command}; exec bash' }
+      Terminal { command: 'cd ~ && ${agentLaunchCommand(agent, deviceControl)}; exec bash' }
     }
     """.trimIndent() + "\n"
