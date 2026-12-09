@@ -10,10 +10,13 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.annotation.RequiresApi
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.omalauncher.R
@@ -26,6 +29,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 
 internal interface VdSessionBridge {
     val state: StateFlow<DeviceSessionUiState>
@@ -93,10 +97,187 @@ data class VdNotificationPlan(
     val active: Boolean,
     val kind: VdNotificationKind,
     val step: Int = 0,
+    val maxSteps: Int = 20,
+    val goal: String = "",
+    val thought: String = "",
+    val palette: OverlayPalette = OverlayPalette.Aurora,
+    val paletteVersion: Int = 0,
     val approval: PendingApproval? = null,
     val question: PendingQuestion? = null,
     val alertWaitId: String? = null,
 )
+
+data class VdProgressSegment(
+    val weight: Int,
+    val colorArgb: Int,
+)
+
+data class VdProgressSpec(
+    val indeterminate: Boolean,
+    val progress: Int,
+    val maxProgress: Int,
+    val accentArgb: Int,
+    val shortCriticalText: String,
+    val segments: List<VdProgressSegment>,
+    val milestonePositions: List<Int>,
+    val milestoneColors: List<Int>,
+)
+
+object VdProgressModel {
+    const val SEGMENT_COUNT = 8
+    const val SEGMENT_WEIGHT = 10
+    const val TOTAL_WEIGHT = SEGMENT_COUNT * SEGMENT_WEIGHT
+    private const val MIN_VISIBLE_PROGRESS = 4
+
+    private val AURORA_STOPS =
+        intArrayOf(
+            0xFF4D8EFF.toInt(),
+            0xFF6376FF.toInt(),
+            0xFF7C5CFF.toInt(),
+            0xFFA855F7.toInt(),
+            0xFFC850FF.toInt(),
+            0xFF818CF8.toInt(),
+            0xFF38BDF8.toInt(),
+            0xFF22D3EE.toInt(),
+        )
+
+    private val AMBER_STOPS =
+        intArrayOf(
+            0xFFD97706.toInt(),
+            0xFFE58609.toInt(),
+            0xFFF59E0B.toInt(),
+            0xFFF7AC14.toInt(),
+            0xFFFBBF24.toInt(),
+            0xFFF59E0B.toInt(),
+            0xFFFBBF24.toInt(),
+            0xFFFDE047.toInt(),
+        )
+
+    private val PAUSED_STOPS =
+        intArrayOf(
+            0xFF059669.toInt(),
+            0xFF0D9488.toInt(),
+            0xFF10B981.toInt(),
+            0xFF22C55E.toInt(),
+            0xFF34D399.toInt(),
+            0xFF2DD4BF.toInt(),
+            0xFF34D399.toInt(),
+            0xFF6EE7B7.toInt(),
+        )
+
+    fun build(
+        plan: VdNotificationPlan,
+        themeAccentRgb: FloatArray,
+    ): VdProgressSpec {
+        val safeMax = plan.maxSteps.coerceAtLeast(1)
+        val safeStep = plan.step.coerceIn(0, safeMax)
+        val indeterminate =
+            safeStep <= 0 &&
+                (plan.kind == VdNotificationKind.Idle || plan.kind == VdNotificationKind.Step)
+        val progress =
+            when {
+                indeterminate -> 0
+                safeStep <= 0 -> MIN_VISIBLE_PROGRESS
+                else ->
+                    ((safeStep.toFloat() / safeMax.toFloat()) * TOTAL_WEIGHT)
+                        .roundToInt()
+                        .coerceIn(MIN_VISIBLE_PROGRESS, TOTAL_WEIGHT)
+            }
+        val colors =
+            when (plan.kind) {
+                VdNotificationKind.Approval,
+                VdNotificationKind.Question,
+                -> AMBER_STOPS
+                VdNotificationKind.Paused -> PAUSED_STOPS
+                else ->
+                    if (plan.palette == OverlayPalette.Theme) {
+                        buildThemeStops(themeAccentRgb)
+                    } else {
+                        AURORA_STOPS
+                    }
+            }
+        val segments = List(SEGMENT_COUNT) { i -> VdProgressSegment(SEGMENT_WEIGHT, colors[i]) }
+        val milestonePositions = listOf(20, 40, 60)
+        val milestoneColors = listOf(colors[1], colors[4], colors[6])
+        val accentArgb =
+            when (plan.kind) {
+                VdNotificationKind.Approval,
+                VdNotificationKind.Question,
+                -> 0xFFF59E0B.toInt()
+                VdNotificationKind.Paused -> 0xFF10B981.toInt()
+                else -> colors[0]
+            }
+        val shortCriticalText = formatShortChip(plan.kind, safeStep, safeMax)
+        return VdProgressSpec(
+            indeterminate = indeterminate,
+            progress = progress,
+            maxProgress = TOTAL_WEIGHT,
+            accentArgb = accentArgb,
+            shortCriticalText = shortCriticalText,
+            segments = segments,
+            milestonePositions = milestonePositions,
+            milestoneColors = milestoneColors,
+        )
+    }
+
+    private fun formatShortChip(
+        kind: VdNotificationKind,
+        step: Int,
+        maxSteps: Int,
+    ): String {
+        val ratio = "$step/$maxSteps"
+        return when (kind) {
+            VdNotificationKind.Approval,
+            VdNotificationKind.Question,
+            -> if (ratio.length <= 5) "! $ratio" else "!"
+            VdNotificationKind.Paused -> if (ratio.length <= 5) "⏸ $ratio" else "⏸"
+            VdNotificationKind.Step -> if (ratio.length <= 7) ratio else "$step"
+            VdNotificationKind.Idle,
+            VdNotificationKind.Inactive,
+            -> "VD"
+        }
+    }
+
+    private fun buildThemeStops(rgb: FloatArray): IntArray {
+        val r = (rgb.getOrElse(0) { 0.52f }.coerceIn(0f, 1f) * 255f).roundToInt()
+        val g = (rgb.getOrElse(1) { 0.81f }.coerceIn(0f, 1f) * 255f).roundToInt()
+        val b = (rgb.getOrElse(2) { 0.82f }.coerceIn(0f, 1f) * 255f).roundToInt()
+        val deepR = (r * 0.65f).roundToInt().coerceIn(0, 255)
+        val deepG = (g * 0.65f).roundToInt().coerceIn(0, 255)
+        val deepB = (b * 0.78f).roundToInt().coerceIn(0, 255)
+        val brightR = (r + (255 - r) * 0.35f).roundToInt().coerceIn(0, 255)
+        val brightG = (g + (255 - g) * 0.35f).roundToInt().coerceIn(0, 255)
+        val brightB = (b + (255 - b) * 0.35f).roundToInt().coerceIn(0, 255)
+        return IntArray(SEGMENT_COUNT) { i ->
+            val t = i.toFloat() / (SEGMENT_COUNT - 1).toFloat()
+            val cr =
+                if (t < 0.5f) {
+                    lerpInt(deepR, r, t * 2f)
+                } else {
+                    lerpInt(r, brightR, (t - 0.5f) * 2f)
+                }
+            val cg =
+                if (t < 0.5f) {
+                    lerpInt(deepG, g, t * 2f)
+                } else {
+                    lerpInt(g, brightG, (t - 0.5f) * 2f)
+                }
+            val cb =
+                if (t < 0.5f) {
+                    lerpInt(deepB, b, t * 2f)
+                } else {
+                    lerpInt(b, brightB, (t - 0.5f) * 2f)
+                }
+            (0xFF shl 24) or (cr shl 16) or (cg shl 8) or cb
+        }
+    }
+
+    private fun lerpInt(
+        a: Int,
+        b: Int,
+        t: Float,
+    ): Int = (a + (b - a) * t).roundToInt().coerceIn(0, 255)
+}
 
 object VdNotificationPlanner {
     fun plan(state: DeviceSessionUiState): VdNotificationPlan {
@@ -108,12 +289,18 @@ object VdNotificationPlanner {
         if (!running) {
             return VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
         }
+        val maxSteps = state.maxSteps.coerceAtLeast(1)
         val approval = state.pendingApproval
         if (approval != null) {
             return VdNotificationPlan(
                 active = true,
                 kind = VdNotificationKind.Approval,
                 step = state.step,
+                maxSteps = maxSteps,
+                goal = state.goal,
+                thought = state.thought,
+                palette = state.palette,
+                paletteVersion = state.paletteVersion,
                 approval = approval,
                 alertWaitId = approval.waitId,
             )
@@ -124,6 +311,11 @@ object VdNotificationPlanner {
                 active = true,
                 kind = VdNotificationKind.Question,
                 step = state.step,
+                maxSteps = maxSteps,
+                goal = state.goal,
+                thought = state.thought,
+                palette = state.palette,
+                paletteVersion = state.paletteVersion,
                 question = question,
                 alertWaitId = question.waitId,
             )
@@ -133,6 +325,11 @@ object VdNotificationPlanner {
                 active = true,
                 kind = VdNotificationKind.Paused,
                 step = state.step,
+                maxSteps = maxSteps,
+                goal = state.goal,
+                thought = state.thought,
+                palette = state.palette,
+                paletteVersion = state.paletteVersion,
             )
         }
         if (state.step > 0) {
@@ -140,12 +337,22 @@ object VdNotificationPlanner {
                 active = true,
                 kind = VdNotificationKind.Step,
                 step = state.step,
+                maxSteps = maxSteps,
+                goal = state.goal,
+                thought = state.thought,
+                palette = state.palette,
+                paletteVersion = state.paletteVersion,
             )
         }
         return VdNotificationPlan(
             active = true,
             kind = VdNotificationKind.Idle,
             step = 0,
+            maxSteps = maxSteps,
+            goal = state.goal,
+            thought = state.thought,
+            palette = state.palette,
+            paletteVersion = state.paletteVersion,
         )
     }
 }
@@ -235,6 +442,7 @@ class VdSessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watchJob: Job? = null
     private val notificationSync = VdNotificationSync()
+    private var sessionStartedAtMs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -271,6 +479,9 @@ class VdSessionService : Service() {
         val initialPlan =
             bridge?.state?.value?.let(VdNotificationPlanner::plan)
                 ?: VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
+        if (sessionStartedAtMs == 0L) {
+            sessionStartedAtMs = System.currentTimeMillis()
+        }
 
         if (!startForegroundCompat(buildProgressNotification(initialPlan))) {
             stopGuard.onStartCommandConsumed()
@@ -297,6 +508,7 @@ class VdSessionService : Service() {
                     bridge.state.collect { state ->
                         val plan = VdNotificationPlanner.plan(state)
                         if (!plan.active) {
+                            sessionStartedAtMs = 0L
                             if (notificationSync.reset()) {
                                 nm.cancel(NOTIFICATION_ID_ALERT)
                             }
@@ -355,14 +567,19 @@ class VdSessionService : Service() {
     }
 
     private fun ensureChannels(nm: NotificationManager) {
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_PROGRESS) }
         val progressChannel =
             NotificationChannel(
                 CHANNEL_PROGRESS,
                 getString(R.string.device_control_channel_ongoing),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = getString(R.string.device_control_channel_ongoing_desc)
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
                 setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         val alertChannel =
             NotificationChannel(
@@ -378,45 +595,108 @@ class VdSessionService : Service() {
     }
 
     private fun buildProgressNotification(plan: VdNotificationPlan): Notification {
+        val accentRgb =
+            runCatching { VdSessionBridgeHolder.current?.themeAccentRgb() }
+                .getOrNull()
+                ?: floatArrayOf(0.52f, 0.81f, 0.82f)
+        val model = VdProgressModel.build(plan, accentRgb)
         val title =
             when (plan.kind) {
                 VdNotificationKind.Approval -> getString(R.string.device_control_notif_needs_confirmation)
                 VdNotificationKind.Question -> getString(R.string.device_control_notif_needs_reply)
-                VdNotificationKind.Step,
-                VdNotificationKind.Paused,
-                ->
-                    if (plan.step > 0) {
-                        getString(R.string.device_control_notif_title, plan.step)
-                    } else {
-                        getString(R.string.device_control_notif_title_idle)
+                else ->
+                    plan.goal.trim().ifEmpty {
+                        if (plan.step > 0) {
+                            getString(R.string.device_control_notif_title, plan.step)
+                        } else {
+                            getString(R.string.device_control_notif_title_idle)
+                        }
                     }
-                VdNotificationKind.Idle,
-                VdNotificationKind.Inactive,
-                -> getString(R.string.device_control_notif_title_idle)
             }
         val text =
             when (plan.kind) {
                 VdNotificationKind.Paused -> getString(R.string.device_control_notif_paused)
                 VdNotificationKind.Approval -> formatApprovalSummary(plan.approval)
                 VdNotificationKind.Question -> plan.question?.question
-                else -> null
+                VdNotificationKind.Step ->
+                    plan.thought.trim().ifEmpty {
+                        getString(R.string.device_control_notif_title, plan.step)
+                    }
+                VdNotificationKind.Idle,
+                VdNotificationKind.Inactive,
+                -> plan.thought.trim().ifEmpty { getString(R.string.device_control_waiting_frame) }
             }
+        val subText = getString(R.string.device_control_step_of, plan.step.coerceAtLeast(0), plan.maxSteps.coerceAtLeast(1))
         val watchIntent = VdViewerActivity.pendingIntent(this)
         val stopIntent = stopPendingIntent(this)
+        val startedAt = sessionStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
         val builder =
             Notification
                 .Builder(this, CHANNEL_PROGRESS)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
+                .setSubText(subText)
+                .setColor(model.accentArgb)
                 .setContentIntent(watchIntent)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setShowWhen(true)
+                .setWhen(startedAt)
+                .setUsesChronometer(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setCategory(Notification.CATEGORY_PROGRESS)
                 .addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_watch), watchIntent).build())
                 .addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
         if (!text.isNullOrBlank()) {
             builder.setContentText(text)
         }
-        return builder.build()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            buildLiveUpdateNotification(builder, model)
+        } else {
+            builder.setProgress(plan.maxSteps.coerceAtLeast(1), plan.step.coerceAtLeast(0), model.indeterminate)
+            builder.build()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    private fun buildLiveUpdateNotification(
+        builder: Notification.Builder,
+        model: VdProgressSpec,
+    ): Notification {
+        val style =
+            Notification.ProgressStyle()
+                .setStyledByProgress(true)
+                .setProgressSegments(
+                    model.segments.map { seg ->
+                        Notification.ProgressStyle.Segment(seg.weight).setColor(seg.colorArgb)
+                    },
+                )
+                .setProgressPoints(
+                    model.milestonePositions.zip(model.milestoneColors).map { (pos, color) ->
+                        Notification.ProgressStyle.Point(pos).setColor(color)
+                    },
+                )
+                .setProgressTrackerIcon(Icon.createWithResource(this, R.drawable.ic_vd_tracker))
+        if (model.indeterminate) {
+            style.setProgressIndeterminate(true)
+        } else {
+            style.setProgress(model.progress)
+        }
+        builder.setStyle(style)
+        builder.setShortCriticalText(model.shortCriticalText)
+        if (Build.VERSION.SDK_INT >= 37) {
+            builder.setRequestPromotedOngoing(true)
+        } else {
+            builder.addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING_KEY, true) })
+        }
+        val notification = builder.build()
+        if (Build.VERSION.SDK_INT < 37) {
+            notification.flags = notification.flags or Notification.FLAG_PROMOTED_ONGOING
+        }
+        return notification
     }
 
     private fun buildAlertNotification(plan: VdNotificationPlan): Notification {
@@ -461,8 +741,10 @@ class VdSessionService : Service() {
     }
 
     companion object {
-        const val CHANNEL_PROGRESS = "vd_session_progress"
+        const val CHANNEL_PROGRESS = "vd_session_live_progress"
+        private const val LEGACY_CHANNEL_PROGRESS = "vd_session_progress"
         const val CHANNEL_ALERTS = "vd_session_alerts"
+        private const val EXTRA_REQUEST_PROMOTED_ONGOING_KEY = "android.requestPromotedOngoing"
         private const val NOTIFICATION_ID_PROGRESS = 1001
         private const val NOTIFICATION_ID_ALERT = 1002
         private const val ACTION_STOP = "dev.omalauncher.action.VD_SESSION_STOP"

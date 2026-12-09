@@ -1168,10 +1168,15 @@ class DeviceControlSession internal constructor(
                     return errorReply("repeated_payment_blocked", "payment action already tapped; observe a changed screen first")
                 }
                 session.lastActivityMs = nowMs()
+                val tapThought =
+                    reason?.takeIf { it.isNotBlank() }
+                        ?: text?.takeIf { it.isNotBlank() }
+                        ?: index?.let { idx -> session.lastNodes[idx]?.let { n -> n.text?.takeIf { it.isNotBlank() } ?: n.desc } }
+                        ?: ""
                 updateUiLocked(session) {
                     copy(
                         phase = OverlayPhase.Acting,
-                        thought = reason.orEmpty(),
+                        thought = tapThought.ifBlank { thought },
                     )
                 }
                 ActSnapshot(session.lastNodes, session.lastScale, session.screenWidth, session.screenHeight)
@@ -1449,7 +1454,13 @@ class DeviceControlSession internal constructor(
             if (session.stopping || activeSession !== session) return stoppedByUserReply()
             if (session.steps >= session.maxSteps) return maxStepsReply(session.maxSteps)
             session.lastActivityMs = nowMs()
-            updateUiLocked(session) { copy(phase = OverlayPhase.Acting) }
+            val openTarget = app?.takeIf { it.isNotBlank() } ?: url?.takeIf { it.isNotBlank() } ?: ""
+            updateUiLocked(session) {
+                copy(
+                    phase = OverlayPhase.Acting,
+                    thought = openTarget.ifBlank { thought },
+                )
+            }
         }
 
         val result =

@@ -319,4 +319,94 @@ class VdViewerMappingTest {
 
         assertTrue(guard.onStopAction())
     }
+
+    @Test
+    fun progressModelBuildsSegmentedGeminiAndStateTracksWithinSystemLimit() {
+        val idlePlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.Invocation,
+                    step = 0,
+                    maxSteps = 20,
+                    goal = "Открыть Лавку",
+                    palette = OverlayPalette.Aurora,
+                ),
+            )
+        assertEquals("Открыть Лавку", idlePlan.goal)
+        assertEquals(20, idlePlan.maxSteps)
+        val idleModel = VdProgressModel.build(idlePlan, floatArrayOf(0.52f, 0.81f, 0.82f))
+        assertTrue(idleModel.indeterminate)
+        assertEquals(VdProgressModel.SEGMENT_COUNT, idleModel.segments.size)
+        assertTrue(idleModel.segments.size <= 10)
+        assertEquals("VD", idleModel.shortCriticalText)
+
+        val stepPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.Processing,
+                    step = 5,
+                    maxSteps = 20,
+                    goal = "Купить молоко",
+                    thought = "Яндекс Лавка",
+                    palette = OverlayPalette.Aurora,
+                ),
+            )
+        val stepModel = VdProgressModel.build(stepPlan, floatArrayOf(0.52f, 0.81f, 0.82f))
+        assertFalse(stepModel.indeterminate)
+        assertEquals(20, stepModel.progress)
+        assertEquals(80, stepModel.maxProgress)
+        assertEquals("5/20", stepModel.shortCriticalText)
+        assertEquals(3, stepModel.milestonePositions.size)
+        assertTrue(stepModel.milestonePositions.all { it in 1 until stepModel.maxProgress })
+
+        val approvalPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.AwaitingUser,
+                    step = 7,
+                    maxSteps = 20,
+                    pendingApproval = PendingApproval("w-1", "Оплатить", "ru.samokat", true),
+                ),
+            )
+        val approvalModel = VdProgressModel.build(approvalPlan, floatArrayOf(0.52f, 0.81f, 0.82f))
+        assertFalse(approvalModel.indeterminate)
+        assertTrue(approvalModel.shortCriticalText.length <= 7)
+        assertTrue(approvalModel.accentArgb != stepModel.accentArgb)
+
+        val pausedPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.Manual,
+                    step = 3,
+                    maxSteps = 20,
+                    paused = true,
+                ),
+            )
+        val pausedModel = VdProgressModel.build(pausedPlan, floatArrayOf(0.52f, 0.81f, 0.82f))
+        assertTrue(pausedModel.shortCriticalText.length <= 7)
+        assertTrue(pausedModel.accentArgb != stepModel.accentArgb)
+
+        val themePlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.Processing,
+                    step = 1,
+                    maxSteps = 20,
+                    palette = OverlayPalette.Theme,
+                ),
+            )
+        val themeModel = VdProgressModel.build(themePlan, floatArrayOf(0.9f, 0.3f, 0.2f))
+        assertTrue(themeModel.progress >= 4)
+        assertTrue(themeModel.accentArgb != stepModel.accentArgb)
+    }
 }
