@@ -2,21 +2,18 @@ package dev.omalauncher.ui.home.openui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,6 +76,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal val LocalDeckOpenUiBusy = compositionLocalOf { false }
+
+private val ActionButtonShape = RoundedCornerShape(11.dp)
 
 @Composable
 internal fun openUiWarnColor(): Color {
@@ -444,41 +443,33 @@ fun SwitchRow(
     val reduced = LocalOpenUiReducedMotion.current
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     val isOn = checked.value
     val isLight = scheme.surface.luminance() > 0.5f
 
-    val trackColor by animateColorAsState(
-        targetValue = if (isOn) scheme.primary else scheme.onSurface.copy(alpha = if (isLight) 0.20f else 0.24f),
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "swTrack",
-    )
-    val trackBorder by animateColorAsState(
-        targetValue = if (isOn) scheme.primary else scheme.outlineVariant.copy(alpha = 0.55f),
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "swTrackBorder",
-    )
-    val thumbWidth by animateDpAsState(
-        targetValue = if (pressed && !streaming && !reduced) 20.dp else 16.dp,
-        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
-        label = "swThumbW",
-    )
-    val targetOffset =
-        when {
-            !isOn -> 0.dp
-            pressed && !streaming && !reduced -> 14.dp
-            else -> 18.dp
-        }
-    val thumbOffset by animateDpAsState(
-        targetValue = targetOffset,
-        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
-        label = "swThumbX",
-    )
-    val thumbColor by animateColorAsState(
-        targetValue = if (isOn) scheme.onPrimary else if (isLight) scheme.surface else scheme.onSurface,
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "swThumbC",
-    )
+    val trackColor =
+        rememberLazyAnimatedColor(
+            target = if (isOn) scheme.primary else scheme.onSurface.copy(alpha = if (isLight) 0.20f else 0.24f),
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val trackBorder =
+        rememberLazyAnimatedColor(
+            target = if (isOn) scheme.primary else scheme.outlineVariant.copy(alpha = 0.55f),
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val thumbOffset =
+        rememberLazyAnimatedDp(
+            target = if (isOn) 18.dp else 0.dp,
+            reduced = reduced,
+            spec = DeckOpenUiMotion.spatialSnappy(false),
+        )
+    val thumbColor =
+        rememberLazyAnimatedColor(
+            target = if (isOn) scheme.onPrimary else if (isLight) scheme.surface else scheme.onSurface,
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
 
     Row(
         modifier =
@@ -510,6 +501,7 @@ fun SwitchRow(
             modifier =
                 Modifier
                     .size(width = 42.dp, height = 24.dp)
+                    .openUiPressable(interaction, enabled = !streaming, pressedScale = 0.94f)
                     .clip(CircleShape)
                     .background(trackColor)
                     .border(1.dp, trackBorder, CircleShape)
@@ -520,7 +512,7 @@ fun SwitchRow(
                 modifier =
                     Modifier
                         .offset(x = thumbOffset)
-                        .size(width = thumbWidth, height = 16.dp)
+                        .size(width = 16.dp, height = 16.dp)
                         .clip(CircleShape)
                         .background(thumbColor),
             )
@@ -543,26 +535,30 @@ fun CheckRow(
     val interaction = remember { MutableInteractionSource() }
     val isOn = checked.value
     val shape = RoundedCornerShape(11.dp)
-    val rowBg by animateColorAsState(
-        targetValue = if (isOn) scheme.primary.copy(alpha = 0.12f) else scheme.onSurface.copy(alpha = 0.055f),
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "chkBg",
-    )
-    val rowBorder by animateColorAsState(
-        targetValue = if (isOn) scheme.primary.copy(alpha = 0.38f) else Color.Transparent,
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "chkBorder",
-    )
-    val checkProgress by animateFloatAsState(
-        targetValue = if (isOn) 1f else 0f,
-        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
-        label = "chkStroke",
-    )
-    val boxScale by animateFloatAsState(
-        targetValue = if (isOn) 1.04f else 1f,
-        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
-        label = "chkScale",
-    )
+    val rowBg =
+        rememberLazyAnimatedColor(
+            target = if (isOn) scheme.primary.copy(alpha = 0.12f) else scheme.onSurface.copy(alpha = 0.055f),
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val rowBorder =
+        rememberLazyAnimatedColor(
+            target = if (isOn) scheme.primary.copy(alpha = 0.38f) else Color.Transparent,
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val checkProgress =
+        rememberLazyAnimatedFloat(
+            target = if (isOn) 1f else 0f,
+            reduced = reduced,
+            spec = DeckOpenUiMotion.spatialSnappy(false),
+        )
+    val boxScale =
+        rememberLazyAnimatedFloat(
+            target = if (isOn) 1.04f else 1f,
+            reduced = reduced,
+            spec = DeckOpenUiMotion.spatialSnappy(false),
+        )
     val boxShape = RoundedCornerShape(6.dp)
 
     Row(
@@ -591,10 +587,16 @@ fun CheckRow(
             modifier =
                 Modifier
                     .size(18.dp)
-                    .graphicsLayer {
-                        scaleX = boxScale
-                        scaleY = boxScale
-                    }
+                    .then(
+                        if (boxScale != 1f) {
+                            Modifier.graphicsLayer {
+                                scaleX = boxScale
+                                scaleY = boxScale
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clip(boxShape)
                     .background(if (isOn) scheme.primary else Color.Transparent)
                     .border(1.5.dp, if (isOn) scheme.primary else scheme.onSurfaceVariant, boxShape),
@@ -719,20 +721,22 @@ fun BarChart(
     val maxVal = bars.maxOfOrNull { it.value }?.takeIf { it > 0.0 } ?: 1.0
     val peakIndex = bars.indices.maxByOrNull { bars[it].value } ?: 0
     val activeIdx = (selected.value ?: peakIndex).coerceIn(0, bars.lastIndex)
-    var revealedCount by remember(bars.size, reduced) { mutableIntStateOf(if (reduced) bars.size else 0) }
+    val revealRegistry = LocalOpenUiRevealRegistry.current
+    val revealKey = "${LocalOpenUiBlockKey.current}:bar:${bars.size}"
+    val alreadyRevealed = reduced || (revealRegistry?.isRevealed(revealKey) == true)
+    val revealProgress = remember(revealKey, alreadyRevealed) { Animatable(if (alreadyRevealed) 1f else 0f) }
     val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
 
-    LaunchedEffect(bars.size, reduced) {
-        if (reduced) {
-            revealedCount = bars.size
-            return@LaunchedEffect
-        }
-        val stepMs = (210L / bars.size.coerceAtLeast(1)).coerceIn(18L, 35L)
-        for (i in 1..bars.size) {
-            revealedCount = i
-            delay(stepMs)
+    LaunchedEffect(revealKey, alreadyRevealed) {
+        if (!alreadyRevealed) {
+            revealRegistry?.markRevealed(revealKey)
+            revealProgress.animateTo(1f, DeckOpenUiMotion.spatialStandard(false))
         }
     }
+
+    val initialActiveIdx = remember { activeIdx }
+    val captionAnimated = remember { BooleanArray(1) }
+    if (!captionAnimated[0] && activeIdx != initialActiveIdx) captionAnimated[0] = true
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -743,25 +747,22 @@ fun BarChart(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
+            val totalBars = bars.size.coerceAtLeast(1)
             bars.forEachIndexed { idx, point ->
                 val isSelected = idx == activeIdx
                 val ratio = (point.value / maxVal).toFloat().coerceIn(0.14f, 1f)
-                val targetHeight = if (idx < revealedCount) (58f * ratio).dp else 4.dp
-                val barHeight by animateDpAsState(
-                    targetValue = targetHeight,
-                    animationSpec = DeckOpenUiMotion.spatialStandard(reduced),
-                    label = "barH",
-                )
-                val barColor by animateColorAsState(
-                    targetValue = if (isSelected) scheme.primary else scheme.primary.copy(alpha = 0.28f),
-                    animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-                    label = "barC",
-                )
-                val barScale by animateFloatAsState(
-                    targetValue = if (isSelected && !reduced) 1.04f else 1f,
-                    animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
-                    label = "barS",
-                )
+                val barColor =
+                    rememberLazyAnimatedColor(
+                        target = if (isSelected) scheme.primary else scheme.primary.copy(alpha = 0.28f),
+                        reduced = reduced,
+                        spec = DeckOpenUiMotion.effectsFast(false),
+                    )
+                val barScale =
+                    rememberLazyAnimatedFloat(
+                        target = if (isSelected && !reduced) 1.04f else 1f,
+                        reduced = reduced,
+                        spec = DeckOpenUiMotion.spatialSnappy(false),
+                    )
                 Column(
                     modifier =
                         Modifier
@@ -779,14 +780,32 @@ fun BarChart(
                     Canvas(
                         Modifier
                             .fillMaxWidth()
-                            .height(barHeight)
-                            .graphicsLayer { scaleX = barScale },
+                            .height(58.dp)
+                            .then(
+                                if (barScale != 1f) {
+                                    Modifier.graphicsLayer { scaleX = barScale }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
+                        val p = revealProgress.value
+                        val staggered =
+                            if (p >= 0.999f || totalBars <= 1) {
+                                1f
+                            } else {
+                                val start = (idx.toFloat() / totalBars.toFloat()) * 0.45f
+                                ((p - start) / (1f - start)).coerceIn(0f, 1f)
+                            }
+                        val minPx = 4.dp.toPx()
+                        val targetPx = size.height * ratio
+                        val barH = (minPx + (targetPx - minPx) * staggered).coerceIn(minPx, size.height)
+                        val r = 7.dp.toPx()
                         drawRoundRect(
                             color = barColor,
-                            topLeft = Offset.Zero,
-                            size = Size(size.width, size.height),
-                            cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
+                            topLeft = Offset(0f, size.height - barH),
+                            size = Size(size.width, barH),
+                            cornerRadius = CornerRadius(r, r),
                         )
                     }
                     BasicText(
@@ -803,25 +822,8 @@ fun BarChart(
             }
         }
 
-        AnimatedContent(
-            targetState = activeIdx,
-            transitionSpec = {
-                if (reduced) {
-                    ContentTransform(fadeIn(DeckOpenUiMotion.effectsFast(true)), fadeOut(DeckOpenUiMotion.effectsFast(true)))
-                } else {
-                    val dir = if (targetState >= initialState) 1 else -1
-                    ContentTransform(
-                        targetContentEnter =
-                            slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> (w * 0.08f * dir).toInt() } +
-                                fadeIn(DeckOpenUiMotion.effectsFast(false)),
-                        initialContentExit =
-                            slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> (-w * 0.08f * dir).toInt() } +
-                                fadeOut(DeckOpenUiMotion.effectsFast(false)),
-                    )
-                }
-            },
-            label = "barCapSlide",
-        ) { idx ->
+        @Composable
+        fun RenderBarCaption(idx: Int) {
             val current = bars[idx.coerceIn(0, bars.lastIndex)]
             val captionLeft =
                 if (!current.detail.isNullOrBlank()) "${current.label} · ${current.detail}" else current.label
@@ -849,6 +851,29 @@ fun BarChart(
                 )
             }
         }
+
+        if (!captionAnimated[0] || reduced) {
+            RenderBarCaption(activeIdx)
+        } else {
+            val transitionState = remember { MutableTransitionState(initialActiveIdx) }
+            transitionState.targetState = activeIdx
+            val transition = rememberTransition(transitionState, label = "barCapSlide")
+            transition.AnimatedContent(
+                transitionSpec = {
+                    val dir = if (targetState >= initialState) 1 else -1
+                    ContentTransform(
+                        targetContentEnter =
+                            slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> (w * 0.08f * dir).toInt() } +
+                                fadeIn(DeckOpenUiMotion.effectsFast(false)),
+                        initialContentExit =
+                            slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> (-w * 0.08f * dir).toInt() } +
+                                fadeOut(DeckOpenUiMotion.effectsFast(false)),
+                    )
+                },
+            ) { idx ->
+                RenderBarCaption(idx)
+            }
+        }
     }
 }
 
@@ -862,11 +887,12 @@ fun ShareBar(
 ) {
     val scheme = MaterialTheme.colorScheme
     val reduced = LocalOpenUiReducedMotion.current
-    val pct by animateFloatAsState(
-        targetValue = fraction.toFloat().coerceIn(0f, 1f),
-        animationSpec = DeckOpenUiMotion.spatialStandard(reduced),
-        label = "sharePct",
-    )
+    val pct =
+        rememberLazyAnimatedFloat(
+            target = fraction.toFloat().coerceIn(0f, 1f),
+            reduced = reduced,
+            spec = DeckOpenUiMotion.spatialStandard(false),
+        )
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1049,15 +1075,9 @@ fun ActionButton(
     val reduced = LocalOpenUiReducedMotion.current
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
     val kind = emphasis?.lowercase(Locale.ROOT)
     val enabled = !streaming && !busy && action != null
-    val cornerRadius by animateDpAsState(
-        targetValue = if (enabled && pressed && !reduced) 15.dp else 11.dp,
-        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
-        label = "btnRadius",
-    )
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = ActionButtonShape
     val bg =
         when (kind) {
             "tonal" -> scheme.primary.copy(alpha = 0.16f)

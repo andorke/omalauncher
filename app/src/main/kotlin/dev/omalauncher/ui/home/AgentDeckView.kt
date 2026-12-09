@@ -171,9 +171,13 @@ import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
-import dev.omalauncher.ui.home.openui.OpenUiContinueSubmission
 import dev.omalauncher.ui.home.openui.DeckOpenUiMotion
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
+import dev.omalauncher.ui.home.openui.LocalOpenUiRevealRegistry
+import dev.omalauncher.ui.home.openui.LocalOpenUiSessionPool
+import dev.omalauncher.ui.home.openui.OpenUiContinueSubmission
+import dev.omalauncher.ui.home.openui.OpenUiRevealRegistry
+import dev.omalauncher.ui.home.openui.OpenUiSessionPool
 import dev.omalauncher.ui.home.openui.isSystemReducedMotion
 import dev.omalauncher.ui.home.openui.openUiPressable
 import dev.omalauncher.voice.AgentChatProjection
@@ -3155,6 +3159,20 @@ private fun CleanConversation(
     val showAllToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val expandedToolCards = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val planExpandedOverrides = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
+    val openUiSessionPool = remember(tabBin) { OpenUiSessionPool() }
+    val openUiRevealRegistry = remember(tabBin) { OpenUiRevealRegistry() }
+    DisposableEffect(openUiSessionPool, openUiRevealRegistry) {
+        onDispose {
+            openUiSessionPool.clear()
+            openUiRevealRegistry.clear()
+        }
+    }
+    LaunchedEffect(state.messages) {
+        val liveIds = HashSet<String>(state.messages.size * 2)
+        for (m in state.messages) liveIds += m.id
+        openUiSessionPool.retainMessageIds(liveIds)
+        openUiRevealRegistry.retainMessageIds(liveIds)
+    }
 
     val feedSnapshot =
         projector.project(
@@ -3210,6 +3228,10 @@ private fun CleanConversation(
     val reverseLayout = scrollController.reverseLayout
 
     Box(modifier) {
+        CompositionLocalProvider(
+            LocalOpenUiSessionPool provides openUiSessionPool,
+            LocalOpenUiRevealRegistry provides openUiRevealRegistry,
+        ) {
         LazyColumn(
             state = listState,
             reverseLayout = reverseLayout,
@@ -3352,6 +3374,16 @@ private fun CleanConversation(
                             modifier = turnGap,
                         )
                     }
+                    is DeckFeedItem.OpenUiCard -> {
+                        val turnGap = if (item.topGap) Modifier.padding(top = 7.dp) else Modifier
+                        DeckOpenUiFeedCard(
+                            item = item,
+                            chatProjection = chatProjection,
+                            approvalMode = approvalMode,
+                            actions = actions,
+                            modifier = turnGap,
+                        )
+                    }
                     DeckFeedItem.TrailingThinking -> {
                         DeckTurnHeaderPill(
                             mode = DeckTurnHeaderMode.Thinking,
@@ -3395,6 +3427,7 @@ private fun CleanConversation(
                     }
                 }
             }
+        }
         }
 
         androidx.compose.animation.AnimatedVisibility(
@@ -3903,6 +3936,53 @@ private fun DeckUserBubble(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DeckOpenUiFeedCard(
+    item: DeckFeedItem.OpenUiCard,
+    chatProjection: AgentChatProjection,
+    approvalMode: ApprovalMode,
+    actions: DeckFeedActions,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bubbleFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
+    val bubbleBorder = lerp(scheme.outlineVariant, scheme.primary, 0.34f)
+    val bubbleShape =
+        remember(item.connectTop, item.connectBottom) {
+            DeckBubbleShape.shape(
+                isUser = false,
+                connectTop = item.connectTop,
+                connectBottom = item.connectBottom,
+            )
+        }
+    val blockKey = remember(item.message.id, item.blockIndex) { OpenUiBlockKey(item.message.id, item.blockIndex) }
+    val onSaveState = remember(chatProjection, blockKey) { { json: String -> chatProjection.saveOpenUiState(blockKey, json) } }
+    val onCollapse = remember(chatProjection, blockKey) { { summary: String -> chatProjection.collapseOpenUi(blockKey, summary) } }
+    val onExpand = remember(chatProjection, blockKey) { { chatProjection.expandOpenUi(blockKey) } }
+    val onLongPress = remember(actions, item.message, item.hasCopyableText) {
+        { if (item.hasCopyableText) actions.onMessageLongPress(item.message) }
+    }
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        DeckOpenUiBubble(
+            blockKey = blockKey,
+            source = item.source,
+            isStreaming = item.isStreaming,
+            savedStateJson = chatProjection.openUiState(blockKey),
+            collapsedSummary = chatProjection.openUiCollapsed[blockKey],
+            approvalMode = approvalMode,
+            bubbleShape = bubbleShape,
+            bubbleFill = bubbleFill,
+            bubbleBorder = bubbleBorder,
+            onSaveState = onSaveState,
+            onCollapse = onCollapse,
+            onExpand = onExpand,
+            onContinueConversation = actions.onOpenUiContinue,
+            onRunPhone = actions.onOpenUiRunPhone,
+            modifier = Modifier.bubbleLongPress("${item.message.id}-oui-${item.blockIndex}", onLongPress),
+        )
     }
 }
 

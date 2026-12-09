@@ -12,6 +12,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import com.openui.annotations.OpenUIComponent
 import com.openui.compose.LocalOpenUIRenderObserver
 import com.openui.compose.OpenUIActionEvent
+import com.openui.compose.OpenUIActionPlan
 import com.openui.compose.OpenUIBinding
 import com.openui.compose.OpenUIChildren
 import com.openui.compose.OpenUILibrary
@@ -54,6 +55,7 @@ private object ProbeHooks {
     var lastChips: List<String> = emptyList()
     var lastText: String = ""
     var lastTotal: Int = -1
+    var lastAction: OpenUIActionPlan? = null
 
     fun hit(key: String) {
         bodyRuns[key] = (bodyRuns[key] ?: 0) + 1
@@ -69,6 +71,7 @@ private object ProbeHooks {
         lastChips = emptyList()
         lastText = ""
         lastTotal = -1
+        lastAction = null
     }
 }
 
@@ -130,6 +133,16 @@ fun ProbeText(
     ProbeHooks.lastText = text.value
 }
 
+@OpenUIComponent
+@Composable
+fun ProbeActionButton(
+    label: String,
+    action: OpenUIActionPlan? = null,
+) {
+    ProbeHooks.hit("ProbeActionButton:$label")
+    ProbeHooks.lastAction = action
+}
+
 private val ProbeLibrary =
     OpenUILibrary(
         root = ProbeStackComponent,
@@ -141,7 +154,9 @@ private val ProbeLibrary =
                 ProbeTotalComponent,
                 ProbeChipsComponent,
                 ProbeTextComponent,
+                ProbeActionButtonComponent,
             ),
+        actions = listOf(CollapseAction, RunPhoneAction),
     )
 
 private class NoopApplier : AbstractApplier<Any?>(Unit) {
@@ -180,6 +195,28 @@ private object ImmediateFrameClock : MonotonicFrameClock {
     override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
         nanos += 16_000_000L
         return onFrame(nanos)
+    }
+}
+
+private class StepFrameClock : MonotonicFrameClock {
+    private var nanos = 0L
+    private val waiters = ArrayList<Pair<(Long) -> Any?, kotlinx.coroutines.CancellableContinuation<Any?>>>()
+
+    override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            @Suppress("UNCHECKED_CAST")
+            waiters += (onFrame as (Long) -> Any?) to (cont as kotlinx.coroutines.CancellableContinuation<Any?>)
+        }
+
+    fun advanceFrame(deltaNanos: Long = 32_000_000L) {
+        nanos += deltaNanos
+        val batch = waiters.toList()
+        waiters.clear()
+        for ((cb, cont) in batch) {
+            if (cont.isActive) {
+                cont.resumeWith(runCatching { cb(nanos) })
+            }
+        }
     }
 }
 
@@ -653,4 +690,277 @@ class DeckOpenUiTest {
                 job.cancel()
             }
         }
+
+    @OptIn(OpenUIInternalApi::class)
+    @Test
+    fun sessionPoolReusesSessionAcrossScrollDetachPreservesStateAndEvictsLru() =
+        runBlocking(ImmediateFrameClock) {
+            ProbeHooks.reset()
+            val source =
+                """
+                ${'$'}milk = 2
+                root = ProbeStack([c1])
+                c1 = ProbeCounter("milk", ${'$'}milk)
+                """.trimIndent()
+            val pool = OpenUiSessionPool(library = ProbeLibrary, maxEntries = 2, sessionContext = Dispatchers.Unconfined)
+            val k1 = OpenUiBlockKey("m1", 0)
+            val k2 = OpenUiBlockKey("m2", 0)
+            val k3 = OpenUiBlockKey("m3", 0)
+            var savedJson: String? = null
+
+            val recomposer = Recomposer(coroutineContext)
+            val job = launch { recomposer.runRecomposeAndApplyChanges() }
+            try {
+                val entry1 =
+                    pool.acquire(
+                        key = k1,
+                        source = source,
+                        isStreaming = false,
+                        savedStateJson = null,
+                        onAction = {},
+                        onError = {},
+                        onStateUpdate = { savedJson = it.toJson() },
+                    )
+                val comp1 = Composition(NoopApplier(), recomposer)
+                comp1.setContent {
+                    OpenUIView(session = entry1.session)
+                }
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+                assertEquals(2, ProbeHooks.lastCounterValues["milk"])
+
+                ProbeHooks.bindings.getValue("milk").value = 5
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+                assertEquals(5, ProbeHooks.lastCounterValues["milk"])
+                assertTrue(savedJson.orEmpty().contains("5"))
+
+                comp1.dispose()
+
+                val reacquired =
+                    pool.acquire(
+                        key = k1,
+                        source = source,
+                        isStreaming = false,
+                        savedStateJson = savedJson,
+                        onAction = {},
+                        onError = {},
+                        onStateUpdate = {},
+                    )
+                assertTrue(entry1.session === reacquired.session)
+                assertEquals(1, pool.createCount)
+                assertEquals(1, pool.updateCount)
+
+                val comp2 = Composition(NoopApplier(), recomposer)
+                comp2.setContent {
+                    OpenUIView(session = reacquired.session)
+                }
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+                assertEquals(5, ProbeHooks.lastCounterValues["milk"])
+                comp2.dispose()
+
+                pool.acquire(k2, source, false, null, {}, {}, {})
+                pool.acquire(k3, source, false, null, {}, {}, {})
+                assertEquals(2, pool.size)
+                assertEquals(3, pool.createCount)
+
+                pool.retainMessageIds(setOf("m3"))
+                assertEquals(1, pool.size)
+            } finally {
+                pool.clear()
+                recomposer.cancel()
+                job.cancel()
+            }
+        }
+
+    @OptIn(OpenUIInternalApi::class)
+    @Test
+    fun pooledSessionDispatchesAndDecodesCollapseAndRunPhoneCustomActions() =
+        runBlocking(ImmediateFrameClock) {
+            ProbeHooks.reset()
+            val source =
+                """
+                root = ProbeStack([btn])
+                btn = ProbeActionButton("Go", Action([@Collapse("Готово · 420 ₽"), @RunPhone("proxy", ["status"], true)]))
+                """.trimIndent()
+            val decoded = mutableListOf<DeckOpenUiCustomAction>()
+            val pool = OpenUiSessionPool(library = ProbeLibrary, sessionContext = Dispatchers.Unconfined)
+            val key = OpenUiBlockKey("m-act", 0)
+            val recomposer = Recomposer(coroutineContext)
+            val job = launch { recomposer.runRecomposeAndApplyChanges() }
+            val comp = Composition(NoopApplier(), recomposer)
+            try {
+                val entry =
+                    pool.acquire(
+                        key = key,
+                        source = source,
+                        isStreaming = false,
+                        savedStateJson = null,
+                        onAction = { ev ->
+                            if (ev is OpenUIActionEvent.Custom) {
+                                DeckOpenUiActions.decodeCustomAction(ev)?.let { decoded += it }
+                            }
+                        },
+                        onError = {},
+                        onStateUpdate = {},
+                    )
+                comp.setContent {
+                    OpenUIView(session = entry.session)
+                }
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+
+                ProbeHooks.lastAction!!.invoke()
+                yield()
+                Snapshot.sendApplyNotifications()
+                recomposer.awaitIdle()
+
+                assertEquals(2, decoded.size)
+                assertEquals(DeckOpenUiCustomAction.CollapseCard("Готово · 420 ₽"), decoded[0])
+                assertEquals(
+                    DeckOpenUiCustomAction.RunPhoneCommand(RunPhone("proxy", listOf("status"), true)),
+                    decoded[1],
+                )
+            } finally {
+                comp.dispose()
+                pool.clear()
+                recomposer.cancel()
+                job.cancel()
+            }
+        }
+
+    @Test
+    fun revealRegistryTracksOneShotRevealsAndPrunesRemovedMessages() {
+        val registry = OpenUiRevealRegistry()
+        assertFalse(registry.isRevealed("m1:0:bar:4"))
+        registry.markRevealed("m1:0:bar:4")
+        registry.markRevealed("m2:0:spark:8")
+        assertTrue(registry.isRevealed("m1:0:bar:4"))
+        assertTrue(registry.isRevealed("m2:0:spark:8"))
+
+        registry.retainMessageIds(setOf("m2"))
+        assertFalse(registry.isRevealed("m1:0:bar:4"))
+        assertTrue(registry.isRevealed("m2:0:spark:8"))
+
+        registry.clear()
+        assertFalse(registry.isRevealed("m2:0:spark:8"))
+    }
+
+    @Composable
+    private fun IsolatedPulseLeaf(
+        onCompose: () -> Unit,
+        onState: (androidx.compose.runtime.State<Float>) -> Unit,
+    ) {
+        onCompose()
+        onState(rememberActiveStepPulseState(reduced = false))
+    }
+
+    @Test
+    fun activeStepPulseDoesNotRecomposeHostAcrossAnimationFrames() {
+        val clock = StepFrameClock()
+        runBlocking(clock) {
+            var hostRuns = 0
+            var leafRuns = 0
+            lateinit var pulseState: androidx.compose.runtime.State<Float>
+            val recomposer = Recomposer(coroutineContext)
+            val job = launch { recomposer.runRecomposeAndApplyChanges() }
+            val comp = Composition(NoopApplier(), recomposer)
+            try {
+                comp.setContent {
+                    hostRuns++
+                    IsolatedPulseLeaf(
+                        onCompose = { leafRuns++ },
+                        onState = { pulseState = it },
+                    )
+                }
+                repeat(2) {
+                    yield()
+                    clock.advanceFrame(60_000_000L)
+                    yield()
+                    Snapshot.sendApplyNotifications()
+                    yield()
+                }
+                val baseHostRuns = hostRuns
+                val baseLeafRuns = leafRuns
+                val sampled = HashSet<Float>()
+                repeat(20) {
+                    yield()
+                    clock.advanceFrame(60_000_000L)
+                    yield()
+                    Snapshot.sendApplyNotifications()
+                    yield()
+                    sampled += pulseState.value
+                }
+                assertEquals(baseHostRuns, hostRuns)
+                assertEquals(baseLeafRuns, leafRuns)
+                assertTrue("expected pulse animation to advance across frames, got $sampled", sampled.size > 3)
+            } finally {
+                comp.dispose()
+                recomposer.cancel()
+                job.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun lazyAnimatedFloatStaysIdleOnMountAndAnimatesOnMutation() {
+        val clock = StepFrameClock()
+        runBlocking(clock) {
+            val target = androidx.compose.runtime.mutableFloatStateOf(0f)
+            var hostRuns = 0
+            lateinit var state: androidx.compose.runtime.State<Float>
+            val recomposer = Recomposer(coroutineContext)
+            val job = launch { recomposer.runRecomposeAndApplyChanges() }
+            val comp = Composition(NoopApplier(), recomposer)
+            try {
+                comp.setContent {
+                    hostRuns++
+                    state =
+                        rememberLazyAnimatedFloatState(
+                            target = target.floatValue,
+                            reduced = false,
+                            spec = DeckOpenUiMotion.spatialStandard(false),
+                        )
+                }
+                repeat(2) {
+                    yield()
+                    clock.advanceFrame()
+                    yield()
+                    Snapshot.sendApplyNotifications()
+                    yield()
+                }
+                val idleBaseline = hostRuns
+                repeat(5) {
+                    yield()
+                    clock.advanceFrame()
+                    yield()
+                    Snapshot.sendApplyNotifications()
+                    yield()
+                }
+                assertEquals(idleBaseline, hostRuns)
+                assertEquals(0f, state.value, 0.0001f)
+
+                target.floatValue = 1f
+                Snapshot.sendApplyNotifications()
+                repeat(6) {
+                    yield()
+                    clock.advanceFrame(32_000_000L)
+                    yield()
+                    Snapshot.sendApplyNotifications()
+                    yield()
+                }
+                assertEquals(idleBaseline + 1, hostRuns)
+                assertTrue("expected animation to progress toward 1f, got ${state.value}", state.value > 0f)
+            } finally {
+                comp.dispose()
+                recomposer.cancel()
+                job.cancel()
+            }
+        }
+    }
 }

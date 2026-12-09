@@ -1,6 +1,8 @@
 package dev.omalauncher.ui.home.openui
 
 import com.openui.compose.OpenUIActionEvent
+import com.openui.lang.OpenUIArray
+import com.openui.lang.OpenUIObject
 import dev.omalauncher.voice.ApprovalMode
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +18,12 @@ internal data class OpenUiContinueSubmission(
     val agentPrompt: String,
     val displayText: String,
 )
+
+internal sealed interface DeckOpenUiCustomAction {
+    data class CollapseCard(val summary: String) : DeckOpenUiCustomAction
+
+    data class RunPhoneCommand(val request: RunPhone) : DeckOpenUiCustomAction
+}
 
 internal object DeckOpenUiActions {
     private val ALLOWED_COMMANDS =
@@ -33,6 +41,24 @@ internal object DeckOpenUiActions {
     fun isAllowedUrl(url: String): Boolean {
         val trimmed = url.trim().lowercase(Locale.ROOT)
         return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+    }
+
+    fun decodeCustomAction(event: OpenUIActionEvent.Custom): DeckOpenUiCustomAction? {
+        val obj = event.params as? OpenUIObject ?: return null
+        return when (event.name) {
+            "Collapse" -> {
+                val summary = obj["summary"]?.stringOrNull()?.trim().orEmpty()
+                if (summary.isNotEmpty()) DeckOpenUiCustomAction.CollapseCard(summary) else null
+            }
+            "RunPhone" -> {
+                val command = obj["command"]?.stringOrNull()?.trim().orEmpty()
+                if (command.isEmpty()) return null
+                val args = (obj["args"] as? OpenUIArray)?.items?.mapNotNull { it.stringOrNull() }.orEmpty()
+                val confirm = obj["confirm"]?.boolOrNull() ?: false
+                DeckOpenUiCustomAction.RunPhoneCommand(RunPhone(command, args, confirm))
+            }
+            else -> null
+        }
     }
 
     fun isAllowedPhoneCommand(command: String): Boolean = command.trim().lowercase(Locale.ROOT) in ALLOWED_COMMANDS

@@ -3,14 +3,13 @@ package dev.omalauncher.ui.home.openui
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -18,7 +17,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +30,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -134,27 +134,36 @@ fun ChipGroup(
         options.forEach { opt ->
             val isSelected = opt in current
             val interaction = remember { MutableInteractionSource() }
-            val corner by animateDpAsState(
-                targetValue = if (isSelected) 10.dp else 18.dp,
-                animationSpec = DeckOpenUiMotion.spatialStandard(reduced),
-                label = "chipRadius",
-            )
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) scheme.primary.copy(alpha = 0.22f) else scheme.onSurface.copy(alpha = 0.055f),
-                animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-                label = "chipBg",
-            )
-            val borderCol by animateColorAsState(
-                targetValue = if (isSelected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.48f),
-                animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-                label = "chipBorder",
-            )
-            val fg by animateColorAsState(
-                targetValue = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
-                animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-                label = "chipFg",
-            )
-            val shape = RoundedCornerShape(corner)
+            val corner =
+                rememberLazyAnimatedDp(
+                    target = if (isSelected) 10.dp else 18.dp,
+                    reduced = reduced,
+                    spec = DeckOpenUiMotion.spatialStandard(false),
+                )
+            val bg =
+                rememberLazyAnimatedColor(
+                    target = if (isSelected) scheme.primary.copy(alpha = 0.22f) else scheme.onSurface.copy(alpha = 0.055f),
+                    reduced = reduced,
+                    spec = DeckOpenUiMotion.effectsFast(false),
+                )
+            val borderCol =
+                rememberLazyAnimatedColor(
+                    target = if (isSelected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.48f),
+                    reduced = reduced,
+                    spec = DeckOpenUiMotion.effectsFast(false),
+                )
+            val fg =
+                rememberLazyAnimatedColor(
+                    target = if (isSelected) scheme.primary else scheme.onSurfaceVariant,
+                    reduced = reduced,
+                    spec = DeckOpenUiMotion.effectsFast(false),
+                )
+            val shape =
+                when (corner) {
+                    10.dp -> ChipSelectedShape
+                    18.dp -> ChipUnselectedShape
+                    else -> RoundedCornerShape(corner)
+                }
             Row(
                 modifier =
                     Modifier
@@ -184,7 +193,7 @@ fun ChipGroup(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                AnimatedVisibility(visible = isSelected) {
+                if (isSelected) {
                     OpenUiCheckGlyph(progress = 1f, color = scheme.primary, size = 11.dp, strokeWidth = 2.dp)
                 }
                 BasicText(
@@ -214,41 +223,41 @@ fun TextInput(
     val text = value.value
     val hasError = !error.isNullOrBlank()
     var focused by remember { mutableStateOf(false) }
-    val shakeX = remember { Animatable(0f) }
+    val shakeX = if (hasError && !reduced) remember { Animatable(0f) } else null
     val clearDesc = stringResource(R.string.deck_openui_clear)
 
-    LaunchedEffect(error, reduced) {
-        if (error.isNullOrBlank() || reduced) {
-            shakeX.snapTo(0f)
-            return@LaunchedEffect
-        }
-        val offsets = listOf(-6f, 6f, -4f, 3f, 0f)
-        for (target in offsets) {
-            shakeX.animateTo(target, tween(52))
+    if (shakeX != null) {
+        LaunchedEffect(error) {
+            val offsets = listOf(-6f, 6f, -4f, 3f, 0f)
+            for (target in offsets) {
+                shakeX.animateTo(target, tween(52))
+            }
         }
     }
 
-    val borderCol by animateColorAsState(
-        targetValue =
-            when {
-                hasError -> scheme.error
-                focused -> scheme.primary
-                else -> scheme.outlineVariant.copy(alpha = 0.48f)
-            },
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "inputBorder",
-    )
-    val fillCol by animateColorAsState(
-        targetValue =
-            when {
-                hasError -> scheme.error.copy(alpha = 0.10f)
-                focused -> scheme.primary.copy(alpha = 0.10f)
-                else -> scheme.onSurface.copy(alpha = 0.055f)
-            },
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "inputFill",
-    )
-    val shape = RoundedCornerShape(11.dp)
+    val borderCol =
+        rememberLazyAnimatedColor(
+            target =
+                when {
+                    hasError -> scheme.error
+                    focused -> scheme.primary
+                    else -> scheme.outlineVariant.copy(alpha = 0.48f)
+                },
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val fillCol =
+        rememberLazyAnimatedColor(
+            target =
+                when {
+                    hasError -> scheme.error.copy(alpha = 0.10f)
+                    focused -> scheme.primary.copy(alpha = 0.10f)
+                    else -> scheme.onSurface.copy(alpha = 0.055f)
+                },
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val shape = InputBoxShape
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -267,7 +276,13 @@ fun TextInput(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = if (multiline) 68.dp else 44.dp)
-                    .graphicsLayer { translationX = shakeX.value.dp.toPx() }
+                    .then(
+                        if (shakeX != null) {
+                            Modifier.graphicsLayer { translationX = shakeX.value.dp.toPx() }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clip(shape)
                     .background(fillCol)
                     .border(1.4.dp, borderCol, shape)
@@ -403,13 +418,14 @@ fun Sparkline(
     val maxV = points.maxOrNull() ?: 1.0
     val span = (maxV - minV).takeIf { it > 1e-6 } ?: 1.0
     var scrubIdx by remember(points) { mutableStateOf<Int?>(null) }
-    val drawProgress = remember(points, reduced) { Animatable(if (reduced) 1f else 0f) }
+    val revealRegistry = LocalOpenUiRevealRegistry.current
+    val revealKey = "${LocalOpenUiBlockKey.current}:spark:${points.size}"
+    val alreadyRevealed = reduced || (revealRegistry?.isRevealed(revealKey) == true)
+    val drawProgress = remember(revealKey, alreadyRevealed) { Animatable(if (alreadyRevealed) 1f else 0f) }
 
-    LaunchedEffect(points, reduced) {
-        if (reduced) {
-            drawProgress.snapTo(1f)
-        } else {
-            drawProgress.snapTo(0f)
+    LaunchedEffect(revealKey, alreadyRevealed) {
+        if (!alreadyRevealed) {
+            revealRegistry?.markRevealed(revealKey)
             drawProgress.animateTo(1f, DeckOpenUiMotion.spatialStandard(false))
         }
     }
@@ -474,12 +490,12 @@ fun Sparkline(
 
         val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
         val nodeBorder = scheme.surfaceContainerHigh
-        Canvas(
+        Spacer(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .height(68.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(SparklineShape)
                     .background(surfaceSub)
                     .pointerInput(points) {
                         detectTapGestures { offset -> updateScrub(offset.x, size.width.toFloat()) }
@@ -491,57 +507,70 @@ fun Sparkline(
                         ) { change, _ ->
                             updateScrub(change.position.x, size.width.toFloat())
                         }
+                    }
+                    .drawWithCache {
+                        val padX = 10.dp.toPx()
+                        val padY = 10.dp.toPx()
+                        val plotW = (size.width - padX * 2).coerceAtLeast(1f)
+                        val plotH = (size.height - padY * 2).coerceAtLeast(1f)
+                        val coords =
+                            points.mapIndexed { idx, p ->
+                                val fx = if (points.size == 1) 0.5f else idx.toFloat() / points.lastIndex.toFloat()
+                                val fy = ((p - minV) / span).toFloat().coerceIn(0f, 1f)
+                                Offset(padX + fx * plotW, size.height - padY - fy * plotH)
+                            }
+                        val linePath = Path()
+                        coords.forEachIndexed { idx, c ->
+                            if (idx == 0) linePath.moveTo(c.x, c.y) else linePath.lineTo(c.x, c.y)
+                        }
+                        val areaPath =
+                            Path().apply {
+                                addPath(linePath)
+                                lineTo(coords.last().x, size.height)
+                                lineTo(coords.first().x, size.height)
+                                close()
+                            }
+                        val fullBrush = Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.28f), Color.Transparent))
+                        val lineStroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
+                        val guideW = 1.dp.toPx()
+                        val guideTop = 6.dp.toPx()
+                        val guideBottom = size.height - 4.dp.toPx()
+                        val outerR = 5.5.dp.toPx()
+                        val innerR = 3.8.dp.toPx()
+                        val guideColor = lineColor.copy(alpha = 0.42f)
+                        val trimmed = Path()
+                        var measure: PathMeasure? = null
+
+                        onDrawBehind {
+                            val p = drawProgress.value
+                            if (p >= 0.999f) {
+                                drawPath(path = areaPath, brush = fullBrush)
+                                drawPath(path = linePath, color = lineColor, style = lineStroke)
+                            } else {
+                                drawPath(
+                                    path = areaPath,
+                                    brush = Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.28f * p), Color.Transparent)),
+                                )
+                                val pm = measure ?: PathMeasure().also { it.setPath(linePath, false); measure = it }
+                                trimmed.reset()
+                                pm.getSegment(0f, pm.length * p, trimmed, true)
+                                drawPath(path = trimmed, color = lineColor, style = lineStroke)
+                            }
+                            val active = (scrubIdx ?: coords.lastIndex).coerceIn(0, coords.lastIndex)
+                            val pt = coords[active]
+                            drawLine(
+                                color = guideColor,
+                                start = Offset(pt.x, guideTop),
+                                end = Offset(pt.x, guideBottom),
+                                strokeWidth = guideW,
+                                pathEffect = dashEffect,
+                            )
+                            drawCircle(color = nodeBorder, radius = outerR, center = pt)
+                            drawCircle(color = lineColor, radius = innerR, center = pt)
+                        }
                     },
-        ) {
-            val padX = 10.dp.toPx()
-            val padY = 10.dp.toPx()
-            val plotW = (size.width - padX * 2).coerceAtLeast(1f)
-            val plotH = (size.height - padY * 2).coerceAtLeast(1f)
-            val coords =
-                points.mapIndexed { idx, p ->
-                    val fx = if (points.size == 1) 0.5f else idx.toFloat() / points.lastIndex.toFloat()
-                    val fy = ((p - minV) / span).toFloat().coerceIn(0f, 1f)
-                    Offset(padX + fx * plotW, size.height - padY - fy * plotH)
-                }
-
-            val linePath = Path()
-            coords.forEachIndexed { idx, c ->
-                if (idx == 0) linePath.moveTo(c.x, c.y) else linePath.lineTo(c.x, c.y)
-            }
-            val areaPath =
-                Path().apply {
-                    addPath(linePath)
-                    lineTo(coords.last().x, size.height)
-                    lineTo(coords.first().x, size.height)
-                    close()
-                }
-            drawPath(
-                path = areaPath,
-                brush = Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.28f * drawProgress.value), Color.Transparent)),
-            )
-
-            val trimmed = Path()
-            val measure = PathMeasure()
-            measure.setPath(linePath, false)
-            measure.getSegment(0f, measure.length * drawProgress.value, trimmed, true)
-            drawPath(
-                path = trimmed,
-                color = lineColor,
-                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-
-            val active = (scrubIdx ?: coords.lastIndex).coerceIn(0, coords.lastIndex)
-            val pt = coords[active]
-            drawLine(
-                color = lineColor.copy(alpha = 0.42f),
-                start = Offset(pt.x, 6.dp.toPx()),
-                end = Offset(pt.x, size.height - 4.dp.toPx()),
-                strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
-            )
-            drawCircle(color = nodeBorder, radius = 5.5.dp.toPx(), center = pt)
-            drawCircle(color = lineColor, radius = 3.8.dp.toPx(), center = pt)
-        }
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -579,6 +608,10 @@ fun Accordion(
     val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
     val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
     val shape = RoundedCornerShape(11.dp)
+
+    val initialOpen = remember { isOpen }
+    val accordionAnimated = remember { BooleanArray(1) }
+    if (!accordionAnimated[0] && isOpen != initialOpen) accordionAnimated[0] = true
 
     Column(
         modifier =
@@ -630,24 +663,40 @@ fun Accordion(
                 color = if (isOpen) scheme.primary else scheme.onSurfaceVariant,
             )
         }
-        AnimatedVisibility(
-            visible = isOpen,
-            enter =
-                expandVertically(DeckOpenUiMotion.sizeExpressive(reduced)) +
-                    fadeIn(DeckOpenUiMotion.effectsStandard(reduced)),
-            exit =
-                shrinkVertically(DeckOpenUiMotion.sizeExpressive(reduced)) +
-                    fadeOut(DeckOpenUiMotion.effectsFast(reduced)),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
+        if (!accordionAnimated[0]) {
+            if (isOpen) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        children()
+                    }
+                }
+            }
+        } else {
+            val visState = remember { MutableTransitionState(initialOpen) }
+            visState.targetState = isOpen
+            AnimatedVisibility(
+                visibleState = visState,
+                enter =
+                    expandVertically(DeckOpenUiMotion.sizeExpressive(reduced)) +
+                        fadeIn(DeckOpenUiMotion.effectsStandard(reduced)),
+                exit =
+                    shrinkVertically(DeckOpenUiMotion.sizeExpressive(reduced)) +
+                        fadeOut(DeckOpenUiMotion.effectsFast(reduced)),
             ) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    children()
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        children()
+                    }
                 }
             }
         }
@@ -681,15 +730,17 @@ fun TabPanel(
         )
         if (children.isNotEmpty()) {
             val safeChildIdx = activeIdx.coerceIn(0, children.lastIndex)
-            AnimatedContent(
-                targetState = safeChildIdx,
-                transitionSpec = {
-                    if (reduced) {
-                        ContentTransform(
-                            fadeIn(DeckOpenUiMotion.effectsFast(true)),
-                            fadeOut(DeckOpenUiMotion.effectsFast(true)),
-                        )
-                    } else {
+            val initialChildIdx = remember { safeChildIdx }
+            val tabAnimated = remember { BooleanArray(1) }
+            if (!tabAnimated[0] && safeChildIdx != initialChildIdx) tabAnimated[0] = true
+            if (!tabAnimated[0] || reduced) {
+                children[safeChildIdx].Content(Modifier.fillMaxWidth())
+            } else {
+                val transitionState = remember { MutableTransitionState(initialChildIdx) }
+                transitionState.targetState = safeChildIdx
+                val transition = rememberTransition(transitionState, label = "tabPanelBody")
+                transition.AnimatedContent(
+                    transitionSpec = {
                         val dir = if (targetState >= initialState) 1 else -1
                         ContentTransform(
                             targetContentEnter =
@@ -699,11 +750,10 @@ fun TabPanel(
                                 slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> (-w * 0.10f * dir).toInt() } +
                                     fadeOut(DeckOpenUiMotion.effectsFast(false)),
                         )
-                    }
-                },
-                label = "tabPanelBody",
-            ) { idx ->
-                children[idx.coerceIn(0, children.lastIndex)].Content(Modifier.fillMaxWidth())
+                    },
+                ) { idx ->
+                    children[idx.coerceIn(0, children.lastIndex)].Content(Modifier.fillMaxWidth())
+                }
             }
         }
     }
@@ -728,21 +778,24 @@ fun OptionCard(
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(12.dp)
 
-    val bg by animateColorAsState(
-        targetValue = if (isSelected) scheme.primary.copy(alpha = 0.12f) else scheme.onSurface.copy(alpha = 0.055f),
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "optBg",
-    )
-    val borderCol by animateColorAsState(
-        targetValue = if (isSelected) scheme.primary else Color.Transparent,
-        animationSpec = DeckOpenUiMotion.effectsFast(reduced),
-        label = "optBorder",
-    )
-    val dotScale by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
-        animationSpec = DeckOpenUiMotion.spatialSnappy(reduced),
-        label = "optDot",
-    )
+    val bg =
+        rememberLazyAnimatedColor(
+            target = if (isSelected) scheme.primary.copy(alpha = 0.12f) else scheme.onSurface.copy(alpha = 0.055f),
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val borderCol =
+        rememberLazyAnimatedColor(
+            target = if (isSelected) scheme.primary else Color.Transparent,
+            reduced = reduced,
+            spec = DeckOpenUiMotion.effectsFast(false),
+        )
+    val dotScale =
+        rememberLazyAnimatedFloat(
+            target = if (isSelected) 1f else 0f,
+            reduced = reduced,
+            spec = DeckOpenUiMotion.spatialSnappy(false),
+        )
 
     Row(
         modifier =
@@ -781,17 +834,25 @@ fun OptionCard(
                         .border(1.6.dp, if (isSelected) scheme.primary else scheme.onSurfaceVariant, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .size(9.dp)
-                            .graphicsLayer {
-                                scaleX = dotScale
-                                scaleY = dotScale
-                            }
-                            .clip(CircleShape)
-                            .background(scheme.primary),
-                )
+                if (dotScale > 0.01f) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(9.dp)
+                                .then(
+                                    if (dotScale < 0.999f) {
+                                        Modifier.graphicsLayer {
+                                            scaleX = dotScale
+                                            scaleY = dotScale
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clip(CircleShape)
+                                .background(scheme.primary),
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 BasicText(
@@ -831,30 +892,18 @@ fun ProgressStepper(
     val scheme = MaterialTheme.colorScheme
     val reduced = LocalOpenUiReducedMotion.current
     val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
-    val pulseScale =
-        if (reduced) {
-            1f
-        } else {
-            val inf = rememberInfiniteTransition(label = "stepPulse")
-            val v by inf.animateFloat(
-                initialValue = 0.84f,
-                targetValue = 1.18f,
-                animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-                label = "stepPulseScale",
-            )
-            v
-        }
 
     Column(modifier = modifier.fillMaxWidth()) {
         steps.forEachIndexed { idx, label ->
             val isDone = idx < activeIndex
             val isActive = idx == activeIndex
             val hasNext = idx < steps.lastIndex
-            val lineFill by animateFloatAsState(
-                targetValue = if (isDone) 1f else 0f,
-                animationSpec = DeckOpenUiMotion.spatialStandard(reduced),
-                label = "stepLine",
-            )
+            val lineFill =
+                rememberLazyAnimatedFloat(
+                    target = if (isDone) 1f else 0f,
+                    reduced = reduced,
+                    spec = DeckOpenUiMotion.spatialStandard(false),
+                )
             Row(
                 modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -888,17 +937,7 @@ fun ProgressStepper(
                     ) {
                         when {
                             isDone -> OpenUiCheckGlyph(progress = 1f, color = scheme.onPrimary, size = 10.dp)
-                            isActive ->
-                                Box(
-                                    Modifier
-                                        .size(7.dp)
-                                        .graphicsLayer {
-                                            scaleX = pulseScale
-                                            scaleY = pulseScale
-                                        }
-                                        .clip(CircleShape)
-                                        .background(scheme.primary),
-                                )
+                            isActive -> ActiveStepPulseDot(color = scheme.primary, reduced = reduced)
                         }
                     }
                     if (hasNext) {
@@ -912,13 +951,15 @@ fun ProgressStepper(
                                     .clip(CircleShape)
                                     .background(hairline),
                         ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .fillMaxHeight(lineFill)
-                                        .background(scheme.tertiary),
-                            )
+                            if (lineFill > 0f) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxHeight(lineFill)
+                                            .background(scheme.tertiary),
+                                )
+                            }
                         }
                     }
                 }
@@ -941,3 +982,43 @@ fun ProgressStepper(
         }
     }
 }
+
+@Composable
+internal fun rememberActiveStepPulseState(reduced: Boolean): androidx.compose.runtime.State<Float> {
+    if (reduced) return remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    val inf = rememberInfiniteTransition(label = "stepPulse")
+    return inf.animateFloat(
+        initialValue = 0.84f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "stepPulseScale",
+    )
+}
+
+@Composable
+private fun ActiveStepPulseDot(
+    color: Color,
+    reduced: Boolean,
+) {
+    if (reduced) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        return
+    }
+    val pulseState = rememberActiveStepPulseState(reduced = false)
+    Box(
+        Modifier
+            .size(7.dp)
+            .graphicsLayer {
+                val s = pulseState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(CircleShape)
+            .background(color),
+    )
+}
+
+private val ChipSelectedShape = RoundedCornerShape(10.dp)
+private val ChipUnselectedShape = RoundedCornerShape(18.dp)
+private val InputBoxShape = RoundedCornerShape(11.dp)
+private val SparklineShape = RoundedCornerShape(10.dp)

@@ -2,8 +2,9 @@ package dev.omalauncher.ui.home.openui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -28,6 +29,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +44,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -48,17 +52,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openui.compose.OpenUIActionEvent
+import com.openui.compose.OpenUILibrary
+import com.openui.compose.OpenUISession
+import com.openui.compose.OpenUIStateSnapshot
 import com.openui.compose.OpenUIView
-import com.openui.compose.openUIActions
-import com.openui.compose.rememberOpenUIState
 import com.openui.lang.OpenUIError
 import com.openui.lang.OpenUIErrorSeverity
+import com.openui.lang.OpenUIInternalApi
 import dev.omalauncher.R
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.voice.ApprovalMode
 import dev.omalauncher.voice.OpenUiBlockKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
 
 internal fun hasFatalOpenUiError(
     source: String,
@@ -72,6 +80,135 @@ internal fun hasFatalOpenUiError(
 
 private val FATAL_CODES = setOf("missing-root", "parse-error", "unknown-component", "size-limit", "depth-limit")
 
+@OptIn(OpenUIInternalApi::class)
+@Stable
+internal class OpenUiSessionPool(
+    private val library: OpenUILibrary = DeckOpenUiLibrary,
+    private val maxEntries: Int = 24,
+    private val sessionContext: CoroutineContext = Dispatchers.Main.immediate,
+) {
+    internal class EntryCallbacks(
+        var onAction: (OpenUIActionEvent) -> Unit = {},
+        var onError: (List<OpenUIError>) -> Unit = {},
+        var onStateUpdate: (OpenUIStateSnapshot) -> Unit = {},
+    )
+
+    internal class Entry(
+        val key: OpenUiBlockKey,
+        val session: OpenUISession,
+        val callbacks: EntryCallbacks,
+        var lastSource: String,
+        var lastStreaming: Boolean,
+        var lastErrors: List<OpenUIError>,
+    )
+
+    private val entries = LinkedHashMap<OpenUiBlockKey, Entry>(16, 0.75f, true)
+
+    var createCount: Int = 0
+        private set
+
+    var updateCount: Int = 0
+        private set
+
+    val size: Int get() = entries.size
+
+    fun acquire(
+        key: OpenUiBlockKey,
+        source: String,
+        isStreaming: Boolean,
+        savedStateJson: String?,
+        onAction: (OpenUIActionEvent) -> Unit,
+        onError: (List<OpenUIError>) -> Unit,
+        onStateUpdate: (OpenUIStateSnapshot) -> Unit,
+    ): Entry {
+        val existing = entries[key]
+        if (existing != null) {
+            existing.callbacks.onAction = onAction
+            existing.callbacks.onError = onError
+            existing.callbacks.onStateUpdate = onStateUpdate
+            if (existing.lastSource != source || existing.lastStreaming != isStreaming) {
+                existing.lastSource = source
+                existing.lastStreaming = isStreaming
+                existing.session.update(source, isStreaming)
+                existing.lastErrors = existing.session.errors
+                updateCount++
+            }
+            return existing
+        }
+
+        val callbacks =
+            EntryCallbacks(
+                onAction = onAction,
+                onError = onError,
+                onStateUpdate = onStateUpdate,
+            )
+        val initialSnapshot =
+            savedStateJson
+                ?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { OpenUIStateSnapshot.fromJson(it) }.getOrNull() }
+        var holder: Entry? = null
+        val session =
+            OpenUISession(
+                library = library,
+                initialState = initialSnapshot,
+                onAction = { ev -> callbacks.onAction(ev) },
+                onError = { errs ->
+                    holder?.lastErrors = errs
+                    callbacks.onError(errs)
+                },
+                onStateUpdate = { snap -> callbacks.onStateUpdate(snap) },
+                coroutineContext = sessionContext,
+            )
+        val entry =
+            Entry(
+                key = key,
+                session = session,
+                callbacks = callbacks,
+                lastSource = source,
+                lastStreaming = isStreaming,
+                lastErrors = emptyList(),
+            )
+        holder = entry
+        session.update(source, isStreaming)
+        entry.lastErrors = session.errors
+        entries[key] = entry
+        createCount++
+        updateCount++
+        evictOverflow()
+        return entry
+    }
+
+    fun retainMessageIds(liveMessageIds: Set<String>) {
+        if (entries.isEmpty()) return
+        val it = entries.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.key.messageId !in liveMessageIds) {
+                runCatching { e.value.session.deactivate() }
+                it.remove()
+            }
+        }
+    }
+
+    fun clear() {
+        for (entry in entries.values) {
+            runCatching { entry.session.deactivate() }
+        }
+        entries.clear()
+    }
+
+    private fun evictOverflow() {
+        while (entries.size > maxEntries) {
+            val eldest = entries.entries.iterator().next()
+            runCatching { eldest.value.session.deactivate() }
+            entries.remove(eldest.key)
+        }
+    }
+}
+
+internal val LocalOpenUiSessionPool = compositionLocalOf<OpenUiSessionPool?> { null }
+
+@OptIn(OpenUIInternalApi::class)
 @Composable
 internal fun DeckOpenUiBubble(
     blockKey: OpenUiBlockKey,
@@ -91,14 +228,18 @@ internal fun DeckOpenUiBubble(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
-    val reducedMotion = remember(context) { isSystemReducedMotion(context) }
+    val reducedMotion = LocalOpenUiReducedMotion.current
     val uriHandler = LocalUriHandler.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val initialJson = remember(blockKey) { savedStateJson }
-    val openUiState = rememberOpenUIState(initialJson)
-    var lastErrors by remember(blockKey) { mutableStateOf<List<OpenUIError>>(emptyList()) }
+    val sharedPool = LocalOpenUiSessionPool.current
+    val fallbackPool = remember(sharedPool) { if (sharedPool == null) OpenUiSessionPool() else null }
+    if (fallbackPool != null) {
+        DisposableEffect(fallbackPool) {
+            onDispose { fallbackPool.clear() }
+        }
+    }
+    val pool = sharedPool ?: fallbackPool!!
     var runningPhone by remember(blockKey) { mutableStateOf(false) }
     var pendingConfirm by remember(blockKey) { mutableStateOf<RunPhone?>(null) }
 
@@ -114,171 +255,218 @@ internal fun DeckOpenUiBubble(
         }
     }
 
-    val actionHandlers =
-        remember(blockKey, approvalMode) {
-            openUIActions {
-                on(CollapseAction) { act ->
-                    val label = act.summary.trim()
-                    if (label.isNotEmpty()) onCollapse(label)
+    val handleAction: (OpenUIActionEvent) -> Unit = { event ->
+        when (event) {
+            is OpenUIActionEvent.ContinueConversation -> {
+                DeckOpenUiActions.formatContinueSubmission(event)?.let(onContinueConversation)
+            }
+            is OpenUIActionEvent.OpenUrl -> {
+                if (DeckOpenUiActions.isAllowedUrl(event.url)) {
+                    runCatching { uriHandler.openUri(event.url) }
                 }
-                on(RunPhoneAction) { act ->
-                    when (DeckOpenUiActions.evaluatePhoneCommand(act.command, act.args, act.confirm, approvalMode)) {
-                        OpenUiPhoneDecision.Allow -> executePhone(act)
-                        OpenUiPhoneDecision.RequireConfirm -> pendingConfirm = act
-                        OpenUiPhoneDecision.Deny -> Unit
+            }
+            is OpenUIActionEvent.Custom -> {
+                when (val decoded = DeckOpenUiActions.decodeCustomAction(event)) {
+                    is DeckOpenUiCustomAction.CollapseCard -> onCollapse(decoded.summary)
+                    is DeckOpenUiCustomAction.RunPhoneCommand -> {
+                        val act = decoded.request
+                        when (DeckOpenUiActions.evaluatePhoneCommand(act.command, act.args, act.confirm, approvalMode)) {
+                            OpenUiPhoneDecision.Allow -> executePhone(act)
+                            OpenUiPhoneDecision.RequireConfirm -> pendingConfirm = act
+                            OpenUiPhoneDecision.Deny -> Unit
+                        }
+                    }
+                    null -> Unit
+                }
+            }
+        }
+    }
+
+    val borderColor =
+        rememberLazyAnimatedColor(
+            target = if (isStreaming) scheme.primary else bubbleBorder,
+            reduced = reducedMotion,
+            spec = DeckOpenUiMotion.effectsStandard(false),
+        )
+
+    val initialSummary = remember(blockKey) { collapsedSummary }
+    val collapseAnimated = remember(blockKey) { BooleanArray(1) }
+    if (!collapseAnimated[0] && collapsedSummary != initialSummary) collapseAnimated[0] = true
+
+    val blockKeyTag = remember(blockKey) { "${blockKey.messageId}:${blockKey.blockIndex}" }
+
+    @Composable
+    fun RenderShellContent(summary: String?) {
+        if (summary != null) {
+            DeckOpenUiCollapsedPill(
+                summary = summary,
+                onClick = {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                    onExpand()
+                },
+            )
+        } else {
+            var lastErrors by remember(blockKey) { mutableStateOf<List<OpenUIError>>(emptyList()) }
+            val handleError: (List<OpenUIError>) -> Unit = { errs -> lastErrors = errs }
+            val handleStateUpdate: (OpenUIStateSnapshot) -> Unit = { snap -> onSaveState(snap.toJson()) }
+            val entry =
+                remember(pool, blockKey, source, isStreaming) {
+                    pool.acquire(
+                        key = blockKey,
+                        source = source,
+                        isStreaming = isStreaming,
+                        savedStateJson = savedStateJson,
+                        onAction = handleAction,
+                        onError = handleError,
+                        onStateUpdate = handleStateUpdate,
+                    )
+                }
+            SideEffect {
+                entry.callbacks.onAction = handleAction
+                entry.callbacks.onError = handleError
+                entry.callbacks.onStateUpdate = handleStateUpdate
+            }
+            val effectiveErrors = if (lastErrors.isNotEmpty()) lastErrors else entry.lastErrors
+            val showFallback = hasFatalOpenUiError(source, effectiveErrors, isStreaming)
+
+            Surface(
+                modifier = Modifier.widthIn(max = 324.dp).fillMaxWidth(),
+                shape = bubbleShape,
+                color = bubbleFill,
+                contentColor = scheme.onSurface,
+                border = BorderStroke(1.dp, borderColor),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    if (showFallback) {
+                        DeckOpenUiFallback(source = source)
+                    } else {
+                        OpenUIView(
+                            session = entry.session,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    pendingConfirm?.let { req ->
+                        DeckOpenUiConfirmBanner(
+                            request = req,
+                            onDeny = { pendingConfirm = null },
+                            onAllow = {
+                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                pendingConfirm = null
+                                executePhone(req)
+                            },
+                        )
                     }
                 }
             }
         }
-
-    val showFallback = hasFatalOpenUiError(source, lastErrors, isStreaming)
-    val animatedBorder by animateColorAsState(
-        targetValue = if (isStreaming) scheme.primary else bubbleBorder,
-        animationSpec = DeckOpenUiMotion.effectsStandard(reducedMotion),
-        label = "openUiStreamBorder",
-    )
+    }
 
     CompositionLocalProvider(
         LocalDeckOpenUiBusy provides runningPhone,
-        LocalOpenUiReducedMotion provides reducedMotion,
+        LocalOpenUiBlockKey provides blockKeyTag,
     ) {
-        AnimatedContent(
-            targetState = collapsedSummary,
-            modifier = modifier.animateContentSize(DeckOpenUiMotion.sizeExpressive(reducedMotion)),
-            transitionSpec = {
-                if (reducedMotion) {
-                    ContentTransform(
-                        fadeIn(DeckOpenUiMotion.effectsFast(true)),
-                        fadeOut(DeckOpenUiMotion.effectsFast(true)),
-                    )
-                } else {
-                    ContentTransform(
-                        targetContentEnter =
-                            fadeIn(DeckOpenUiMotion.effectsStandard(false)) +
-                                scaleIn(DeckOpenUiMotion.spatialExpressive(false), initialScale = 0.94f),
-                        initialContentExit =
-                            fadeOut(DeckOpenUiMotion.effectsFast(false)) +
-                                scaleOut(DeckOpenUiMotion.effectsFast(false), targetScale = 0.96f),
-                    )
-                }
-            },
-            label = "openUiMorphShell",
-        ) { summary ->
-            if (summary != null) {
-                DeckOpenUiCollapsedPill(
-                    summary = summary,
-                    onClick = {
-                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
-                        onExpand()
-                    },
-                )
-            } else {
-                Surface(
-                    modifier = Modifier.widthIn(max = 324.dp).fillMaxWidth(),
-                    shape = bubbleShape,
-                    color = bubbleFill,
-                    contentColor = scheme.onSurface,
-                    border = BorderStroke(1.dp, animatedBorder),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        if (showFallback) {
-                            DeckOpenUiFallback(source = source)
-                        } else {
-                            OpenUIView(
-                                source = source,
-                                isStreaming = isStreaming,
-                                library = DeckOpenUiLibrary,
-                                modifier = Modifier.fillMaxWidth(),
-                                state = openUiState,
-                                actions = actionHandlers,
-                                onAction = { event ->
-                                    when (event) {
-                                        is OpenUIActionEvent.ContinueConversation -> {
-                                            DeckOpenUiActions.formatContinueSubmission(event)?.let(onContinueConversation)
-                                        }
-                                        is OpenUIActionEvent.OpenUrl -> {
-                                            if (DeckOpenUiActions.isAllowedUrl(event.url)) {
-                                                runCatching { uriHandler.openUri(event.url) }
-                                            }
-                                        }
-                                        is OpenUIActionEvent.Custom -> Unit
-                                    }
-                                },
-                                onError = { errs -> lastErrors = errs },
-                                onStateUpdate = { onSaveState(openUiState.toJson()) },
-                            )
-                        }
-
-                        pendingConfirm?.let { req ->
-                            val denyInteraction = remember { MutableInteractionSource() }
-                            val allowInteraction = remember { MutableInteractionSource() }
-                            val cmdLabel =
-                                if (req.args.isEmpty()) req.command else "${req.command} ${req.args.joinToString(" ")}"
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(scheme.onSurface.copy(alpha = 0.06f))
-                                        .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                BasicText(
-                                    stringResource(R.string.deck_openui_confirm_run, cmdLabel),
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.sp),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 34.dp)
-                                                .openUiPressable(denyInteraction)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(scheme.onSurface.copy(alpha = 0.08f))
-                                                .clickable(interactionSource = denyInteraction, indication = null) {
-                                                    pendingConfirm = null
-                                                }
-                                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        BasicText(
-                                            stringResource(R.string.deck_deny),
-                                            style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold),
-                                        )
-                                    }
-                                    Box(
-                                        modifier =
-                                            Modifier
-                                                .heightIn(min = 34.dp)
-                                                .openUiPressable(allowInteraction)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(scheme.primary)
-                                                .clickable(interactionSource = allowInteraction, indication = null) {
-                                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                                    pendingConfirm = null
-                                                    executePhone(req)
-                                                }
-                                                .padding(horizontal = 11.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        BasicText(
-                                            stringResource(R.string.deck_allow),
-                                            style = Mono.copy(color = scheme.onPrimary, fontSize = 11.2.sp, fontWeight = FontWeight.Bold),
-                                        )
-                                    }
-                                }
-                            }
-                        }
+        if (!collapseAnimated[0]) {
+            Box(modifier = modifier) {
+                RenderShellContent(collapsedSummary)
+            }
+        } else {
+            val transitionState = remember(blockKey) { MutableTransitionState(initialSummary) }
+            transitionState.targetState = collapsedSummary
+            val transition = rememberTransition(transitionState, label = "openUiMorphShell")
+            transition.AnimatedContent(
+                modifier = modifier.animateContentSize(DeckOpenUiMotion.sizeExpressive(reducedMotion)),
+                transitionSpec = {
+                    if (reducedMotion) {
+                        ContentTransform(
+                            fadeIn(DeckOpenUiMotion.effectsFast(true)),
+                            fadeOut(DeckOpenUiMotion.effectsFast(true)),
+                        )
+                    } else {
+                        ContentTransform(
+                            targetContentEnter =
+                                fadeIn(DeckOpenUiMotion.effectsStandard(false)) +
+                                    scaleIn(DeckOpenUiMotion.spatialExpressive(false), initialScale = 0.94f),
+                            initialContentExit =
+                                fadeOut(DeckOpenUiMotion.effectsFast(false)) +
+                                    scaleOut(DeckOpenUiMotion.effectsFast(false), targetScale = 0.96f),
+                        )
                     }
-                }
+                },
+            ) { summary ->
+                RenderShellContent(summary)
+            }
+        }
+    }
+}
+
+private val ConfirmBannerShape = RoundedCornerShape(10.dp)
+private val ConfirmBtnShape = RoundedCornerShape(8.dp)
+
+@Composable
+private fun DeckOpenUiConfirmBanner(
+    request: RunPhone,
+    onDeny: () -> Unit,
+    onAllow: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val denyInteraction = remember { MutableInteractionSource() }
+    val allowInteraction = remember { MutableInteractionSource() }
+    val cmdLabel =
+        if (request.args.isEmpty()) request.command else "${request.command} ${request.args.joinToString(" ")}"
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clip(ConfirmBannerShape)
+                .background(scheme.onSurface.copy(alpha = 0.06f))
+                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), ConfirmBannerShape)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        BasicText(
+            stringResource(R.string.deck_openui_confirm_run, cmdLabel),
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.sp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(
+                modifier =
+                    Modifier
+                        .heightIn(min = 34.dp)
+                        .openUiPressable(denyInteraction)
+                        .clip(ConfirmBtnShape)
+                        .background(scheme.onSurface.copy(alpha = 0.08f))
+                        .clickable(interactionSource = denyInteraction, indication = null, onClick = onDeny)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    stringResource(R.string.deck_deny),
+                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold),
+                )
+            }
+            Box(
+                modifier =
+                    Modifier
+                        .heightIn(min = 34.dp)
+                        .openUiPressable(allowInteraction)
+                        .clip(ConfirmBtnShape)
+                        .background(scheme.primary)
+                        .clickable(interactionSource = allowInteraction, indication = null, onClick = onAllow)
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    stringResource(R.string.deck_allow),
+                    style = Mono.copy(color = scheme.onPrimary, fontSize = 11.2.sp, fontWeight = FontWeight.Bold),
+                )
             }
         }
     }
@@ -333,7 +521,7 @@ private fun DeckOpenUiFallback(
         modifier =
             modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(ConfirmBannerShape)
                 .background(scheme.surfaceContainerLowest)
                 .padding(10.dp),
         style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.5.sp),

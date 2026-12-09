@@ -587,4 +587,95 @@ class DeckFeedStabilityTest {
             assertSame("Linked item at $i should keep identity", first[i], second[i])
         }
     }
+
+    @Test fun projectorSplitsOpenUiBlocksIntoDedicatedOpenUiCardItems() {
+        val proj = AgentChatProjection(clock = { 1_000L })
+        proj.onUserPrompt("show card")
+        proj.onText(
+            """
+            Intro paragraph.
+
+            ```openui
+            root = Stack([a])
+            a = KeyVal("Proxy", "14 ms", "ok")
+            ```
+
+            Outro paragraph.
+            """.trimIndent(),
+        )
+        proj.onDone(error = null, cancelled = false)
+
+        proj.onUserPrompt("plain text")
+        proj.onText("Just plain markdown.")
+        proj.onDone(error = null, cancelled = false)
+
+        proj.onUserPrompt("only openui")
+        proj.onText("```openui\nroot = Stack([a])\na = KeyVal(\"OK\", \"1\")\n```")
+        proj.onDone(error = null, cancelled = false)
+
+        val projector = DeckFeedProjector()
+        val emptyMap = emptyMap<String, Boolean>()
+        fun projectNow(): DeckFeedSnapshot =
+            projector.project(
+                state = proj.state,
+                tabBusy = false,
+                hasPendingApprovalOrInput = false,
+                cwd = "/root",
+                durationForMessage = { proj.messageDurationsMs[it] },
+                planForMessage = { proj.messagePlans[it] },
+                chronologyForMessage = { proj.messageChronology[it] },
+                isSystemNote = { proj.systemNoteMessageIds[it] == true },
+                expandedToolGroups = emptyMap,
+                showAllToolGroups = emptyMap,
+                expandedToolCards = emptyMap,
+                planExpandedOverrides = emptyMap,
+            )
+
+        val snap = projectNow()
+
+        val assistantItems = snap.items.filter { it is DeckFeedItem.AssistantBubble || it is DeckFeedItem.OpenUiCard }
+        assertEquals(5, assistantItems.size)
+
+        val mixedIntro = assistantItems[0] as DeckFeedItem.AssistantBubble
+        val mixedOpenUi = assistantItems[1] as DeckFeedItem.OpenUiCard
+        val mixedOutro = assistantItems[2] as DeckFeedItem.AssistantBubble
+        val plain = assistantItems[3] as DeckFeedItem.AssistantBubble
+        val pureOpenUi = assistantItems[4] as DeckFeedItem.OpenUiCard
+
+        assertEquals("assistant", mixedIntro.contentType)
+        assertTrue(mixedIntro.topGap)
+        assertFalse(mixedIntro.connectTop)
+        assertTrue(mixedIntro.connectBottom)
+
+        assertEquals("assistant-openui", mixedOpenUi.contentType)
+        assertTrue(mixedOpenUi.key.startsWith("oui-"))
+        assertEquals(0, mixedOpenUi.blockIndex)
+        assertTrue(mixedOpenUi.source.contains("KeyVal"))
+        assertFalse(mixedOpenUi.topGap)
+        assertTrue(mixedOpenUi.connectTop)
+        assertTrue(mixedOpenUi.connectBottom)
+
+        assertEquals("assistant", mixedOutro.contentType)
+        assertTrue(mixedOutro.key.endsWith("-p1"))
+        assertFalse(mixedOutro.topGap)
+        assertTrue(mixedOutro.connectTop)
+        assertFalse(mixedOutro.connectBottom)
+
+        assertEquals("assistant", plain.contentType)
+        assertTrue(plain.key.startsWith("a-"))
+        assertTrue(plain.topGap)
+        assertFalse(plain.connectTop)
+        assertFalse(plain.connectBottom)
+
+        assertEquals("assistant-openui", pureOpenUi.contentType)
+        assertTrue(pureOpenUi.key.startsWith("oui-"))
+        assertTrue(pureOpenUi.topGap)
+        assertFalse(pureOpenUi.connectTop)
+        assertFalse(pureOpenUi.connectBottom)
+
+        val second = projectNow()
+        for (i in snap.items.indices) {
+            assertSame("OpenUI linked item at $i should keep identity", snap.items[i], second.items[i])
+        }
+    }
 }

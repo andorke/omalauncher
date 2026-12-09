@@ -120,6 +120,21 @@ internal sealed interface DeckFeedItem {
     }
 
     @Immutable
+    data class OpenUiCard(
+        override val key: String,
+        val message: Message,
+        val blockIndex: Int,
+        val source: String,
+        val isStreaming: Boolean,
+        val hasCopyableText: Boolean,
+        val topGap: Boolean = false,
+        val connectTop: Boolean = false,
+        val connectBottom: Boolean = false,
+    ) : DeckFeedItem {
+        override val contentType: String get() = "assistant-openui"
+    }
+
+    @Immutable
     data object TrailingThinking : DeckFeedItem {
         override val key: String = "tools-hdr-pending"
         override val contentType: String = "tool-header"
@@ -542,8 +557,33 @@ internal class DeckFeedProjector {
                 }
                 is DeckFeedItem.AssistantBubble -> {
                     liveKeys += cur.key
-                    val connectTop = prev is DeckFeedItem.AssistantBubble
-                    val connectBottom = next is DeckFeedItem.AssistantBubble
+                    val connectTop = isAssistantBubbleItem(prev)
+                    val connectBottom = isAssistantBubbleItem(next)
+                    val topGap = prev is DeckFeedItem.UserTurn || prev is DeckFeedItem.SystemNote
+                    if (cur.topGap != topGap || cur.connectTop != connectTop || cur.connectBottom != connectBottom) {
+                        val cached = linkedCache[cur.key]
+                        val linked =
+                            if (cached != null &&
+                                cached.base === cur &&
+                                cached.topGap == topGap &&
+                                cached.connectTop == connectTop &&
+                                cached.connectBottom == connectBottom
+                            ) {
+                                cached.linked
+                            } else {
+                                cur.copy(topGap = topGap, connectTop = connectTop, connectBottom = connectBottom).also {
+                                    linkedCache[cur.key] = LinkedEntry(cur, topGap, connectTop, connectBottom, it)
+                                }
+                            }
+                        items[i] = linked
+                    } else {
+                        linkedCache.remove(cur.key)
+                    }
+                }
+                is DeckFeedItem.OpenUiCard -> {
+                    liveKeys += cur.key
+                    val connectTop = isAssistantBubbleItem(prev)
+                    val connectBottom = isAssistantBubbleItem(next)
                     val topGap = prev is DeckFeedItem.UserTurn || prev is DeckFeedItem.SystemNote
                     if (cur.topGap != topGap || cur.connectTop != connectTop || cur.connectBottom != connectBottom) {
                         val cached = linkedCache[cur.key]
@@ -575,6 +615,9 @@ internal class DeckFeedProjector {
             }
         }
     }
+
+    private fun isAssistantBubbleItem(item: DeckFeedItem?): Boolean =
+        item is DeckFeedItem.AssistantBubble || item is DeckFeedItem.OpenUiCard
 
     private fun buildUserSlice(
         msg: Message,
@@ -753,17 +796,69 @@ internal class DeckFeedProjector {
                 )
             val isStreaming = textParts.any { it.isStreaming }
             val hasCopyableText = textParts.isNotEmpty()
-            out +=
-                DeckFeedItem.AssistantBubble(
-                    key = "a-${msg.id}",
-                    message = msg,
-                    sources = sources,
-                    docFiles = docFiles,
-                    approvalParts = approvalParts,
-                    renderBlocks = renderBlocks,
-                    isStreaming = isStreaming,
-                    hasCopyableText = hasCopyableText,
-                )
+            val hasOpenUi = renderBlocks.any { it is DeckRenderBlock.OpenUi }
+            if (!hasOpenUi) {
+                out +=
+                    DeckFeedItem.AssistantBubble(
+                        key = "a-${msg.id}",
+                        message = msg,
+                        sources = sources,
+                        docFiles = docFiles,
+                        approvalParts = approvalParts,
+                        renderBlocks = renderBlocks,
+                        isStreaming = isStreaming,
+                        hasCopyableText = hasCopyableText,
+                    )
+            } else {
+                var pendingBlocks = ArrayList<DeckRenderBlock>()
+                var pendingDocs = docFiles
+                var chunkIndex = 0
+                val lastMdIndex = renderBlocks.indexOfLast { it is DeckRenderBlock.Markdown }
+
+                fun flushChunk(
+                    includeApprovals: Boolean,
+                    chunkHasLastMd: Boolean,
+                ) {
+                    val approvals = if (includeApprovals) approvalParts else emptyList()
+                    if (pendingBlocks.isEmpty() && pendingDocs.isEmpty() && approvals.isEmpty()) return
+                    val chunkKey = if (chunkIndex == 0) "a-${msg.id}" else "a-${msg.id}-p$chunkIndex"
+                    chunkIndex++
+                    out +=
+                        DeckFeedItem.AssistantBubble(
+                            key = chunkKey,
+                            message = msg,
+                            sources = sources,
+                            docFiles = pendingDocs,
+                            approvalParts = approvals,
+                            renderBlocks = pendingBlocks,
+                            isStreaming = isStreaming && chunkHasLastMd,
+                            hasCopyableText = hasCopyableText,
+                        )
+                    pendingBlocks = ArrayList()
+                    pendingDocs = emptyList()
+                }
+
+                var chunkHasLastMd = false
+                for ((idx, block) in renderBlocks.withIndex()) {
+                    if (block is DeckRenderBlock.OpenUi) {
+                        flushChunk(includeApprovals = false, chunkHasLastMd = chunkHasLastMd)
+                        chunkHasLastMd = false
+                        out +=
+                            DeckFeedItem.OpenUiCard(
+                                key = "oui-${msg.id}-${block.blockIndex}",
+                                message = msg,
+                                blockIndex = block.blockIndex,
+                                source = block.source,
+                                isStreaming = isStreaming && !block.closed,
+                                hasCopyableText = hasCopyableText,
+                            )
+                    } else {
+                        if (idx == lastMdIndex) chunkHasLastMd = true
+                        pendingBlocks += block
+                    }
+                }
+                flushChunk(includeApprovals = true, chunkHasLastMd = chunkHasLastMd)
+            }
         }
 
         return out
