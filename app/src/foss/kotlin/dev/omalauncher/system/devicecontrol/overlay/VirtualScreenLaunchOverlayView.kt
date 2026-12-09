@@ -206,10 +206,12 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     private var pathsBuiltR = -1f
 
     private var edgeGradient: SweepGradient? = null
+    private var sweepGradient: LinearGradient? = null
     private var gradientW = 0
     private var gradientH = 0
     private var gradientDirty = true
     private val gradientMatrix = Matrix()
+    private val sweepMatrix = Matrix()
 
     private val edgeHaloPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -413,6 +415,7 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         h: Float,
         sample: VirtualLaunchSample,
     ) {
+        val shader = sweepGradient ?: return
         val yApex = h * sample.sweepYFraction
         val yEdge = (yApex + h * 0.14f).coerceAtMost(h)
         sweepPath.reset()
@@ -422,9 +425,12 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         sweepPath.lineTo(w, h)
         sweepPath.close()
 
-        val c1 = GeminiEdgeShaders.rgbToColor(paletteStops.c1, alpha = sample.sweepAlpha * 0.60f)
-        val c2 = GeminiEdgeShaders.rgbToColor(paletteStops.c2, alpha = sample.sweepAlpha * 0.35f)
-        sweepPaint.shader = LinearGradient(0f, yApex, 0f, h, intArrayOf(Color.TRANSPARENT, c2, c1), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+        val span = (h - yApex).coerceAtLeast(1f)
+        sweepMatrix.setScale(1f, span)
+        sweepMatrix.postTranslate(0f, yApex)
+        shader.setLocalMatrix(sweepMatrix)
+        sweepPaint.shader = shader
+        sweepPaint.alpha = (sample.sweepAlpha * 255f).roundToInt().coerceIn(0, 255)
         canvas.drawPath(sweepPath, sweepPaint)
     }
 
@@ -600,12 +606,24 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         w: Int,
         h: Int,
     ) {
-        if (edgeGradient != null && !gradientDirty && gradientW == w && gradientH == h) return
+        if (edgeGradient != null && sweepGradient != null && !gradientDirty && gradientW == w && gradientH == h) return
         val c1 = GeminiEdgeShaders.rgbToColor(paletteStops.c1)
         val c2 = GeminiEdgeShaders.rgbToColor(paletteStops.c2)
         val c3 = GeminiEdgeShaders.rgbToColor(paletteStops.c3)
         val c4 = GeminiEdgeShaders.rgbToColor(paletteStops.c4)
         edgeGradient = SweepGradient(w * 0.5f, h * 0.5f, intArrayOf(c1, c2, c3, c4, c1), null)
+        val sweepC1 = GeminiEdgeShaders.rgbToColor(paletteStops.c1, alpha = 0.60f)
+        val sweepC2 = GeminiEdgeShaders.rgbToColor(paletteStops.c2, alpha = 0.35f)
+        sweepGradient =
+            LinearGradient(
+                0f,
+                0f,
+                0f,
+                1f,
+                intArrayOf(Color.TRANSPARENT, sweepC2, sweepC1),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP,
+            )
         gradientW = w
         gradientH = h
         gradientDirty = false

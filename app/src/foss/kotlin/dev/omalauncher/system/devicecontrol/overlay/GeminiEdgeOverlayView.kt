@@ -202,7 +202,7 @@ object GeminiEdgeShaders {
             float distIn = max(-d, 0.0);
 
             float dpr = max(min(safeRes.x, safeRes.y) / 360.0, 0.5);
-            float angle = atan(centered.y, centered.x);
+            float angle = atan(centered.y, centered.x + 1e-6);
             float angleNorm = (angle + PI) / TWO_PI;
 
             float pulseRate = uWarm > 0.5 ? 2.1 : 3.2;
@@ -235,17 +235,17 @@ object GeminiEdgeShaders {
                 float bCurve = 0.16 * exp(-dxCenter * dxCenter) * (0.65 + 0.85 * bt);
                 float bFront = (1.0 - uv.y) - (0.06 + 0.21 * smoothstep(0.0, 0.72, bt) + bCurve);
                 float bBlur = 0.11 + 0.18 * smoothstep(0.32, 0.95, bt);
-                float wBottomA = smoothstep(bBlur, -0.05, bFront) * envMain;
-                float wBottomB = smoothstep(bBlur * 1.5, -0.04, bFront + 0.04) * envMain * 0.72;
+                float wBottomA = (1.0 - smoothstep(-0.05, bBlur, bFront)) * envMain;
+                float wBottomB = (1.0 - smoothstep(-0.04, bBlur * 1.5, bFront + 0.04)) * envMain * 0.72;
 
                 float climb = 0.94 - 0.86 * smoothstep(0.04, 0.80, bt);
                 float dyClimb = (uv.y - climb) * 2.2;
                 float sideY = exp(-dyClimb * dyClimb);
                 float sBlur = 0.11 + 0.15 * smoothstep(0.42, 0.95, bt);
-                float wLeftA = smoothstep(sBlur, -0.025, uv.x - 0.05 * sideY) * sideY * envSide;
-                float wRightA = smoothstep(sBlur, -0.025, (1.0 - uv.x) - 0.05 * sideY) * sideY * envSide;
-                float wLeftB = smoothstep(sBlur * 1.55, -0.025, uv.x - 0.08 * sideY) * sideY * envSide * 0.62;
-                float wRightB = smoothstep(sBlur * 1.55, -0.025, (1.0 - uv.x) - 0.08 * sideY) * sideY * envSide * 0.62;
+                float wLeftA = (1.0 - smoothstep(-0.025, sBlur, uv.x - 0.05 * sideY)) * sideY * envSide;
+                float wRightA = (1.0 - smoothstep(-0.025, sBlur, (1.0 - uv.x) - 0.05 * sideY)) * sideY * envSide;
+                float wLeftB = (1.0 - smoothstep(-0.025, sBlur * 1.55, uv.x - 0.08 * sideY)) * sideY * envSide * 0.62;
+                float wRightB = (1.0 - smoothstep(-0.025, sBlur * 1.55, (1.0 - uv.x) - 0.08 * sideY)) * sideY * envSide * 0.62;
 
                 float auroraMask = clamp(wBottomA * 0.90 + wLeftA * 0.84 + wRightA * 0.84, 0.0, 1.0);
                 float deepMask = clamp(wBottomB * 0.72 + wLeftB * 0.68 + wRightB * 0.68, 0.0, 1.0);
@@ -254,7 +254,7 @@ object GeminiEdgeShaders {
                 float3 colDeep = mix(uC1, uC3, 0.35);
 
                 waveA = clamp(auroraMask + deepMask * (1.0 - auroraMask), 0.0, 0.95);
-                waveRgb = mix(colDeep, colAurora, auroraMask / max(waveA, 0.001));
+                waveRgb = mix(colDeep, colAurora, clamp(auroraMask / max(waveA, 0.001), 0.0, 1.0));
             }
 
             float4 col = float4(0.0, 0.0, 0.0, innerShadow);
@@ -276,7 +276,7 @@ object GeminiEdgeShaders {
                 float dotVis = clamp(dotBurst * 0.95 + dotAmbient, 0.0, 1.0);
                 float dMask = neuralDots(fragCoord, uTime);
                 float da = clamp(dMask * col.a * dotVis, 0.0, 1.0);
-                float3 baseRgb = col.rgb / max(col.a, 0.001);
+                float3 baseRgb = clamp(col.rgb / max(col.a, 0.001), 0.0, 1.0);
                 float3 sparkRgb = mix(baseRgb, float3(1.0), 0.50);
                 float4 sparkLayer = float4(sparkRgb * da, da);
                 col = sparkLayer + col * (1.0 - sparkLayer.a);
@@ -284,7 +284,9 @@ object GeminiEdgeShaders {
 
             float insideMask = 1.0 - smoothstep(-1.0, 1.0, d);
             col *= insideMask * clamp(uFade, 0.0, 1.0);
-            return half4(clamp(col, 0.0, 1.0));
+            float outA = clamp(col.a, 0.0, 1.0);
+            float3 outRgb = clamp(col.rgb, 0.0, outA);
+            return half4(outRgb, outA);
         }
         """.trimIndent()
 }

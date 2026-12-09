@@ -5,11 +5,14 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -235,13 +238,37 @@ class ConfirmCardView(
                 badgeView.text = context.getString(R.string.device_control_question_badge)
                 titleView.visibility = GONE
                 summaryView.text = question.question
-                if (activeQuestionWaitId != question.waitId) {
+                val isNewQuestion = activeQuestionWaitId != question.waitId
+                if (isNewQuestion) {
                     activeQuestionWaitId = question.waitId
                     replyInput.setText("")
                 }
                 replyInput.visibility = VISIBLE
                 approvalButtonsRow.visibility = GONE
                 questionButtonsRow.visibility = VISIBLE
+                if (isNewQuestion) {
+                    requestReplyFocusAndIme()
+                }
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && activeQuestionWaitId != null && replyInput.visibility == VISIBLE && !replyInput.hasFocus()) {
+            requestReplyFocusAndIme()
+        }
+    }
+
+    private fun requestReplyFocusAndIme() {
+        replyInput.post {
+            if (replyInput.visibility != VISIBLE || !isAttachedToWindow) return@post
+            replyInput.requestFocus()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                replyInput.windowInsetsController?.show(WindowInsets.Type.ime())
+            } else {
+                val imm = context.getSystemService(InputMethodManager::class.java)
+                imm?.showSoftInput(replyInput, 0)
             }
         }
     }

@@ -1,5 +1,6 @@
 package dev.omalauncher.system.devicecontrol.overlay
 
+import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -134,6 +135,9 @@ class DeviceOverlayHost(
 
     private var lastTapSeq = -1
     private var lastSwipeSeq = -1
+    private var imeShownForQuestion = false
+
+    @Volatile
     private var destroyed = false
 
     @Volatile
@@ -181,6 +185,7 @@ class DeviceOverlayHost(
             removeMainEdgeWindow()
             lastTapSeq = -1
             lastSwipeSeq = -1
+            imeShownForQuestion = false
         }
     }
 
@@ -203,6 +208,7 @@ class DeviceOverlayHost(
         if (plan.mountMainEdge) {
             val service = serviceProvider()
             if (service == null) {
+                imeShownForQuestion = false
                 removeConfirmWindow()
                 removeBubbleWindow()
                 removeMainEdgeWindow()
@@ -223,6 +229,17 @@ class DeviceOverlayHost(
             }
 
             if (plan.mountConfirm) {
+                if (plan.confirmFocusable) {
+                    if (!imeShownForQuestion) {
+                        imeShownForQuestion = true
+                        service.setSoftKeyboardHidden(false)
+                    }
+                } else if (imeShownForQuestion) {
+                    imeShownForQuestion = false
+                    if (state.phase != OverlayPhase.Manual && !state.paused) {
+                        service.setSoftKeyboardHidden(true)
+                    }
+                }
                 ensureConfirmWindow(service, plan.confirmFocusable)
                 confirmView?.render(
                     approval = state.pendingApproval,
@@ -230,11 +247,18 @@ class DeviceOverlayHost(
                     showHandOff = state.pendingApproval?.isVirtual == true,
                 )
             } else {
+                if (imeShownForQuestion) {
+                    imeShownForQuestion = false
+                    if (state.phase != OverlayPhase.Manual && !state.paused) {
+                        service.setSoftKeyboardHidden(true)
+                    }
+                }
                 removeConfirmWindow()
             }
             return
         }
 
+        imeShownForQuestion = false
         removeConfirmWindow()
         removeBubbleWindow()
 
@@ -259,22 +283,24 @@ class DeviceOverlayHost(
 
     private fun dispatchIndicators(state: DeviceSessionUiState) {
         val indicator = actionIndicatorView ?: return
-        state.lastTap?.let { tap ->
-            if (tap.seq != lastTapSeq) {
-                lastTapSeq = tap.seq
-                indicator.showTap(tap.x.toFloat(), tap.y.toFloat())
-            }
+        val tap = state.lastTap
+        if (tap == null) {
+            lastTapSeq = -1
+        } else if (tap.seq != lastTapSeq) {
+            lastTapSeq = tap.seq
+            indicator.showTap(tap.x.toFloat(), tap.y.toFloat())
         }
-        state.lastSwipe?.let { swipe ->
-            if (swipe.seq != lastSwipeSeq) {
-                lastSwipeSeq = swipe.seq
-                indicator.showSwipe(
-                    swipe.x1.toFloat(),
-                    swipe.y1.toFloat(),
-                    swipe.x2.toFloat(),
-                    swipe.y2.toFloat(),
-                )
-            }
+        val swipe = state.lastSwipe
+        if (swipe == null) {
+            lastSwipeSeq = -1
+        } else if (swipe.seq != lastSwipeSeq) {
+            lastSwipeSeq = swipe.seq
+            indicator.showSwipe(
+                swipe.x1.toFloat(),
+                swipe.y1.toFloat(),
+                swipe.x2.toFloat(),
+                swipe.y2.toFloat(),
+            )
         }
     }
 
@@ -351,6 +377,7 @@ class DeviceOverlayHost(
         }
     }
 
+    @SuppressLint("RtlHardcoded")
     private fun ensureBubbleWindow(
         service: PhoneControlService,
         state: DeviceSessionUiState,
@@ -384,11 +411,15 @@ class DeviceOverlayHost(
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.START
+                gravity = Gravity.TOP or Gravity.LEFT
                 x = initX
                 y = initY
                 applyCutoutMode(this)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    fitInsetsTypes = 0
+                }
             }
+        var createdView: ControlBubbleView? = null
         val view =
             ControlBubbleView(
                 context = service,
@@ -399,7 +430,7 @@ class DeviceOverlayHost(
                     val p = bubbleParams
                     val targetWm = bubbleWm
                     val targetView = bubbleView
-                    if (p != null && targetWm != null && targetView != null) {
+                    if (p != null && targetWm != null && targetView != null && targetView === createdView) {
                         p.x = nx
                         p.y = ny
                         runCatching { targetWm.updateViewLayout(targetView, p) }
@@ -409,7 +440,9 @@ class DeviceOverlayHost(
                     settings.saveBubblePosition(left, yFraction)
                 },
                 onMaskRectChanged = { rect ->
-                    currentMaskRect = Rect(rect)
+                    if (bubbleView === createdView) {
+                        currentMaskRect = Rect(rect)
+                    }
                 },
                 screenBoundsProvider = { screenBounds(service, wm) },
                 verticalInsetsProvider = { verticalInsets(service, wm) },
@@ -423,6 +456,7 @@ class DeviceOverlayHost(
                     yFraction = settings.bubbleYFraction,
                 )
             }
+        createdView = view
 
         val added = runCatching { wm.addView(view, params); true }.getOrDefault(false)
         if (added) {
@@ -531,6 +565,9 @@ class DeviceOverlayHost(
             PixelFormat.TRANSLUCENT,
         ).apply {
             applyCutoutMode(this)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = 0
+            }
         }
 
     private fun applyCutoutMode(params: WindowManager.LayoutParams) {

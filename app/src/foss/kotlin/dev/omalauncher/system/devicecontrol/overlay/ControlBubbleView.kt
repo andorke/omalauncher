@@ -124,7 +124,7 @@ class ControlBubbleView(
 
     private var windowX = 0
     private var windowY = 0
-    private var initialLeft = false
+    private var dockedLeft = false
     private var initialYFraction = 0.45f
     private var hasDockedInitialLayout = false
     private var dragging = false
@@ -225,10 +225,12 @@ class ControlBubbleView(
     ) {
         windowX = x
         windowY = y
-        initialLeft = dockLeft
+        dockedLeft = dockLeft
         initialYFraction = yFraction
         hasDockedInitialLayout = false
-        reportMaskRect()
+        if (isAttachedToWindow) {
+            reportMaskRect()
+        }
     }
 
     fun setPalette(
@@ -252,7 +254,11 @@ class ControlBubbleView(
             pauseButton.visibility = if (isManual) GONE else VISIBLE
             resumeButton.visibility = if (isManual) VISIBLE else GONE
             orbView.setAnimating(!isManual)
-            post { reportMaskRect() }
+            post {
+                if (isAttachedToWindow) {
+                    reportMaskRect()
+                }
+            }
         }
     }
 
@@ -264,30 +270,51 @@ class ControlBubbleView(
         b: Int,
     ) {
         super.onLayout(changed, l, t, r, b)
-        if (!hasDockedInitialLayout && width > 0 && height > 0) {
+        if (width <= 0 || height <= 0) return
+        val shouldDockInitial = !hasDockedInitialLayout
+        val shouldRedock = changed && !dragging && snapAnimator?.isRunning != true
+        if (shouldDockInitial || shouldRedock) {
             hasDockedInitialLayout = true
             val screen = screenBoundsProvider()
             val (topInset, bottomInset) = verticalInsetsProvider()
+            val minY = topInset.coerceAtLeast(marginPx)
+            val maxY = (screen.height() - height - bottomInset.coerceAtLeast(marginPx)).coerceAtLeast(minY)
             val (nx, ny) =
-                BubbleSnap.positionFor(
-                    left = initialLeft,
-                    yFraction = initialYFraction,
-                    bubbleW = width,
-                    bubbleH = height,
-                    screenW = screen.width(),
-                    screenH = screen.height(),
-                    marginPx = marginPx,
-                    topInsetPx = topInset.coerceAtLeast(marginPx),
-                    bottomInsetPx = bottomInset.coerceAtLeast(marginPx),
-                )
+                if (shouldDockInitial) {
+                    BubbleSnap.positionFor(
+                        left = dockedLeft,
+                        yFraction = initialYFraction,
+                        bubbleW = width,
+                        bubbleH = height,
+                        screenW = screen.width(),
+                        screenH = screen.height(),
+                        marginPx = marginPx,
+                        topInsetPx = minY,
+                        bottomInsetPx = bottomInset.coerceAtLeast(marginPx),
+                    )
+                } else {
+                    val targetX =
+                        if (dockedLeft) {
+                            marginPx
+                        } else {
+                            (screen.width() - width - marginPx).coerceAtLeast(marginPx)
+                        }
+                    targetX to windowY.coerceIn(minY, maxY)
+                }
             if (nx != windowX || ny != windowY) {
                 windowX = nx
                 windowY = ny
-                post { applyWindowPosition(nx, ny) }
+                post {
+                    if (isAttachedToWindow && !dragging && snapAnimator?.isRunning != true) {
+                        applyWindowPosition(nx, ny)
+                    }
+                }
                 return
             }
         }
-        reportMaskRect()
+        if (isAttachedToWindow) {
+            reportMaskRect()
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -381,6 +408,7 @@ class ControlBubbleView(
                 topInsetPx = topInset.coerceAtLeast(marginPx),
                 bottomInsetPx = bottomInset.coerceAtLeast(marginPx),
             )
+        dockedLeft = snap.left
         onPositionCommitted(snap.left, snap.yFraction)
 
         val fromX = windowX.toFloat()
@@ -392,20 +420,29 @@ class ControlBubbleView(
             return
         }
         snapAnimator?.cancel()
+        var cancelled = false
         snapAnimator =
             ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = SNAP_DURATION_MS
                 interpolator = DampedSpringInterpolator
                 addUpdateListener { anim ->
-                    val f = anim.animatedValue as Float
-                    val nx = (fromX + (toX - fromX) * f).roundToInt()
-                    val ny = (fromY + (toY - fromY) * f).roundToInt()
-                    applyWindowPosition(nx, ny)
+                    if (!cancelled && isAttachedToWindow) {
+                        val f = anim.animatedValue as Float
+                        val nx = (fromX + (toX - fromX) * f).roundToInt()
+                        val ny = (fromY + (toY - fromY) * f).roundToInt()
+                        applyWindowPosition(nx, ny)
+                    }
                 }
                 addListener(
                     object : AnimatorListenerAdapter() {
+                        override fun onAnimationCancel(animation: Animator) {
+                            cancelled = true
+                        }
+
                         override fun onAnimationEnd(animation: Animator) {
-                            applyWindowPosition(toX.roundToInt(), toY.roundToInt())
+                            if (!cancelled && isAttachedToWindow) {
+                                applyWindowPosition(toX.roundToInt(), toY.roundToInt())
+                            }
                         }
                     },
                 )

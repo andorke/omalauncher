@@ -34,6 +34,14 @@ class OverlayStateTest {
         }
         assertFalse("AGSL must not declare GLSL #version", "#version" in src)
         assertFalse("AGSL uses fragCoord, not gl_FragCoord", "gl_FragCoord" in src)
+        assertFalse("descending smoothstep(bBlur, -0.05 is UB in SkSL", "smoothstep(bBlur, -0.05" in src)
+        assertFalse("descending smoothstep(bBlur * 1.5, -0.04 is UB in SkSL", "smoothstep(bBlur * 1.5, -0.04" in src)
+        assertFalse("descending smoothstep(sBlur, -0.025 is UB in SkSL", "smoothstep(sBlur, -0.025" in src)
+        assertFalse("descending smoothstep(sBlur * 1.55, -0.025 is UB in SkSL", "smoothstep(sBlur * 1.55, -0.025" in src)
+        assertFalse("smoothstep must never pass negative second edge", Regex("""smoothstep\([^,]+,\s*-""").containsMatchIn(src))
+        assertTrue("AGSL must enforce premultiplied rgb <= outA", "clamp(col.rgb, 0.0, outA)" in src)
+        assertTrue("AGSL must clamp wave mix factor", "clamp(auroraMask / max(waveA, 0.001), 0.0, 1.0)" in src)
+        assertTrue("AGSL must guard atan(0, 0)", "atan(centered.y, centered.x + 1e-6)" in src)
     }
 
     @Test
@@ -303,16 +311,27 @@ class OverlayStateTest {
     @Test
     fun allFifteenLocalesDefineIdenticalDeviceControlStringKeys() {
         val locales = listOf("", "ar", "de", "es", "fa", "fr", "in", "it", "ja", "pt", "ru", "tr", "uk", "vi", "zh")
-        val keyRegex = Regex("""<string\s+name="([^"]+)"""")
+        val entryRegex = Regex("""<string\s+name="([^"]+)">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
+        val placeholderRegex = Regex("""%\d+\$[ds]""")
         val baseFile = File("src/main/res/values/strings_device_control.xml")
         assertTrue("missing ${baseFile.path}", baseFile.isFile)
-        val expectedKeys = keyRegex.findAll(baseFile.readText()).map { it.groupValues[1] }.toSortedSet()
+        val baseEntries = entryRegex.findAll(baseFile.readText()).associate { it.groupValues[1] to it.groupValues[2] }
+        val expectedKeys = baseEntries.keys.toSortedSet()
+        val expectedPlaceholders =
+            baseEntries.mapValues { (_, value) ->
+                placeholderRegex.findAll(value).map { it.value }.toSortedSet()
+            }
         assertTrue("expected device control strings", expectedKeys.size >= 35)
         for (locale in locales.drop(1)) {
             val file = File("src/main/res/values-$locale/strings_device_control.xml")
             assertTrue("missing ${file.path}", file.isFile)
-            val keys = keyRegex.findAll(file.readText()).map { it.groupValues[1] }.toSortedSet()
-            assertEquals("key mismatch in values-$locale", expectedKeys, keys)
+            val entries = entryRegex.findAll(file.readText()).associate { it.groupValues[1] to it.groupValues[2] }
+            assertEquals("key mismatch in values-$locale", expectedKeys, entries.keys.toSortedSet())
+            val placeholders =
+                entries.mapValues { (_, value) ->
+                    placeholderRegex.findAll(value).map { it.value }.toSortedSet()
+                }
+            assertEquals("placeholder mismatch in values-$locale", expectedPlaceholders, placeholders)
         }
     }
 }
