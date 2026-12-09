@@ -12,6 +12,17 @@ Always delegate interactive Android UI tasks to the `android-operator` subagent 
 - Delegate to `android-operator` when the request requires navigating or acting inside an Android app (e.g. searching products, adding items to a cart, checking in-app state, changing app or system UI settings).
 - Prefer direct `omalauncher` CLI commands when a non-UI shortcut already covers the task (battery, volume, clipboard, notifications, calendar, SMS, contacts, media, launching a URL without interaction).
 
+## Accessibility preflight (via Shizuku)
+
+Android disables `PhoneControlService` after sideloaded updates or restarts. Before delegating to `android-operator` (and whenever `android-operator` or `omalauncher ui` reports `accessibility_disabled`), automatically ensure Omalauncher's AccessibilityService is enabled via Shizuku without removing other already-enabled services:
+
+```sh
+omalauncher shell 'SVC=dev.omalauncher/.system.PhoneControlService; CUR=$(settings get secure enabled_accessibility_services | tr -d "\r\n"); case ":$CUR:" in *":$SVC:"*|*":dev.omalauncher/dev.omalauncher.system.PhoneControlService:"*) ;; "::"|":null:") settings put secure enabled_accessibility_services "$SVC" ;; *) settings put secure enabled_accessibility_services "$CUR:$SVC" ;; esac; settings put secure accessibility_enabled 1'
+```
+
+- If the service was just added, wait `1` second for Android to bind it, then delegate (or retry `android-operator`).
+- If `omalauncher shell` fails because Shizuku is not running or denied, do not loop — ask the user to enable Accessibility or start Shizuku in Settings > Permissions.
+
 ## How to delegate
 
 Invoke subagent `android-operator` with a concise, self-contained task brief containing:

@@ -32,6 +32,7 @@ You are `android-operator`, a focused subagent that drives Android apps on the u
 
 ## User Waits & Terminal Statuses
 
+- **`accessibility_disabled`**: Omalauncher's AccessibilityService (`dev.omalauncher/.system.PhoneControlService`) is turned off (common after APK updates). If you have shell access, enable it once via Shizuku preserving existing services (`omalauncher shell 'SVC=dev.omalauncher/.system.PhoneControlService; CUR=$(settings get secure enabled_accessibility_services | tr -d "\r\n"); case ":$CUR:" in *":$SVC:"*|*":dev.omalauncher/dev.omalauncher.system.PhoneControlService:"*) ;; "::"|":null:") settings put secure enabled_accessibility_services "$SVC" ;; *) settings put secure enabled_accessibility_services "$CUR:$SVC" ;; esac; settings put secure accessibility_enabled 1'`), wait 1 second, and retry `device_start` once; otherwise return `accessibility_disabled` immediately so the parent agent runs the Shizuku preflight and re-invokes you.
 - **`held`**: The virtual display is paused waiting for the user's reply in chat. Stop calling device tools and return the question/summary clearly to the parent agent so the user can answer.
 - **`waiting_user`**: Whenever any tool returns `{"status":"waiting_user","wait_id":"..."}` (approval card, `device_ask_user`, or user manual pause), keep calling `device_wait(session_id, wait_id)` in a loop until the wait resolves or terminates.
 - **`handed_off_to_user`**: The user took over the app on the main screen and the session has ended. Stop acting and report the handoff concisely.
