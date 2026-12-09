@@ -176,7 +176,6 @@ class OrbPopoverView(
     private val onOpenViewer: (String) -> Unit,
     private val onPause: (String) -> Unit,
     private val onResume: (String) -> Unit,
-    private val onHandOff: (String) -> Unit,
     private val onOpenChat: () -> Unit,
     private val onApprove: (ApprovalOutcome, String) -> Unit,
     private val onHideToShade: () -> Unit,
@@ -249,8 +248,8 @@ class OrbPopoverView(
     private val primaryButtonBg: GradientDrawable
     private val primaryButtonIcon: ImageView
     private val primaryButtonLabel: TextView
-    private val handOffButton: ImageView
-    private val stopButton: ImageView
+    private val stopButton: LinearLayout
+    private val stopButtonLabel: TextView
 
     private var frameJob: Job? = null
     private var boundSessionId: String? = null
@@ -426,13 +425,18 @@ class OrbPopoverView(
         )
 
         previewView =
-            SmartCropVdPreviewView(context).apply {
+            SmartCropVdPreviewView(
+                context = context,
+                onOpenFullScreen = {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onOpenViewer(latestFocused.sessionId)
+                },
+            ).apply {
                 contentDescription = context.getString(R.string.device_control_viewer_title)
-                attachPressFeel(this, pressedScale = 0.97f)
+                attachPressFeel(this, pressedScale = 0.98f)
                 setOnClickListener {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    val sid = latestFocused.sessionId
-                    onOpenViewer(sid)
+                    onOpenViewer(latestFocused.sessionId)
                 }
             }
         contentHost.addView(
@@ -451,6 +455,9 @@ class OrbPopoverView(
                 gravity = Gravity.CENTER_VERTICAL
             }
 
+        val buttonHeightPx = (42f * density).roundToInt()
+        val buttonPadH = (12f * density).roundToInt()
+
         primaryButtonBg =
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -466,15 +473,15 @@ class OrbPopoverView(
                 typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
             }
         primaryButton =
             LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 background = primaryButtonBg
-                val hPad = (12f * density).roundToInt()
-                setPadding(hPad, 0, hPad, 0)
-                attachPressFeel(this)
+                setPadding(buttonPadH, 0, buttonPadH, 0)
+                attachPressFeel(this, pressedScale = 0.93f)
                 addView(
                     primaryButtonIcon,
                     LinearLayout.LayoutParams((16f * density).roundToInt(), (16f * density).roundToInt()).apply {
@@ -489,48 +496,56 @@ class OrbPopoverView(
             }
         actionRow.addView(
             primaryButton,
-            LinearLayout.LayoutParams(0, (38f * density).roundToInt(), 1f),
+            LinearLayout.LayoutParams(0, buttonHeightPx, 1.3f),
         )
 
-        handOffButton =
-            buildActionIconButton(
-                iconRes = R.drawable.ic_vd_handoff,
-                bgColor = Color.argb(26, 255, 255, 255),
-                strokeColor = Color.argb(38, 255, 255, 255),
-                tintColor = Color.rgb(218, 228, 245),
-                contentDesc = context.getString(R.string.device_control_on_screen),
-            ) {
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                val sid = latestFocused.sessionId
-                if (latestFocused.pendingApproval != null) {
-                    onApprove(ApprovalOutcome.HandOffToMain, sid)
-                } else {
-                    onHandOff(sid)
-                }
+        val stopButtonBg =
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(Color.argb(42, 239, 68, 68))
+                setStroke((1f * density).roundToInt().coerceAtLeast(1), Color.argb(96, 239, 68, 68))
             }
-        actionRow.addView(
-            handOffButton,
-            LinearLayout.LayoutParams((38f * density).roundToInt(), (38f * density).roundToInt()).apply {
-                marginStart = (7f * density).roundToInt()
-            },
-        )
-
+        val stopButtonIcon =
+            ImageView(context).apply {
+                setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_vd_stop)?.mutate())
+                setColorFilter(Color.rgb(252, 165, 165))
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }
+        stopButtonLabel =
+            TextView(context).apply {
+                text = context.getString(R.string.device_control_stop)
+                setTextColor(Color.rgb(252, 165, 165))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+            }
         stopButton =
-            buildActionIconButton(
-                iconRes = R.drawable.ic_vd_stop,
-                bgColor = Color.argb(36, 239, 68, 68),
-                strokeColor = Color.argb(72, 239, 68, 68),
-                tintColor = Color.rgb(252, 165, 165),
-                contentDesc = context.getString(R.string.device_control_stop),
-            ) {
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                val sid = latestFocused.sessionId
-                if (latestFocused.pendingApproval != null) {
-                    onApprove(ApprovalOutcome.Deny, sid)
-                } else {
-                    onStop(sid)
+            LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                background = stopButtonBg
+                setPadding(buttonPadH, 0, buttonPadH, 0)
+                contentDescription = context.getString(R.string.device_control_stop)
+                attachPressFeel(this, pressedScale = 0.93f)
+                addView(
+                    stopButtonIcon,
+                    LinearLayout.LayoutParams((15f * density).roundToInt(), (15f * density).roundToInt()).apply {
+                        marginEnd = (6f * density).roundToInt()
+                    },
+                )
+                addView(stopButtonLabel)
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    val sid = latestFocused.sessionId
+                    if (latestFocused.pendingApproval != null) {
+                        onApprove(ApprovalOutcome.Deny, sid)
+                    } else {
+                        onStop(sid)
+                    }
                 }
-            }.apply {
                 setOnLongClickListener {
                     if (latestUi.virtualSessions.size > 1 && latestFocused.pendingApproval == null) {
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -543,8 +558,8 @@ class OrbPopoverView(
             }
         actionRow.addView(
             stopButton,
-            LinearLayout.LayoutParams((38f * density).roundToInt(), (38f * density).roundToInt()).apply {
-                marginStart = (7f * density).roundToInt()
+            LinearLayout.LayoutParams(0, buttonHeightPx, 0.92f).apply {
+                marginStart = (8f * density).roundToInt()
             },
         )
 
@@ -629,7 +644,6 @@ class OrbPopoverView(
 
         renderMultiTabs(virtuals, focused.sessionId)
         previewView.visibility = if (isVirtual) View.VISIBLE else View.GONE
-        handOffButton.visibility = if (isVirtual || focused.pendingApproval != null) View.VISIBLE else View.GONE
 
         locationLineView.text = formatLocation(focused)
         statusLineView.text = formatStatusLine(focused)
@@ -654,37 +668,46 @@ class OrbPopoverView(
         previewView.setBorderColor(borderColor)
         previewView.updateState(focused, displaySpecProvider?.invoke(focused.sessionId))
 
+        val strokePx = (1f * density).roundToInt().coerceAtLeast(1)
         when {
             isApproval -> {
                 primaryButtonBg.setColor(Color.rgb(245, 158, 11))
+                primaryButtonBg.setStroke(0, Color.TRANSPARENT)
                 primaryButtonIcon.setImageResource(R.drawable.ic_vd_check)
                 primaryButtonIcon.setColorFilter(Color.rgb(15, 20, 30))
                 primaryButtonLabel.text = context.getString(R.string.device_control_allow)
                 primaryButtonLabel.setTextColor(Color.rgb(15, 20, 30))
+                stopButtonLabel.text = context.getString(R.string.device_control_deny)
                 stopButton.contentDescription = context.getString(R.string.device_control_deny)
             }
             isHeld -> {
                 primaryButtonBg.setColor(Color.rgb(245, 158, 11))
+                primaryButtonBg.setStroke(0, Color.TRANSPARENT)
                 primaryButtonIcon.setImageResource(R.drawable.ic_vd_chat)
                 primaryButtonIcon.setColorFilter(Color.rgb(15, 20, 30))
                 primaryButtonLabel.text = context.getString(R.string.device_control_notif_open_chat)
                 primaryButtonLabel.setTextColor(Color.rgb(15, 20, 30))
+                stopButtonLabel.text = context.getString(R.string.device_control_stop)
                 stopButton.contentDescription = context.getString(R.string.device_control_stop)
             }
             isPaused -> {
                 primaryButtonBg.setColor(Color.rgb(34, 197, 94))
+                primaryButtonBg.setStroke(0, Color.TRANSPARENT)
                 primaryButtonIcon.setImageResource(R.drawable.ic_vd_play)
                 primaryButtonIcon.setColorFilter(Color.rgb(10, 18, 16))
                 primaryButtonLabel.text = context.getString(R.string.device_control_resume)
                 primaryButtonLabel.setTextColor(Color.rgb(10, 18, 16))
+                stopButtonLabel.text = context.getString(R.string.device_control_stop)
                 stopButton.contentDescription = context.getString(R.string.device_control_stop)
             }
             else -> {
                 primaryButtonBg.setColor(Color.argb(30, 255, 255, 255))
+                primaryButtonBg.setStroke(strokePx, Color.argb(54, 255, 255, 255))
                 primaryButtonIcon.setImageResource(R.drawable.ic_vd_pause)
                 primaryButtonIcon.setColorFilter(Color.rgb(240, 245, 255))
                 primaryButtonLabel.text = context.getString(R.string.device_control_pause)
                 primaryButtonLabel.setTextColor(Color.rgb(240, 245, 255))
+                stopButtonLabel.text = context.getString(R.string.device_control_stop)
                 stopButton.contentDescription = context.getString(R.string.device_control_stop)
             }
         }
@@ -1028,13 +1051,17 @@ class OrbPopoverView(
     private fun recomputeTargetCardRect() {
         val marginPx = 12f * density
         val targetW = (CARD_WIDTH_DP * density).coerceAtMost((screenW - marginPx * 2f).coerceAtLeast(220f * density))
+        val widthSpec = MeasureSpec.makeMeasureSpec(targetW.roundToInt(), MeasureSpec.EXACTLY)
+        val heightSpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        contentHost.measure(widthSpec, heightSpec)
         val hasTabs = latestUi.virtualSessions.size > 1
         val isVirtual = latestFocused.mode == DisplayMode.Virtual
-        val targetH =
+        val fallbackH =
             (
-                (if (isVirtual) 114f + PREVIEW_HEIGHT_DP else 112f) +
-                    (if (hasTabs) 36f else 0f)
+                (if (isVirtual) 128f + PREVIEW_HEIGHT_DP else 120f) +
+                    (if (hasTabs) 38f else 0f)
             ) * density
+        val targetH = contentHost.measuredHeight.toFloat().takeIf { it > 1f } ?: fallbackH
         val next =
             OrbCardLayout.computeCardRect(
                 orbRect = orbRect,
@@ -1172,32 +1199,6 @@ class OrbPopoverView(
                 GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
                     setColor(Color.argb(22, 255, 255, 255))
-                }
-            attachPressFeel(this)
-            setOnClickListener { onClick() }
-        }
-
-    private fun buildActionIconButton(
-        @DrawableRes iconRes: Int,
-        bgColor: Int,
-        strokeColor: Int,
-        tintColor: Int,
-        contentDesc: String,
-        onClick: () -> Unit,
-    ): ImageView =
-        ImageView(context).apply {
-            setImageDrawable(ContextCompat.getDrawable(context, iconRes)?.mutate())
-            setColorFilter(tintColor)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val p = (9f * density).roundToInt()
-            setPadding(p, p, p, p)
-            contentDescription = contentDesc
-            background =
-                GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 13f * density
-                    setColor(bgColor)
-                    setStroke((1f * density).roundToInt().coerceAtLeast(1), strokeColor)
                 }
             attachPressFeel(this)
             setOnClickListener { onClick() }
@@ -1404,8 +1405,10 @@ private class MiniOrbAnchorView(
     }
 }
 
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 private class SmartCropVdPreviewView(
     context: Context,
+    private val onOpenFullScreen: () -> Unit,
 ) : FrameLayout(context) {
     private val density = resources.displayMetrics.density
     private val cornerRadiusPx = 16f * density
@@ -1462,10 +1465,46 @@ private class SmartCropVdPreviewView(
             }
         }
 
+    private val fullScreenButton =
+        ImageView(context).apply {
+            setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_vd_expand)?.mutate())
+            setColorFilter(Color.rgb(242, 246, 255))
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            val pad = (8f * density).roundToInt()
+            setPadding(pad, pad, pad, pad)
+            contentDescription = context.getString(R.string.device_control_bubble_fullscreen)
+            background =
+                GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 11f * density
+                    setColor(Color.argb(196, 10, 14, 26))
+                    setStroke((1f * density).roundToInt().coerceAtLeast(1), Color.argb(72, 255, 255, 255))
+                }
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN ->
+                        v.animate().scaleX(0.90f).scaleY(0.90f).alpha(0.80f).setDuration(80L).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(130L).start()
+                }
+                false
+            }
+            setOnClickListener { onOpenFullScreen() }
+        }
+
     init {
         setWillNotDraw(false)
         addView(placeholderView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(indicatorView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        val fsSize = (34f * density).roundToInt()
+        val fsMargin = (8f * density).roundToInt()
+        addView(
+            fullScreenButton,
+            LayoutParams(fsSize, fsSize, Gravity.TOP or Gravity.END).apply {
+                topMargin = fsMargin
+                marginEnd = fsMargin
+            },
+        )
     }
 
     fun setBorderColor(argb: Int) {

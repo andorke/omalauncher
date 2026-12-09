@@ -42,7 +42,6 @@ class ConfirmCardView(
     private val replyInput: EditText
     private val approvalButtonsRow: LinearLayout
     private val allowButton: TextView
-    private val handOffButton: TextView
     private val denyButton: TextView
     private val questionButtonsRow: LinearLayout
     private val sendButton: TextView
@@ -163,13 +162,6 @@ class ConfirmCardView(
                 strokeColor = Color.TRANSPARENT,
                 textColor = Color.rgb(5, 46, 22),
             ) { onApproval(ApprovalOutcome.Allow) }
-        handOffButton =
-            buildActionButton(
-                label = "↗ ${context.getString(R.string.device_control_on_screen)}",
-                fillColor = Color.argb(46, 77, 142, 255),
-                strokeColor = Color.argb(120, 77, 142, 255),
-                textColor = Color.rgb(191, 219, 254),
-            ) { onApproval(ApprovalOutcome.HandOffToMain) }
         denyButton =
             buildActionButton(
                 label = "✕ ${context.getString(R.string.device_control_deny)}",
@@ -178,7 +170,6 @@ class ConfirmCardView(
                 textColor = Color.rgb(252, 165, 165),
             ) { onApproval(ApprovalOutcome.Deny) }
         approvalButtonsRow.addView(allowButton, weightedButtonParams(endGapDp = 8f))
-        approvalButtonsRow.addView(handOffButton, weightedButtonParams(endGapDp = 8f))
         approvalButtonsRow.addView(denyButton, weightedButtonParams(endGapDp = 0f))
         cardContainer.addView(approvalButtonsRow, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
 
@@ -229,7 +220,6 @@ class ConfirmCardView(
                     }
                 replyInput.visibility = GONE
                 approvalButtonsRow.visibility = VISIBLE
-                handOffButton.visibility = if (showHandOff) VISIBLE else GONE
                 questionButtonsRow.visibility = GONE
             }
             question != null -> {

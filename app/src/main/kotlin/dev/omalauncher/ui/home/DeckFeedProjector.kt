@@ -1,6 +1,8 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.unit.dp
 import dev.ai.elements.core.chat.ChatState
 import dev.ai.elements.core.chat.InputRequest
 import dev.ai.elements.core.model.FilePart
@@ -28,6 +30,8 @@ internal sealed interface DeckFeedItem {
         val docFiles: List<FilePart>,
         val trimmedText: String,
         val topGap: Boolean,
+        val connectTop: Boolean = false,
+        val connectBottom: Boolean = false,
     ) : DeckFeedItem {
         override val contentType: String get() = "user"
     }
@@ -108,6 +112,9 @@ internal sealed interface DeckFeedItem {
         val renderBlocks: List<DeckRenderBlock>,
         val isStreaming: Boolean,
         val hasCopyableText: Boolean,
+        val topGap: Boolean = false,
+        val connectTop: Boolean = false,
+        val connectBottom: Boolean = false,
     ) : DeckFeedItem {
         override val contentType: String get() = "assistant"
     }
@@ -133,6 +140,55 @@ internal sealed interface DeckFeedItem {
         override val key: String = "chat-error"
         override val contentType: String = "error"
     }
+}
+
+@Immutable
+internal data class DeckBubbleCorners(
+    val topStartDp: Float,
+    val topEndDp: Float,
+    val bottomEndDp: Float,
+    val bottomStartDp: Float,
+) {
+    fun toShape(): RoundedCornerShape =
+        RoundedCornerShape(
+            topStart = topStartDp.dp,
+            topEnd = topEndDp.dp,
+            bottomEnd = bottomEndDp.dp,
+            bottomStart = bottomStartDp.dp,
+        )
+}
+
+internal object DeckBubbleShape {
+    const val OUTER_DP = 18f
+    const val GROUPED_DP = 6f
+    const val TAIL_DP = 5f
+
+    fun corners(
+        isUser: Boolean,
+        connectTop: Boolean,
+        connectBottom: Boolean,
+    ): DeckBubbleCorners =
+        if (isUser) {
+            DeckBubbleCorners(
+                topStartDp = OUTER_DP,
+                topEndDp = if (connectTop) GROUPED_DP else OUTER_DP,
+                bottomEndDp = if (connectBottom) GROUPED_DP else TAIL_DP,
+                bottomStartDp = OUTER_DP,
+            )
+        } else {
+            DeckBubbleCorners(
+                topStartDp = if (connectTop) GROUPED_DP else OUTER_DP,
+                topEndDp = OUTER_DP,
+                bottomEndDp = OUTER_DP,
+                bottomStartDp = if (connectBottom) GROUPED_DP else TAIL_DP,
+            )
+        }
+
+    fun shape(
+        isUser: Boolean,
+        connectTop: Boolean,
+        connectBottom: Boolean,
+    ): RoundedCornerShape = corners(isUser, connectTop, connectBottom).toShape()
 }
 
 @Immutable
@@ -203,7 +259,16 @@ internal class DeckFeedProjector {
         val items: List<DeckFeedItem>,
     )
 
+    private class LinkedEntry(
+        val base: DeckFeedItem,
+        val topGap: Boolean,
+        val connectTop: Boolean,
+        val connectBottom: Boolean,
+        val linked: DeckFeedItem,
+    )
+
     private val sliceCache = HashMap<String, CachedSlice>()
+    private val linkedCache = HashMap<String, LinkedEntry>()
     private var cachedInputRequests: List<InputRequest> = emptyList()
     private var cachedInputItems: List<DeckFeedItem.InputPrompt> = emptyList()
     private var cachedError: String? = null
@@ -421,6 +486,8 @@ internal class DeckFeedProjector {
             cachedErrorItem = null
         }
 
+        linkConsecutiveBubbles(out)
+
         lastCacheHits = hits
         lastCacheMisses = misses
 
@@ -439,6 +506,74 @@ internal class DeckFeedProjector {
             )
 
         return DeckFeedSnapshot(items = out, tailSignature = tailSig)
+    }
+
+    private fun linkConsecutiveBubbles(items: MutableList<DeckFeedItem>) {
+        val liveKeys = HashSet<String>(items.size)
+        for (i in items.indices) {
+            val cur = items[i]
+            val prev = if (i > 0) items[i - 1] else null
+            val next = if (i + 1 < items.size) items[i + 1] else null
+            when (cur) {
+                is DeckFeedItem.UserTurn -> {
+                    liveKeys += cur.key
+                    val connectTop = prev is DeckFeedItem.UserTurn
+                    val connectBottom = next is DeckFeedItem.UserTurn
+                    val topGap = !connectTop && prev != null
+                    if (cur.topGap != topGap || cur.connectTop != connectTop || cur.connectBottom != connectBottom) {
+                        val cached = linkedCache[cur.key]
+                        val linked =
+                            if (cached != null &&
+                                cached.base === cur &&
+                                cached.topGap == topGap &&
+                                cached.connectTop == connectTop &&
+                                cached.connectBottom == connectBottom
+                            ) {
+                                cached.linked
+                            } else {
+                                cur.copy(topGap = topGap, connectTop = connectTop, connectBottom = connectBottom).also {
+                                    linkedCache[cur.key] = LinkedEntry(cur, topGap, connectTop, connectBottom, it)
+                                }
+                            }
+                        items[i] = linked
+                    } else {
+                        linkedCache.remove(cur.key)
+                    }
+                }
+                is DeckFeedItem.AssistantBubble -> {
+                    liveKeys += cur.key
+                    val connectTop = prev is DeckFeedItem.AssistantBubble
+                    val connectBottom = next is DeckFeedItem.AssistantBubble
+                    val topGap = prev is DeckFeedItem.UserTurn || prev is DeckFeedItem.SystemNote
+                    if (cur.topGap != topGap || cur.connectTop != connectTop || cur.connectBottom != connectBottom) {
+                        val cached = linkedCache[cur.key]
+                        val linked =
+                            if (cached != null &&
+                                cached.base === cur &&
+                                cached.topGap == topGap &&
+                                cached.connectTop == connectTop &&
+                                cached.connectBottom == connectBottom
+                            ) {
+                                cached.linked
+                            } else {
+                                cur.copy(topGap = topGap, connectTop = connectTop, connectBottom = connectBottom).also {
+                                    linkedCache[cur.key] = LinkedEntry(cur, topGap, connectTop, connectBottom, it)
+                                }
+                            }
+                        items[i] = linked
+                    } else {
+                        linkedCache.remove(cur.key)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        if (linkedCache.size > liveKeys.size) {
+            val it = linkedCache.keys.iterator()
+            while (it.hasNext()) {
+                if (it.next() !in liveKeys) it.remove()
+            }
+        }
     }
 
     private fun buildUserSlice(

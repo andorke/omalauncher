@@ -160,7 +160,6 @@ import dev.ai.elements.ui.voice.speakableText
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.shellQuote
-import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.ui.AccentSwatchRow
@@ -460,7 +459,6 @@ fun AgentDeckView(
     onSwipeDownShade: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     imeOverlapPx: () -> Int = { 0 },
-    deviceControl: DeviceControlHost? = runtime.deviceControl,
 ) {
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
@@ -1198,18 +1196,6 @@ fun AgentDeckView(
                         },
                     )
                 }
-
-                val portalBottomPad = with(density) { imeOverlapPx().coerceAtLeast(0).toDp() } + 10.dp
-                DeckVirtualScreenPortal(
-                    deviceControl = deviceControl,
-                    motionVisible = deckMotionVisible,
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(start = 10.dp, end = 10.dp, bottom = portalBottomPad)
-                            .zIndex(3.6f),
-                )
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = linkMissingToast,
@@ -3238,7 +3224,7 @@ private fun CleanConversation(
                     }
                     .nestedScroll(scrollController.nestedScrollConnection),
             contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom),
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.Bottom),
         ) {
             if (reverseLayout) {
                 item(key = FEED_BOTTOM_ANCHOR_KEY, contentType = "anchor") {
@@ -3253,7 +3239,7 @@ private fun CleanConversation(
                 val item = feedItems[if (reverseLayout) feedLastIndex - idx else idx]
                 when (item) {
                     is DeckFeedItem.UserTurn -> {
-                        val turnGap = if (item.topGap) Modifier.padding(top = 12.dp) else Modifier
+                        val turnGap = if (item.topGap) Modifier.padding(top = 9.dp) else Modifier
                         DeckUserBubble(
                             item = item,
                             resolveImageFile = actions.resolveImageFile,
@@ -3357,11 +3343,13 @@ private fun CleanConversation(
                         )
                     }
                     is DeckFeedItem.AssistantBubble -> {
+                        val turnGap = if (item.topGap) Modifier.padding(top = 7.dp) else Modifier
                         DeckAssistantBubble(
                             item = item,
                             chatProjection = chatProjection,
                             approvalMode = approvalMode,
                             actions = actions,
+                            modifier = turnGap,
                         )
                     }
                     DeckFeedItem.TrailingThinking -> {
@@ -3583,13 +3571,7 @@ private fun TelegramMessageMenu(
                         val userFg = if (userFill.luminance() > 0.45f) Color(0xFF111216) else Color(0xFFF6F7FA)
                         val assistantFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
                         Surface(
-                            shape =
-                                RoundedCornerShape(
-                                    topStart = 20.dp,
-                                    topEnd = 20.dp,
-                                    bottomStart = if (isUser) 20.dp else 6.dp,
-                                    bottomEnd = if (isUser) 6.dp else 20.dp,
-                                ),
+                            shape = DeckBubbleShape.shape(isUser = isUser, connectTop = false, connectBottom = false),
                             color = if (isUser) userFill else assistantFill,
                             border = BorderStroke(1.dp, if (isUser) scheme.primary.copy(alpha = 0.48f) else lerp(scheme.outlineVariant, scheme.primary, 0.36f)),
                             shadowElevation = 14.dp,
@@ -3846,9 +3828,23 @@ private fun DeckUserBubble(
     val scheme = MaterialTheme.colorScheme
     val fill = lerp(scheme.primaryContainer, scheme.primary, 0.22f)
     val contentColor = if (fill.luminance() > 0.45f) Color(0xFF111216) else Color(0xFFF6F7FA)
+    val borderColor = scheme.primary.copy(alpha = 0.45f)
     val imageItems = item.imageItems
     val docFiles = item.docFiles
     val text = item.trimmedText
+    val hasImages = imageItems.isNotEmpty()
+    val hasText = text.isNotEmpty()
+    val totalSlots = (if (hasImages) 1 else 0) + docFiles.size + (if (hasText) 1 else 0)
+    var slotIndex = 0
+    fun nextShape(): RoundedCornerShape {
+        val idx = slotIndex++
+        return DeckBubbleShape.shape(
+            isUser = true,
+            connectTop = item.connectTop || idx > 0,
+            connectBottom = item.connectBottom || idx < totalSlots - 1,
+        )
+    }
+
     Row(
         modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
@@ -3856,38 +3852,48 @@ private fun DeckUserBubble(
         Column(
             Modifier.widthIn(max = 300.dp),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (imageItems.size >= 2) {
+                val shape = nextShape()
                 DeckImagePeekCarousel(
                     items = imageItems,
                     resolveLocalFile = resolveImageFile,
                     onOpenGallery = onExpandGallery,
                     modifier = Modifier.widthIn(max = 290.dp),
+                    shape = shape,
+                    borderColor = borderColor,
                 )
             } else if (imageItems.size == 1) {
                 val img = imageItems[0]
+                val shape = nextShape()
                 DeckInlineImageCard(
                     source = img.source,
                     alt = img.alt,
                     resolveLocalFile = resolveImageFile,
                     onExpand = { _, _ -> onExpandGallery(imageItems, 0) },
                     modifier = Modifier.widthIn(max = 260.dp),
+                    shape = shape,
+                    borderColor = borderColor,
                 )
             }
             for (file in docFiles) {
+                val shape = nextShape()
                 DeckFileAttachmentCard(
                     file = file,
                     resolveLocalFile = resolveImageFile,
+                    shape = shape,
+                    borderColor = borderColor,
                 )
             }
-            if (text.isNotEmpty()) {
+            if (hasText) {
+                val shape = nextShape()
                 Surface(
                     modifier = Modifier.bubbleLongPress(item.message.id) { onMessageLongPress(item.message) },
-                    shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 5.dp),
+                    shape = shape,
                     color = fill,
                     contentColor = contentColor,
-                    border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, borderColor),
                 ) {
                     BasicText(
                         text = text,
@@ -3912,35 +3918,52 @@ private fun DeckAssistantBubble(
     val message = item.message
     val bubbleFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
     val bubbleBorder = lerp(scheme.outlineVariant, scheme.primary, 0.34f)
-    val bubbleShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomEnd = 16.dp, bottomStart = 5.dp)
     val renderBlocks = item.renderBlocks
     val isStreamingAny = item.isStreaming
     val onLongPress: () -> Unit = {
         if (item.hasCopyableText) actions.onMessageLongPress(message)
     }
+    val visibleBlockCount =
+        renderBlocks.count { block ->
+            block !is DeckRenderBlock.Images || block.items.isNotEmpty()
+        }
+    val totalSlots = item.docFiles.size + visibleBlockCount
+    var slotIndex = 0
+    fun nextShape(): RoundedCornerShape {
+        val idx = slotIndex++
+        return DeckBubbleShape.shape(
+            isUser = false,
+            connectTop = item.connectTop || idx > 0,
+            connectBottom = item.connectBottom || idx < totalSlots - 1,
+        )
+    }
 
     Column(
         modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         for (file in item.docFiles) {
+            val shape = nextShape()
             DeckFileAttachmentCard(
                 file = file,
                 resolveLocalFile = actions.resolveImageFile,
+                shape = shape,
+                borderColor = bubbleBorder,
             )
         }
         val lastMdIndex = renderBlocks.indexOfLast { it is DeckRenderBlock.Markdown }
         for ((idx, block) in renderBlocks.withIndex()) {
             when (block) {
                 is DeckRenderBlock.Markdown -> {
+                    val shape = nextShape()
                     val streamingThis = isStreamingAny && idx == lastMdIndex
                     Surface(
                         modifier =
                             Modifier
                                 .widthIn(max = 324.dp)
                                 .bubbleLongPress("${message.id}-md-$idx", onLongPress),
-                        shape = bubbleShape,
+                        shape = shape,
                         color = bubbleFill,
                         contentColor = scheme.onSurface,
                         border = BorderStroke(1.dp, bubbleBorder),
@@ -3990,6 +4013,7 @@ private fun DeckAssistantBubble(
                     }
                 }
                 is DeckRenderBlock.OpenUi -> {
+                    val shape = nextShape()
                     val blockKey = OpenUiBlockKey(message.id, block.blockIndex)
                     key(blockKey) {
                         DeckOpenUiBubble(
@@ -3999,7 +4023,7 @@ private fun DeckAssistantBubble(
                             savedStateJson = chatProjection.openUiState(blockKey),
                             collapsedSummary = chatProjection.openUiCollapsed[blockKey],
                             approvalMode = approvalMode,
-                            bubbleShape = bubbleShape,
+                            bubbleShape = shape,
                             bubbleFill = bubbleFill,
                             bubbleBorder = bubbleBorder,
                             onSaveState = { json -> chatProjection.saveOpenUiState(blockKey, json) },
@@ -4013,20 +4037,26 @@ private fun DeckAssistantBubble(
                 }
                 is DeckRenderBlock.Images ->
                     if (block.items.size >= 2) {
+                        val shape = nextShape()
                         DeckImagePeekCarousel(
                             items = block.items,
                             resolveLocalFile = actions.resolveImageFile,
                             onOpenGallery = actions.onExpandGallery,
                             modifier = Modifier.widthIn(max = 324.dp),
+                            shape = shape,
+                            borderColor = bubbleBorder,
                         )
                     } else if (block.items.size == 1) {
                         val img = block.items[0]
+                        val shape = nextShape()
                         DeckInlineImageCard(
                             source = img.source,
                             alt = img.alt,
                             resolveLocalFile = actions.resolveImageFile,
                             onExpand = { _, _ -> actions.onExpandGallery(block.items, 0) },
                             modifier = Modifier.widthIn(max = 324.dp),
+                            shape = shape,
+                            borderColor = bubbleBorder,
                         )
                     }
             }

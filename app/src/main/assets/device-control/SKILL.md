@@ -11,6 +11,7 @@ Always delegate interactive Android UI tasks to the `android-operator` subagent 
 
 - Delegate to `android-operator` when the request requires navigating or acting inside an Android app (e.g. searching products, adding items to a cart, checking in-app state, changing app or system UI settings).
 - Prefer direct `omalauncher` CLI commands when a non-UI shortcut already covers the task (battery, volume, clipboard, notifications, calendar, SMS, contacts, media, launching a URL without interaction).
+- **Telegram API first**: For any Telegram task (reading chats, searching messages, sending messages/media, checking channels), ALWAYS use a Telegram API (Bot API, MTProto/Telethon, or existing local Telegram CLI/MCP tools) first — NEVER automate the Telegram Android app UI unless no API option can perform the action or API credentials are unavailable.
 
 ## Accessibility preflight (via Shizuku)
 

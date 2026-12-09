@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -326,7 +327,6 @@ private fun VdViewerScreen(
     var frameHeight by remember { mutableIntStateOf(0) }
     var keyboardOpen by remember { mutableStateOf(false) }
     var dockCollapsed by remember { mutableStateOf(false) }
-    var handingOff by remember { mutableStateOf(false) }
     val inputState = rememberTextFieldState()
     val replyState = rememberTextFieldState()
     var activeQuestionId by remember { mutableStateOf<String?>(null) }
@@ -359,20 +359,6 @@ private fun VdViewerScreen(
             OverlayAppVisuals.appSquircleBitmap(context, uiState.currentPackage, sizePx).asImageBitmap()
         }
 
-    val triggerHandOff: () -> Unit = {
-        if (!handingOff) {
-            handingOff = true
-            val sid = latestSessionId
-            scope.launch {
-                try {
-                    bridge.handOffToMainAndAwait(sid)
-                } finally {
-                    onMinimize()
-                }
-            }
-        }
-    }
-
     val ensurePausedForInput: () -> Unit = {
         if (!latestManualMode) {
             hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -395,8 +381,7 @@ private fun VdViewerScreen(
         }
     }
 
-    LaunchedEffect(uiState.active, uiState.mode, uiState.phase, handingOff) {
-        if (handingOff) return@LaunchedEffect
+    LaunchedEffect(uiState.active, uiState.mode, uiState.phase) {
         when {
             !uiState.active || uiState.mode != DisplayMode.Virtual || uiState.phase == OverlayPhase.Idle -> onMinimize()
             uiState.phase == OverlayPhase.Exit -> {
@@ -492,122 +477,316 @@ private fun VdViewerScreen(
         }
     }
 
+    val topDotColor =
+        when {
+            uiState.heldForChat || hasBlockingCard -> Color(0xFFF59E0B)
+            manualMode -> Color(0xFF22C55E)
+            else -> Color(0xFF4D8EFF)
+        }
+    val topBorderColor =
+        when {
+            uiState.heldForChat || hasBlockingCard -> Color(0x88F59E0B)
+            manualMode -> Color(0x7022C55E)
+            else -> Color(0x40FFFFFF)
+        }
+    val locationBadge =
+        remember(uiState.currentAppLabel, uiState.screenContext) {
+            val app = uiState.currentAppLabel.trim()
+            val ctx = uiState.screenContext.trim()
+            when {
+                app.isNotEmpty() && ctx.isNotEmpty() && !ctx.equals(app, ignoreCase = true) -> "$app · $ctx"
+                app.isNotEmpty() -> app
+                ctx.isNotEmpty() -> ctx
+                else -> ""
+            }
+        }
+    val topHeadline =
+        when {
+            uiState.heldForChat -> uiState.heldQuestion.ifBlank { stringResource(R.string.device_control_notif_waiting_chat) }
+            manualMode -> stringResource(R.string.device_control_manual_banner)
+            locationBadge.isNotEmpty() -> locationBadge
+            else -> viewerActionLine(uiState)
+        }
+    val minimizeDesc = stringResource(R.string.device_control_viewer_minimize)
+
     Box(
         modifier =
             Modifier
                 .fillMaxSize()
                 .background(Color(0xFF07080D)),
     ) {
-        Box(
+        Column(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .onSizeChanged { mirrorSize = it }
-                    .pointerInput(mirrorSize, displayW, displayH) {
-                        val slopPx = viewConfiguration.touchSlop
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = true)
-                            if (latestBlockingCard) return@awaitEachGesture
-                            val startPos = down.position
-                            val startMs = SystemClock.uptimeMillis()
-                            var lastPos = startPos
-                            var maxDist = 0f
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val activeChange = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                                if (activeChange != null) {
-                                    lastPos = activeChange.position
-                                    val dist = hypot(lastPos.x - startPos.x, lastPos.y - startPos.y)
-                                    if (dist > maxDist) maxDist = dist
-                                    activeChange.consume()
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 8.dp, start = 14.dp, end = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xE60C101A))
+                            .border(1.dp, topBorderColor, CircleShape)
+                            .then(
+                                if (uiState.heldForChat) {
+                                    Modifier.clickable(onClick = openChatAndClose)
+                                } else {
+                                    Modifier.blockMirrorTouches()
+                                },
+                            )
+                            .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(modifier = Modifier.size(24.dp)) {
+                        Image(
+                            bitmap = appBadgeBitmap,
+                            contentDescription = null,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(7.dp)),
+                        )
+                        Box(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(topDotColor)
+                                    .border(1.5.dp, Color(0xFF0C101A), CircleShape),
+                        )
+                    }
+
+                    BasicText(
+                        text = topHeadline,
+                        style =
+                            Mono.copy(
+                                color = if (uiState.heldForChat) Color(0xFFFEF3C7) else Color(0xFFF3F4F8),
+                                fontSize = TextSize.Small,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x1EFFFFFF))
+                                .semantics { contentDescription = minimizeDesc }
+                                .clickable {
+                                    hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    onMinimize()
+                                },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_vd_chevron_down),
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(Color(0xFFE2E8F0)),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                if (virtualSessions.size > 1) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xCC0C101A))
+                                .border(1.dp, Color(0x2EFFFFFF), CircleShape)
+                                .blockMirrorTouches()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        virtualSessions.forEachIndexed { index, session ->
+                            val selected = session.sessionId == uiState.sessionId
+                            val pillDot =
+                                when {
+                                    session.pendingApproval != null || session.pendingQuestion != null || session.heldForChat -> Color(0xFFF59E0B)
+                                    session.paused || session.phase == OverlayPhase.Manual -> Color(0xFF22C55E)
+                                    else -> Color(0xFF4D8EFF)
                                 }
-                                if (event.changes.none { it.pressed }) break
+                            val label =
+                                session.currentAppLabel.trim()
+                                    .ifEmpty { session.goal.trim().take(12) }
+                                    .ifEmpty { stringResource(R.string.device_control_screen_n, index + 1) }
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .background(if (selected) Color(0x384D8EFF) else Color.Transparent)
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (selected) Color(0x997CC4FF) else Color.Transparent,
+                                            shape = CircleShape,
+                                        )
+                                        .clickable {
+                                            hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            indicatorViewState.value?.clear()
+                                            bridge.focusSession(session.sessionId)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(pillDot),
+                                )
+                                BasicText(
+                                    text = label,
+                                    style =
+                                        Mono.copy(
+                                            color = if (selected) Color(0xFFF4F7FF) else Color(0xFF9FB1D4),
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
-                            val elapsedMs = (SystemClock.uptimeMillis() - startMs).coerceIn(120L, 1200L)
-                            val vw = mirrorSize.width
-                            val vh = mirrorSize.height
-                            if (maxDist <= slopPx) {
-                                val mapped =
-                                    VdCoordinateMapper.toDisplayFitted(
-                                        tapX = startPos.x,
-                                        tapY = startPos.y,
-                                        viewW = vw,
-                                        viewH = vh,
-                                        displayW = displayW,
-                                        displayH = displayH,
-                                        clampOutside = false,
-                                    )
-                                if (mapped != null) {
-                                    ensurePausedForInput()
-                                    indicatorViewState.value?.showTap(startPos.x, startPos.y)
-                                    val sid = latestSessionId
-                                    scope.launch { bridge.manualTap(sid, mapped.first, mapped.second) }
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, bottom = 6.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF0A0D16))
+                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(18.dp))
+                        .onSizeChanged { mirrorSize = it }
+                        .pointerInput(mirrorSize, displayW, displayH) {
+                            val slopPx = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                if (latestBlockingCard) return@awaitEachGesture
+                                val startPos = down.position
+                                val startMs = SystemClock.uptimeMillis()
+                                var lastPos = startPos
+                                var maxDist = 0f
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val activeChange = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                    if (activeChange != null) {
+                                        lastPos = activeChange.position
+                                        val dist = hypot(lastPos.x - startPos.x, lastPos.y - startPos.y)
+                                        if (dist > maxDist) maxDist = dist
+                                        activeChange.consume()
+                                    }
+                                    if (event.changes.none { it.pressed }) break
                                 }
-                            } else {
-                                val p1 =
-                                    VdCoordinateMapper.toDisplayFitted(
-                                        tapX = startPos.x,
-                                        tapY = startPos.y,
-                                        viewW = vw,
-                                        viewH = vh,
-                                        displayW = displayW,
-                                        displayH = displayH,
-                                        clampOutside = false,
-                                    )
-                                val p2 =
-                                    VdCoordinateMapper.toDisplayFitted(
-                                        tapX = lastPos.x,
-                                        tapY = lastPos.y,
-                                        viewW = vw,
-                                        viewH = vh,
-                                        displayW = displayW,
-                                        displayH = displayH,
-                                        clampOutside = true,
-                                    )
-                                if (p1 != null && p2 != null) {
-                                    ensurePausedForInput()
-                                    val clampedEndView =
-                                        VdCoordinateMapper.toViewFitted(
-                                            displayX = p2.first.toFloat(),
-                                            displayY = p2.second.toFloat(),
+                                val elapsedMs = (SystemClock.uptimeMillis() - startMs).coerceIn(120L, 1200L)
+                                val vw = mirrorSize.width
+                                val vh = mirrorSize.height
+                                if (maxDist <= slopPx) {
+                                    val mapped =
+                                        VdCoordinateMapper.toDisplayFitted(
+                                            tapX = startPos.x,
+                                            tapY = startPos.y,
                                             viewW = vw,
                                             viewH = vh,
                                             displayW = displayW,
                                             displayH = displayH,
+                                            clampOutside = false,
                                         )
-                                    val endX = clampedEndView?.first ?: lastPos.x
-                                    val endY = clampedEndView?.second ?: lastPos.y
-                                    indicatorViewState.value?.showSwipe(startPos.x, startPos.y, endX, endY)
-                                    val sid = latestSessionId
-                                    scope.launch {
-                                        bridge.manualSwipe(sid, p1.first, p1.second, p2.first, p2.second, elapsedMs)
+                                    if (mapped != null) {
+                                        ensurePausedForInput()
+                                        indicatorViewState.value?.showTap(startPos.x, startPos.y)
+                                        val sid = latestSessionId
+                                        scope.launch { bridge.manualTap(sid, mapped.first, mapped.second) }
+                                    }
+                                } else {
+                                    val p1 =
+                                        VdCoordinateMapper.toDisplayFitted(
+                                            tapX = startPos.x,
+                                            tapY = startPos.y,
+                                            viewW = vw,
+                                            viewH = vh,
+                                            displayW = displayW,
+                                            displayH = displayH,
+                                            clampOutside = false,
+                                        )
+                                    val p2 =
+                                        VdCoordinateMapper.toDisplayFitted(
+                                            tapX = lastPos.x,
+                                            tapY = lastPos.y,
+                                            viewW = vw,
+                                            viewH = vh,
+                                            displayW = displayW,
+                                            displayH = displayH,
+                                            clampOutside = true,
+                                        )
+                                    if (p1 != null && p2 != null) {
+                                        ensurePausedForInput()
+                                        val clampedEndView =
+                                            VdCoordinateMapper.toViewFitted(
+                                                displayX = p2.first.toFloat(),
+                                                displayY = p2.second.toFloat(),
+                                                viewW = vw,
+                                                viewH = vh,
+                                                displayW = displayW,
+                                                displayH = displayH,
+                                            )
+                                        val endX = clampedEndView?.first ?: lastPos.x
+                                        val endY = clampedEndView?.second ?: lastPos.y
+                                        indicatorViewState.value?.showSwipe(startPos.x, startPos.y, endX, endY)
+                                        val sid = latestSessionId
+                                        scope.launch {
+                                            bridge.manualSwipe(sid, p1.first, p1.second, p2.first, p2.second, elapsedMs)
+                                        }
                                     }
                                 }
                             }
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                ViewerFrameLayer(
+                    frames = framesFlow,
+                    onFrameSizeChanged = { w, h ->
+                        frameWidth = w
+                        frameHeight = h
+                    },
+                )
+
+                AndroidView(
+                    factory = { ctx ->
+                        ActionIndicatorView(ctx).also { indicatorViewState.value = it }
+                    },
+                    onRelease = { view ->
+                        view.clear()
+                        if (indicatorViewState.value === view) {
+                            indicatorViewState.value = null
                         }
                     },
-            contentAlignment = Alignment.Center,
-        ) {
-            ViewerFrameLayer(
-                frames = framesFlow,
-                onFrameSizeChanged = { w, h ->
-                    frameWidth = w
-                    frameHeight = h
-                },
-            )
-
-            AndroidView(
-                factory = { ctx ->
-                    ActionIndicatorView(ctx).also { indicatorViewState.value = it }
-                },
-                onRelease = { view ->
-                    view.clear()
-                    if (indicatorViewState.value === view) {
-                        indicatorViewState.value = null
-                    }
-                },
-                modifier = Modifier.fillMaxSize(),
-            )
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         AndroidView(
@@ -632,186 +811,6 @@ private fun VdViewerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        val topDotColor =
-            when {
-                uiState.heldForChat || hasBlockingCard -> Color(0xFFF59E0B)
-                manualMode -> Color(0xFF22C55E)
-                else -> Color(0xFF4D8EFF)
-            }
-        val topBorderColor =
-            when {
-                uiState.heldForChat || hasBlockingCard -> Color(0x88F59E0B)
-                manualMode -> Color(0x7022C55E)
-                else -> Color(0x40FFFFFF)
-            }
-        val locationBadge =
-            remember(uiState.currentAppLabel, uiState.screenContext) {
-                val app = uiState.currentAppLabel.trim()
-                val ctx = uiState.screenContext.trim()
-                when {
-                    app.isNotEmpty() && ctx.isNotEmpty() && !ctx.equals(app, ignoreCase = true) -> "$app · $ctx"
-                    app.isNotEmpty() -> app
-                    ctx.isNotEmpty() -> ctx
-                    else -> ""
-                }
-            }
-        val topHeadline =
-            when {
-                uiState.heldForChat -> uiState.heldQuestion.ifBlank { stringResource(R.string.device_control_notif_waiting_chat) }
-                manualMode -> stringResource(R.string.device_control_manual_banner)
-                locationBadge.isNotEmpty() -> locationBadge
-                else -> viewerActionLine(uiState)
-            }
-        val minimizeDesc = stringResource(R.string.device_control_viewer_minimize)
-
-        Column(
-            modifier =
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 8.dp, start = 14.dp, end = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier =
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xE60C101A))
-                        .border(1.dp, topBorderColor, CircleShape)
-                        .then(
-                            if (uiState.heldForChat) {
-                                Modifier.clickable(onClick = openChatAndClose)
-                            } else {
-                                Modifier.blockMirrorTouches()
-                            },
-                        )
-                        .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(modifier = Modifier.size(24.dp)) {
-                    Image(
-                        bitmap = appBadgeBitmap,
-                        contentDescription = null,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(7.dp)),
-                    )
-                    Box(
-                        modifier =
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(topDotColor)
-                                .border(1.5.dp, Color(0xFF0C101A), CircleShape),
-                    )
-                }
-
-                BasicText(
-                    text = topHeadline,
-                    style =
-                        Mono.copy(
-                            color = if (uiState.heldForChat) Color(0xFFFEF3C7) else Color(0xFFF3F4F8),
-                            fontSize = TextSize.Small,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-
-                Box(
-                    modifier =
-                        Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x1EFFFFFF))
-                            .semantics { contentDescription = minimizeDesc }
-                            .clickable {
-                                hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                onMinimize()
-                            },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.ic_vd_chevron_down),
-                        contentDescription = null,
-                        colorFilter = ColorFilter.tint(Color(0xFFE2E8F0)),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-
-            if (virtualSessions.size > 1) {
-                Row(
-                    modifier =
-                        Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xCC0C101A))
-                            .border(1.dp, Color(0x2EFFFFFF), CircleShape)
-                            .blockMirrorTouches()
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    virtualSessions.forEachIndexed { index, session ->
-                        val selected = session.sessionId == uiState.sessionId
-                        val pillDot =
-                            when {
-                                session.pendingApproval != null || session.pendingQuestion != null || session.heldForChat -> Color(0xFFF59E0B)
-                                session.paused || session.phase == OverlayPhase.Manual -> Color(0xFF22C55E)
-                                else -> Color(0xFF4D8EFF)
-                            }
-                        val label =
-                            session.currentAppLabel.trim()
-                                .ifEmpty { session.goal.trim().take(12) }
-                                .ifEmpty { stringResource(R.string.device_control_screen_n, index + 1) }
-                        Row(
-                            modifier =
-                                Modifier
-                                    .clip(CircleShape)
-                                    .background(if (selected) Color(0x384D8EFF) else Color.Transparent)
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (selected) Color(0x997CC4FF) else Color.Transparent,
-                                        shape = CircleShape,
-                                    )
-                                    .clickable {
-                                        hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        indicatorViewState.value?.clear()
-                                        bridge.focusSession(session.sessionId)
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(pillDot),
-                            )
-                            BasicText(
-                                text = label,
-                                style =
-                                    Mono.copy(
-                                        color = if (selected) Color(0xFFF4F7FF) else Color(0xFF9FB1D4),
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         Column(
             modifier =
                 Modifier
@@ -830,7 +829,6 @@ private fun VdViewerScreen(
                 ViewerApprovalCard(
                     approval = approval,
                     onAllow = { bridge.onApproval(ApprovalOutcome.Allow, latestSessionId) },
-                    onHandOff = triggerHandOff,
                     onDeny = { bridge.onApproval(ApprovalOutcome.Deny, latestSessionId) },
                 )
             } else if (question != null) {
@@ -990,17 +988,6 @@ private fun VdViewerScreen(
                             onClick = {
                                 hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                 keyboardOpen = !keyboardOpen
-                            },
-                        )
-
-                        ViewerIconSquareButton(
-                            iconRes = R.drawable.ic_vd_handoff,
-                            desc = stringResource(R.string.device_control_on_screen),
-                            bg = Color(0x334D8EFF),
-                            fg = Color(0xFFBFDBFE),
-                            onClick = {
-                                hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                triggerHandOff()
                             },
                         )
 
@@ -1254,7 +1241,6 @@ private fun ViewerInlineKeyboardBar(
 private fun ViewerApprovalCard(
     approval: PendingApproval,
     onAllow: () -> Unit,
-    onHandOff: () -> Unit,
     onDeny: () -> Unit,
 ) {
     Column(
@@ -1311,18 +1297,11 @@ private fun ViewerApprovalCard(
                 onClick = onAllow,
             )
             ViewerActionButton(
-                iconRes = R.drawable.ic_vd_handoff,
-                label = stringResource(R.string.device_control_on_screen),
-                bg = Color(0x384D8EFF),
-                fg = Color(0xFFBFDBFE),
-                modifier = Modifier.weight(1f),
-                onClick = onHandOff,
-            )
-            ViewerIconSquareButton(
                 iconRes = R.drawable.ic_vd_stop,
-                desc = stringResource(R.string.device_control_deny),
+                label = stringResource(R.string.device_control_deny),
                 bg = Color(0x40EF4444),
                 fg = Color(0xFFFCA5A5),
+                modifier = Modifier.weight(1f),
                 onClick = onDeny,
             )
         }

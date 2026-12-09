@@ -762,10 +762,6 @@ class DeviceOverlayHost(
                 },
                 onPause = { sid -> callbacks.onPause(sid) },
                 onResume = { sid -> callbacks.onResume(sid) },
-                onHandOff = { sid ->
-                    removePopoverWindow()
-                    callbacks.onHandOff(sid)
-                },
                 onOpenChat = {
                     removePopoverWindow()
                     callbacks.onOpenChat()

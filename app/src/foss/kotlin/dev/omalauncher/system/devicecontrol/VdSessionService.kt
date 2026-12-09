@@ -861,7 +861,6 @@ class VdSessionService : Service() {
         val chatIntent = openChatPendingIntent(this)
         val showOrbIntent = showOrbPendingIntent(this)
         val togglePauseIntent = togglePausePendingIntent(this)
-        val handOffIntent = handOffPendingIntent(this)
         val stopIntent = stopPendingIntent(this)
         val contentIntent = if (plan.kind == VdNotificationKind.WaitingInChat) chatIntent else watchIntent
         val startedAt = sessionStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
@@ -889,7 +888,7 @@ class VdSessionService : Service() {
             }
             VdNotificationKind.Approval -> {
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_watch), watchIntent).build())
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_on_screen), handOffIntent).build())
+                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
             VdNotificationKind.Paused -> {
@@ -1248,19 +1247,6 @@ class VdSessionService : Service() {
             return PendingIntent.getService(
                 context,
                 TOGGLE_PAUSE_REQUEST_CODE,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
-
-        private fun handOffPendingIntent(context: Context): PendingIntent {
-            val intent =
-                Intent(context, VdSessionService::class.java).apply {
-                    action = ACTION_HANDOFF
-                }
-            return PendingIntent.getService(
-                context,
-                HANDOFF_REQUEST_CODE,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

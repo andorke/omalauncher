@@ -418,7 +418,7 @@ class DeviceControlSessionTest {
                 assertTrue(session.sessionsState.value.sessions.any { it.sessionId == sid1 })
 
                 session.cancelActiveSession()
-                awaitUntil { !session.hasActiveSession() }
+                awaitUntil { !session.hasActiveSession() && session.sessionsState.value.sessions.isEmpty() }
                 assertTrue(session.sessionsState.value.sessions.isEmpty())
             } finally {
                 scope.cancel()

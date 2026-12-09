@@ -530,6 +530,8 @@ private fun DeckImageFrame(
     onExpand: () -> Unit,
     modifier: Modifier,
     pageLabel: String? = null,
+    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
+    borderColor: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -548,9 +550,9 @@ private fun DeckImageFrame(
     val card = if (state is DeckImageLoadState.Ready) modifier.clickable(onClick = onExpand) else modifier
     Surface(
         modifier = card,
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
         color = scheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.32f)),
+        border = BorderStroke(1.dp, borderColor ?: lerp(scheme.outlineVariant, scheme.primary, 0.32f)),
     ) {
         Box(Modifier.fillMaxSize()) {
             when (state) {
@@ -662,6 +664,8 @@ internal fun DeckInlineImageCard(
     resolveLocalFile: (String) -> File?,
     onExpand: (String, String) -> Unit,
     modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
+    borderColor: Color? = null,
 ) {
     val aspect = rememberSaveable(source) { deckImageFrameAspect(DeckImageCache.dimensions(source)) }
     DeckImageFrame(
@@ -669,6 +673,8 @@ internal fun DeckInlineImageCard(
         resolveLocalFile = resolveLocalFile,
         onExpand = { onExpand(source, alt) },
         modifier = modifier.deckImageFrame(aspect),
+        shape = shape,
+        borderColor = borderColor,
     )
 }
 
@@ -678,6 +684,8 @@ internal fun DeckImagePeekCarousel(
     resolveLocalFile: (String) -> File?,
     onOpenGallery: (List<DeckImageItem>, Int) -> Unit,
     modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
+    borderColor: Color? = null,
 ) {
     val first = items.firstOrNull() ?: return
     val aspect = rememberSaveable(first.source) { deckImageFrameAspect(DeckImageCache.dimensions(first.source)) }
@@ -687,7 +695,7 @@ internal fun DeckImagePeekCarousel(
     val multiple = items.size > 1
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -711,6 +719,8 @@ internal fun DeckImagePeekCarousel(
                     alpha = 1f - 0.22f * distance
                 },
                 pageLabel = if (multiple) "${page + 1} / ${items.size}" else null,
+                shape = shape,
+                borderColor = borderColor,
             )
         }
         Row(
@@ -1032,13 +1042,14 @@ internal fun DeckFileAttachmentCard(
     file: FilePart,
     resolveLocalFile: (String) -> File?,
     modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(18.dp),
+    borderColor: Color? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val displayName = file.filename?.takeIf { it.isNotBlank() } ?: file.url.substringAfterLast('/')
     val ext = displayName.substringAfterLast('.', "").uppercase(Locale.ROOT).take(5).ifEmpty { "FILE" }
-    val cardShape = RoundedCornerShape(14.dp)
     val badgeColor =
         when (ext) {
             "PDF" -> scheme.error
@@ -1050,9 +1061,9 @@ internal fun DeckFileAttachmentCard(
     Row(
         modifier
             .widthIn(max = 300.dp)
-            .clip(cardShape)
+            .clip(shape)
             .background(lerp(scheme.surfaceContainerLow, scheme.surfaceContainerHigh, 0.45f))
-            .border(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.30f), cardShape)
+            .border(1.dp, borderColor ?: lerp(scheme.outlineVariant, scheme.primary, 0.30f), shape)
             .clickable {
                 scope.launch { openDeckFileAttachment(context, file, resolveLocalFile) }
             }

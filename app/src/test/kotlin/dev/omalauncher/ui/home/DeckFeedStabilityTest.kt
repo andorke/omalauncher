@@ -522,4 +522,69 @@ class DeckFeedStabilityTest {
         assertTrue(shouldClearPromptFocusImmediately(deckDirect = false, imeBottomPx = 860))
         assertTrue(shouldClearPromptFocusImmediately(deckDirect = false, imeBottomPx = 0))
     }
+
+    @Test fun bubbleCornersFollowTelegramGroupRulesForUserAndAssistant() {
+        assertEquals(DeckBubbleCorners(18f, 18f, 5f, 18f), DeckBubbleShape.corners(isUser = true, connectTop = false, connectBottom = false))
+        assertEquals(DeckBubbleCorners(18f, 18f, 6f, 18f), DeckBubbleShape.corners(isUser = true, connectTop = false, connectBottom = true))
+        assertEquals(DeckBubbleCorners(18f, 6f, 6f, 18f), DeckBubbleShape.corners(isUser = true, connectTop = true, connectBottom = true))
+        assertEquals(DeckBubbleCorners(18f, 6f, 5f, 18f), DeckBubbleShape.corners(isUser = true, connectTop = true, connectBottom = false))
+
+        assertEquals(DeckBubbleCorners(18f, 18f, 18f, 5f), DeckBubbleShape.corners(isUser = false, connectTop = false, connectBottom = false))
+        assertEquals(DeckBubbleCorners(18f, 18f, 18f, 6f), DeckBubbleShape.corners(isUser = false, connectTop = false, connectBottom = true))
+        assertEquals(DeckBubbleCorners(6f, 18f, 18f, 6f), DeckBubbleShape.corners(isUser = false, connectTop = true, connectBottom = true))
+        assertEquals(DeckBubbleCorners(6f, 18f, 18f, 5f), DeckBubbleShape.corners(isUser = false, connectTop = true, connectBottom = false))
+    }
+
+    @Test fun feedProjectorLinksConsecutiveSameSenderBubblesAndPreservesIdentity() {
+        val proj = AgentChatProjection(clock = { 1_000L })
+        proj.onUserPrompt("First user line")
+        proj.onUserPrompt("Second user line")
+        proj.onText("Assistant first")
+        proj.onDone(error = null, cancelled = false)
+        proj.onText("Assistant second")
+        proj.onDone(error = null, cancelled = false)
+
+        val projector = DeckFeedProjector()
+        val emptyMap = emptyMap<String, Boolean>()
+        fun projectNow(): List<DeckFeedItem> =
+            projector.project(
+                state = proj.state,
+                tabBusy = false,
+                hasPendingApprovalOrInput = false,
+                cwd = "/root",
+                durationForMessage = { proj.messageDurationsMs[it] },
+                planForMessage = { proj.messagePlans[it] },
+                chronologyForMessage = { proj.messageChronology[it] },
+                isSystemNote = { proj.systemNoteMessageIds[it] == true },
+                expandedToolGroups = emptyMap,
+                showAllToolGroups = emptyMap,
+                expandedToolCards = emptyMap,
+                planExpandedOverrides = emptyMap,
+            ).items
+
+        val first = projectNow()
+        val users = first.filterIsInstance<DeckFeedItem.UserTurn>()
+        val assistants = first.filterIsInstance<DeckFeedItem.AssistantBubble>()
+        assertEquals(2, users.size)
+        assertEquals(2, assistants.size)
+
+        assertFalse(users[0].connectTop)
+        assertTrue(users[0].connectBottom)
+        assertFalse(users[0].topGap)
+        assertTrue(users[1].connectTop)
+        assertFalse(users[1].connectBottom)
+        assertFalse(users[1].topGap)
+
+        assertTrue(assistants[0].topGap)
+        assertFalse(assistants[0].connectTop)
+        assertTrue(assistants[0].connectBottom)
+        assertFalse(assistants[1].topGap)
+        assertTrue(assistants[1].connectTop)
+        assertFalse(assistants[1].connectBottom)
+
+        val second = projectNow()
+        for (i in first.indices) {
+            assertSame("Linked item at $i should keep identity", first[i], second[i])
+        }
+    }
 }

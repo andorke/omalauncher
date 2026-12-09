@@ -92,9 +92,11 @@ class DeviceGuestAssetsTest {
         assertTrue("omalauncher shell" in skill)
         assertTrue("dev.omalauncher/.system.PhoneControlService" in skill)
         assertTrue("enabled_accessibility_services" in skill)
+        assertTrue("Telegram API" in skill)
         assertTrue(skill.lines().size in 15..55)
 
         val operator = File("src/main/assets/device-control/android-operator.md").readText()
+        assertTrue("Telegram API" in operator)
         assertTrue("device_start" in operator)
         assertTrue("accessibility_disabled" in operator)
         assertTrue("device_observe" in operator)
