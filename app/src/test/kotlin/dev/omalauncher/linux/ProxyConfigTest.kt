@@ -77,4 +77,31 @@ class ProxyConfigTest {
             ).isFailure,
         )
     }
+
+    @Test
+    fun parsesDaemonConfigAndRejectsInvalidDaemonEntries() {
+        val raw =
+            """
+            {
+              "enabled": true,
+              "daemon": {
+                "command": "exec python3 /root/.local/bin/lazy-proxy daemon",
+                "ports": [8888, 8890, 8896]
+              },
+              "wrappers": [
+                {"bin": "agy", "target": "/root/.local/share/mise/shims/agy", "port": 8896}
+              ]
+            }
+            """.trimIndent()
+        val cfg = ProxyConfig.parse(raw).getOrThrow()
+        assertTrue(cfg.enabled)
+        assertEquals(emptyList<ProxyTunnelSpec>(), cfg.tunnels)
+        assertEquals("exec python3 /root/.local/bin/lazy-proxy daemon", cfg.daemon?.command)
+        assertEquals(listOf(8888, 8890, 8896), cfg.daemon?.ports)
+
+        assertTrue(ProxyConfig.parse("""{"enabled":true,"daemon":{"command":"","ports":[8896]}}""").isFailure)
+        assertTrue(ProxyConfig.parse("""{"enabled":true,"daemon":{"command":"exec p","ports":[]}}""").isFailure)
+        assertTrue(ProxyConfig.parse("""{"enabled":true,"daemon":{"command":"exec p","ports":[70000]}}""").isFailure)
+        assertTrue(ProxyConfig.parse("""{"enabled":true,"daemon":"invalid"}""").isFailure)
+    }
 }

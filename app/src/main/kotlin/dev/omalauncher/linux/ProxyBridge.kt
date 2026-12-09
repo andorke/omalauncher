@@ -165,15 +165,26 @@ internal class ProxyReadinessCoordinator {
         for (wrapper in config.wrappers) {
             wrapperPorts[wrapper.bin] = wrapper.port
         }
-        val channels = LinkedHashMap<String, Channel<Unit>>(config.tunnels.size)
-        for (spec in config.tunnels) {
-            for (port in spec.localPorts) {
-                portToTunnel[port] = spec.name
+        val channels = LinkedHashMap<String, Channel<Unit>>()
+        val daemon = config.daemon
+        if (daemon != null) {
+            for (port in daemon.ports) {
+                portToTunnel[port] = PROXY_DAEMON_NAME
             }
-            flows[spec.name] = MutableStateFlow(TunnelStatus(spec.name, "starting", null, spec.localPorts))
+            flows[PROXY_DAEMON_NAME] = MutableStateFlow(TunnelStatus(PROXY_DAEMON_NAME, "starting", null, daemon.ports))
             val channel = Channel<Unit>(Channel.CONFLATED)
-            wakes[spec.name] = channel
-            channels[spec.name] = channel
+            wakes[PROXY_DAEMON_NAME] = channel
+            channels[PROXY_DAEMON_NAME] = channel
+        } else {
+            for (spec in config.tunnels) {
+                for (port in spec.localPorts) {
+                    portToTunnel[port] = spec.name
+                }
+                flows[spec.name] = MutableStateFlow(TunnelStatus(spec.name, "starting", null, spec.localPorts))
+                val channel = Channel<Unit>(Channel.CONFLATED)
+                wakes[spec.name] = channel
+                channels[spec.name] = channel
+            }
         }
         active = true
         return channels
@@ -286,8 +297,13 @@ class ProxyBridge(
             val session = generation
             val previous = supervisor
             val wakeChannels = readiness.configure(config)
-            for (spec in config.tunnels) {
-                statuses[spec.name] = TunnelStatus(spec.name, "starting", null, spec.localPorts)
+            val daemon = config.daemon
+            if (daemon != null) {
+                statuses[PROXY_DAEMON_NAME] = TunnelStatus(PROXY_DAEMON_NAME, "starting", null, daemon.ports)
+            } else {
+                for (spec in config.tunnels) {
+                    statuses[spec.name] = TunnelStatus(spec.name, "starting", null, spec.localPorts)
+                }
             }
             supervisor =
                 scope.launch(Dispatchers.IO) {
@@ -333,7 +349,25 @@ class ProxyBridge(
         config: ProxyConfig,
         session: Long,
         wakeChannels: Map<String, Channel<Unit>>,
-    ): Unit =
+    ): Unit {
+        val daemon = config.daemon
+        if (daemon != null) {
+            ProxyDaemonSupervisor(
+                spec = daemon,
+                startDaemon = { startProcess("proxy-$PROXY_DAEMON_NAME", daemon.command) },
+                probePorts = { deadline -> probeLocalPorts(daemon.ports, deadline) },
+                publish = { status ->
+                    synchronized(lock) {
+                        if (running && generation == session) {
+                            statuses[status.name] = status
+                            readiness.publish(status)
+                        }
+                    }
+                },
+                wake = wakeChannels[PROXY_DAEMON_NAME],
+            ).run()
+            return
+        }
         coroutineScope {
             val network = MutableStateFlow(ProxyNetworkState())
             val callback =
@@ -443,12 +477,18 @@ class ProxyBridge(
                 if (registered) runCatching { connectivity?.unregisterNetworkCallback(callback) }
             }
         }
+    }
 
     private fun startSshProcess(
         spec: ProxyTunnelSpec,
         route: ProxyRoute,
+    ): TunnelProcessHandle = startProcess("proxy-${spec.name}", ProxyConfig.sshCommand(spec, route))
+
+    private fun startProcess(
+        threadName: String,
+        command: String,
     ): TunnelProcessHandle {
-        val process = proot.process(ProxyConfig.sshCommand(spec, route)).start()
+        val process = proot.process(command).start()
         val exited = CompletableDeferred<Unit>()
         val diagnostics = ProxyDiagnostics()
         Thread {
@@ -467,7 +507,7 @@ class ProxyBridge(
                 exited.complete(Unit)
             }
         }.apply {
-            name = "proxy-${spec.name}"
+            name = threadName
             isDaemon = true
             start()
         }

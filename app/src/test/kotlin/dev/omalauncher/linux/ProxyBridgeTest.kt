@@ -1,7 +1,10 @@
 package dev.omalauncher.linux
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -252,5 +255,78 @@ class ProxyBridgeTest {
         val res = waiter.await()
         assertTrue(res is ProxyReadiness.Unavailable)
         assertTrue((res as ProxyReadiness.Unavailable).reason.contains("stopped"))
+    }
+
+    @Test
+    fun readinessTracksDaemonPortsAndSupervisorRestartsAfterExit() = runBlocking {
+        val daemonSpec = ProxyDaemonSpec("exec lazy-proxy daemon", listOf(8888, 8890, 8896))
+        val daemonConfig =
+            ProxyConfig(
+                enabled = true,
+                noProxy = ProxyConfig.DEFAULT_NO_PROXY,
+                tunnels = emptyList(),
+                wrappers =
+                    listOf(
+                        ProxyWrapperSpec("claude", "/root/.local/share/mise/shims/claude", 8888),
+                        ProxyWrapperSpec("agy", "/root/.local/share/mise/shims/agy", 8896),
+                    ),
+                daemon = daemonSpec,
+            )
+        val gate = ProxyReadinessCoordinator()
+        val wakes = gate.configure(daemonConfig)
+        assertFalse(gate.isReadyOrNotRequired("agy"))
+        assertTrue(gate.isReadyOrNotRequired("other"))
+
+        val exits = mutableListOf<CompletableDeferred<Unit>>()
+        var starts = 0
+        val states = mutableListOf<String>()
+        val secondUp = CompletableDeferred<Unit>()
+        val supervisor =
+            ProxyDaemonSupervisor(
+                spec = daemonSpec,
+                startDaemon = {
+                    val idx = ++starts
+                    val exit = CompletableDeferred<Unit>()
+                    exits += exit
+                    object : TunnelProcessHandle {
+                        @Volatile private var alive = true
+
+                        override val isAlive: Boolean get() = alive && !exit.isCompleted
+
+                        override val diagnostic: String? get() = if (idx == 1) "boom" else null
+
+                        override fun kill() {
+                            alive = false
+                            exit.complete(Unit)
+                        }
+
+                        override suspend fun awaitExit() = exit.await()
+                    }
+                },
+                probePorts = { true },
+                publish = { status ->
+                    states += status.state
+                    gate.publish(status)
+                    if (status.state == "up" && status.restarts >= 1) secondUp.complete(Unit)
+                },
+                wake = wakes[PROXY_DAEMON_NAME],
+                pollMs = 10L,
+                backoffMs = longArrayOf(20L),
+            )
+
+        val job = launch { supervisor.run() }
+        try {
+            assertEquals(ProxyReadiness.Ready, gate.awaitReadyForBin("agy", 2_000L))
+            assertTrue(gate.isReadyOrNotRequired("claude"))
+            assertEquals(1, starts)
+
+            exits[0].complete(Unit)
+            secondUp.await()
+            assertEquals(2, starts)
+            assertTrue(states.contains("restarting"))
+            assertTrue(gate.isReadyOrNotRequired("agy"))
+        } finally {
+            job.cancelAndJoin()
+        }
     }
 }

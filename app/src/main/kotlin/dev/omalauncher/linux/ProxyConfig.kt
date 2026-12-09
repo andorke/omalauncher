@@ -24,11 +24,17 @@ data class ProxyWrapperSpec(
     val port: Int,
 )
 
+data class ProxyDaemonSpec(
+    val command: String,
+    val ports: List<Int>,
+)
+
 data class ProxyConfig(
     val enabled: Boolean,
     val noProxy: String,
     val tunnels: List<ProxyTunnelSpec>,
     val wrappers: List<ProxyWrapperSpec>,
+    val daemon: ProxyDaemonSpec? = null,
 ) {
     companion object {
         const val DEFAULT_NO_PROXY = "localhost,127.0.0.1,::1"
@@ -50,8 +56,27 @@ data class ProxyConfig(
                     List(wrappersArr.length()) { i ->
                         parseWrapper(wrappersArr.getJSONObject(i))
                     }
-                ProxyConfig(enabled = enabled, noProxy = noProxy, tunnels = tunnels, wrappers = wrappers)
+                val daemon =
+                    if (root.has("daemon") && !root.isNull("daemon")) {
+                        parseDaemon(root.getJSONObject("daemon"))
+                    } else {
+                        null
+                    }
+                ProxyConfig(enabled = enabled, noProxy = noProxy, tunnels = tunnels, wrappers = wrappers, daemon = daemon)
             }
+
+        private fun parseDaemon(obj: JSONObject): ProxyDaemonSpec {
+            val command = obj.optString("command").trim().takeIf { it.isNotEmpty() } ?: error("daemon missing command")
+            val portsArr = obj.optJSONArray("ports") ?: error("daemon missing ports")
+            val ports =
+                List(portsArr.length()) { i ->
+                    val port = portsArr.getInt(i)
+                    require(port in 1..65535) { "invalid daemon port $port" }
+                    port
+                }
+            require(ports.isNotEmpty()) { "daemon has no ports" }
+            return ProxyDaemonSpec(command = command, ports = ports)
+        }
 
         private fun parseTunnel(obj: JSONObject): ProxyTunnelSpec {
             val name = obj.optString("name").trim().takeIf { it.isNotEmpty() } ?: error("tunnel missing name")

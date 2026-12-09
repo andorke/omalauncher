@@ -1,5 +1,6 @@
 package dev.omalauncher.linux
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -151,7 +152,113 @@ internal class ProxyTunnelSupervisor(
     }
 }
 
+internal class ProxyDaemonSupervisor(
+    private val spec: ProxyDaemonSpec,
+    private val startDaemon: suspend () -> TunnelProcessHandle,
+    private val probePorts: suspend (Long) -> Boolean,
+    private val publish: (TunnelStatus) -> Unit,
+    private val wake: Channel<Unit>? = null,
+    private val startTimeoutMs: Long = 10_000L,
+    private val pollMs: Long = 150L,
+    private val backoffMs: LongArray = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L),
+) {
+    private var handle: TunnelProcessHandle? = null
+    private var restarts = 0
+
+    suspend fun run() {
+        var backoff = 0
+        try {
+            while (currentCoroutineContext().isActive) {
+                drainWake()
+                report("starting")
+                val candidate =
+                    try {
+                        startDaemon()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        report("down", e.message ?: "daemon start failed")
+                        val waitMs = backoffMs[backoff.coerceAtMost(backoffMs.lastIndex)]
+                        val woken = awaitDelayOrWake(waitMs)
+                        backoff = if (woken) 0 else backoff + 1
+                        restarts++
+                        continue
+                    }
+                handle = candidate
+                val ready = waitUntilReady(candidate)
+                currentCoroutineContext().ensureActive()
+                if (!ready || !candidate.isAlive) {
+                    val error = candidate.diagnostic ?: "daemon ports not listening"
+                    closeHandle()
+                    report("down", error)
+                    val waitMs = backoffMs[backoff.coerceAtMost(backoffMs.lastIndex)]
+                    val woken = awaitDelayOrWake(waitMs)
+                    backoff = if (woken) 0 else backoff + 1
+                    restarts++
+                    continue
+                }
+                backoff = 0
+                report("up")
+                candidate.awaitExit()
+                val error = candidate.diagnostic ?: "daemon exited"
+                closeHandle()
+                restarts++
+                report("restarting", error)
+                awaitDelayOrWake(backoffMs.first())
+            }
+        } finally {
+            closeHandle()
+        }
+    }
+
+    private fun drainWake() {
+        val channel = wake ?: return
+        while (channel.tryReceive().isSuccess) {
+        }
+    }
+
+    private suspend fun awaitDelayOrWake(ms: Long): Boolean {
+        val channel = wake
+        if (channel == null) {
+            delay(ms)
+            return false
+        }
+        return withTimeoutOrNull(ms) {
+            channel.receive()
+            true
+        } == true
+    }
+
+    private suspend fun waitUntilReady(candidate: TunnelProcessHandle): Boolean {
+        val deadline = proxyMonotonicMs() + startTimeoutMs
+        while (candidate.isAlive && proxyMonotonicMs() < deadline) {
+            if (probePorts(deadline)) return true
+            delay(pollMs)
+        }
+        return false
+    }
+
+    private suspend fun closeHandle() {
+        val active = handle ?: return
+        withContext(NonCancellable) { active.close() }
+        handle = null
+    }
+
+    private fun report(state: String, error: String? = null) {
+        publish(TunnelStatus(PROXY_DAEMON_NAME, state, PROXY_DAEMON_NAME.takeIf { state == "up" }, spec.ports, restarts, error))
+    }
+}
+
+internal const val PROXY_DAEMON_NAME = "daemon"
+
 internal fun proxyMonotonicMs(): Long = System.nanoTime() / 1_000_000L
+
+internal suspend fun probeLocalPorts(ports: List<Int>, deadline: Long): Boolean {
+    for (port in ports) {
+        if (!probeProxyPort(port, target = null, deadline = deadline)) return false
+    }
+    return true
+}
 
 internal suspend fun probeProxyPorts(spec: ProxyTunnelSpec, deadline: Long): Boolean {
     for (port in spec.localPorts) {
