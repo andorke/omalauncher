@@ -314,6 +314,7 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         palette: OverlayPalette,
         themeAccentRgb: FloatArray,
     ) {
+        if (this.palette == palette && this.themeAccentRgb.contentEquals(themeAccentRgb)) return
         this.palette = palette
         this.themeAccentRgb = themeAccentRgb.copyOf()
         paletteStops = GeminiEdgeShaders.resolvePalette(palette, this.themeAccentRgb)

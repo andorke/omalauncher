@@ -340,7 +340,7 @@ private fun VdViewerScreen(
         }
     }
 
-    LaunchedEffect(edgeViewState.value, uiState.palette, uiState.phase) {
+    LaunchedEffect(edgeViewState.value, uiState.palette, uiState.paletteVersion, uiState.phase) {
         val edge = edgeViewState.value ?: return@LaunchedEffect
         edge.setPalette(uiState.palette, bridge.themeAccentRgb())
         edge.setPhase(uiState.phase)

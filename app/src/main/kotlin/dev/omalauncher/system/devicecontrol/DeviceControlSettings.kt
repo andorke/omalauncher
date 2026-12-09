@@ -66,6 +66,14 @@ class DeviceControlSettings(
             .apply()
     }
 
+    fun registerOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun unregisterOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
     companion object {
         const val KEY_DISPLAY_MODE = "device_control_display_mode"
         const val KEY_CONFIRM_SENSITIVE = "device_control_confirm_sensitive"

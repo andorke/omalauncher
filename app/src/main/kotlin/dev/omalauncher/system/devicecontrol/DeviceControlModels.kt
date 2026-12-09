@@ -102,6 +102,7 @@ data class DeviceSessionUiState(
     val lastTap: TapIndicator? = null,
     val lastSwipe: SwipeIndicator? = null,
     val palette: OverlayPalette = OverlayPalette.Aurora,
+    val paletteVersion: Int = 0,
 )
 
 data class DiagnosticResult(

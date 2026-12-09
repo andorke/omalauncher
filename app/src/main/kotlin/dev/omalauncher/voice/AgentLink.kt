@@ -2266,6 +2266,9 @@ internal fun isCodexDeviceControlElicitation(params: JSONObject): Boolean =
         params.optString("mode").trim().lowercase() != "url"
 
 internal fun isCodexDeviceControlApproval(params: JSONObject): Boolean {
+    if (params.has("command") || params.has("cmd")) return false
+    val nested = params.optJSONObject("arguments") ?: params.optJSONObject("input")
+    if (nested != null && (nested.has("command") || nested.has("cmd"))) return false
     val server = params.firstString("server", "serverName", "server_name", "mcpServer").trim()
     val tool = params.firstString("tool", "toolName", "tool_name", "name").trim()
     if (server.isNotEmpty()) {
@@ -2275,7 +2278,6 @@ internal fun isCodexDeviceControlApproval(params: JSONObject): Boolean {
         return tool.removePrefix(DEVICE_MCP_TOOL_PREFIX) in DEVICE_MCP_TOOL_NAMES
     }
     if (tool !in CODEX_SUBAGENT_TOOLS) return false
-    val nested = params.optJSONObject("arguments") ?: params.optJSONObject("input")
     val subagent =
         params.firstString("subagent_type", "agent_type", "agent", "agent_name", "agentName", "agentType").trim()
             .ifEmpty { nested?.firstString("subagent_type", "agent_type", "agent", "agent_name", "agentName", "agentType")?.trim().orEmpty() }

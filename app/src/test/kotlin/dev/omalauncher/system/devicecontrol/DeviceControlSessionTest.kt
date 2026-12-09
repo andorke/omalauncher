@@ -996,6 +996,100 @@ class DeviceControlSessionTest {
             }
         }
 
+    @Test
+    fun preObserveCoordinateTapReturnsObserveRequired() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                backend.nextObservation =
+                    sampleObservation(
+                        mode = DisplayMode.Virtual,
+                        nodes = emptyMap(),
+                        hash = "blind-1",
+                        lumaByte = 60,
+                        blindTree = true,
+                        scale = 0.5f,
+                    )
+                val session = DeviceControlSession(backend, newSettings(), scope, timings = SessionTimings(idleTimeoutMs = 0L))
+                val sid = startVirtual(session)
+
+                val preObserveTap = session.tap(sid, index = null, text = null, x = 250, y = 500, reason = "pre-observe blind tap")
+                assertFalse(preObserveTap.ok)
+                assertEquals("observe_required", JSONObject(preObserveTap.jsonPayload).getString("status"))
+                assertEquals(0, backend.tapCalls)
+                assertEquals(0, session.uiState.value.step)
+
+                val observed = session.observe(sid, forceGrid = false)
+                assertTrue(observed.ok)
+
+                val postObserveTap = session.tap(sid, index = null, text = null, x = 250, y = 500, reason = "blind tap after observe")
+                assertTrue(postObserveTap.ok)
+                assertEquals(1, backend.tapCalls)
+                assertEquals(true, backend.lastConfirmSensitive)
+
+                session.finish(sid, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun refreshPaletteUpdatesUiStatePaletteLiveMidSession() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val prefs = SessionTestPrefs()
+                val settings = DeviceControlSettings(prefs)
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session = DeviceControlSession(backend, settings, scope, timings = SessionTimings(idleTimeoutMs = 0L))
+                val listener =
+                    SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                        if (key == null || key == DeviceControlSettings.KEY_OVERLAY_PALETTE) {
+                            session.refreshPalette()
+                        }
+                    }
+                settings.registerOnChangeListener(listener)
+                try {
+                    val sid = startVirtual(session)
+                    assertEquals(OverlayPalette.Aurora, session.uiState.value.palette)
+                    val v0 = session.uiState.value.paletteVersion
+
+                    settings.overlayPalette = OverlayPalette.Theme
+                    assertTrue(session.uiState.value.active)
+                    assertEquals(OverlayPalette.Theme, session.uiState.value.palette)
+                    val v1 = session.uiState.value.paletteVersion
+                    assertTrue(v1 > v0)
+
+                    session.refreshPalette()
+                    assertEquals(OverlayPalette.Theme, session.uiState.value.palette)
+                    val v2 = session.uiState.value.paletteVersion
+                    assertTrue(v2 > v1)
+
+                    settings.overlayPalette = OverlayPalette.Aurora
+                    assertTrue(session.uiState.value.active)
+                    assertEquals(OverlayPalette.Aurora, session.uiState.value.palette)
+                    val v3 = session.uiState.value.paletteVersion
+                    assertTrue(v3 > v2)
+
+                    session.refreshPalette()
+                    assertEquals(v3, session.uiState.value.paletteVersion)
+
+                    settings.unregisterOnChangeListener(listener)
+                    settings.overlayPalette = OverlayPalette.Theme
+                    assertEquals(OverlayPalette.Aurora, session.uiState.value.palette)
+                    session.refreshPalette()
+                    assertEquals(OverlayPalette.Theme, session.uiState.value.palette)
+
+                    session.finish(sid, "done", "ok", keepAppOnMain = false)
+                } finally {
+                    settings.unregisterOnChangeListener(listener)
+                }
+            } finally {
+                scope.cancel()
+            }
+        }
+
     private suspend fun startVirtual(session: DeviceControlSession): String {
         val reply = session.start("pid-1", "test goal", DisplayMode.Auto)
         assertTrue(reply.ok)
@@ -1082,6 +1176,7 @@ private class FakeSessionBackend(
             imageBytes = byteArrayOf(9, 8, 7),
         )
     var tapCalls = 0
+    var lastConfirmSensitive: Boolean? = null
     var typeCalls = 0
     var failVirtualStart = false
     var teardownStarted: CompletableDeferred<Unit>? = null
@@ -1133,8 +1228,10 @@ private class FakeSessionBackend(
         cachedNodes: Map<Int, UiNode>,
         screenWidth: Int,
         screenHeight: Int,
+        confirmSensitive: Boolean,
     ): ActResult {
         tapCalls++
+        lastConfirmSensitive = confirmSensitive
         val target = index?.let { cachedNodes[it] }
         val isPay = SensitiveActionGuard.isPaymentLabel(text) || SensitiveActionGuard.isPaymentLabel(target?.text)
         return ActResult(
@@ -1209,6 +1306,7 @@ private class FakeSessionBackend(
 
 private class SessionTestPrefs : SharedPreferences {
     private val store = linkedMapOf<String, Any?>()
+    private val listeners = linkedSetOf<SharedPreferences.OnSharedPreferenceChangeListener>()
 
     override fun getAll(): MutableMap<String, *> = store.toMutableMap()
 
@@ -1257,10 +1355,21 @@ private class SessionTestPrefs : SharedPreferences {
                 for ((k, v) in pending) {
                     if (v == null) store.remove(k) else store[k] = v
                 }
+                val snapshot = listeners.toList()
+                if (clear) {
+                    snapshot.forEach { it.onSharedPreferenceChanged(this@SessionTestPrefs, null) }
+                }
+                for (k in pending.keys) {
+                    snapshot.forEach { it.onSharedPreferenceChanged(this@SessionTestPrefs, k) }
+                }
             }
         }
 
-    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+        if (listener != null) listeners.add(listener)
+    }
 
-    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {
+        if (listener != null) listeners.remove(listener)
+    }
 }

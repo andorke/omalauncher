@@ -205,6 +205,8 @@ class DeviceOverlayHost(
             return
         }
 
+        launchOverlayView?.setPalette(state.palette, accentRgb)
+
         if (plan.mountMainEdge) {
             val service = serviceProvider()
             if (service == null) {

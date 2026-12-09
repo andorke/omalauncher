@@ -958,6 +958,245 @@ class PerceptionAndLockTest {
             assertEquals(150 to 340, strictIndex.tappedAt)
         }
 
+    @Test
+    fun rawCoordinateTapBlocksWhenSensitiveOrPaymentNodeAppearsInLiveTree() =
+        runBlocking {
+            val payNode =
+                UiNode(
+                    id = "w0_n_1",
+                    role = "Button",
+                    text = "Оплатить 349 ₽",
+                    desc = null,
+                    viewId = "com.shop:id/pay_btn",
+                    bounds = ScreenBounds(100, 1800, 800, 120),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val deleteNode =
+                UiNode(
+                    id = "w0_n_2",
+                    role = "Button",
+                    text = "Удалить",
+                    desc = null,
+                    viewId = "com.shop:id/delete_btn",
+                    bounds = ScreenBounds(100, 800, 800, 120),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val fake = FakeActuatorPlatform()
+            val actuator = DeviceActuator(fake, verifyDelayMs = 0L, typeSettleMs = 0L)
+
+            fake.liveTree = treeWith("live-pay", mapOf(1 to payNode))
+            val blockedPay =
+                actuator.tap(
+                    mode = DisplayMode.Virtual,
+                    index = null,
+                    text = null,
+                    x = 250,
+                    y = 930,
+                    scale = 0.5f,
+                    cachedNodes = emptyMap(),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertFalse(blockedPay.ok)
+            assertFalse(blockedPay.paymentClicked)
+            assertTrue(fake.taps.isEmpty())
+            assertTrue(blockedPay.summary.contains("re-observe"))
+
+            fake.liveTree = treeWith("live-delete", mapOf(1 to deleteNode))
+            val blockedDelete =
+                actuator.tap(
+                    mode = DisplayMode.Virtual,
+                    index = null,
+                    text = null,
+                    x = 250,
+                    y = 430,
+                    scale = 0.5f,
+                    cachedNodes = emptyMap(),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertFalse(blockedDelete.ok)
+            assertFalse(blockedDelete.paymentClicked)
+            assertTrue(fake.taps.isEmpty())
+            assertTrue(blockedDelete.summary.contains("re-observe"))
+
+            fake.liveTree = treeWith("live-pay", mapOf(1 to payNode))
+            val allowedWhenUnconfirmed =
+                actuator.tap(
+                    mode = DisplayMode.Virtual,
+                    index = null,
+                    text = null,
+                    x = 250,
+                    y = 930,
+                    scale = 0.5f,
+                    cachedNodes = emptyMap(),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                    confirmSensitive = false,
+                )
+            assertTrue(allowedWhenUnconfirmed.ok)
+            assertTrue(allowedWhenUnconfirmed.paymentClicked)
+            assertEquals(listOf(500 to 1860), fake.taps)
+        }
+
+    @Test
+    fun liveNodeLabelFlipToSensitiveRefusesTapWhenConfirmSensitiveEnabled() =
+        runBlocking {
+            val cachedAction =
+                UiNode(
+                    id = "w0_n_1",
+                    role = "Button",
+                    text = null,
+                    desc = "Далее",
+                    viewId = "com.shop:id/primary_action",
+                    bounds = ScreenBounds(100, 1800, 800, 120),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val liveFlippedDelete =
+                cachedAction.copy(
+                    id = "w0_n_5",
+                    desc = "Удалить",
+                )
+            val liveFlippedPay =
+                cachedAction.copy(
+                    id = "w0_n_6",
+                    desc = "Оплатить",
+                )
+            val fake = FakeActuatorPlatform()
+            val actuator = DeviceActuator(fake, verifyDelayMs = 0L, typeSettleMs = 0L)
+
+            fake.liveTree = treeWith("flipped-delete", mapOf(1 to liveFlippedDelete))
+            val refusedDelete =
+                actuator.tap(
+                    mode = DisplayMode.Virtual,
+                    index = 1,
+                    text = null,
+                    x = null,
+                    y = null,
+                    scale = 1f,
+                    cachedNodes = mapOf(1 to cachedAction),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertFalse(refusedDelete.ok)
+            assertFalse(refusedDelete.paymentClicked)
+            assertTrue(fake.taps.isEmpty())
+            assertEquals(0, fake.actionClicks)
+            assertTrue(refusedDelete.summary.contains("re-observe"))
+
+            fake.liveTree = treeWith("flipped-pay", mapOf(1 to liveFlippedPay))
+            val refusedPay =
+                actuator.tap(
+                    mode = DisplayMode.Virtual,
+                    index = 1,
+                    text = null,
+                    x = null,
+                    y = null,
+                    scale = 1f,
+                    cachedNodes = mapOf(1 to cachedAction),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertFalse(refusedPay.ok)
+            assertFalse(refusedPay.paymentClicked)
+            assertTrue(fake.taps.isEmpty())
+            assertEquals(0, fake.actionClicks)
+            assertTrue(refusedPay.summary.contains("re-observe"))
+
+            val allowedWhenUnconfirmed =
+                actuator.tap(
+                    mode = DisplayMode.Virtual,
+                    index = 1,
+                    text = null,
+                    x = null,
+                    y = null,
+                    scale = 1f,
+                    cachedNodes = mapOf(1 to cachedAction),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                    confirmSensitive = false,
+                )
+            assertTrue(allowedWhenUnconfirmed.ok)
+            assertTrue(allowedWhenUnconfirmed.paymentClicked)
+            assertEquals(listOf(500 to 1860), fake.taps)
+        }
+
+    @Test
+    fun staleTapRefusesWhenNonPaymentSensitiveNodeMovesUnderStaleCoordinates() =
+        runBlocking {
+            val cachedContinue =
+                UiNode(
+                    id = "w0_n_0",
+                    role = "Button",
+                    text = "Продолжить",
+                    desc = null,
+                    viewId = "com.shop:id/continue_btn",
+                    bounds = ScreenBounds(100, 1800, 800, 120),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val liveDeleteAtSameCoords =
+                UiNode(
+                    id = "w0_n_9",
+                    role = "Button",
+                    text = "Удалить",
+                    desc = null,
+                    viewId = "com.shop:id/delete_btn",
+                    bounds = ScreenBounds(100, 1800, 800, 120),
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    isPassword = false,
+                )
+            val fake = FakeActuatorPlatform()
+            fake.liveTree = treeWith("delete-confirm", mapOf(1 to liveDeleteAtSameCoords))
+            val actuator = DeviceActuator(fake, verifyDelayMs = 0L, typeSettleMs = 0L)
+
+            val refused =
+                actuator.tap(
+                    mode = DisplayMode.Main,
+                    index = 1,
+                    text = null,
+                    x = null,
+                    y = null,
+                    scale = 1f,
+                    cachedNodes = mapOf(1 to cachedContinue),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                )
+            assertFalse(refused.ok)
+            assertFalse(refused.paymentClicked)
+            assertTrue(fake.taps.isEmpty())
+
+            val allowedWhenUnconfirmed =
+                actuator.tap(
+                    mode = DisplayMode.Main,
+                    index = 1,
+                    text = null,
+                    x = null,
+                    y = null,
+                    scale = 1f,
+                    cachedNodes = mapOf(1 to cachedContinue),
+                    screenWidth = 1000,
+                    screenHeight = 2000,
+                    confirmSensitive = false,
+                )
+            assertTrue(allowedWhenUnconfirmed.ok)
+            assertFalse(allowedWhenUnconfirmed.paymentClicked)
+            assertEquals(listOf(500 to 1860), fake.taps)
+        }
+
     private fun treeWith(
         hash: String,
         nodes: Map<Int, UiNode>,

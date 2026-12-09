@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
@@ -21,6 +22,7 @@ import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayCapture
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayController
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayLauncher
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePump
+import dev.omalauncher.theme.ThemeStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -186,6 +188,19 @@ class DeviceControlHostImpl(
             }
         }
 
+    private val palettePrefListener =
+        SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == DeviceControlSettings.KEY_OVERLAY_PALETTE) {
+                session.refreshPalette()
+            }
+        }
+
+    private val themeChangeListener: () -> Unit = {
+        if (settings.overlayPalette == OverlayPalette.Theme) {
+            session.refreshPalette()
+        }
+    }
+
     private val destroyed = AtomicBoolean(false)
     private var receiverRegistered = false
     private val serviceObserverJob: Job
@@ -194,6 +209,8 @@ class DeviceControlHostImpl(
         overlayHostRef = overlayHost
         overlayHost.bind(scope, session.uiState)
         VdSessionBridgeHolder.set(bridge)
+        settings.registerOnChangeListener(palettePrefListener)
+        ThemeStore.changeListeners.add(themeChangeListener)
         receiverRegistered =
             runCatching {
                 ContextCompat.registerReceiver(
@@ -354,6 +371,8 @@ class DeviceControlHostImpl(
 
     fun destroy() {
         if (!destroyed.compareAndSet(false, true)) return
+        settings.unregisterOnChangeListener(palettePrefListener)
+        ThemeStore.changeListeners.remove(themeChangeListener)
         serviceObserverJob.cancel()
         if (receiverRegistered) {
             receiverRegistered = false

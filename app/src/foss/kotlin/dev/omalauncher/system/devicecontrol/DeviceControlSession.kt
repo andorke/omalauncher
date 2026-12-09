@@ -88,6 +88,7 @@ interface SessionBackend {
         cachedNodes: Map<Int, UiNode>,
         screenWidth: Int,
         screenHeight: Int,
+        confirmSensitive: Boolean = true,
     ): ActResult
 
     suspend fun type(
@@ -264,6 +265,7 @@ class AndroidSessionBackend(
         cachedNodes: Map<Int, UiNode>,
         screenWidth: Int,
         screenHeight: Int,
+        confirmSensitive: Boolean,
     ): ActResult =
         actuator.tap(
             mode = mode,
@@ -275,6 +277,7 @@ class AndroidSessionBackend(
             cachedNodes = cachedNodes,
             screenWidth = screenWidth,
             screenHeight = screenHeight,
+            confirmSensitive = confirmSensitive,
         )
 
     override suspend fun type(
@@ -397,12 +400,28 @@ class DeviceControlSession internal constructor(
     private val stateLock = Any()
     private val lifecycleMutex = Mutex()
     private var generation = 0L
+    private var paletteVersion = 0
     private var activeSession: ActiveSession? = null
     private var lastTerminatedOutcome: TerminatedWaitOutcome? = null
     private val pendingTeardowns = ArrayDeque<Pair<ActiveSession, Boolean>>()
 
     private val _uiState = MutableStateFlow(DeviceSessionUiState(palette = settings.overlayPalette))
     val uiState: StateFlow<DeviceSessionUiState> = _uiState.asStateFlow()
+
+    fun refreshPalette() {
+        synchronized(stateLock) {
+            val nextPalette = settings.overlayPalette
+            val current = _uiState.value
+            if (current.palette != nextPalette || nextPalette == OverlayPalette.Theme) {
+                paletteVersion++
+                _uiState.value =
+                    current.copy(
+                        palette = nextPalette,
+                        paletteVersion = paletteVersion,
+                    )
+            }
+        }
+    }
 
     fun activeDisplayId(): Int? = synchronized(stateLock) { activeSession?.displayId }
 
@@ -502,6 +521,7 @@ class DeviceControlSession internal constructor(
                         lastTap = null,
                         lastSwipe = null,
                         palette = settings.overlayPalette,
+                        paletteVersion = paletteVersion,
                     )
                 scheduleWatchdogLocked(session)
             }
@@ -1031,6 +1051,7 @@ class DeviceControlSession internal constructor(
                 session.lastNodes = obs.nodes
                 session.lastScale = obs.scale
                 session.lastBlindTree = obs.blindTree
+                session.hasObserved = true
                 session.lastPackage = obs.packageName
                 session.lastFocusedInput = obs.focusedInput
                 if (obs.screenWidth > 0 && obs.screenHeight > 0) {
@@ -1086,6 +1107,9 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 if (session.stopping || activeSession !== session) return stoppedByUserReply()
                 if (session.steps >= session.maxSteps) return maxStepsReply(session.maxSteps)
+                if (index == null && text.isNullOrBlank() && x != null && y != null && !session.hasObserved) {
+                    return errorReply("observe_required", "observe the screen before tapping by coordinates")
+                }
                 session.lastActivityMs = nowMs()
                 TapSnapshot(
                     nodes = session.lastNodes,
@@ -1155,7 +1179,7 @@ class DeviceControlSession internal constructor(
 
         val result =
             try {
-                backend.tap(session.mode, index, text, x, y, scale, nodes, w, h)
+                backend.tap(session.mode, index, text, x, y, scale, nodes, w, h, settings.confirmSensitive)
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
@@ -1838,7 +1862,11 @@ class DeviceControlSession internal constructor(
                 synchronized(stateLock) {
                     if (activeSession == null || activeSession === session) {
                         activeSession = null
-                        _uiState.value = DeviceSessionUiState(palette = settings.overlayPalette)
+                        _uiState.value =
+                            DeviceSessionUiState(
+                                palette = settings.overlayPalette,
+                                paletteVersion = paletteVersion,
+                            )
                     }
                 }
                 if (session.mode == DisplayMode.Main) {
@@ -2113,6 +2141,7 @@ class DeviceControlSession internal constructor(
         var lastSwipeKey: String? = null,
         var lastNodes: Map<Int, UiNode> = emptyMap(),
         var lastBlindTree: Boolean = true,
+        var hasObserved: Boolean = false,
         var lastPackage: String = "",
         var lastFocusedInput: String? = null,
         var pendingWait: PendingWait? = null,

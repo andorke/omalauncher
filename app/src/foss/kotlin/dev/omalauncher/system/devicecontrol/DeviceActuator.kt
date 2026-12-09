@@ -272,13 +272,15 @@ class DeviceActuator internal constructor(
         cachedNodes: Map<Int, UiNode>,
         screenWidth: Int,
         screenHeight: Int,
+        confirmSensitive: Boolean = true,
     ): ActResult {
         if (index == null && text.isNullOrBlank() && x != null && y != null) {
             val (rawX, rawY) = ScreenScale.toDevice(x, y, scale)
             val dx = clampCoord(rawX, screenWidth)
             val dy = clampCoord(rawY, screenHeight)
             val screenArea = screenWidth.toLong() * screenHeight.toLong()
-            val guard =
+            val liveTree = platform.captureLiveTree(mode, screenWidth, screenHeight)
+            val cachedGuard =
                 SensitiveActionGuard.checkTap(
                     index = null,
                     text = null,
@@ -289,12 +291,54 @@ class DeviceActuator internal constructor(
                     blindTree = true,
                     screenArea = screenArea,
                 )
+            val cachedContainingSensitive =
+                cachedNodes.values.any { node ->
+                    containsPoint(node.bounds, dx, dy) && isSensitiveNode(node)
+                }
+            val cachedContainingPayment =
+                cachedNodes.values.any { node ->
+                    containsPoint(node.bounds, dx, dy) && isPaymentNode(node)
+                }
+            val liveGuard =
+                SensitiveActionGuard.checkTap(
+                    index = null,
+                    text = null,
+                    x = dx,
+                    y = dy,
+                    nodes = liveTree.nodes,
+                    scale = 1f,
+                    blindTree = true,
+                    screenArea = screenArea,
+                )
+            val liveContainingSensitive =
+                liveTree.nodes.values.any { node ->
+                    containsPoint(node.bounds, dx, dy) && isSensitiveNode(node)
+                }
+            val liveContainingPayment =
+                liveTree.nodes.values.any { node ->
+                    containsPoint(node.bounds, dx, dy) && isPaymentNode(node)
+                }
+            val cachedWasSensitive = cachedGuard.blocked || cachedContainingSensitive
+            val cachedWasPayment = cachedGuard.isPayment || cachedContainingPayment
+            val liveIsSensitive = liveGuard.blocked || liveContainingSensitive
+            val liveIsPayment =
+                liveGuard.isPayment ||
+                    SensitiveActionGuard.isPaymentLabel(liveGuard.matchedLabel) ||
+                    liveContainingPayment
+            if (confirmSensitive && ((!cachedWasSensitive && liveIsSensitive) || (!cachedWasPayment && liveIsPayment))) {
+                return ActResult(
+                    ok = false,
+                    summary = "blocked: sensitive element appeared at coordinates; re-observe",
+                    tappedAt = null,
+                    paymentClicked = false,
+                )
+            }
             val ok = platform.tapPoint(mode, dx, dy)
             return ActResult(
                 ok = ok,
                 summary = if (ok) "tapped ($dx, $dy)" else "tap failed at ($dx, $dy)",
                 tappedAt = dx to dy,
-                paymentClicked = ok && guard.isPayment,
+                paymentClicked = ok && (cachedWasPayment || liveIsPayment),
             )
         }
 
@@ -319,6 +363,22 @@ class DeviceActuator internal constructor(
                 isPaymentNode(cachedNode)
 
         if (liveNode != null) {
+            val newlySensitive =
+                !isSensitiveNode(cachedNode) &&
+                    !SensitiveActionGuard.isSensitiveLabel(text) &&
+                    isSensitiveNode(liveNode)
+            val escalatedToPayment =
+                !isPaymentNode(cachedNode) &&
+                    !SensitiveActionGuard.isPaymentLabel(text) &&
+                    isPaymentNode(liveNode)
+            if (confirmSensitive && (newlySensitive || escalatedToPayment)) {
+                return ActResult(
+                    ok = false,
+                    summary = "blocked: element label changed to sensitive; re-observe",
+                    tappedAt = null,
+                    paymentClicked = false,
+                )
+            }
             val hasBounds = !liveNode.bounds.isEmpty
             val center =
                 if (hasBounds) {
@@ -403,10 +463,24 @@ class DeviceActuator internal constructor(
                     liveTree.nodes.values.any { node ->
                         containsPoint(node.bounds, cx, cy) && isPaymentNode(node)
                     }
+            val liveCoordIsSensitive =
+                liveCoordGuard.blocked ||
+                    SensitiveActionGuard.isSensitiveLabel(liveCoordGuard.matchedLabel) ||
+                    liveTree.nodes.values.any { node ->
+                        containsPoint(node.bounds, cx, cy) && isSensitiveNode(node)
+                    }
             if (isPayment || liveCoordIsPayment) {
                 return ActResult(
                     ok = false,
                     summary = "refused stale tap on payment element ${describeNode(cachedNode)}",
+                    tappedAt = null,
+                    paymentClicked = false,
+                )
+            }
+            if (confirmSensitive && liveCoordIsSensitive) {
+                return ActResult(
+                    ok = false,
+                    summary = "refused stale tap on sensitive element at ($cx, $cy)",
                     tappedAt = null,
                     paymentClicked = false,
                 )
@@ -742,6 +816,24 @@ class DeviceActuator internal constructor(
                 screenArea = 1L,
             )
         return check.isPayment
+    }
+
+    private fun isSensitiveNode(node: UiNode?): Boolean {
+        if (node == null) return false
+        if (!node.isPassword && SensitiveActionGuard.isSensitiveLabel(node.text)) return true
+        if (SensitiveActionGuard.isSensitiveLabel(node.desc)) return true
+        val check =
+            SensitiveActionGuard.checkTap(
+                index = 1,
+                text = null,
+                x = null,
+                y = null,
+                nodes = mapOf(1 to node),
+                scale = 1f,
+                blindTree = true,
+                screenArea = 1L,
+            )
+        return check.blocked
     }
 
     private fun describeNode(node: UiNode): String {
