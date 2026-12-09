@@ -239,22 +239,7 @@ class VdViewerActivity : ComponentActivity() {
     }
 }
 
-private fun Modifier.consumeMirrorTouches(): Modifier =
-    pointerInput(Unit) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = true)
-            down.consume()
-            while (true) {
-                val event = awaitPointerEvent()
-                event.changes.forEach { change ->
-                    if (!change.isConsumed) {
-                        change.consume()
-                    }
-                }
-                if (event.changes.none { it.pressed }) break
-            }
-        }
-    }
+private fun Modifier.blockMirrorTouches(): Modifier = pointerInput(Unit) {}
 
 @Composable
 private fun ViewerFrameLayer(
@@ -577,7 +562,7 @@ private fun VdViewerScreen(
                         .clip(CircleShape)
                         .background(Color(0xD90E1018))
                         .border(1.dp, Color(0x38FFFFFF), CircleShape)
-                        .consumeMirrorTouches()
+                        .blockMirrorTouches()
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -616,7 +601,7 @@ private fun VdViewerScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xCC0F172A))
                             .border(1.dp, Color(0x6622C55E), RoundedCornerShape(12.dp))
-                            .consumeMirrorTouches()
+                            .blockMirrorTouches()
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     BasicText(
@@ -694,7 +679,7 @@ private fun VdViewerScreen(
                         .clip(RoundedCornerShape(22.dp))
                         .background(Color(0xEB10121B))
                         .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(22.dp))
-                        .consumeMirrorTouches()
+                        .blockMirrorTouches()
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -787,7 +772,7 @@ private fun ViewerInlineKeyboardBar(
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xF2121521))
                 .border(1.dp, Color(0x404D8EFF), RoundedCornerShape(18.dp))
-                .consumeMirrorTouches()
+                .blockMirrorTouches()
                 .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -863,7 +848,7 @@ private fun ViewerApprovalCard(
                 .clip(RoundedCornerShape(22.dp))
                 .background(Color(0xF50F1118))
                 .border(1.5.dp, Color(0xA6F59E0B), RoundedCornerShape(22.dp))
-                .consumeMirrorTouches()
+                .blockMirrorTouches()
                 .padding(16.dp),
     ) {
         Box(
@@ -940,7 +925,7 @@ private fun ViewerQuestionCard(
                 .clip(RoundedCornerShape(22.dp))
                 .background(Color(0xF50F1118))
                 .border(1.5.dp, Color(0xA04D8EFF), RoundedCornerShape(22.dp))
-                .consumeMirrorTouches()
+                .blockMirrorTouches()
                 .padding(16.dp),
     ) {
         Box(
