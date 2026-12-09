@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">adım %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">duraklat</string>
+    <string name="device_control_resume">devam et</string>
+    <string name="device_control_stop">durdur</string>
+    <string name="device_control_paused_short">duraklatıldı</string>
+    <string name="device_control_confirm_badge">onay gerekli</string>
+    <string name="device_control_confirm_title">hassas işleme izin verilsin mi?</string>
+    <string name="device_control_confirm_action">işlem: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">izin ver</string>
+    <string name="device_control_on_screen">ana ekrana al</string>
+    <string name="device_control_deny">reddet</string>
+    <string name="device_control_question_badge">ajan soruyor</string>
+    <string name="device_control_reply_hint">yanıtını yaz</string>
+    <string name="device_control_send">gönder</string>
+    <string name="device_control_virtual_screen_launch">sanal ekran</string>
+
+    <string name="device_control_channel_ongoing">sanal ekran</string>
+    <string name="device_control_channel_ongoing_desc">sanal ekrandaki etkin ajan oturumları</string>
+    <string name="device_control_channel_alert">ajan onayları</string>
+    <string name="device_control_channel_alert_desc">acil onay istekleri ve ajan soruları</string>
+    <string name="device_control_notif_title">sanal ekran · adım %1$d</string>
+    <string name="device_control_notif_title_idle">sanal ekran etkin</string>
+    <string name="device_control_notif_paused">duraklatıldı · kontrol için izle\'ye dokun</string>
+    <string name="device_control_notif_needs_confirmation">onay gerekiyor</string>
+    <string name="device_control_notif_needs_reply">ajan yanıtını bekliyor</string>
+    <string name="device_control_notif_watch">izle</string>
+
+    <string name="device_control_viewer_title">sanal ekran</string>
+    <string name="device_control_take_control">kontrolü al</string>
+    <string name="device_control_keyboard">klavye</string>
+    <string name="device_control_input_hint">sanal ekran için metin yaz</string>
+    <string name="device_control_back">geri</string>
+    <string name="device_control_waiting_frame">sanal ekran bekleniyor…</string>
+    <string name="device_control_manual_banner">manuel kontrol · ekranda dokun veya kaydır</string>
+    <string name="device_control_chip_active">sanal ekran · adım %1$d</string>
+    <string name="device_control_chip_open">aç</string>
+
+    <string name="device_control_settings_title">cihaz kontrolü</string>
+    <string name="device_control_settings_subtitle">ajanların uygulamaları sanal veya ana ekranda kullanmasına izin ver</string>
+    <string name="device_control_display_mode">ekran modu</string>
+    <string name="device_control_mode_auto">otomatik (sanal → ana)</string>
+    <string name="device_control_mode_main">yalnızca ana ekran</string>
+    <string name="device_control_confirm_sensitive">hassas işlemleri onayla</string>
+    <string name="device_control_confirm_sensitive_desc">ödeme, sipariş, silme veya gönderme öncesinde duraklat</string>
+    <string name="device_control_palette">kenar animasyonu</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">Omarchy tema renkleri</string>
+    <string name="device_control_max_steps">görev başına maks. adım</string>
+    <string name="device_control_max_steps_value">%1$d adım</string>
+    <string name="device_control_status_ready">hazır · Shizuku ve erişilebilirlik etkin</string>
+    <string name="device_control_status_main_only">yalnızca ana ekran · sanal ekran için Shizuku\'yu etkinleştir</string>
+    <string name="device_control_status_needs_a11y">cihaz kontrolü için erişilebilirlik hizmetini etkinleştir</string>
+    <string name="device_control_status_unsupported_api">Android 11 veya daha yenisi gerekir</string>
+    <string name="device_control_test_vd">sanal ekranı test et</string>
+    <string name="device_control_testing_vd">sanal ekran test ediliyor…</string>
+    <string name="device_control_test_vd_ok">sanal ekran çalışıyor · %1$s</string>
+    <string name="device_control_test_vd_failed">sanal ekran testi başarısız · %1$s</string>
+</resources>

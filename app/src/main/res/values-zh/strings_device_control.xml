@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">第 %1$d 步</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">暂停</string>
+    <string name="device_control_resume">继续</string>
+    <string name="device_control_stop">停止</string>
+    <string name="device_control_paused_short">已暂停</string>
+    <string name="device_control_confirm_badge">需要确认</string>
+    <string name="device_control_confirm_title">允许此敏感操作？</string>
+    <string name="device_control_confirm_action">操作：%1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">允许</string>
+    <string name="device_control_on_screen">切到主屏</string>
+    <string name="device_control_deny">拒绝</string>
+    <string name="device_control_question_badge">智能体提问</string>
+    <string name="device_control_reply_hint">输入回复</string>
+    <string name="device_control_send">发送</string>
+    <string name="device_control_virtual_screen_launch">虚拟屏幕</string>
+
+    <string name="device_control_channel_ongoing">虚拟屏幕</string>
+    <string name="device_control_channel_ongoing_desc">在虚拟屏幕上运行的智能体会话</string>
+    <string name="device_control_channel_alert">智能体确认</string>
+    <string name="device_control_channel_alert_desc">紧急审批提示与智能体提问</string>
+    <string name="device_control_notif_title">虚拟屏幕 · 第 %1$d 步</string>
+    <string name="device_control_notif_title_idle">虚拟屏幕运行中</string>
+    <string name="device_control_notif_paused">已暂停 · 点按查看以接管控制</string>
+    <string name="device_control_notif_needs_confirmation">需要确认</string>
+    <string name="device_control_notif_needs_reply">智能体正在等待你的回复</string>
+    <string name="device_control_notif_watch">查看</string>
+
+    <string name="device_control_viewer_title">虚拟屏幕</string>
+    <string name="device_control_take_control">接管控制</string>
+    <string name="device_control_keyboard">键盘</string>
+    <string name="device_control_input_hint">输入要发送到虚拟屏幕的文本</string>
+    <string name="device_control_back">返回</string>
+    <string name="device_control_waiting_frame">正在等待虚拟屏幕画面…</string>
+    <string name="device_control_manual_banner">手动控制 · 在镜像画面上点按或滑动</string>
+    <string name="device_control_chip_active">虚拟屏幕 · 第 %1$d 步</string>
+    <string name="device_control_chip_open">打开</string>
+
+    <string name="device_control_settings_title">设备控制</string>
+    <string name="device_control_settings_subtitle">允许智能体在虚拟屏幕或主屏幕上操作应用</string>
+    <string name="device_control_display_mode">显示模式</string>
+    <string name="device_control_mode_auto">自动（虚拟屏 → 主屏）</string>
+    <string name="device_control_mode_main">仅主屏幕</string>
+    <string name="device_control_confirm_sensitive">确认敏感操作</string>
+    <string name="device_control_confirm_sensitive_desc">在付款、下单、删除或发送前暂停</string>
+    <string name="device_control_palette">边缘光效</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">Omarchy 主题配色</string>
+    <string name="device_control_max_steps">单任务最大步数</string>
+    <string name="device_control_max_steps_value">%1$d 步</string>
+    <string name="device_control_status_ready">就绪 · Shizuku 与无障碍已启用</string>
+    <string name="device_control_status_main_only">仅主屏幕 · 启用 Shizuku 以使用虚拟屏幕</string>
+    <string name="device_control_status_needs_a11y">启用无障碍服务以使用设备控制</string>
+    <string name="device_control_status_unsupported_api">需要 Android 11 或更高版本</string>
+    <string name="device_control_test_vd">测试虚拟屏幕</string>
+    <string name="device_control_testing_vd">正在测试虚拟屏幕…</string>
+    <string name="device_control_test_vd_ok">虚拟屏幕正常 · %1$s</string>
+    <string name="device_control_test_vd_failed">虚拟屏幕测试失败 · %1$s</string>
+</resources>

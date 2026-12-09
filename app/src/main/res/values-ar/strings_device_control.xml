@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">الخطوة %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">إيقاف مؤقت</string>
+    <string name="device_control_resume">استئناف</string>
+    <string name="device_control_stop">إيقاف</string>
+    <string name="device_control_paused_short">متوقف مؤقتًا</string>
+    <string name="device_control_confirm_badge">يلزم التأكيد</string>
+    <string name="device_control_confirm_title">السماح بإجراء حساس؟</string>
+    <string name="device_control_confirm_action">الإجراء: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">سماح</string>
+    <string name="device_control_on_screen">على الشاشة</string>
+    <string name="device_control_deny">رفض</string>
+    <string name="device_control_question_badge">الوكيل يسأل</string>
+    <string name="device_control_reply_hint">اكتب ردك</string>
+    <string name="device_control_send">إرسال</string>
+    <string name="device_control_virtual_screen_launch">شاشة افتراضية</string>
+
+    <string name="device_control_channel_ongoing">الشاشة الافتراضية</string>
+    <string name="device_control_channel_ongoing_desc">جلسات الوكيل النشطة على الشاشة الافتراضية</string>
+    <string name="device_control_channel_alert">تأكيدات الوكيل</string>
+    <string name="device_control_channel_alert_desc">طلبات الموافقة العاجلة وأسئلة الوكيل</string>
+    <string name="device_control_notif_title">الشاشة الافتراضية · الخطوة %1$d</string>
+    <string name="device_control_notif_title_idle">الشاشة الافتراضية نشطة</string>
+    <string name="device_control_notif_paused">متوقف مؤقتًا · انقر على مشاهدة للتحكم</string>
+    <string name="device_control_notif_needs_confirmation">يلزم التأكيد</string>
+    <string name="device_control_notif_needs_reply">الوكيل ينتظر ردك</string>
+    <string name="device_control_notif_watch">مشاهدة</string>
+
+    <string name="device_control_viewer_title">الشاشة الافتراضية</string>
+    <string name="device_control_take_control">تولي التحكم</string>
+    <string name="device_control_keyboard">لوحة المفاتيح</string>
+    <string name="device_control_input_hint">اكتب نصًا للشاشة الافتراضية</string>
+    <string name="device_control_back">رجوع</string>
+    <string name="device_control_waiting_frame">بانتظار الشاشة الافتراضية…</string>
+    <string name="device_control_manual_banner">تحكم يدوي · انقر أو اسحب على العرض</string>
+    <string name="device_control_chip_active">الشاشة الافتراضية · الخطوة %1$d</string>
+    <string name="device_control_chip_open">فتح</string>
+
+    <string name="device_control_settings_title">التحكم بالجهاز</string>
+    <string name="device_control_settings_subtitle">السماح لوكلاء البرمجة بتشغيل التطبيقات على شاشة افتراضية أو رئيسية</string>
+    <string name="device_control_display_mode">وضع العرض</string>
+    <string name="device_control_mode_auto">تلقائي (افتراضية ← رئيسية)</string>
+    <string name="device_control_mode_main">الشاشة الرئيسية فقط</string>
+    <string name="device_control_confirm_sensitive">تأكيد الإجراءات الحساسة</string>
+    <string name="device_control_confirm_sensitive_desc">إيقاف مؤقت قبل الدفع أو الطلب أو الحذف أو الإرسال</string>
+    <string name="device_control_palette">حركة الحواف</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">ألوان سمة Omarchy</string>
+    <string name="device_control_max_steps">الحد الأقصى للخطوات لكل مهمة</string>
+    <string name="device_control_max_steps_value">%1$d خطوة</string>
+    <string name="device_control_status_ready">جاهز · Shizuku وإمكانية الوصول مفعّلان</string>
+    <string name="device_control_status_main_only">الشاشة الرئيسية فقط · فعّل Shizuku للشاشة الافتراضية</string>
+    <string name="device_control_status_needs_a11y">فعّل خدمة إمكانية الوصول لاستخدام التحكم بالجهاز</string>
+    <string name="device_control_status_unsupported_api">يتطلب Android 11 أو أحدث</string>
+    <string name="device_control_test_vd">اختبار الشاشة الافتراضية</string>
+    <string name="device_control_testing_vd">جارٍ اختبار الشاشة الافتراضية…</string>
+    <string name="device_control_test_vd_ok">الشاشة الافتراضية تعمل · %1$s</string>
+    <string name="device_control_test_vd_failed">فشل اختبار الشاشة الافتراضية · %1$s</string>
+</resources>

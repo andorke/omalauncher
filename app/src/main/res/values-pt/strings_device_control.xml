@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">passo %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">pausar</string>
+    <string name="device_control_resume">retomar</string>
+    <string name="device_control_stop">parar</string>
+    <string name="device_control_paused_short">pausado</string>
+    <string name="device_control_confirm_badge">confirmação necessária</string>
+    <string name="device_control_confirm_title">permitir ação sensível?</string>
+    <string name="device_control_confirm_action">ação: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">permitir</string>
+    <string name="device_control_on_screen">na tela</string>
+    <string name="device_control_deny">recusar</string>
+    <string name="device_control_question_badge">o agente pergunta</string>
+    <string name="device_control_reply_hint">digite sua resposta</string>
+    <string name="device_control_send">enviar</string>
+    <string name="device_control_virtual_screen_launch">tela virtual</string>
+
+    <string name="device_control_channel_ongoing">tela virtual</string>
+    <string name="device_control_channel_ongoing_desc">sessões ativas do agente na tela virtual</string>
+    <string name="device_control_channel_alert">confirmações do agente</string>
+    <string name="device_control_channel_alert_desc">avisos urgentes de aprovação e perguntas do agente</string>
+    <string name="device_control_notif_title">tela virtual · passo %1$d</string>
+    <string name="device_control_notif_title_idle">tela virtual ativa</string>
+    <string name="device_control_notif_paused">pausado · toque em ver para controlar</string>
+    <string name="device_control_notif_needs_confirmation">precisa de confirmação</string>
+    <string name="device_control_notif_needs_reply">o agente precisa da sua resposta</string>
+    <string name="device_control_notif_watch">ver</string>
+
+    <string name="device_control_viewer_title">tela virtual</string>
+    <string name="device_control_take_control">assumir controle</string>
+    <string name="device_control_keyboard">teclado</string>
+    <string name="device_control_input_hint">digite texto para a tela virtual</string>
+    <string name="device_control_back">voltar</string>
+    <string name="device_control_waiting_frame">aguardando tela virtual…</string>
+    <string name="device_control_manual_banner">controle manual · toque ou deslize no espelho</string>
+    <string name="device_control_chip_active">tela virtual · passo %1$d</string>
+    <string name="device_control_chip_open">abrir</string>
+
+    <string name="device_control_settings_title">controle do dispositivo</string>
+    <string name="device_control_settings_subtitle">permite que agentes operem apps em uma tela virtual ou principal</string>
+    <string name="device_control_display_mode">modo de tela</string>
+    <string name="device_control_mode_auto">automático (virtual → principal)</string>
+    <string name="device_control_mode_main">somente tela principal</string>
+    <string name="device_control_confirm_sensitive">confirmar ações sensíveis</string>
+    <string name="device_control_confirm_sensitive_desc">pausar antes de pagamentos, pedidos, exclusões ou envios</string>
+    <string name="device_control_palette">animação de borda</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">cores do tema Omarchy</string>
+    <string name="device_control_max_steps">máx. de passos por tarefa</string>
+    <string name="device_control_max_steps_value">%1$d passos</string>
+    <string name="device_control_status_ready">pronto · Shizuku e acessibilidade ativados</string>
+    <string name="device_control_status_main_only">somente tela principal · ative o Shizuku para tela virtual</string>
+    <string name="device_control_status_needs_a11y">ative o serviço de acessibilidade para controlar o dispositivo</string>
+    <string name="device_control_status_unsupported_api">requer Android 11 ou superior</string>
+    <string name="device_control_test_vd">testar tela virtual</string>
+    <string name="device_control_testing_vd">testando tela virtual…</string>
+    <string name="device_control_test_vd_ok">a tela virtual funciona · %1$s</string>
+    <string name="device_control_test_vd_failed">falha no teste da tela virtual · %1$s</string>
+</resources>

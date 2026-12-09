@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">schritt %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">pause</string>
+    <string name="device_control_resume">fortsetzen</string>
+    <string name="device_control_stop">stopp</string>
+    <string name="device_control_paused_short">pausiert</string>
+    <string name="device_control_confirm_badge">bestätigung nötig</string>
+    <string name="device_control_confirm_title">sensible aktion erlauben?</string>
+    <string name="device_control_confirm_action">aktion: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">erlauben</string>
+    <string name="device_control_on_screen">auf bildschirm</string>
+    <string name="device_control_deny">ablehnen</string>
+    <string name="device_control_question_badge">agent fragt</string>
+    <string name="device_control_reply_hint">schreib deine antwort</string>
+    <string name="device_control_send">senden</string>
+    <string name="device_control_virtual_screen_launch">virtueller bildschirm</string>
+
+    <string name="device_control_channel_ongoing">virtueller bildschirm</string>
+    <string name="device_control_channel_ongoing_desc">aktive agenten-sitzungen auf dem virtuellen bildschirm</string>
+    <string name="device_control_channel_alert">agenten-bestätigungen</string>
+    <string name="device_control_channel_alert_desc">dringende freigaben und fragen des agenten</string>
+    <string name="device_control_notif_title">virtueller bildschirm · schritt %1$d</string>
+    <string name="device_control_notif_title_idle">virtueller bildschirm aktiv</string>
+    <string name="device_control_notif_paused">pausiert · tipp auf ansehen zum steuern</string>
+    <string name="device_control_notif_needs_confirmation">braucht bestätigung</string>
+    <string name="device_control_notif_needs_reply">agent braucht deine antwort</string>
+    <string name="device_control_notif_watch">ansehen</string>
+
+    <string name="device_control_viewer_title">virtueller bildschirm</string>
+    <string name="device_control_take_control">übernehmen</string>
+    <string name="device_control_keyboard">tastatur</string>
+    <string name="device_control_input_hint">text für virtuellen bildschirm eingeben</string>
+    <string name="device_control_back">zurück</string>
+    <string name="device_control_waiting_frame">warte auf virtuellen bildschirm…</string>
+    <string name="device_control_manual_banner">manuelle steuerung · tipp oder wisch auf dem spiegelbild</string>
+    <string name="device_control_chip_active">virtueller bildschirm · schritt %1$d</string>
+    <string name="device_control_chip_open">öffnen</string>
+
+    <string name="device_control_settings_title">gerätesteuerung</string>
+    <string name="device_control_settings_subtitle">lässt coding-agenten apps auf einem virtuellen oder dem hauptbildschirm bedienen</string>
+    <string name="device_control_display_mode">anzeigemodus</string>
+    <string name="device_control_mode_auto">auto (virtuell → hauptbildschirm)</string>
+    <string name="device_control_mode_main">nur hauptbildschirm</string>
+    <string name="device_control_confirm_sensitive">sensible aktionen bestätigen</string>
+    <string name="device_control_confirm_sensitive_desc">vor zahlungen, bestellungen, löschen oder senden anhalten</string>
+    <string name="device_control_palette">randanimation</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">Omarchy-themefarben</string>
+    <string name="device_control_max_steps">max. schritte pro aufgabe</string>
+    <string name="device_control_max_steps_value">%1$d schritte</string>
+    <string name="device_control_status_ready">bereit · Shizuku und bedienungshilfen aktiv</string>
+    <string name="device_control_status_main_only">nur hauptbildschirm · aktivier Shizuku für den virtuellen bildschirm</string>
+    <string name="device_control_status_needs_a11y">aktivier die bedienungshilfen für die gerätesteuerung</string>
+    <string name="device_control_status_unsupported_api">braucht Android 11 oder neuer</string>
+    <string name="device_control_test_vd">virtuellen bildschirm testen</string>
+    <string name="device_control_testing_vd">teste virtuellen bildschirm…</string>
+    <string name="device_control_test_vd_ok">virtueller bildschirm läuft · %1$s</string>
+    <string name="device_control_test_vd_failed">test des virtuellen bildschirms fehlgeschlagen · %1$s</string>
+</resources>

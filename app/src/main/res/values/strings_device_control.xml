@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="device_control_step_n">step %1$d</string>
+    <string name="device_control_step_of">%1$d/%2$d</string>
+    <string name="device_control_pause">pause</string>
+    <string name="device_control_resume">resume</string>
+    <string name="device_control_stop">stop</string>
+    <string name="device_control_paused_short">paused</string>
+    <string name="device_control_confirm_badge">confirmation needed</string>
+    <string name="device_control_confirm_title">allow sensitive action?</string>
+    <string name="device_control_confirm_action">action: %1$s</string>
+    <string name="device_control_confirm_action_in_app">%1$s · %2$s</string>
+    <string name="device_control_allow">allow</string>
+    <string name="device_control_on_screen">on screen</string>
+    <string name="device_control_deny">deny</string>
+    <string name="device_control_question_badge">agent asks</string>
+    <string name="device_control_reply_hint">type your reply</string>
+    <string name="device_control_send">send</string>
+    <string name="device_control_virtual_screen_launch">virtual screen</string>
+
+    <string name="device_control_channel_ongoing">virtual screen</string>
+    <string name="device_control_channel_ongoing_desc">active agent sessions on the virtual screen</string>
+    <string name="device_control_channel_alert">agent confirmations</string>
+    <string name="device_control_channel_alert_desc">urgent approval prompts and agent questions</string>
+    <string name="device_control_notif_title">virtual screen · step %1$d</string>
+    <string name="device_control_notif_title_idle">virtual screen active</string>
+    <string name="device_control_notif_paused">paused · tap watch to control</string>
+    <string name="device_control_notif_needs_confirmation">needs confirmation</string>
+    <string name="device_control_notif_needs_reply">agent needs your reply</string>
+    <string name="device_control_notif_watch">watch</string>
+
+    <string name="device_control_viewer_title">virtual screen</string>
+    <string name="device_control_take_control">take control</string>
+    <string name="device_control_keyboard">keyboard</string>
+    <string name="device_control_input_hint">type text for virtual screen</string>
+    <string name="device_control_back">back</string>
+    <string name="device_control_waiting_frame">waiting for virtual screen…</string>
+    <string name="device_control_manual_banner">manual control · tap or swipe on the mirror</string>
+    <string name="device_control_chip_active">virtual screen · step %1$d</string>
+    <string name="device_control_chip_open">open</string>
+
+    <string name="device_control_settings_title">device control</string>
+    <string name="device_control_settings_subtitle">let coding agents operate apps on a virtual or main screen</string>
+    <string name="device_control_display_mode">display mode</string>
+    <string name="device_control_mode_auto">auto (virtual → main)</string>
+    <string name="device_control_mode_main">main screen only</string>
+    <string name="device_control_confirm_sensitive">confirm sensitive actions</string>
+    <string name="device_control_confirm_sensitive_desc">pause before payments, orders, deletes, or sending</string>
+    <string name="device_control_palette">perimeter animation</string>
+    <string name="device_control_palette_aurora">Gemini Aurora</string>
+    <string name="device_control_palette_theme">Omarchy theme colors</string>
+    <string name="device_control_max_steps">max steps per task</string>
+    <string name="device_control_max_steps_value">%1$d steps</string>
+    <string name="device_control_status_ready">ready · Shizuku and accessibility enabled</string>
+    <string name="device_control_status_main_only">main screen only · enable Shizuku for virtual screen</string>
+    <string name="device_control_status_needs_a11y">enable accessibility service to use device control</string>
+    <string name="device_control_status_unsupported_api">requires Android 11 or newer</string>
+    <string name="device_control_test_vd">test virtual screen</string>
+    <string name="device_control_testing_vd">testing virtual screen…</string>
+    <string name="device_control_test_vd_ok">virtual screen works · %1$s</string>
+    <string name="device_control_test_vd_failed">virtual screen test failed · %1$s</string>
+</resources>
