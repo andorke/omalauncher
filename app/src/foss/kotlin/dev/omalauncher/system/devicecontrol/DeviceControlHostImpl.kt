@@ -1,5 +1,6 @@
 package dev.omalauncher.system.devicecontrol
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -22,16 +23,18 @@ import dev.omalauncher.system.devicecontrol.virtualscreen.DisplaySpec
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayCapture
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayController
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayLauncher
-import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePump
+import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePumpPool
 import dev.omalauncher.theme.ThemeStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,14 +57,16 @@ class DeviceControlHostImpl(
     private val shotsDir = File(proot.runtimeDir, "phone/shots")
     private val virtualDisplayController = VirtualDisplayController(appContext, shizuku)
     private val virtualDisplayLauncher = VirtualDisplayLauncher(appContext, shizuku)
-    private val framePump = VirtualScreenFramePump(virtualDisplayController, scope)
+    private val framePumpPool = VirtualScreenFramePumpPool(virtualDisplayController, scope)
+    private val emptyFramesFlow = MutableStateFlow<Bitmap?>(null).asStateFlow()
+    private val screenLockedFlow = MutableStateFlow(isDeviceLocked())
     private val manualInputMutex = Mutex()
     private val diagSeq = AtomicLong(0L)
     private val perception =
         ScreenPerception(
             serviceProvider = { PhoneControlService.current.get() },
             controllerProvider = { virtualDisplayController },
-            framePumpProvider = { framePump },
+            framePumpPoolProvider = { framePumpPool },
         )
     private val actuator =
         DeviceActuator(
@@ -69,7 +74,7 @@ class DeviceControlHostImpl(
             serviceProvider = { PhoneControlService.current.get() },
             controllerProvider = { virtualDisplayController },
             launcherProvider = { virtualDisplayLauncher },
-            framePumpProvider = { framePump },
+            framePumpPoolProvider = { framePumpPool },
             resolveAppPackage = ::resolveAppPackage,
         )
 
@@ -83,7 +88,7 @@ class DeviceControlHostImpl(
             androidApps = androidApps,
             serviceProvider = { PhoneControlService.current.get() },
             virtualDisplayController = virtualDisplayController,
-            framePump = framePump,
+            framePumpPool = framePumpPool,
             perception = perception,
             actuator = actuator,
             maskRectProvider = { overlayHostRef?.maskRect },
@@ -106,17 +111,19 @@ class DeviceControlHostImpl(
             settings = settings,
             callbacks =
                 DeviceOverlayCallbacks(
-                    onPause = session::onUserPause,
-                    onResume = session::onUserResume,
-                    onStop = session::onUserStop,
-                    onApproval = session::onUserApproval,
-                    onAnswer = session::onUserAnswer,
-                    onOpenViewer = ::openViewer,
-                    onHandOff = { scope.launch { session.handOffToMainAndAwait() } },
+                    onPause = { sid -> session.onUserPause(sid) },
+                    onResume = { sid -> session.onUserResume(sid) },
+                    onStop = { sid -> session.onUserStop(sid) },
+                    onStopAll = session::cancelActiveSession,
+                    onApproval = { outcome, sid -> session.onUserApproval(outcome, sid) },
+                    onAnswer = { answer, sid -> session.onUserAnswer(answer, sid) },
+                    onOpenViewer = { sid -> openViewer(sid) },
+                    onHandOff = { sid -> scope.launch { session.handOffToMainAndAwait(sid) } },
                     onOpenChat = ::openMainChat,
+                    onFocusSession = session::focusSession,
                 ),
-            framesFlow = framePump.frames,
-            displaySpecProvider = { virtualDisplayController.displaySpec },
+            framesForSession = ::framesFlow,
+            displaySpecForSession = ::displaySpecForSession,
             scope = scope,
         )
 
@@ -125,30 +132,73 @@ class DeviceControlHostImpl(
             override val state: StateFlow<DeviceSessionUiState>
                 get() = session.uiState
 
-            override val frames: StateFlow<Bitmap?>
-                get() = framePump.frames
+            override val sessionsState: StateFlow<DeviceControlUiState>
+                get() = session.sessionsState
 
-            override fun displaySpec(): DisplaySpec? = virtualDisplayController.displaySpec
+            override val bubbleHiddenInShade: StateFlow<Boolean>
+                get() = overlayHost.bubbleHiddenInShade
+
+            override val frames: StateFlow<Bitmap?>
+                get() = framesFlow(session.uiState.value.sessionId)
+
+            override fun framesFlow(sessionId: String?): StateFlow<Bitmap?> =
+                this@DeviceControlHostImpl.framesFlow(sessionId ?: session.uiState.value.sessionId)
+
+            override fun displaySpec(): DisplaySpec? = displaySpecForSession(session.uiState.value.sessionId)
+
+            override fun displaySpec(sessionId: String?): DisplaySpec? =
+                displaySpecForSession(sessionId ?: session.uiState.value.sessionId)
 
             override fun onPause() = session.onUserPause()
 
+            override fun onPause(sessionId: String?) = session.onUserPause(sessionId)
+
             override fun onResume() = session.onUserResume()
+
+            override fun onResume(sessionId: String?) = session.onUserResume(sessionId)
 
             override fun onStop() = session.onUserStop()
 
+            override fun onStop(sessionId: String?) = session.onUserStop(sessionId)
+
+            override fun onStopAll() = session.cancelActiveSession()
+
             override suspend fun handOffToMainAndAwait() = session.handOffToMainAndAwait()
+
+            override suspend fun handOffToMainAndAwait(sessionId: String?) = session.handOffToMainAndAwait(sessionId)
 
             override fun onApproval(outcome: ApprovalOutcome) = session.onUserApproval(outcome)
 
+            override fun onApproval(
+                outcome: ApprovalOutcome,
+                sessionId: String?,
+            ) = session.onUserApproval(outcome, sessionId)
+
             override fun onAnswer(answer: String?) = session.onUserAnswer(answer)
+
+            override fun onAnswer(
+                answer: String?,
+                sessionId: String?,
+            ) = session.onUserAnswer(answer, sessionId)
+
+            override fun focusSession(sessionId: String) = session.focusSession(sessionId)
+
+            override fun showBubble() = overlayHost.showBubble()
 
             override suspend fun manualTap(
                 x: Int,
                 y: Int,
+            ): Boolean = manualTap(null, x, y)
+
+            override suspend fun manualTap(
+                sessionId: String?,
+                x: Int,
+                y: Int,
             ): Boolean =
                 withContext(Dispatchers.IO) {
+                    val displayId = session.activeDisplayId(sessionId) ?: return@withContext false
                     manualInputMutex.withLock {
-                        virtualDisplayController.tap(x, y)
+                        virtualDisplayController.tap(displayId, x, y)
                     }
                 }
 
@@ -158,24 +208,46 @@ class DeviceControlHostImpl(
                 x2: Int,
                 y2: Int,
                 durationMs: Long,
+            ): Boolean = manualSwipe(null, x1, y1, x2, y2, durationMs)
+
+            override suspend fun manualSwipe(
+                sessionId: String?,
+                x1: Int,
+                y1: Int,
+                x2: Int,
+                y2: Int,
+                durationMs: Long,
             ): Boolean =
                 withContext(Dispatchers.IO) {
+                    val displayId = session.activeDisplayId(sessionId) ?: return@withContext false
                     manualInputMutex.withLock {
-                        virtualDisplayController.swipe(x1, y1, x2, y2, durationMs)
+                        virtualDisplayController.swipe(displayId, x1, y1, x2, y2, durationMs)
                     }
                 }
 
-            override suspend fun manualPasteText(text: String): Boolean =
+            override suspend fun manualPasteText(text: String): Boolean = manualPasteText(null, text)
+
+            override suspend fun manualPasteText(
+                sessionId: String?,
+                text: String,
+            ): Boolean =
                 withContext(Dispatchers.IO) {
+                    val displayId = session.activeDisplayId(sessionId) ?: return@withContext false
                     manualInputMutex.withLock {
-                        virtualDisplayController.pasteText(text)
+                        virtualDisplayController.pasteText(displayId, text)
                     }
                 }
 
-            override suspend fun manualKey(keyCode: Int): Boolean =
+            override suspend fun manualKey(keyCode: Int): Boolean = manualKey(null, keyCode)
+
+            override suspend fun manualKey(
+                sessionId: String?,
+                keyCode: Int,
+            ): Boolean =
                 withContext(Dispatchers.IO) {
+                    val displayId = session.activeDisplayId(sessionId) ?: return@withContext false
                     manualInputMutex.withLock {
-                        virtualDisplayController.key(keyCode)
+                        virtualDisplayController.key(displayId, keyCode)
                     }
                 }
 
@@ -186,14 +258,20 @@ class DeviceControlHostImpl(
             override fun themeAccentRgb(): FloatArray = DeviceOverlayHost.defaultThemeAccentRgb()
         }
 
-    private val screenOffReceiver =
+    private val screenReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(
                 context: Context?,
                 intent: Intent?,
             ) {
-                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                    session.onScreenOff()
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenLockedFlow.value = true
+                        session.onScreenOff()
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        screenLockedFlow.value = false
+                    }
                 }
             }
         }
@@ -217,24 +295,35 @@ class DeviceControlHostImpl(
 
     init {
         overlayHostRef = overlayHost
-        overlayHost.bind(scope, session.uiState)
+        overlayHost.bindSessions(scope, session.sessionsState)
         VdSessionBridgeHolder.set(bridge)
         settings.registerOnChangeListener(palettePrefListener)
         ThemeStore.changeListeners.add(themeChangeListener)
         receiverRegistered =
             runCatching {
+                val filter =
+                    IntentFilter().apply {
+                        addAction(Intent.ACTION_SCREEN_OFF)
+                        addAction(Intent.ACTION_USER_PRESENT)
+                    }
                 ContextCompat.registerReceiver(
                     appContext,
-                    screenOffReceiver,
-                    IntentFilter(Intent.ACTION_SCREEN_OFF),
+                    screenReceiver,
+                    filter,
                     ContextCompat.RECEIVER_NOT_EXPORTED,
                 )
                 true
             }.getOrDefault(false)
         serviceObserverJob =
             scope.launch(Dispatchers.Main.immediate) {
-                session.uiState
-                    .map { VdNotificationPlanner.plan(it).active }
+                combine(session.sessionsState, overlayHost.bubbleHiddenInShade, screenLockedFlow) { ui, hidden, locked ->
+                    VdNotificationPlanner.plan(
+                        ui = ui,
+                        bubbleHiddenInShade = hidden,
+                        overlayAvailable = PhoneControlService.current.get() != null,
+                        screenLocked = locked,
+                    ).active
+                }
                     .distinctUntilChanged()
                     .collect { active ->
                         VdSessionService.set(appContext, active)
@@ -246,6 +335,9 @@ class DeviceControlHostImpl(
 
     override val state: StateFlow<DeviceSessionUiState>
         get() = session.uiState
+
+    override val sessionsState: StateFlow<DeviceControlUiState>
+        get() = session.sessionsState
 
     override suspend fun handleMcp(
         clientPid: String,
@@ -262,8 +354,51 @@ class DeviceControlHostImpl(
     }
 
     override fun openViewer() {
-        VdViewerActivity.open(appContext)
+        openViewer(null)
     }
+
+    override fun openViewer(sessionId: String?) {
+        if (!sessionId.isNullOrBlank()) {
+            session.focusSession(sessionId)
+        }
+        VdViewerActivity.open(appContext, sessionId)
+    }
+
+    override fun pauseSession(sessionId: String?) {
+        session.onUserPause(sessionId)
+    }
+
+    override fun resumeSession(sessionId: String?) {
+        session.onUserResume(sessionId)
+    }
+
+    override fun stopSession(sessionId: String?) {
+        session.onUserStop(sessionId)
+    }
+
+    override fun focusSession(sessionId: String) {
+        session.focusSession(sessionId)
+    }
+
+    override fun showBubble() {
+        overlayHost.showBubble()
+    }
+
+    override fun framesFlow(sessionId: String): StateFlow<Bitmap?> {
+        val displayId = session.displayIdForSession(sessionId) ?: session.activeDisplayId() ?: return emptyFramesFlow
+        return framePumpPool.framesFlow(displayId)
+    }
+
+    private fun displaySpecForSession(sessionId: String): DisplaySpec? {
+        val displayId = session.displayIdForSession(sessionId) ?: session.activeDisplayId()
+        return displayId?.let { virtualDisplayController.displaySpec(it) } ?: virtualDisplayController.displaySpec
+    }
+
+    private fun isDeviceLocked(): Boolean =
+        runCatching {
+            val km = appContext.getSystemService(KeyguardManager::class.java)
+            km?.isKeyguardLocked == true
+        }.getOrDefault(false)
 
     private fun openMainChat() {
         val intent =
@@ -304,7 +439,7 @@ class DeviceControlHostImpl(
                 detail = "device control session is active",
             )
         }
-        var ownedDisplay = false
+        var createdDisplayId: Int? = null
         try {
             if (session.hasActiveSession()) {
                 return DiagnosticResult(
@@ -313,7 +448,6 @@ class DeviceControlHostImpl(
                     detail = "device control session is active",
                 )
             }
-            ownedDisplay = true
             val createResult = virtualDisplayController.create()
             if (createResult.isFailure) {
                 return DiagnosticResult(
@@ -323,7 +457,8 @@ class DeviceControlHostImpl(
                 )
             }
             val displayId = createResult.getOrThrow()
-            val spec = virtualDisplayController.displaySpec
+            createdDisplayId = displayId
+            val spec = virtualDisplayController.displaySpec(displayId)
             val launchResult = virtualDisplayLauncher.launchApp(DIAGNOSTIC_PACKAGE, displayId)
             if (launchResult.isFailure) {
                 return DiagnosticResult(
@@ -339,7 +474,7 @@ class DeviceControlHostImpl(
             while (SystemClock.uptimeMillis() < deadline) {
                 val sample =
                     withContext(Dispatchers.IO) {
-                        val bmp = virtualDisplayController.imageReader?.let(VirtualDisplayCapture::capture) ?: return@withContext null
+                        val bmp = virtualDisplayController.imageReader(displayId)?.let(VirtualDisplayCapture::capture) ?: return@withContext null
                         try {
                             DiagnosticFrameSample(
                                 dims = "${bmp.width}x${bmp.height}",
@@ -379,8 +514,8 @@ class DeviceControlHostImpl(
             )
         } finally {
             withContext(NonCancellable) {
-                if (ownedDisplay) {
-                    runCatching { virtualDisplayController.teardown(evacuate = false) }
+                createdDisplayId?.let { id ->
+                    runCatching { virtualDisplayController.teardown(id, evacuate = false) }
                 }
                 PhoneControlService.releaseSessionLock(lockOwner)
             }
@@ -394,13 +529,13 @@ class DeviceControlHostImpl(
         serviceObserverJob.cancel()
         if (receiverRegistered) {
             receiverRegistered = false
-            runCatching { appContext.unregisterReceiver(screenOffReceiver) }
+            runCatching { appContext.unregisterReceiver(screenReceiver) }
         }
         VdSessionBridgeHolder.clear(bridge)
         VdSessionService.set(appContext, false)
         session.cancelActiveSession()
         overlayHost.destroy()
-        runCatching { framePump.stop() }
+        runCatching { framePumpPool.stopAll() }
         virtualDisplayController.destroy()
     }
 

@@ -51,6 +51,7 @@ import dev.omalauncher.R
 import dev.omalauncher.assistant.AssistantTask
 import dev.omalauncher.assistant.CardActionOutcome
 import dev.omalauncher.assistant.ReadyHelpSummary
+import dev.omalauncher.assistant.ScheduledTimeParser
 import dev.omalauncher.assistant.TaskBlockReason
 import dev.omalauncher.assistant.TaskCardAction
 import dev.omalauncher.assistant.TaskCoordinator
@@ -378,6 +379,21 @@ private fun TaskItemCard(
                 style = TextStyle(color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
             )
         }
+        task.scheduledAtMs?.let { triggerMs ->
+            val nowMs = remember(triggerMs) { System.currentTimeMillis() }
+            val formatted = remember(triggerMs, nowMs) { ScheduledTimeParser.formatLocalTime(triggerMs, nowMs) }
+            BasicText(
+                text =
+                    if (task.waitingForUnlock) {
+                        stringResource(R.string.device_control_sched_waiting_unlock)
+                    } else {
+                        stringResource(R.string.device_control_sched_badge, formatted)
+                    },
+                style = TextStyle(color = scheme.tertiary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         task.result?.summary?.takeIf { it.isNotBlank() }?.let { summary ->
             BasicText(
                 text = summary,
@@ -406,7 +422,13 @@ private fun TaskItemCard(
                 ActionPill(stringResource(R.string.assistant_tasks_action_open_result), onOpenResult)
             }
             if (task.isAccepted && task.status != TaskStatus.Paused && linuxAvailable) {
-                ActionPill(stringResource(R.string.assistant_tasks_action_check_now), onCheckNow)
+                val runLabel =
+                    if (task.isScheduledDispatch) {
+                        stringResource(R.string.device_control_sched_run_now)
+                    } else {
+                        stringResource(R.string.assistant_tasks_action_check_now)
+                    }
+                ActionPill(runLabel, onCheckNow)
             }
             if (task.status == TaskStatus.Paused) {
                 ActionPill(stringResource(R.string.assistant_tasks_action_resume), onResume)

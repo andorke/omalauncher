@@ -11,6 +11,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import dev.omalauncher.system.devicecontrol.MultiSessionLock
 import dev.omalauncher.system.devicecontrol.SessionLock
 import dev.omalauncher.system.devicecontrol.SwipeGeometry
 import dev.omalauncher.system.devicecontrol.WindowFilter
@@ -404,6 +405,7 @@ class PhoneControlService : AccessibilityService() {
     companion object {
         internal val current = AtomicReference<PhoneControlService?>(null)
         val sessionLock = SessionLock()
+        val virtualSessionLock = MultiSessionLock(MultiSessionLock.DEFAULT_MAX_CONCURRENT)
         private const val SCREENSHOT_TIMEOUT_MS = 5_000L
 
         fun acquireSessionLock(owner: String): Boolean = sessionLock.acquire(owner)
@@ -412,6 +414,12 @@ class PhoneControlService : AccessibilityService() {
             sessionLock.release(owner)
         }
 
-        fun hasActiveSessionLock(): Boolean = sessionLock.isLocked()
+        fun acquireVirtualSessionLock(owner: String): Boolean = virtualSessionLock.acquire(owner)
+
+        fun releaseVirtualSessionLock(owner: String) {
+            virtualSessionLock.release(owner)
+        }
+
+        fun hasActiveSessionLock(): Boolean = sessionLock.isLocked() || virtualSessionLock.isLocked()
     }
 }

@@ -183,7 +183,6 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
-import dev.omalauncher.ui.VirtualScreenLiveChip
 import dev.omalauncher.ui.card
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.AgentDeckStatusBar
@@ -422,11 +421,6 @@ fun VoiceScreen(
                     }
                 }
             }
-
-            VirtualScreenLiveChip(
-                deviceControl = deviceControl,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            )
 
             if (installing != null) {
                 val state = session.installState

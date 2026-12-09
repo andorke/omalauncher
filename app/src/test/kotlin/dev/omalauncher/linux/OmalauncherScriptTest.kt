@@ -186,8 +186,13 @@ class OmalauncherScriptTest {
         assertEquals(0, run("tasks", "stop", "t2").code)
         assertEquals(listOf("tasks", "stop", "t2"), received)
 
+        answer = { "ok\n{\"scheduled\":true,\"id\":\"sched-1\"}" }
+        val scheduleRun = run("tasks", "schedule", "Купи молоко", "--in", "15m", "--device", "--agent", "claude")
+        assertEquals(0, scheduleRun.code)
+        assertEquals(listOf("tasks", "schedule", "Купи молоко", "--in", "15m", "--device", "--agent", "claude"), received)
+
         received = null
-        for (bad in listOf(arrayOf("tasks"), arrayOf("tasks", "list", "extra"), arrayOf("tasks", "show"), arrayOf("tasks", "watch"), arrayOf("tasks", "pause"), arrayOf("tasks", "stop"), arrayOf("tasks", "delete", "t1"), arrayOf("tasks", "enable"))) {
+        for (bad in listOf(arrayOf("tasks"), arrayOf("tasks", "list", "extra"), arrayOf("tasks", "show"), arrayOf("tasks", "watch"), arrayOf("tasks", "schedule"), arrayOf("tasks", "pause"), arrayOf("tasks", "stop"), arrayOf("tasks", "delete", "t1"), arrayOf("tasks", "enable"))) {
             assertEquals(bad.joinToString(" "), 2, run(*bad).code)
         }
         assertEquals(null, received)

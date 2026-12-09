@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">full screen</string>
     <string name="device_control_viewer_minimize">minimize</string>
     <string name="device_control_viewer_dock_toggle">toggle controls</string>
+    <string name="device_control_notif_show_orb">show orb</string>
+    <string name="device_control_notif_multi_title">%1$d virtual screens</string>
+    <string name="device_control_bubble_hide_to_shade">hide to shade</string>
+    <string name="device_control_bubble_collapse">collapse to orb</string>
+    <string name="device_control_bubble_stop_all">stop all</string>
+    <string name="device_control_screen_n">screen %1$d</string>
+    <string name="device_control_deck_vd_working">virtual screen</string>
+    <string name="device_control_sched_channel">scheduled tasks</string>
+    <string name="device_control_sched_channel_desc">reminders when a scheduled agent task is ready to run</string>
+    <string name="device_control_sched_ready_title">ready to run</string>
+    <string name="device_control_sched_waiting_unlock">unlock to run on virtual screen</string>
+    <string name="device_control_sched_run_now">run now</string>
+    <string name="device_control_sched_snooze_15m">+15 min</string>
+    <string name="device_control_sched_cancel">cancel</string>
+    <string name="device_control_sched_badge">scheduled · %1$s</string>
 </resources>

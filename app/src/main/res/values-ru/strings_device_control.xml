@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">весь экран</string>
     <string name="device_control_viewer_minimize">свернуть</string>
     <string name="device_control_viewer_dock_toggle">панель управления</string>
+    <string name="device_control_notif_show_orb">показать шар</string>
+    <string name="device_control_notif_multi_title">виртуальные экраны (%1$d)</string>
+    <string name="device_control_bubble_hide_to_shade">скрыть в шторку</string>
+    <string name="device_control_bubble_collapse">свернуть в шар</string>
+    <string name="device_control_bubble_stop_all">остановить все</string>
+    <string name="device_control_screen_n">экран %1$d</string>
+    <string name="device_control_deck_vd_working">виртуальный экран</string>
+    <string name="device_control_sched_channel">отложенные задачи</string>
+    <string name="device_control_sched_channel_desc">уведомления о готовности отложенных задач агента</string>
+    <string name="device_control_sched_ready_title">пора выполнить задачу</string>
+    <string name="device_control_sched_waiting_unlock">разблокируй экран для запуска</string>
+    <string name="device_control_sched_run_now">запустить</string>
+    <string name="device_control_sched_snooze_15m">+15 мин</string>
+    <string name="device_control_sched_cancel">отменить</string>
+    <string name="device_control_sched_badge">запланировано · %1$s</string>
 </resources>

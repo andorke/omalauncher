@@ -170,7 +170,6 @@ import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.Symbol
-import dev.omalauncher.ui.VirtualScreenLiveChip
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
 import dev.omalauncher.ui.home.openui.OpenUiContinueSubmission
@@ -496,11 +495,6 @@ fun AgentDeckView(
                     },
                 )
             }
-
-            VirtualScreenLiveChip(
-                deviceControl = deviceControl,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            )
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Surface(
@@ -1204,6 +1198,18 @@ fun AgentDeckView(
                         },
                     )
                 }
+
+                val portalBottomPad = with(density) { imeOverlapPx().coerceAtLeast(0).toDp() } + 10.dp
+                DeckVirtualScreenPortal(
+                    deviceControl = deviceControl,
+                    motionVisible = deckMotionVisible,
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, bottom = portalBottomPad)
+                            .zIndex(3.6f),
+                )
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = linkMissingToast,

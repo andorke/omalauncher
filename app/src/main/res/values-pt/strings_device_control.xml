@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">tela cheia</string>
     <string name="device_control_viewer_minimize">minimizar</string>
     <string name="device_control_viewer_dock_toggle">alternar controles</string>
+    <string name="device_control_notif_show_orb">mostrar esfera</string>
+    <string name="device_control_notif_multi_title">%1$d telas virtuais</string>
+    <string name="device_control_bubble_hide_to_shade">ocultar na notificação</string>
+    <string name="device_control_bubble_collapse">recolher para esfera</string>
+    <string name="device_control_bubble_stop_all">parar tudo</string>
+    <string name="device_control_screen_n">tela %1$d</string>
+    <string name="device_control_deck_vd_working">tela virtual</string>
+    <string name="device_control_sched_channel">tarefas agendadas</string>
+    <string name="device_control_sched_channel_desc">lembretes quando uma tarefa agendada estiver pronta</string>
+    <string name="device_control_sched_ready_title">pronta para executar</string>
+    <string name="device_control_sched_waiting_unlock">desbloqueie para rodar na tela virtual</string>
+    <string name="device_control_sched_run_now">executar</string>
+    <string name="device_control_sched_snooze_15m">+15 min</string>
+    <string name="device_control_sched_cancel">cancelar</string>
+    <string name="device_control_sched_badge">agendada · %1$s</string>
 </resources>

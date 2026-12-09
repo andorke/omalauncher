@@ -126,6 +126,7 @@ class ControlBubbleView(
     private var themeAccentRgb = floatArrayOf(0.478f, 0.635f, 0.969f)
     private var stops = GeminiEdgeShaders.resolvePalette(palette, themeAccentRgb)
     private var state = DeviceSessionUiState()
+    private var activeVirtualCount = 1
     private var iconBitmap: Bitmap = OverlayAppVisuals.appSquircleBitmap(context, "", (32f * density).roundToInt())
     private var loadedPackage: String? = null
     private var expanded = false
@@ -273,8 +274,12 @@ class ControlBubbleView(
         invalidate()
     }
 
-    fun updateState(next: DeviceSessionUiState) {
+    fun updateState(
+        next: DeviceSessionUiState,
+        virtualCount: Int = 1,
+    ) {
         state = next
+        activeVirtualCount = virtualCount.coerceAtLeast(1)
         val pkg = next.currentPackage.trim()
         if (loadedPackage != pkg) {
             loadedPackage = pkg
@@ -288,6 +293,24 @@ class ControlBubbleView(
             scheduleIdleDim()
         }
         invalidate()
+    }
+
+    fun playMultiAddPulse() {
+        wakeFromIdle()
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        animate().cancel()
+        animate()
+            .scaleX(1.18f)
+            .scaleY(1.18f)
+            .setDuration(140L)
+            .withEndAction {
+                animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(220L)
+                    .start()
+            }
+            .start()
     }
 
     fun clampToVisibleBounds() {
@@ -413,9 +436,7 @@ class ControlBubbleView(
                 shader.setLocalMatrix(gradientMatrix)
                 ringPaint.shader = shader
             }
-            val safeMax = state.maxSteps.coerceAtLeast(1)
-            val sweep = (65f + (state.step.coerceAtMost(safeMax).toFloat() / safeMax) * 245f).coerceIn(75f, 330f)
-            canvas.drawArc(ringRect, ringAngleDeg - 90f, sweep, false, ringPaint)
+            canvas.drawCircle(cx, cy, ringR, ringPaint)
         }
 
         val iconHalf = 15.5f * density
@@ -424,29 +445,31 @@ class ControlBubbleView(
             canvas.drawBitmap(iconBitmap, null, iconDestRect, bitmapPaint)
         }
 
-        val badgeText =
+        val badgeText: String? =
             when {
                 state.pendingApproval != null -> "!"
                 state.pendingQuestion != null || state.heldForChat -> "?"
                 isPaused -> "⏸"
-                state.step > 0 -> "${state.step}"
-                else -> "✦"
+                activeVirtualCount > 1 -> "$activeVirtualCount"
+                else -> null
             }
-        val badgeR = 9.5f * density
-        val bx = cx + orbRadius * 0.68f
-        val by = cy + orbRadius * 0.68f
-        badgeFillPaint.color =
-            when {
-                isAmber -> Color.rgb(245, 158, 11)
-                isPaused -> Color.rgb(34, 197, 94)
-                else -> Color.rgb(77, 142, 255)
-            }
-        canvas.drawCircle(bx, by, badgeR, badgeFillPaint)
-        canvas.drawCircle(bx, by, badgeR, badgeBorderPaint)
-        badgeTextPaint.color = if (isAmber || isPaused) Color.rgb(12, 16, 24) else Color.WHITE
-        val fm = badgeTextPaint.fontMetrics
-        val baseline = by - (fm.ascent + fm.descent) * 0.5f
-        canvas.drawText(badgeText, bx, baseline, badgeTextPaint)
+        if (badgeText != null) {
+            val badgeR = 9.2f * density
+            val bx = cx + orbRadius * 0.68f
+            val by = cy + orbRadius * 0.68f
+            badgeFillPaint.color =
+                when {
+                    isAmber -> Color.rgb(245, 158, 11)
+                    isPaused -> Color.rgb(34, 197, 94)
+                    else -> Color.rgb(77, 142, 255)
+                }
+            canvas.drawCircle(bx, by, badgeR, badgeFillPaint)
+            canvas.drawCircle(bx, by, badgeR, badgeBorderPaint)
+            badgeTextPaint.color = if (isAmber || isPaused) Color.rgb(12, 16, 24) else Color.WHITE
+            val fm = badgeTextPaint.fontMetrics
+            val baseline = by - (fm.ascent + fm.descent) * 0.5f
+            canvas.drawText(badgeText, bx, baseline, badgeTextPaint)
+        }
     }
 
     override fun performClick(): Boolean {
@@ -467,7 +490,7 @@ class ControlBubbleView(
                 downRawY = event.rawY
                 startWindowX = windowX
                 startWindowY = windowY
-                animate().scaleX(0.92f).scaleY(0.92f).setDuration(110L).start()
+                animate().scaleX(0.90f).scaleY(0.90f).setDuration(90L).start()
                 mainHandler.removeCallbacks(longPressRunnable)
                 mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
                 return true

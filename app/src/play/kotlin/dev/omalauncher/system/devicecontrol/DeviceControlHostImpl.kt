@@ -1,6 +1,7 @@
 package dev.omalauncher.system.devicecontrol
 
 import android.content.Context
+import android.graphics.Bitmap
 import dev.omalauncher.apps.AndroidAppCatalog
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.system.ShizukuHost
@@ -19,9 +20,13 @@ class DeviceControlHostImpl(
     @Suppress("UNUSED_PARAMETER") onMainSessionStart: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onMainSessionEnd: () -> Unit = {},
 ) : DeviceControlHost {
+    private val emptyFrameFlow: StateFlow<Bitmap?> = MutableStateFlow<Bitmap?>(null).asStateFlow()
+
     override val available: Boolean = false
 
     override val state: StateFlow<DeviceSessionUiState> = MutableStateFlow(DeviceSessionUiState()).asStateFlow()
+
+    override val sessionsState: StateFlow<DeviceControlUiState> = MutableStateFlow(DeviceControlUiState()).asStateFlow()
 
     override suspend fun handleMcp(
         clientPid: String,
@@ -50,6 +55,20 @@ class DeviceControlHostImpl(
     override fun cancelActiveSession() = Unit
 
     override fun openViewer() = Unit
+
+    override fun openViewer(sessionId: String?) = Unit
+
+    override fun pauseSession(sessionId: String?) = Unit
+
+    override fun resumeSession(sessionId: String?) = Unit
+
+    override fun stopSession(sessionId: String?) = Unit
+
+    override fun focusSession(sessionId: String) = Unit
+
+    override fun showBubble() = Unit
+
+    override fun framesFlow(sessionId: String): StateFlow<Bitmap?> = emptyFrameFlow
 
     override suspend fun runDiagnostic(): DiagnosticResult =
         DiagnosticResult(

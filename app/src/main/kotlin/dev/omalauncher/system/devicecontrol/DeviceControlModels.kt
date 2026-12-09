@@ -1,7 +1,10 @@
 package dev.omalauncher.system.devicecontrol
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.Stable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class DisplayMode {
     Auto,
@@ -103,6 +106,8 @@ data class PendingQuestion(
 )
 
 data class DeviceSessionUiState(
+    val sessionId: String = "",
+    val displayId: Int? = null,
     val active: Boolean = false,
     val mode: DisplayMode = DisplayMode.Auto,
     val phase: OverlayPhase = OverlayPhase.Idle,
@@ -112,6 +117,7 @@ data class DeviceSessionUiState(
     val thought: String = "",
     val currentPackage: String = "",
     val currentAppLabel: String = "",
+    val screenContext: String = "",
     val actionKind: DeviceActionKind = DeviceActionKind.Starting,
     val actionTarget: String = "",
     val heldForChat: Boolean = false,
@@ -124,6 +130,125 @@ data class DeviceSessionUiState(
     val palette: OverlayPalette = OverlayPalette.Aurora,
     val paletteVersion: Int = 0,
 )
+
+data class DeviceControlUiState(
+    val sessions: List<DeviceSessionUiState> = emptyList(),
+    val focusedSessionId: String? = null,
+    val palette: OverlayPalette = OverlayPalette.Aurora,
+    val paletteVersion: Int = 0,
+) {
+    val focused: DeviceSessionUiState
+        get() =
+            sessions.firstOrNull { it.sessionId == focusedSessionId }
+                ?: sessions.firstOrNull()
+                ?: DeviceSessionUiState(palette = palette, paletteVersion = paletteVersion)
+
+    val virtualSessions: List<DeviceSessionUiState>
+        get() =
+            sessions.filter {
+                it.active &&
+                    it.mode == DisplayMode.Virtual &&
+                    it.phase != OverlayPhase.Exit &&
+                    it.phase != OverlayPhase.Idle
+            }
+
+    val mainSession: DeviceSessionUiState?
+        get() =
+            sessions.firstOrNull {
+                it.active &&
+                    it.mode == DisplayMode.Main &&
+                    it.phase != OverlayPhase.Exit &&
+                    it.phase != OverlayPhase.Idle
+            }
+
+    val hasActiveSession: Boolean
+        get() = sessions.any { it.active && it.phase != OverlayPhase.Exit && it.phase != OverlayPhase.Idle }
+}
+
+object ScreenContextExtractor {
+    private const val MAX_CONTEXT_LENGTH = 26
+    private val IGNORED_LABELS =
+        setOf(
+            "back",
+            "navigate up",
+            "close",
+            "dismiss",
+            "more options",
+            "menu",
+            "cancel",
+            "ok",
+            "назад",
+            "закрыть",
+            "меню",
+            "отмена",
+            "ещё",
+            "еще",
+            "далее",
+        )
+    private val TIME_OR_METRIC = Regex("""^[\d\s:.,%₽$€£+-]+$""")
+
+    fun extract(
+        nodes: Collection<UiNode>,
+        screenHeight: Int,
+        appLabel: String = "",
+    ): String {
+        if (nodes.isEmpty()) return ""
+        val height = screenHeight.coerceAtLeast(1)
+        val topBarLimit = (height * 0.16f).toInt()
+        val upperLimit = (height * 0.28f).toInt()
+        val maxHeaderH = (height * 0.12f).toInt().coerceAtLeast(48)
+        val normalizedApp = appLabel.trim().lowercase()
+
+        var bestLabel = ""
+        var bestScore = 39
+        for (node in nodes) {
+            if (node.isPassword || node.editable) continue
+            val raw =
+                node.text?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: node.desc?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: continue
+            val clean = raw.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+            if (clean.length < 2 || clean.length > 48) continue
+            if (TIME_OR_METRIC.matches(clean)) continue
+            if (!clean.any { it.isLetter() }) continue
+            val lower = clean.lowercase()
+            if (lower in IGNORED_LABELS) continue
+            if (normalizedApp.isNotEmpty() && lower == normalizedApp) continue
+
+            val b = node.bounds
+            var score = 0
+            val idLower = node.viewId.orEmpty().lowercase()
+            val isTitleId = "title" in idLower || "header" in idLower || "toolbar" in idLower || "heading" in idLower
+            if (b.y in 0..topBarLimit && b.h in 10..maxHeaderH) {
+                score += 55
+                if (!node.clickable) score += 25
+                if (isTitleId) score += 20
+            } else if (b.y in 0..upperLimit && !node.clickable && b.h in 20..maxHeaderH) {
+                score += 42
+                if (isTitleId) score += 20
+            }
+            if (node.checked == true && b.y >= (height * 0.72f).toInt()) {
+                score += 50
+            }
+            if (score <= 0) continue
+            if (clean.length in 3..22) {
+                score += 12
+            } else if (clean.length > 30) {
+                score -= 18
+            }
+            if (score > bestScore) {
+                bestScore = score
+                bestLabel = clean
+            }
+        }
+        if (bestLabel.isEmpty()) return ""
+        return if (bestLabel.length <= MAX_CONTEXT_LENGTH) {
+            bestLabel
+        } else {
+            bestLabel.take(MAX_CONTEXT_LENGTH - 1).trimEnd() + "…"
+        }
+    }
+}
 
 data class DiagnosticResult(
     val ok: Boolean,
@@ -226,6 +351,8 @@ interface DeviceMcpDispatcher {
 interface DeviceControlHost {
     val available: Boolean
     val state: StateFlow<DeviceSessionUiState>
+    val sessionsState: StateFlow<DeviceControlUiState>
+        get() = MutableStateFlow(DeviceControlUiState()).asStateFlow()
 
     suspend fun handleMcp(
         clientPid: String,
@@ -238,6 +365,24 @@ interface DeviceControlHost {
     fun cancelActiveSession()
 
     fun openViewer()
+
+    fun openViewer(sessionId: String?) {
+        openViewer()
+    }
+
+    fun pauseSession(sessionId: String? = null) {}
+
+    fun resumeSession(sessionId: String? = null) {}
+
+    fun stopSession(sessionId: String? = null) {
+        cancelActiveSession()
+    }
+
+    fun focusSession(sessionId: String) {}
+
+    fun showBubble() {}
+
+    fun framesFlow(sessionId: String): StateFlow<Bitmap?> = MutableStateFlow<Bitmap?>(null).asStateFlow()
 
     suspend fun runDiagnostic(): DiagnosticResult
 }

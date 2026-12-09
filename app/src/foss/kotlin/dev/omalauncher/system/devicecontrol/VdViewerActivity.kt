@@ -211,6 +211,9 @@ class VdViewerActivity : ComponentActivity() {
             finish()
             return
         }
+        intent?.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }?.let { sid ->
+            bridge.focusSession(sid)
+        }
         setContent {
             LauncherDirection {
                 VdViewerScreen(
@@ -221,22 +224,43 @@ class VdViewerActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }?.let { sid ->
+            VdSessionBridgeHolder.current?.focusSession(sid)
+        }
+    }
+
     companion object {
         private const val REQUEST_CODE = 1004
+        private const val EXTRA_SESSION_ID = "dev.omalauncher.extra.VD_SESSION_ID"
         internal const val EXIT_FINISH_DELAY_MS = (GeminiEdgeShaders.EXIT_DURATION_SEC * 1000f).toLong()
 
-        fun open(context: Context) {
+        fun open(
+            context: Context,
+            sessionId: String? = null,
+        ) {
             val intent =
                 Intent(context, VdViewerActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    if (!sessionId.isNullOrBlank()) {
+                        putExtra(EXTRA_SESSION_ID, sessionId)
+                    }
                 }
             runCatching { context.startActivity(intent) }
         }
 
-        fun pendingIntent(context: Context): PendingIntent {
+        fun pendingIntent(
+            context: Context,
+            sessionId: String? = null,
+        ): PendingIntent {
             val intent =
                 Intent(context, VdViewerActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    if (!sessionId.isNullOrBlank()) {
+                        putExtra(EXTRA_SESSION_ID, sessionId)
+                    }
                 }
             return PendingIntent.getActivity(
                 context,
@@ -283,7 +307,15 @@ private fun VdViewerScreen(
     bridge: VdSessionBridge,
     onMinimize: () -> Unit,
 ) {
-    val uiState by bridge.state.collectAsStateWithLifecycle()
+    val sessionsUi by bridge.sessionsState.collectAsStateWithLifecycle()
+    val virtualSessions = sessionsUi.virtualSessions
+    val uiState =
+        virtualSessions.firstOrNull { it.sessionId == sessionsUi.focusedSessionId }
+            ?: virtualSessions.firstOrNull()
+            ?: sessionsUi.focused
+    val activeSessionId = uiState.sessionId.takeIf { it.isNotBlank() }
+    val latestSessionId by rememberUpdatedState(activeSessionId)
+    val framesFlow = remember(activeSessionId) { bridge.framesFlow(activeSessionId) }
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
@@ -300,10 +332,10 @@ private fun VdViewerScreen(
     var activeQuestionId by remember { mutableStateOf<String?>(null) }
     val indicatorViewState = remember { mutableStateOf<ActionIndicatorView?>(null) }
     val edgeViewState = remember { mutableStateOf<GeminiEdgeOverlayView?>(null) }
-    var lastTapSeq by remember { mutableIntStateOf(-1) }
-    var lastSwipeSeq by remember { mutableIntStateOf(-1) }
+    var lastTapSeq by remember(activeSessionId) { mutableIntStateOf(-1) }
+    var lastSwipeSeq by remember(activeSessionId) { mutableIntStateOf(-1) }
 
-    val spec = bridge.displaySpec()
+    val spec = bridge.displaySpec(activeSessionId)
     val displayW = frameWidth.takeIf { it > 0 } ?: spec?.width ?: DeviceControlSession.DEFAULT_SCREEN_WIDTH
     val displayH = frameHeight.takeIf { it > 0 } ?: spec?.height ?: DeviceControlSession.DEFAULT_SCREEN_HEIGHT
     val manualMode = uiState.paused || uiState.phase == OverlayPhase.Manual
@@ -330,9 +362,10 @@ private fun VdViewerScreen(
     val triggerHandOff: () -> Unit = {
         if (!handingOff) {
             handingOff = true
+            val sid = latestSessionId
             scope.launch {
                 try {
-                    bridge.handOffToMainAndAwait()
+                    bridge.handOffToMainAndAwait(sid)
                 } finally {
                     onMinimize()
                 }
@@ -343,7 +376,7 @@ private fun VdViewerScreen(
     val ensurePausedForInput: () -> Unit = {
         if (!latestManualMode) {
             hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            bridge.onPause()
+            bridge.onPause(latestSessionId)
         }
     }
 
@@ -507,7 +540,8 @@ private fun VdViewerScreen(
                                 if (mapped != null) {
                                     ensurePausedForInput()
                                     indicatorViewState.value?.showTap(startPos.x, startPos.y)
-                                    scope.launch { bridge.manualTap(mapped.first, mapped.second) }
+                                    val sid = latestSessionId
+                                    scope.launch { bridge.manualTap(sid, mapped.first, mapped.second) }
                                 }
                             } else {
                                 val p1 =
@@ -544,8 +578,9 @@ private fun VdViewerScreen(
                                     val endX = clampedEndView?.first ?: lastPos.x
                                     val endY = clampedEndView?.second ?: lastPos.y
                                     indicatorViewState.value?.showSwipe(startPos.x, startPos.y, endX, endY)
+                                    val sid = latestSessionId
                                     scope.launch {
-                                        bridge.manualSwipe(p1.first, p1.second, p2.first, p2.second, elapsedMs)
+                                        bridge.manualSwipe(sid, p1.first, p1.second, p2.first, p2.second, elapsedMs)
                                     }
                                 }
                             }
@@ -554,7 +589,7 @@ private fun VdViewerScreen(
             contentAlignment = Alignment.Center,
         ) {
             ViewerFrameLayer(
-                frames = bridge.frames,
+                frames = framesFlow,
                 onFrameSizeChanged = { w, h ->
                     frameWidth = w
                     frameHeight = h
@@ -609,92 +644,171 @@ private fun VdViewerScreen(
                 manualMode -> Color(0x7022C55E)
                 else -> Color(0x40FFFFFF)
             }
+        val locationBadge =
+            remember(uiState.currentAppLabel, uiState.screenContext) {
+                val app = uiState.currentAppLabel.trim()
+                val ctx = uiState.screenContext.trim()
+                when {
+                    app.isNotEmpty() && ctx.isNotEmpty() && !ctx.equals(app, ignoreCase = true) -> "$app · $ctx"
+                    app.isNotEmpty() -> app
+                    ctx.isNotEmpty() -> ctx
+                    else -> ""
+                }
+            }
         val topHeadline =
             when {
                 uiState.heldForChat -> uiState.heldQuestion.ifBlank { stringResource(R.string.device_control_notif_waiting_chat) }
                 manualMode -> stringResource(R.string.device_control_manual_banner)
+                locationBadge.isNotEmpty() -> locationBadge
                 else -> viewerActionLine(uiState)
             }
         val minimizeDesc = stringResource(R.string.device_control_viewer_minimize)
 
-        Row(
+        Column(
             modifier =
                 Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 8.dp, start = 14.dp, end = 14.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xE60C101A))
-                    .border(1.dp, topBorderColor, CircleShape)
-                    .then(
-                        if (uiState.heldForChat) {
-                            Modifier.clickable(onClick = openChatAndClose)
-                        } else {
-                            Modifier.blockMirrorTouches()
-                        },
-                    )
-                    .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(top = 8.dp, start = 14.dp, end = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(modifier = Modifier.size(24.dp)) {
-                Image(
-                    bitmap = appBadgeBitmap,
-                    contentDescription = null,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(7.dp)),
+            Row(
+                modifier =
+                    Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xE60C101A))
+                        .border(1.dp, topBorderColor, CircleShape)
+                        .then(
+                            if (uiState.heldForChat) {
+                                Modifier.clickable(onClick = openChatAndClose)
+                            } else {
+                                Modifier.blockMirrorTouches()
+                            },
+                        )
+                        .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(modifier = Modifier.size(24.dp)) {
+                    Image(
+                        bitmap = appBadgeBitmap,
+                        contentDescription = null,
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(7.dp)),
+                    )
+                    Box(
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(topDotColor)
+                                .border(1.5.dp, Color(0xFF0C101A), CircleShape),
+                    )
+                }
+
+                BasicText(
+                    text = topHeadline,
+                    style =
+                        Mono.copy(
+                            color = if (uiState.heldForChat) Color(0xFFFEF3C7) else Color(0xFFF3F4F8),
+                            fontSize = TextSize.Small,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
+
                 Box(
                     modifier =
                         Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(8.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
-                            .background(topDotColor)
-                            .border(1.5.dp, Color(0xFF0C101A), CircleShape),
-                )
+                            .background(Color(0x1EFFFFFF))
+                            .semantics { contentDescription = minimizeDesc }
+                            .clickable {
+                                hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                onMinimize()
+                            },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_vd_chevron_down),
+                        contentDescription = null,
+                        colorFilter = ColorFilter.tint(Color(0xFFE2E8F0)),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
 
-            BasicText(
-                text = topHeadline,
-                style =
-                    Mono.copy(
-                        color = if (uiState.heldForChat) Color(0xFFFEF3C7) else Color(0xFFF3F4F8),
-                        fontSize = TextSize.Small,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-
-            BasicText(
-                text = stringResource(R.string.device_control_step_of, uiState.step, uiState.maxSteps),
-                style = Mono.copy(color = Color(0xFF94A3B8), fontSize = 11.sp),
-                maxLines = 1,
-            )
-
-            Box(
-                modifier =
-                    Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x1EFFFFFF))
-                        .semantics { contentDescription = minimizeDesc }
-                        .clickable {
-                            hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            onMinimize()
-                        },
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_vd_chevron_down),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(Color(0xFFE2E8F0)),
-                    modifier = Modifier.size(16.dp),
-                )
+            if (virtualSessions.size > 1) {
+                Row(
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xCC0C101A))
+                            .border(1.dp, Color(0x2EFFFFFF), CircleShape)
+                            .blockMirrorTouches()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    virtualSessions.forEachIndexed { index, session ->
+                        val selected = session.sessionId == uiState.sessionId
+                        val pillDot =
+                            when {
+                                session.pendingApproval != null || session.pendingQuestion != null || session.heldForChat -> Color(0xFFF59E0B)
+                                session.paused || session.phase == OverlayPhase.Manual -> Color(0xFF22C55E)
+                                else -> Color(0xFF4D8EFF)
+                            }
+                        val label =
+                            session.currentAppLabel.trim()
+                                .ifEmpty { session.goal.trim().take(12) }
+                                .ifEmpty { stringResource(R.string.device_control_screen_n, index + 1) }
+                        Row(
+                            modifier =
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) Color(0x384D8EFF) else Color.Transparent)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) Color(0x997CC4FF) else Color.Transparent,
+                                        shape = CircleShape,
+                                    )
+                                    .clickable {
+                                        hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        indicatorViewState.value?.clear()
+                                        bridge.focusSession(session.sessionId)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(pillDot),
+                            )
+                            BasicText(
+                                text = label,
+                                style =
+                                    Mono.copy(
+                                        color = if (selected) Color(0xFFF4F7FF) else Color(0xFF9FB1D4),
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -715,9 +829,9 @@ private fun VdViewerScreen(
             if (approval != null) {
                 ViewerApprovalCard(
                     approval = approval,
-                    onAllow = { bridge.onApproval(ApprovalOutcome.Allow) },
+                    onAllow = { bridge.onApproval(ApprovalOutcome.Allow, latestSessionId) },
                     onHandOff = triggerHandOff,
-                    onDeny = { bridge.onApproval(ApprovalOutcome.Deny) },
+                    onDeny = { bridge.onApproval(ApprovalOutcome.Deny, latestSessionId) },
                 )
             } else if (question != null) {
                 ViewerQuestionCard(
@@ -726,13 +840,13 @@ private fun VdViewerScreen(
                     onSend = {
                         val trimmed = replyState.text.toString().trim()
                         if (trimmed.isNotEmpty()) {
-                            bridge.onAnswer(trimmed)
+                            bridge.onAnswer(trimmed, latestSessionId)
                             replyState.clearText()
                         }
                     },
                     onStop = {
-                        bridge.onStop()
-                        onMinimize()
+                        bridge.onStop(latestSessionId)
+                        if (virtualSessions.size <= 1) onMinimize()
                     },
                 )
             } else if (keyboardOpen) {
@@ -743,16 +857,19 @@ private fun VdViewerScreen(
                         if (text.isNotEmpty()) {
                             ensurePausedForInput()
                             inputState.clearText()
-                            scope.launch { bridge.manualPasteText(text) }
+                            val sid = latestSessionId
+                            scope.launch { bridge.manualPasteText(sid, text) }
                         }
                     },
                     onEnterKey = {
                         ensurePausedForInput()
-                        scope.launch { bridge.manualKey(KeyEvent.KEYCODE_ENTER) }
+                        val sid = latestSessionId
+                        scope.launch { bridge.manualKey(sid, KeyEvent.KEYCODE_ENTER) }
                     },
                     onBackKey = {
                         ensurePausedForInput()
-                        scope.launch { bridge.manualKey(KeyEvent.KEYCODE_BACK) }
+                        val sid = latestSessionId
+                        scope.launch { bridge.manualKey(sid, KeyEvent.KEYCODE_BACK) }
                     },
                 )
             }
@@ -832,7 +949,7 @@ private fun VdViewerScreen(
                                     onClick = {
                                         hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                                         keyboardOpen = false
-                                        bridge.onResume()
+                                        bridge.onResume(latestSessionId)
                                     },
                                 )
                             }
@@ -845,7 +962,7 @@ private fun VdViewerScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                        bridge.onPause()
+                                        bridge.onPause(latestSessionId)
                                     },
                                 )
                             }
@@ -859,7 +976,8 @@ private fun VdViewerScreen(
                                 fg = Color(0xFFF3F4F8),
                                 onClick = {
                                     hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                                    scope.launch { bridge.manualKey(KeyEvent.KEYCODE_BACK) }
+                                    val sid = latestSessionId
+                                    scope.launch { bridge.manualKey(sid, KeyEvent.KEYCODE_BACK) }
                                 },
                             )
                         }
@@ -893,8 +1011,8 @@ private fun VdViewerScreen(
                             fg = Color(0xFFFCA5A5),
                             onClick = {
                                 hostView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                bridge.onStop()
-                                onMinimize()
+                                bridge.onStop(latestSessionId)
+                                if (virtualSessions.size <= 1) onMinimize()
                             },
                         )
                     }

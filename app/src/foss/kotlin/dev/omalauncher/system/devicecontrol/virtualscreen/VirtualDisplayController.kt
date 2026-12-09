@@ -32,25 +32,38 @@ data class DisplaySpec(
     val refreshRate: Float,
 )
 
+private data class VirtualDisplaySlot(
+    val displayId: Int,
+    val spec: DisplaySpec,
+    val imageReader: ImageReader,
+)
+
 class VirtualDisplayController(
     private val context: Context,
     private val shizuku: ShizukuHost = ShizukuHost(context),
+    private val maxDisplays: Int = MAX_VIRTUAL_DISPLAYS,
 ) {
     private val stateLock = Any()
     private val ioMutex = Mutex()
-    private val generation = AtomicLong(0L)
+    private val destroyGeneration = AtomicLong(0L)
+    private val slots = LinkedHashMap<Int, VirtualDisplaySlot>()
 
-    @Volatile
-    var displayId: Int? = null
-        private set
+    val displayId: Int?
+        get() = synchronized(stateLock) { slots.keys.lastOrNull() }
 
-    @Volatile
-    var displaySpec: DisplaySpec? = null
-        private set
+    val displaySpec: DisplaySpec?
+        get() = synchronized(stateLock) { slots.values.lastOrNull()?.spec }
 
-    @Volatile
-    var imageReader: ImageReader? = null
-        private set
+    val imageReader: ImageReader?
+        get() = synchronized(stateLock) { slots.values.lastOrNull()?.imageReader }
+
+    fun displaySpec(displayId: Int): DisplaySpec? = synchronized(stateLock) { slots[displayId]?.spec }
+
+    fun imageReader(displayId: Int): ImageReader? = synchronized(stateLock) { slots[displayId]?.imageReader }
+
+    fun activeDisplayIds(): List<Int> = synchronized(stateLock) { slots.keys.toList() }
+
+    fun activeCount(): Int = synchronized(stateLock) { slots.size }
 
     private var activeService: IVirtualScreenService? = null
     private var pendingBind: CompletableDeferred<IVirtualScreenService?>? = null
@@ -90,38 +103,41 @@ class VirtualDisplayController(
             }
 
             override fun onServiceDisconnected(name: ComponentName?) {
-                val oldReader: ImageReader?
+                val oldReaders: List<ImageReader>
                 val deferred: CompletableDeferred<IVirtualScreenService?>?
                 synchronized(stateLock) {
                     activeService = null
-                    displayId = null
-                    displaySpec = null
-                    oldReader = imageReader
-                    imageReader = null
+                    oldReaders = slots.values.map { it.imageReader }
+                    slots.clear()
                     deferred = pendingBind.also { pendingBind = null }
                 }
                 deferred?.complete(null)
-                runCatching { oldReader?.close() }
+                oldReaders.forEach { runCatching { it.close() } }
             }
         }
 
     suspend fun create(): Result<Int> {
-        if (synchronized(stateLock) { destroyed }) {
-            return Result.failure(IllegalStateException("virtual display controller destroyed"))
+        val genSnapshot = destroyGeneration.get()
+        synchronized(stateLock) {
+            if (destroyed) {
+                return Result.failure(IllegalStateException("virtual display controller destroyed"))
+            }
+            if (slots.size >= maxDisplays) {
+                return Result.failure(IllegalStateException("maximum virtual displays ($maxDisplays) active"))
+            }
         }
-        val myGen = generation.incrementAndGet()
         val state = shizuku.awaitState()
         if (state != ShizukuState.READY) {
             return Result.failure(IllegalStateException(ShizukuContract.denialMessage(state)))
         }
-        if (generation.get() != myGen) {
+        if (destroyGeneration.get() != genSnapshot) {
             return Result.failure(CancellationException("virtual display creation superseded"))
         }
 
         val service =
-            obtainService(myGen)
+            obtainService(genSnapshot)
                 ?: return Result.failure(
-                    if (generation.get() != myGen) {
+                    if (destroyGeneration.get() != genSnapshot) {
                         CancellationException("virtual display creation superseded")
                     } else {
                         IllegalStateException("failed to bind virtual screen user service")
@@ -130,10 +146,14 @@ class VirtualDisplayController(
 
         return withContext(Dispatchers.IO) {
             ioMutex.withLock {
-                if (generation.get() != myGen || synchronized(stateLock) { destroyed }) {
-                    return@withLock Result.failure(CancellationException("virtual display creation superseded"))
+                synchronized(stateLock) {
+                    if (destroyGeneration.get() != genSnapshot || destroyed) {
+                        return@withLock Result.failure(CancellationException("virtual display creation superseded"))
+                    }
+                    if (slots.size >= maxDisplays) {
+                        return@withLock Result.failure(IllegalStateException("maximum virtual displays ($maxDisplays) active"))
+                    }
                 }
-                closeCurrentDisplayLocked(service, evacuate = false)
                 val spec = resolveDisplaySpec()
                 val reader = ImageReader.newInstance(spec.width, spec.height, PixelFormat.RGBA_8888, MAX_IMAGES)
                 val createdId =
@@ -144,8 +164,10 @@ class VirtualDisplayController(
                         invalidateDeadService(service, error)
                         return@withLock Result.failure(error)
                     }
-                if (generation.get() != myGen) {
-                    runCatching { service.releaseDisplay(false) }
+                if (destroyGeneration.get() != genSnapshot) {
+                    if (createdId > Display.DEFAULT_DISPLAY) {
+                        runCatching { service.releaseDisplay(createdId, false) }
+                    }
                     runCatching { reader.close() }
                     return@withLock Result.failure(CancellationException("virtual display creation superseded"))
                 }
@@ -155,17 +177,15 @@ class VirtualDisplayController(
                 }
                 val committed =
                     synchronized(stateLock) {
-                        if (generation.get() != myGen || destroyed) {
+                        if (destroyGeneration.get() != genSnapshot || destroyed || slots.size >= maxDisplays) {
                             false
                         } else {
-                            displayId = createdId
-                            displaySpec = spec
-                            imageReader = reader
+                            slots[createdId] = VirtualDisplaySlot(createdId, spec, reader)
                             true
                         }
                     }
                 if (!committed) {
-                    runCatching { service.releaseDisplay(false) }
+                    runCatching { service.releaseDisplay(createdId, false) }
                     runCatching { reader.close() }
                     return@withLock Result.failure(CancellationException("virtual display creation superseded"))
                 }
@@ -175,12 +195,38 @@ class VirtualDisplayController(
     }
 
     suspend fun teardown(evacuate: Boolean) {
-        generation.incrementAndGet()
+        val targetId = displayId ?: return
+        teardown(targetId, evacuate)
+    }
+
+    suspend fun teardown(
+        displayId: Int,
+        evacuate: Boolean,
+    ) {
+        withContext(Dispatchers.IO) {
+            ioMutex.withLock {
+                val svc = synchronized(stateLock) { activeService }
+                closeDisplayLocked(svc, displayId, evacuate)
+            }
+        }
+    }
+
+    suspend fun teardownAll(evacuate: Boolean) {
+        destroyGeneration.incrementAndGet()
         cancelPendingBind()
         withContext(Dispatchers.IO) {
             ioMutex.withLock {
                 val svc = synchronized(stateLock) { activeService }
-                closeCurrentDisplayLocked(svc, evacuate)
+                val removed =
+                    synchronized(stateLock) {
+                        val all = slots.values.toList()
+                        slots.clear()
+                        all
+                    }
+                if (svc != null) {
+                    runCatching { svc.releaseAll(evacuate) }
+                }
+                removed.forEach { runCatching { it.imageReader.close() } }
             }
         }
     }
@@ -188,7 +234,16 @@ class VirtualDisplayController(
     suspend fun tap(
         x: Int,
         y: Int,
-    ): Boolean = invokeInput { it.tap(x, y) }
+    ): Boolean {
+        val id = displayId ?: return false
+        return tap(id, x, y)
+    }
+
+    suspend fun tap(
+        displayId: Int,
+        x: Int,
+        y: Int,
+    ): Boolean = invokeInput(displayId) { it.tap(displayId, x, y) }
 
     suspend fun swipe(
         x1: Int,
@@ -196,33 +251,59 @@ class VirtualDisplayController(
         x2: Int,
         y2: Int,
         durationMs: Long,
-    ): Boolean = invokeInput { it.swipe(x1, y1, x2, y2, durationMs) }
+    ): Boolean {
+        val id = displayId ?: return false
+        return swipe(id, x1, y1, x2, y2, durationMs)
+    }
 
-    suspend fun key(keyCode: Int): Boolean = invokeInput { it.key(keyCode) }
+    suspend fun swipe(
+        displayId: Int,
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Long,
+    ): Boolean = invokeInput(displayId) { it.swipe(displayId, x1, y1, x2, y2, durationMs) }
 
-    suspend fun pasteText(text: String): Boolean = invokeInput { it.pasteText(text) }
+    suspend fun key(keyCode: Int): Boolean {
+        val id = displayId ?: return false
+        return key(id, keyCode)
+    }
+
+    suspend fun key(
+        displayId: Int,
+        keyCode: Int,
+    ): Boolean = invokeInput(displayId) { it.key(displayId, keyCode) }
+
+    suspend fun pasteText(text: String): Boolean {
+        val id = displayId ?: return false
+        return pasteText(id, text)
+    }
+
+    suspend fun pasteText(
+        displayId: Int,
+        text: String,
+    ): Boolean = invokeInput(displayId) { it.pasteText(displayId, text) }
 
     suspend fun setClipboard(text: String): Boolean = invokeServiceCall { it.setClipboard(text) }
 
     fun destroy() {
-        generation.incrementAndGet()
-        val (svc, reader, pending) =
+        destroyGeneration.incrementAndGet()
+        val (svc, readers, pending) =
             synchronized(stateLock) {
                 destroyed = true
                 val currentSvc = activeService
-                val currentReader = imageReader
+                val currentReaders = slots.values.map { it.imageReader }
                 val currentPending = pendingBind
                 activeService = null
-                displayId = null
-                displaySpec = null
-                imageReader = null
+                slots.clear()
                 pendingBind = null
-                Triple(currentSvc, currentReader, currentPending)
+                Triple(currentSvc, currentReaders, currentPending)
             }
         pending?.complete(null)
-        runCatching { reader?.close() }
+        readers.forEach { runCatching { it.close() } }
         val cleanup = {
-            runCatching { svc?.releaseDisplay(false) }
+            runCatching { svc?.releaseAll(false) }
             runCatching { Shizuku.unbindUserService(serviceArgs, serviceConnection, true) }
             Unit
         }
@@ -233,8 +314,12 @@ class VirtualDisplayController(
         }
     }
 
-    private suspend fun invokeInput(block: (IVirtualScreenService) -> Boolean): Boolean {
-        if (displayId == null) return false
+    private suspend fun invokeInput(
+        displayId: Int,
+        block: (IVirtualScreenService) -> Boolean,
+    ): Boolean {
+        val exists = synchronized(stateLock) { slots.containsKey(displayId) }
+        if (!exists) return false
         return invokeServiceCall(block)
     }
 
@@ -249,22 +334,16 @@ class VirtualDisplayController(
         }
     }
 
-    private fun closeCurrentDisplayLocked(
+    private fun closeDisplayLocked(
         svc: IVirtualScreenService?,
+        displayId: Int,
         evacuate: Boolean,
     ) {
-        val reader =
-            synchronized(stateLock) {
-                val current = imageReader
-                displayId = null
-                displaySpec = null
-                imageReader = null
-                current
-            }
-        if (svc != null) {
-            runCatching { svc.releaseDisplay(evacuate) }
+        val slot = synchronized(stateLock) { slots.remove(displayId) }
+        if (svc != null && displayId > Display.DEFAULT_DISPLAY) {
+            runCatching { svc.releaseDisplay(displayId, evacuate) }
         }
-        runCatching { reader?.close() }
+        runCatching { slot?.imageReader?.close() }
     }
 
     private fun aliveService(): IVirtualScreenService? {
@@ -328,7 +407,7 @@ class VirtualDisplayController(
                 if (pendingBind === deferred) pendingBind = null
                 destroyed
             }
-        if (isDestroyedNow || generation.get() != expectedGen) {
+        if (isDestroyedNow || destroyGeneration.get() != expectedGen) {
             return null
         }
         if (service == null) {
@@ -373,6 +452,7 @@ class VirtualDisplayController(
 
     companion object {
         const val BIND_TIMEOUT_MS = 10_000L
+        const val MAX_VIRTUAL_DISPLAYS = 3
         private const val PROCESS_SUFFIX = "vscreen"
         private const val SERVICE_TAG = "omalauncher-vscreen"
         private const val MAX_IMAGES = 2

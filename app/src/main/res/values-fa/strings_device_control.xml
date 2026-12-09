@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">تمام‌صفحه</string>
     <string name="device_control_viewer_minimize">کوچک کردن</string>
     <string name="device_control_viewer_dock_toggle">تغییر وضعیت کنترل‌ها</string>
+    <string name="device_control_notif_show_orb">نمایش گوی</string>
+    <string name="device_control_notif_multi_title">%1$d صفحه مجازی</string>
+    <string name="device_control_bubble_hide_to_shade">پنهان در اعلان</string>
+    <string name="device_control_bubble_collapse">جمع کردن به گوی</string>
+    <string name="device_control_bubble_stop_all">توقف همه</string>
+    <string name="device_control_screen_n">صفحه %1$d</string>
+    <string name="device_control_deck_vd_working">صفحه مجازی</string>
+    <string name="device_control_sched_channel">کارهای زمان‌بندی‌شده</string>
+    <string name="device_control_sched_channel_desc">یادآوری هنگام آماده بودن کار زمان‌بندی‌شده</string>
+    <string name="device_control_sched_ready_title">آماده اجرا</string>
+    <string name="device_control_sched_waiting_unlock">برای اجرا روی صفحه مجازی قفل را باز کنید</string>
+    <string name="device_control_sched_run_now">اجرا</string>
+    <string name="device_control_sched_snooze_15m">+15 دقیقه</string>
+    <string name="device_control_sched_cancel">لغو</string>
+    <string name="device_control_sched_badge">زمان‌بندی‌شده · %1$s</string>
 </resources>

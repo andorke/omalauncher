@@ -379,9 +379,12 @@ class VdViewerMappingTest {
         assertFalse(stepModel.indeterminate)
         assertEquals(20, stepModel.progress)
         assertEquals(80, stepModel.maxProgress)
-        assertEquals("5/20", stepModel.shortCriticalText)
+        assertEquals("✦", stepModel.shortCriticalText)
         assertEquals(3, stepModel.milestonePositions.size)
         assertTrue(stepModel.milestonePositions.all { it in 1 until stepModel.maxProgress })
+
+        val multiStepModel = VdProgressModel.build(stepPlan.copy(activeCount = 2), floatArrayOf(0.52f, 0.81f, 0.82f))
+        assertEquals("2×", multiStepModel.shortCriticalText)
 
         val approvalPlan =
             VdNotificationPlanner.plan(
@@ -447,5 +450,55 @@ class VdViewerMappingTest {
         val themeModel = VdProgressModel.build(themePlan, floatArrayOf(0.9f, 0.3f, 0.2f))
         assertTrue(themeModel.progress >= 4)
         assertTrue(themeModel.accentArgb != stepModel.accentArgb)
+    }
+
+    @Test
+    fun notificationPlannerIsExclusiveWithBubbleAndSummarizesMultipleVirtualDisplays() {
+        val s1 =
+            DeviceSessionUiState(
+                sessionId = "s-1",
+                displayId = 10,
+                active = true,
+                mode = DisplayMode.Virtual,
+                phase = OverlayPhase.Processing,
+                currentAppLabel = "Самокат",
+                screenContext = "Корзина",
+            )
+        val s2 =
+            DeviceSessionUiState(
+                sessionId = "s-2",
+                displayId = 11,
+                active = true,
+                mode = DisplayMode.Virtual,
+                phase = OverlayPhase.AwaitingUser,
+                currentAppLabel = "Ozon",
+                pendingApproval = PendingApproval("w-pay", "Оплатить", "ru.ozon.app", true),
+            )
+        val multiUi = DeviceControlUiState(sessions = listOf(s1, s2), focusedSessionId = "s-1")
+
+        assertFalse(VdNotificationPlanner.plan(multiUi, bubbleHiddenInShade = false, overlayAvailable = true, screenLocked = false).active)
+
+        val lockedUrgent = VdNotificationPlanner.plan(multiUi, bubbleHiddenInShade = false, overlayAvailable = true, screenLocked = true)
+        assertTrue(lockedUrgent.active)
+        assertEquals(VdNotificationKind.Approval, lockedUrgent.kind)
+        assertEquals("s-2", lockedUrgent.sessionId)
+        assertEquals(2, lockedUrgent.activeCount)
+        assertEquals(listOf("Самокат"), lockedUrgent.otherApps)
+
+        val hiddenPlan = VdNotificationPlanner.plan(multiUi, bubbleHiddenInShade = true, overlayAvailable = true, screenLocked = false)
+        assertTrue(hiddenPlan.active)
+        assertEquals(VdNotificationKind.Approval, hiddenPlan.kind)
+        assertEquals(2, hiddenPlan.activeCount)
+        assertEquals(listOf("Самокат"), hiddenPlan.otherApps)
+
+        val fallbackPlan =
+            VdNotificationPlanner.plan(
+                DeviceControlUiState(sessions = listOf(s1), focusedSessionId = "s-1"),
+                bubbleHiddenInShade = false,
+                overlayAvailable = false,
+                screenLocked = false,
+            )
+        assertTrue(fallbackPlan.active)
+        assertEquals("Корзина", fallbackPlan.screenContext)
     }
 }

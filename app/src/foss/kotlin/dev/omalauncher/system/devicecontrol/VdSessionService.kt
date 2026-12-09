@@ -34,33 +34,88 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 internal interface VdSessionBridge {
     val state: StateFlow<DeviceSessionUiState>
+    val sessionsState: StateFlow<DeviceControlUiState>
+        get() = MutableStateFlow(DeviceControlUiState()).asStateFlow()
+    val bubbleHiddenInShade: StateFlow<Boolean>
+        get() = MutableStateFlow(true).asStateFlow()
     val frames: StateFlow<Bitmap?>
+
+    fun framesFlow(sessionId: String? = null): StateFlow<Bitmap?> = frames
 
     fun displaySpec(): DisplaySpec?
 
+    fun displaySpec(sessionId: String? = null): DisplaySpec? = displaySpec()
+
     fun onPause()
+
+    fun onPause(sessionId: String?) {
+        onPause()
+    }
 
     fun onResume()
 
+    fun onResume(sessionId: String?) {
+        onResume()
+    }
+
     fun onStop()
+
+    fun onStop(sessionId: String?) {
+        onStop()
+    }
+
+    fun onStopAll() {
+        onStop()
+    }
 
     suspend fun handOffToMainAndAwait()
 
+    suspend fun handOffToMainAndAwait(sessionId: String?) {
+        handOffToMainAndAwait()
+    }
+
     fun onApproval(outcome: ApprovalOutcome)
 
+    fun onApproval(
+        outcome: ApprovalOutcome,
+        sessionId: String?,
+    ) {
+        onApproval(outcome)
+    }
+
     fun onAnswer(answer: String?)
+
+    fun onAnswer(
+        answer: String?,
+        sessionId: String?,
+    ) {
+        onAnswer(answer)
+    }
+
+    fun focusSession(sessionId: String) {}
+
+    fun showBubble() {}
 
     suspend fun manualTap(
         x: Int,
         y: Int,
     ): Boolean
+
+    suspend fun manualTap(
+        sessionId: String?,
+        x: Int,
+        y: Int,
+    ): Boolean = manualTap(x, y)
 
     suspend fun manualSwipe(
         x1: Int,
@@ -70,9 +125,28 @@ internal interface VdSessionBridge {
         durationMs: Long,
     ): Boolean
 
+    suspend fun manualSwipe(
+        sessionId: String?,
+        x1: Int,
+        y1: Int,
+        x2: Int,
+        y2: Int,
+        durationMs: Long,
+    ): Boolean = manualSwipe(x1, y1, x2, y2, durationMs)
+
     suspend fun manualPasteText(text: String): Boolean
 
+    suspend fun manualPasteText(
+        sessionId: String?,
+        text: String,
+    ): Boolean = manualPasteText(text)
+
     suspend fun manualKey(keyCode: Int): Boolean
+
+    suspend fun manualKey(
+        sessionId: String?,
+        keyCode: Int,
+    ): Boolean = manualKey(keyCode)
 
     fun setViewerVisible(visible: Boolean)
 
@@ -109,12 +183,16 @@ enum class VdNotificationKind {
 data class VdNotificationPlan(
     val active: Boolean,
     val kind: VdNotificationKind,
+    val sessionId: String = "",
+    val activeCount: Int = 1,
+    val otherApps: List<String> = emptyList(),
     val step: Int = 0,
     val maxSteps: Int = 20,
     val goal: String = "",
     val thought: String = "",
     val currentPackage: String = "",
     val currentAppLabel: String = "",
+    val screenContext: String = "",
     val actionKind: DeviceActionKind = DeviceActionKind.Starting,
     val actionTarget: String = "",
     val heldQuestion: String = "",
@@ -228,7 +306,7 @@ object VdProgressModel {
                 VdNotificationKind.Paused -> 0xFF10B981.toInt()
                 else -> colors[0]
             }
-        val shortCriticalText = formatShortChip(plan.kind, safeStep, safeMax)
+        val shortCriticalText = formatShortChip(plan.kind, plan.activeCount)
         return VdProgressSpec(
             indeterminate = indeterminate,
             progress = progress,
@@ -243,22 +321,19 @@ object VdProgressModel {
 
     private fun formatShortChip(
         kind: VdNotificationKind,
-        step: Int,
-        maxSteps: Int,
-    ): String {
-        val ratio = "$step/$maxSteps"
-        return when (kind) {
+        activeCount: Int,
+    ): String =
+        when (kind) {
             VdNotificationKind.Approval,
             VdNotificationKind.Question,
             -> "!"
             VdNotificationKind.WaitingInChat -> "?"
             VdNotificationKind.Paused -> "⏸"
-            VdNotificationKind.Step -> if (ratio.length <= 7) ratio else "$step"
+            VdNotificationKind.Step,
             VdNotificationKind.Idle,
             VdNotificationKind.Inactive,
-            -> "✦"
+            -> if (activeCount > 1) "${activeCount}×" else "✦"
         }
-    }
 
     private const val WAITING_MIN_PROGRESS = 12
 
@@ -304,6 +379,36 @@ object VdProgressModel {
 }
 
 object VdNotificationPlanner {
+    fun plan(
+        ui: DeviceControlUiState,
+        bubbleHiddenInShade: Boolean,
+        overlayAvailable: Boolean = true,
+        screenLocked: Boolean = false,
+    ): VdNotificationPlan {
+        val virtuals = ui.virtualSessions
+        if (virtuals.isEmpty()) {
+            return VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
+        }
+        val primary =
+            virtuals.firstOrNull { it.pendingApproval != null || it.pendingQuestion != null || it.heldForChat }
+                ?: virtuals.firstOrNull { it.sessionId == ui.focusedSessionId }
+                ?: virtuals.last()
+        val needsUrgentAlert =
+            screenLocked && (primary.pendingApproval != null || primary.pendingQuestion != null || primary.heldForChat)
+        if (!bubbleHiddenInShade && overlayAvailable && !needsUrgentAlert) {
+            return VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
+        }
+        val others =
+            virtuals
+                .filter { it.sessionId != primary.sessionId }
+                .mapNotNull { it.currentAppLabel.trim().ifEmpty { it.goal.trim().take(20) }.takeIf { s -> s.isNotEmpty() } }
+        return plan(primary).copy(
+            sessionId = primary.sessionId,
+            activeCount = virtuals.size,
+            otherApps = others,
+        )
+    }
+
     fun plan(state: DeviceSessionUiState): VdNotificationPlan {
         val running =
             state.active &&
@@ -319,12 +424,14 @@ object VdNotificationPlanner {
             return VdNotificationPlan(
                 active = true,
                 kind = VdNotificationKind.Approval,
+                sessionId = state.sessionId,
                 step = state.step,
                 maxSteps = maxSteps,
                 goal = state.goal,
                 thought = state.thought,
                 currentPackage = state.currentPackage,
                 currentAppLabel = state.currentAppLabel,
+                screenContext = state.screenContext,
                 actionKind = state.actionKind,
                 actionTarget = state.actionTarget,
                 palette = state.palette,
@@ -338,12 +445,14 @@ object VdNotificationPlanner {
             return VdNotificationPlan(
                 active = true,
                 kind = VdNotificationKind.Question,
+                sessionId = state.sessionId,
                 step = state.step,
                 maxSteps = maxSteps,
                 goal = state.goal,
                 thought = state.thought,
                 currentPackage = state.currentPackage,
                 currentAppLabel = state.currentAppLabel,
+                screenContext = state.screenContext,
                 actionKind = state.actionKind,
                 actionTarget = state.actionTarget,
                 palette = state.palette,
@@ -356,12 +465,14 @@ object VdNotificationPlanner {
             return VdNotificationPlan(
                 active = true,
                 kind = VdNotificationKind.WaitingInChat,
+                sessionId = state.sessionId,
                 step = state.step,
                 maxSteps = maxSteps,
                 goal = state.goal,
                 thought = state.thought,
                 currentPackage = state.currentPackage,
                 currentAppLabel = state.currentAppLabel,
+                screenContext = state.screenContext,
                 actionKind = state.actionKind,
                 actionTarget = state.actionTarget,
                 heldQuestion = state.heldQuestion,
@@ -373,12 +484,14 @@ object VdNotificationPlanner {
             return VdNotificationPlan(
                 active = true,
                 kind = VdNotificationKind.Paused,
+                sessionId = state.sessionId,
                 step = state.step,
                 maxSteps = maxSteps,
                 goal = state.goal,
                 thought = state.thought,
                 currentPackage = state.currentPackage,
                 currentAppLabel = state.currentAppLabel,
+                screenContext = state.screenContext,
                 actionKind = state.actionKind,
                 actionTarget = state.actionTarget,
                 palette = state.palette,
@@ -389,12 +502,14 @@ object VdNotificationPlanner {
             return VdNotificationPlan(
                 active = true,
                 kind = VdNotificationKind.Step,
+                sessionId = state.sessionId,
                 step = state.step,
                 maxSteps = maxSteps,
                 goal = state.goal,
                 thought = state.thought,
                 currentPackage = state.currentPackage,
                 currentAppLabel = state.currentAppLabel,
+                screenContext = state.screenContext,
                 actionKind = state.actionKind,
                 actionTarget = state.actionTarget,
                 palette = state.palette,
@@ -404,12 +519,14 @@ object VdNotificationPlanner {
         return VdNotificationPlan(
             active = true,
             kind = VdNotificationKind.Idle,
+            sessionId = state.sessionId,
             step = 0,
             maxSteps = maxSteps,
             goal = state.goal,
             thought = state.thought,
             currentPackage = state.currentPackage,
             currentAppLabel = state.currentAppLabel,
+            screenContext = state.screenContext,
             actionKind = state.actionKind,
             actionTarget = state.actionTarget,
             palette = state.palette,
@@ -517,7 +634,11 @@ class VdSessionService : Service() {
         startId: Int,
     ): Int {
         val action = intent?.action
-        val isControlAction = action == ACTION_STOP || action == ACTION_TOGGLE_PAUSE || action == ACTION_HANDOFF
+        val isControlAction =
+            action == ACTION_STOP ||
+                action == ACTION_TOGGLE_PAUSE ||
+                action == ACTION_HANDOFF ||
+                action == ACTION_SHOW_ORB
         val nm = getSystemService(NotificationManager::class.java)
         if (nm == null) {
             if (!isControlAction) {
@@ -528,9 +649,20 @@ class VdSessionService : Service() {
         }
         ensureChannels(nm)
 
+        if (action == ACTION_SHOW_ORB) {
+            val shouldStop = stopGuard.onStopAction()
+            VdSessionBridgeHolder.current?.showBubble()
+            notificationSync.reset()
+            nm.cancel(NOTIFICATION_ID_ALERT)
+            if (shouldStop) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
         if (action == ACTION_STOP) {
             val shouldStop = stopGuard.onStopAction()
-            VdSessionBridgeHolder.current?.onStop()
+            VdSessionBridgeHolder.current?.onStopAll()
             notificationSync.reset()
             nm.cancel(NOTIFICATION_ID_ALERT)
             if (shouldStop) {
@@ -563,8 +695,14 @@ class VdSessionService : Service() {
 
         val bridge = VdSessionBridgeHolder.current
         val initialPlan =
-            bridge?.state?.value?.let(VdNotificationPlanner::plan)
-                ?: VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
+            bridge?.let { b ->
+                VdNotificationPlanner.plan(
+                    ui = b.sessionsState.value,
+                    bubbleHiddenInShade = b.bubbleHiddenInShade.value,
+                    overlayAvailable = dev.omalauncher.system.PhoneControlService.current.get() != null,
+                    screenLocked = isDeviceLocked(),
+                )
+            } ?: VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
         if (sessionStartedAtMs == 0L) {
             sessionStartedAtMs = System.currentTimeMillis()
         }
@@ -591,8 +729,14 @@ class VdSessionService : Service() {
         if (watchJob == null) {
             watchJob =
                 scope.launch {
-                    bridge.state.collect { state ->
-                        val plan = VdNotificationPlanner.plan(state)
+                    combine(bridge.sessionsState, bridge.bubbleHiddenInShade) { ui, hidden ->
+                        VdNotificationPlanner.plan(
+                            ui = ui,
+                            bubbleHiddenInShade = hidden,
+                            overlayAvailable = dev.omalauncher.system.PhoneControlService.current.get() != null,
+                            screenLocked = isDeviceLocked(),
+                        )
+                    }.collect { plan ->
                         if (!plan.active) {
                             sessionStartedAtMs = 0L
                             if (notificationSync.reset()) {
@@ -610,6 +754,12 @@ class VdSessionService : Service() {
         }
         return START_NOT_STICKY
     }
+
+    private fun isDeviceLocked(): Boolean =
+        runCatching {
+            val km = getSystemService(android.app.KeyguardManager::class.java)
+            km?.isKeyguardLocked == true
+        }.getOrDefault(false)
 
     override fun onDestroy() {
         watchJob?.cancel()
@@ -690,29 +840,26 @@ class VdSessionService : Service() {
                 .getOrNull()
                 ?: floatArrayOf(0.52f, 0.81f, 0.82f)
         val model = VdProgressModel.build(plan, accentRgb)
+        val locationTitle = formatLocationTitle(plan)
         val title =
             when (plan.kind) {
                 VdNotificationKind.Approval -> getString(R.string.device_control_notif_needs_confirmation)
                 VdNotificationKind.Question -> getString(R.string.device_control_notif_needs_reply)
                 VdNotificationKind.WaitingInChat -> getString(R.string.device_control_notif_waiting_chat)
                 else ->
-                    plan.goal.trim().ifEmpty {
-                        if (plan.step > 0) {
-                            getString(R.string.device_control_notif_title, plan.step)
-                        } else {
-                            getString(R.string.device_control_notif_title_idle)
+                    if (plan.activeCount > 1) {
+                        getString(R.string.device_control_notif_multi_title, plan.activeCount)
+                    } else {
+                        locationTitle.ifEmpty {
+                            plan.goal.trim().ifEmpty { getString(R.string.device_control_notif_title_idle) }
                         }
                     }
             }
         val text = formatProgressContentText(plan)
-        val subText =
-            if (plan.step > 0) {
-                getString(R.string.device_control_notif_title, plan.step)
-            } else {
-                getString(R.string.device_control_viewer_title)
-            }
+        val subText = getString(R.string.device_control_viewer_title)
         val watchIntent = VdViewerActivity.pendingIntent(this)
         val chatIntent = openChatPendingIntent(this)
+        val showOrbIntent = showOrbPendingIntent(this)
         val togglePauseIntent = togglePausePendingIntent(this)
         val handOffIntent = handOffPendingIntent(this)
         val stopIntent = stopPendingIntent(this)
@@ -737,7 +884,7 @@ class VdSessionService : Service() {
         when (plan.kind) {
             VdNotificationKind.WaitingInChat -> {
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_open_chat), chatIntent).build())
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_watch), watchIntent).build())
+                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
             VdNotificationKind.Approval -> {
@@ -747,11 +894,11 @@ class VdSessionService : Service() {
             }
             VdNotificationKind.Paused -> {
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_resume), togglePauseIntent).build())
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_watch), watchIntent).build())
+                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
             else -> {
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_watch), watchIntent).build())
+                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_pause), togglePauseIntent).build())
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
@@ -770,8 +917,18 @@ class VdSessionService : Service() {
         }
     }
 
+    private fun formatLocationTitle(plan: VdNotificationPlan): String {
+        val app = plan.currentAppLabel.trim()
+        val ctx = plan.screenContext.trim()
+        return when {
+            app.isNotEmpty() && ctx.isNotEmpty() && !ctx.equals(app, ignoreCase = true) -> "$app · $ctx"
+            app.isNotEmpty() -> app
+            ctx.isNotEmpty() -> ctx
+            else -> ""
+        }
+    }
+
     private fun formatProgressContentText(plan: VdNotificationPlan): String {
-        val appLabel = plan.currentAppLabel.trim()
         val detail =
             when (plan.kind) {
                 VdNotificationKind.Paused -> getString(R.string.device_control_notif_paused)
@@ -784,13 +941,14 @@ class VdSessionService : Service() {
                 VdNotificationKind.Inactive,
                 -> formatActionLine(plan.actionKind, plan.actionTarget)
             }
-        if (appLabel.isEmpty() || plan.kind == VdNotificationKind.Approval || plan.kind == VdNotificationKind.Paused) {
-            return detail
+        if (plan.activeCount > 1) {
+            val primaryLoc = formatLocationTitle(plan)
+            val combined = (listOf(primaryLoc) + plan.otherApps).filter { it.isNotBlank() }.distinct()
+            if (combined.isNotEmpty()) {
+                return combined.joinToString(" · ")
+            }
         }
-        if (detail.contains(appLabel, ignoreCase = true)) {
-            return detail
-        }
-        return if (detail.isNotBlank()) "$appLabel · $detail" else appLabel
+        return detail
     }
 
     private fun formatActionLine(
@@ -1027,10 +1185,12 @@ class VdSessionService : Service() {
         private const val ACTION_STOP = "dev.omalauncher.action.VD_SESSION_STOP"
         private const val ACTION_TOGGLE_PAUSE = "dev.omalauncher.action.VD_SESSION_TOGGLE_PAUSE"
         private const val ACTION_HANDOFF = "dev.omalauncher.action.VD_SESSION_HANDOFF"
+        private const val ACTION_SHOW_ORB = "dev.omalauncher.action.VD_SESSION_SHOW_ORB"
         private const val STOP_REQUEST_CODE = 1003
         private const val TOGGLE_PAUSE_REQUEST_CODE = 1005
         private const val HANDOFF_REQUEST_CODE = 1006
         private const val OPEN_CHAT_REQUEST_CODE = 1007
+        private const val SHOW_ORB_REQUEST_CODE = 1008
 
         private val mainHandler = Handler(Looper.getMainLooper())
         private val stopGuard = VdPendingStopGuard()
@@ -1101,6 +1261,19 @@ class VdSessionService : Service() {
             return PendingIntent.getService(
                 context,
                 HANDOFF_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        private fun showOrbPendingIntent(context: Context): PendingIntent {
+            val intent =
+                Intent(context, VdSessionService::class.java).apply {
+                    action = ACTION_SHOW_ORB
+                }
+            return PendingIntent.getService(
+                context,
+                SHOW_ORB_REQUEST_CODE,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )

@@ -148,6 +148,12 @@ data class AssistantTask(
     val blockDetail: String? = null,
     val nextCheckAtMs: Long? = null,
     val deadlineAtMs: Long? = null,
+    val scheduledAtMs: Long? = null,
+    val oneShot: Boolean = false,
+    val dispatchToAgent: Boolean = false,
+    val requiresDevice: Boolean = false,
+    val targetAgentBin: String? = null,
+    val waitingForUnlock: Boolean = false,
     val noProgressCount: Int = 0,
     val transientErrorCount: Int = 0,
     val scope: TaskScope = TaskScope(),
@@ -160,6 +166,9 @@ data class AssistantTask(
 
     val isAccepted: Boolean
         get() = status != TaskStatus.Candidate && !isTerminal
+
+    val isScheduledDispatch: Boolean
+        get() = scheduledAtMs != null && dispatchToAgent
 
     val hasVerifiedResult: Boolean
         get() = result != null && (result.completionEvidence != null || result.artifacts.isNotEmpty())

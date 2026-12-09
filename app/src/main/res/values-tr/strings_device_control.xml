@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">tam ekran</string>
     <string name="device_control_viewer_minimize">küçült</string>
     <string name="device_control_viewer_dock_toggle">kontrolleri aç/kapat</string>
+    <string name="device_control_notif_show_orb">küreyi göster</string>
+    <string name="device_control_notif_multi_title">%1$d sanal ekran</string>
+    <string name="device_control_bubble_hide_to_shade">bildirime gizle</string>
+    <string name="device_control_bubble_collapse">küreye daralt</string>
+    <string name="device_control_bubble_stop_all">tümünü durdur</string>
+    <string name="device_control_screen_n">ekran %1$d</string>
+    <string name="device_control_deck_vd_working">sanal ekran</string>
+    <string name="device_control_sched_channel">zamanlanmış görevler</string>
+    <string name="device_control_sched_channel_desc">zamanlanmış ajan görevi hazır olduğunda bildirim</string>
+    <string name="device_control_sched_ready_title">çalıştırmaya hazır</string>
+    <string name="device_control_sched_waiting_unlock">sanal ekranda başlatmak için kilidi aç</string>
+    <string name="device_control_sched_run_now">başlat</string>
+    <string name="device_control_sched_snooze_15m">+15 dk</string>
+    <string name="device_control_sched_cancel">iptal</string>
+    <string name="device_control_sched_badge">planlandı · %1$s</string>
 </resources>

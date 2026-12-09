@@ -321,19 +321,19 @@ class DeviceControlSessionTest {
                 val timings = SessionTimings(longPollMs = 30L)
                 val session = DeviceControlSession(backend, newSettings(), scope, nowMs = { clock }, timings = timings)
 
-                val first = session.start("pid-1", "task 1", DisplayMode.Auto)
+                val first = session.start("pid-1", "task 1", DisplayMode.Main)
                 assertTrue(first.ok)
                 val sid1 = JSONObject(first.jsonPayload).getString("session_id")
 
                 clock += 5_000L
-                val busyFresh = session.start("pid-2", "task 2", DisplayMode.Auto)
+                val busyFresh = session.start("pid-2", "task 2", DisplayMode.Main)
                 assertFalse(busyFresh.ok)
                 assertEquals("busy", JSONObject(busyFresh.jsonPayload).getString("status"))
 
                 val askParked = session.askUser(sid1, "Which brand?")
                 assertEquals("waiting_user", JSONObject(askParked.jsonPayload).getString("status"))
                 clock += 35_000L
-                val busyAwaitingUser = session.start("pid-2", "task 2", DisplayMode.Auto)
+                val busyAwaitingUser = session.start("pid-2", "task 2", DisplayMode.Main)
                 assertFalse(busyAwaitingUser.ok)
                 assertEquals("busy", JSONObject(busyAwaitingUser.jsonPayload).getString("status"))
 
@@ -343,7 +343,7 @@ class DeviceControlSessionTest {
                 assertEquals("Domik", JSONObject(answered.jsonPayload).getString("answer"))
 
                 clock += 35_000L
-                val reclaimed = session.start("pid-2", "task 2", DisplayMode.Auto)
+                val reclaimed = session.start("pid-2", "task 2", DisplayMode.Main)
                 assertTrue(reclaimed.ok)
                 val sid2 = JSONObject(reclaimed.jsonPayload).getString("session_id")
                 assertNotEquals(sid1, sid2)
@@ -354,6 +354,72 @@ class DeviceControlSessionTest {
                 assertEquals("unknown_session", JSONObject(staleCall.jsonPayload).getString("status"))
 
                 session.finish(sid2, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun multiVirtualDisplaysAllowThreeParallelSessionsWithIndependentControlsAndConflictWarning() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                var clock = 1_000L
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val timings = SessionTimings(longPollMs = 30L)
+                val session = DeviceControlSession(backend, newSettings(), scope, nowMs = { clock }, timings = timings)
+
+                val r1 = session.start("pid-1", "Samokat", DisplayMode.Virtual)
+                val r2 = session.start("pid-2", "Ozon", DisplayMode.Virtual)
+                val r3 = session.start("pid-3", "Yandex", DisplayMode.Virtual)
+                assertTrue(r1.ok && r2.ok && r3.ok)
+
+                val j1 = JSONObject(r1.jsonPayload)
+                val j2 = JSONObject(r2.jsonPayload)
+                val j3 = JSONObject(r3.jsonPayload)
+                val sid1 = j1.getString("session_id")
+                val sid2 = j2.getString("session_id")
+                val sid3 = j3.getString("session_id")
+                assertEquals(setOf(7, 8, 9), setOf(j1.getInt("display_id"), j2.getInt("display_id"), j3.getInt("display_id")))
+                assertEquals(3, session.sessionsState.value.virtualSessions.size)
+
+                clock += 5_000L
+                val fourthBusy = session.start("pid-4", "Wildberries", DisplayMode.Virtual)
+                assertFalse(fourthBusy.ok)
+                assertEquals("busy", JSONObject(fourthBusy.jsonPayload).getString("status"))
+
+                val open1 = session.open(sid1, app = "ru.samokat.app", url = null)
+                assertTrue(open1.ok)
+                assertFalse(JSONObject(open1.jsonPayload).has("warning"))
+
+                val open2Conflict = session.open(sid2, app = "ru.samokat.app", url = null)
+                assertTrue(open2Conflict.ok)
+                assertEquals("package_active_on_another_virtual_display", JSONObject(open2Conflict.jsonPayload).getString("warning"))
+
+                session.onUserPause(sid1)
+                assertTrue(session.sessionsState.value.sessions.first { it.sessionId == sid1 }.paused)
+                assertFalse(session.sessionsState.value.sessions.first { it.sessionId == sid2 }.paused)
+
+                session.focusSession(sid2)
+                assertEquals(sid2, session.sessionsState.value.focusedSessionId)
+
+                session.onClientClosed("pid-3")
+                assertEquals(2, session.sessionsState.value.virtualSessions.size)
+                assertTrue(session.sessionsState.value.sessions.none { it.sessionId == sid3 })
+
+                val r4 = session.start("pid-4", "Wildberries", DisplayMode.Virtual)
+                assertTrue(r4.ok)
+                assertEquals(3, session.sessionsState.value.virtualSessions.size)
+
+                clock += 35_000L
+                val r5Reclaim = session.start("pid-5", "Avito", DisplayMode.Virtual)
+                assertTrue(r5Reclaim.ok)
+                assertEquals(3, session.sessionsState.value.virtualSessions.size)
+                assertTrue(session.sessionsState.value.sessions.any { it.sessionId == sid1 })
+
+                session.cancelActiveSession()
+                awaitUntil { !session.hasActiveSession() }
+                assertTrue(session.sessionsState.value.sessions.isEmpty())
             } finally {
                 scope.cancel()
             }
@@ -1309,6 +1375,7 @@ private class FakeSessionBackend(
     var lastConfirmSensitive: Boolean? = null
     var typeCalls = 0
     var failVirtualStart = false
+    var nextVirtualDisplayId = 7
     var teardownStarted: CompletableDeferred<Unit>? = null
     var teardownGate: CompletableDeferred<Unit>? = null
     val lifecycleEvents = CopyOnWriteArrayList<String>()
@@ -1331,9 +1398,10 @@ private class FakeSessionBackend(
             return SessionStartResult(ok = false, error = "vd bind failed")
         }
         lifecycleEvents.add("start:$sessionId")
+        val assignedDisplayId = if (mode == DisplayMode.Virtual) nextVirtualDisplayId++ else null
         return SessionStartResult(
             ok = true,
-            displayId = if (mode == DisplayMode.Virtual) 7 else null,
+            displayId = assignedDisplayId,
             screenWidth = 1000,
             screenHeight = 2000,
         )

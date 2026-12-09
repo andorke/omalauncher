@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">toàn màn hình</string>
     <string name="device_control_viewer_minimize">thu nhỏ</string>
     <string name="device_control_viewer_dock_toggle">bật/tắt điều khiển</string>
+    <string name="device_control_notif_show_orb">hiện quả cầu</string>
+    <string name="device_control_notif_multi_title">%1$d màn hình ảo</string>
+    <string name="device_control_bubble_hide_to_shade">ẩn vào thông báo</string>
+    <string name="device_control_bubble_collapse">thu gọn thành cầu</string>
+    <string name="device_control_bubble_stop_all">dừng tất cả</string>
+    <string name="device_control_screen_n">màn hình %1$d</string>
+    <string name="device_control_deck_vd_working">màn hình ảo</string>
+    <string name="device_control_sched_channel">tác vụ đã hẹn</string>
+    <string name="device_control_sched_channel_desc">nhắc khi tác vụ đã hẹn sẵn sàng chạy</string>
+    <string name="device_control_sched_ready_title">sẵn sàng chạy</string>
+    <string name="device_control_sched_waiting_unlock">mở khóa để chạy trên màn hình ảo</string>
+    <string name="device_control_sched_run_now">chạy ngay</string>
+    <string name="device_control_sched_snooze_15m">+15 phút</string>
+    <string name="device_control_sched_cancel">hủy</string>
+    <string name="device_control_sched_badge">đã hẹn · %1$s</string>
 </resources>

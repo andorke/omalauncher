@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">全屏</string>
     <string name="device_control_viewer_minimize">最小化</string>
     <string name="device_control_viewer_dock_toggle">切换控制栏</string>
+    <string name="device_control_notif_show_orb">显示悬浮球</string>
+    <string name="device_control_notif_multi_title">%1$d 个虚拟屏幕</string>
+    <string name="device_control_bubble_hide_to_shade">隐藏到通知栏</string>
+    <string name="device_control_bubble_collapse">收起为悬浮球</string>
+    <string name="device_control_bubble_stop_all">全部停止</string>
+    <string name="device_control_screen_n">屏幕 %1$d</string>
+    <string name="device_control_deck_vd_working">虚拟屏幕</string>
+    <string name="device_control_sched_channel">定时任务</string>
+    <string name="device_control_sched_channel_desc">定时代理任务准备就绪时提醒</string>
+    <string name="device_control_sched_ready_title">任务已就绪</string>
+    <string name="device_control_sched_waiting_unlock">解锁后在虚拟屏幕运行</string>
+    <string name="device_control_sched_run_now">立即运行</string>
+    <string name="device_control_sched_snooze_15m">+15 分钟</string>
+    <string name="device_control_sched_cancel">取消</string>
+    <string name="device_control_sched_badge">已预约 · %1$s</string>
 </resources>

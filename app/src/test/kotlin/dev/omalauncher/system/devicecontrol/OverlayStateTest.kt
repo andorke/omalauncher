@@ -4,6 +4,7 @@ import dev.omalauncher.system.devicecontrol.overlay.BubbleSnap
 import dev.omalauncher.system.devicecontrol.overlay.DismissTarget
 import dev.omalauncher.system.devicecontrol.overlay.DismissTargetZone
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeShaders
+import dev.omalauncher.system.devicecontrol.overlay.OrbCardLayout
 import dev.omalauncher.system.devicecontrol.overlay.OverlayHostPlanner
 import dev.omalauncher.system.devicecontrol.overlay.VirtualScreenLaunchOverlayView
 import dev.omalauncher.system.devicecontrol.overlay.VirtualScreenLaunchTimeline
@@ -156,64 +157,155 @@ class OverlayStateTest {
     }
 
     @Test
-    fun virtualScreenLaunchTimelineSamplesAllFourPhasesCleanly() {
+    fun virtualScreenLaunchTimelineSamplesOrbBirthPhasesCleanly() {
+        assertEquals(840L, VirtualScreenLaunchTimeline.TOTAL_DURATION_MS)
+
         val start = VirtualScreenLaunchTimeline.sample(0L)
         assertEquals(1, start.phase)
         assertEquals(0f, start.edgeTraceProgress, 0.001f)
-        assertFalse(start.twinVisible)
-        assertFalse(start.tapVisible)
-        assertEquals(0f, start.captionAlpha, 0.001f)
+        assertEquals(0f, start.orbAlpha, 0.001f)
+        assertEquals(0f, start.haloAlpha, 0.001f)
         assertFalse(start.finished)
 
-        val midPhase1 = VirtualScreenLaunchTimeline.sample(250L)
+        val midPhase1 = VirtualScreenLaunchTimeline.sample(240L)
         assertEquals(1, midPhase1.phase)
-        assertTrue(midPhase1.edgeTraceProgress in 0.2f..0.99f)
-        assertTrue(midPhase1.sweepAlpha > 0.1f)
-        assertFalse(midPhase1.twinVisible)
-        assertEquals(0f, midPhase1.captionAlpha, 0.001f)
+        assertTrue(midPhase1.edgeTraceProgress in 0.5f..0.99f)
+        assertTrue(midPhase1.edgeGlowAlpha > 0.4f)
+        assertTrue(midPhase1.convergeProgress > 0.5f)
+        assertTrue(midPhase1.orbAlpha > 0.1f)
+        assertTrue(midPhase1.haloAlpha > 0.1f)
+        assertFalse(midPhase1.finished)
 
-        val midPhase2 = VirtualScreenLaunchTimeline.sample(750L)
-        assertEquals(2, midPhase2.phase)
-        assertEquals(1f, midPhase2.edgeTraceProgress, 0.001f)
-        assertTrue(midPhase2.twinVisible)
-        assertTrue(midPhase2.twinScale in 0.35f..0.95f)
-        assertTrue(midPhase2.twinRotationY in -15f..-1f)
-        assertTrue(midPhase2.twinRotationZ in 0.2f..2.9f)
-        assertTrue(midPhase2.twinShiftXFraction > 0f)
-        assertTrue(midPhase2.twinShiftYFraction < 0f)
-        assertEquals(0f, midPhase2.captionAlpha, 0.001f)
+        val peakOvershoot = VirtualScreenLaunchTimeline.sample(520L)
+        assertEquals(2, peakOvershoot.phase)
+        assertEquals(1f, peakOvershoot.edgeTraceProgress, 0.001f)
+        assertEquals(1f, peakOvershoot.orbAlpha, 0.001f)
+        assertTrue(peakOvershoot.orbScale > 1.0f)
+        assertTrue(peakOvershoot.haloScale > 1.35f)
+        assertTrue(peakOvershoot.edgeGlowAlpha < 0.75f)
+        assertFalse(peakOvershoot.finished)
 
-        val phase3 = VirtualScreenLaunchTimeline.sample(1425L)
+        val phase3 = VirtualScreenLaunchTimeline.sample(720L)
         assertEquals(3, phase3.phase)
-        assertTrue(phase3.twinVisible)
-        assertEquals(0.30f, phase3.twinScale, 0.01f)
-        assertEquals(-16f, phase3.twinRotationY, 0.1f)
-        assertEquals(3f, phase3.twinRotationZ, 0.1f)
-        assertEquals(1f, phase3.twinAlpha, 0.01f)
-        assertEquals(0f, phase3.captionAlpha, 0.001f)
-        assertTrue(phase3.tapVisible)
-        assertTrue(phase3.tapPulseProgress in 0.4f..0.6f)
-
-        val phase4 = VirtualScreenLaunchTimeline.sample(2050L)
-        assertEquals(4, phase4.phase)
-        assertTrue(phase4.twinScale in 0.16f..0.29f)
-        assertTrue(phase4.twinAlpha in 0.05f..0.95f)
-        assertEquals(0f, phase4.captionAlpha, 0.001f)
-        assertTrue(phase4.twinShiftYFraction < -0.24f)
-        assertFalse(phase4.finished)
+        assertEquals(0f, phase3.edgeGlowAlpha, 0.001f)
+        assertEquals(1.0f, phase3.orbScale, 0.001f)
+        assertEquals(1.0f, phase3.orbAlpha, 0.001f)
+        assertTrue(phase3.haloAlpha in 0.01f..0.22f)
+        assertFalse(phase3.finished)
 
         val done = VirtualScreenLaunchTimeline.sample(VirtualScreenLaunchTimeline.TOTAL_DURATION_MS)
         assertTrue(done.finished)
-        assertEquals(0f, done.twinAlpha, 0.001f)
-        assertEquals(0f, done.captionAlpha, 0.001f)
+        assertEquals(0f, done.orbAlpha, 0.001f)
+        assertEquals(0f, done.haloAlpha, 0.001f)
         assertEquals(0f, done.edgeGlowAlpha, 0.001f)
-        assertEquals(0.16f, done.twinScale, 0.01f)
 
         assertEquals(
             "купи молоко в самокате",
             VirtualScreenLaunchOverlayView.normalizeLaunchGoal("  купи   молоко\nв самокате  "),
         )
         assertEquals("", VirtualScreenLaunchOverlayView.normalizeLaunchGoal("   \n\t "))
+    }
+
+    @Test
+    fun orbCardLayoutComputesAnchoredBoundsAndSmartCropOffset() {
+        val rightCard =
+            OrbCardLayout.computeCardBounds(
+                orbCenterY = 1167f,
+                dockLeft = false,
+                screenW = 1080,
+                screenH = 2400,
+                topInset = 120,
+                bottomInset = 80,
+                cardW = 900f,
+                cardH = 820f,
+                marginPx = 24f,
+            )
+        assertEquals(156f, rightCard.left, 0.5f)
+        assertEquals(1056f, rightCard.right, 0.5f)
+        assertTrue(rightCard.top >= 144f)
+        assertTrue(rightCard.bottom <= 2296f)
+
+        val leftCard =
+            OrbCardLayout.computeCardBounds(
+                orbCenterY = 87f,
+                dockLeft = true,
+                screenW = 1080,
+                screenH = 2400,
+                topInset = 120,
+                bottomInset = 80,
+                cardW = 900f,
+                cardH = 820f,
+                marginPx = 24f,
+            )
+        assertEquals(24f, leftCard.left, 0.5f)
+        assertEquals(144f, leftCard.top, 0.5f)
+
+        assertEquals(0f, OrbCardLayout.computeSmartCropOffset(null, 2400, 1800f, 520f), 0.1f)
+        assertEquals(0f, OrbCardLayout.computeSmartCropOffset(100f, 2400, 1800f, 520f), 0.1f)
+        assertEquals(640f, OrbCardLayout.computeSmartCropOffset(1200f, 2400, 1800f, 520f), 0.5f)
+        assertEquals(1280f, OrbCardLayout.computeSmartCropOffset(2390f, 2400, 1800f, 520f), 0.5f)
+        assertEquals(0f, OrbCardLayout.computeSmartCropOffset(1200f, 2400, 400f, 520f), 0.1f)
+    }
+
+    @Test
+    fun screenContextExtractorPicksSafeTitlesAndTabsIgnoringSecrets() {
+        val nodes =
+            listOf(
+                UiNode("n1", "ImageButton", "Назад", null, "com.app:id/back", ScreenBounds(16, 40, 80, 80), true, false, false, false),
+                UiNode("n2", "EditText", "SecretPin1234", null, "com.app:id/pin", ScreenBounds(120, 40, 400, 80), true, true, false, true),
+                UiNode("n3", "TextView", "Самокат", null, "com.app:id/brand", ScreenBounds(120, 40, 300, 72), false, false, false, false),
+                UiNode("n4", "TextView", "Корзина", null, "com.app:id/toolbar_title", ScreenBounds(120, 44, 300, 72), false, false, false, false),
+                UiNode("n5", "TextView", "14:35", null, null, ScreenBounds(10, 10, 90, 40), false, false, false, false),
+            )
+        assertEquals("Корзина", ScreenContextExtractor.extract(nodes, 2400, appLabel = "Самокат"))
+
+        val bottomTabOnly =
+            listOf(
+                UiNode("t1", "TextView", "Поиск", null, null, ScreenBounds(20, 2200, 200, 90), true, false, false, false, checked = false),
+                UiNode("t2", "TextView", "Заказы", null, null, ScreenBounds(320, 2200, 200, 90), true, false, false, false, checked = true),
+            )
+        assertEquals("Заказы", ScreenContextExtractor.extract(bottomTabOnly, 2400, appLabel = "Самокат"))
+
+        val secretOnly =
+            listOf(
+                UiNode("p1", "EditText", "my-password", null, "com.app:id/title", ScreenBounds(40, 60, 400, 70), false, true, false, true),
+            )
+        assertEquals("", ScreenContextExtractor.extract(secretOnly, 2400, appLabel = "Банк"))
+    }
+
+    @Test
+    fun overlayHostPlannerPulsesInsteadOfRelaunchingWhenSecondVirtualDisplayAdded() {
+        val planner = OverlayHostPlanner()
+        val s1 =
+            DeviceSessionUiState(
+                sessionId = "s-1",
+                displayId = 10,
+                active = true,
+                mode = DisplayMode.Virtual,
+                phase = OverlayPhase.Invocation,
+            )
+        val first = planner.plan(DeviceControlUiState(sessions = listOf(s1), focusedSessionId = "s-1"))
+        assertTrue(first.triggerVirtualLaunch)
+        assertFalse(first.pulseMultiVirtualAdded)
+
+        val s1Run = s1.copy(phase = OverlayPhase.Processing)
+        val running = planner.plan(DeviceControlUiState(sessions = listOf(s1Run), focusedSessionId = "s-1"))
+        assertFalse(running.triggerVirtualLaunch)
+        assertFalse(running.pulseMultiVirtualAdded)
+        assertTrue(running.mountBubble)
+
+        val s2 =
+            DeviceSessionUiState(
+                sessionId = "s-2",
+                displayId = 11,
+                active = true,
+                mode = DisplayMode.Virtual,
+                phase = OverlayPhase.Invocation,
+            )
+        val second = planner.plan(DeviceControlUiState(sessions = listOf(s1Run, s2), focusedSessionId = "s-2"))
+        assertFalse(second.triggerVirtualLaunch)
+        assertTrue(second.pulseMultiVirtualAdded)
+        assertTrue(second.mountBubble)
     }
 
     @Test

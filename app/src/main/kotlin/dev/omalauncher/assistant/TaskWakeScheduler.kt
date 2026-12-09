@@ -110,6 +110,9 @@ object TaskSchedulePolicy {
         if (!task.isAccepted || task.status == TaskStatus.Paused || task.status == TaskStatus.NeedsInput) {
             return BackgroundEligibility.Deferred("task_not_runnable:${task.status.name}")
         }
+        if (task.isScheduledDispatch) {
+            return BackgroundEligibility.Deferred("scheduled_dispatch_task")
+        }
         if (!task.scope.allowBackground) {
             return BackgroundEligibility.Deferred("task_background_not_permitted", TaskBlockReason.PERMISSION_DENIED)
         }
@@ -187,6 +190,13 @@ interface TaskWakeBackend {
 
     fun requestCoalescedEvaluation(reason: String)
 
+    fun scheduleOneShotAt(
+        taskId: String,
+        triggerAtMs: Long,
+    ) {}
+
+    fun cancelOneShot(taskId: String) {}
+
     fun cancelAll()
 }
 
@@ -230,6 +240,18 @@ class TaskWakeScheduler(
             lastCoalescedRequestAtMs = now
             backend.requestCoalescedEvaluation(reason)
             true
+        }
+
+    fun scheduleOneShot(
+        taskId: String,
+        triggerAtMs: Long,
+    ) = synchronized(lock) {
+        backend.scheduleOneShotAt(taskId, triggerAtMs)
+    }
+
+    fun cancelOneShot(taskId: String) =
+        synchronized(lock) {
+            backend.cancelOneShot(taskId)
         }
 
     fun cancelAll() =

@@ -1,11 +1,15 @@
 package dev.omalauncher
 
 import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.content.Intent
+import androidx.core.content.ContextCompat
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -60,10 +64,13 @@ import dev.omalauncher.ui.home.GlanceStore
 import dev.omalauncher.ui.KeyboardBridge
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.assistant.AgentHubChatProvider
+import dev.omalauncher.assistant.AssistantTask
 import dev.omalauncher.assistant.AssistantTaskStore
 import dev.omalauncher.assistant.EnvironmentAvailability
 import dev.omalauncher.assistant.PhoneFolderFileProvider
 import dev.omalauncher.assistant.ProotTaskExecutionTransport
+import dev.omalauncher.assistant.ScheduledDispatchAction
+import dev.omalauncher.assistant.ScheduledTaskNotifier
 import dev.omalauncher.assistant.SnapshotDiscoveryModelClient
 import dev.omalauncher.assistant.SourceIndexStore
 import dev.omalauncher.assistant.TaskArtifactStore
@@ -483,9 +490,28 @@ class Runtime(
         )
     }
 
+    private var unlockReceiverRegistered = false
+    private val unlockReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                ctx: Context?,
+                intent: Intent?,
+            ) {
+                if (intent?.action == Intent.ACTION_USER_PRESENT &&
+                    assistantTasksLazy.isInitialized() &&
+                    assistantTasks.hasTasksWaitingForUnlock()
+                ) {
+                    scope.launch {
+                        evaluateScheduledTasks()
+                    }
+                }
+            }
+        }
+
     fun start() {
         if (started) return
         started = true
+        registerUnlockReceiver()
         scope.launch {
             withContext(Dispatchers.IO) {
                 launcherFiles.sync()
@@ -693,6 +719,8 @@ class Runtime(
         if (assistantTasks.store.snapshot().settings.backgroundEnabled) {
             assistantTasks.setBackgroundEnabled(true, linuxAvailable = true)
         }
+        assistantTasks.resyncScheduledWakes()
+        scope.launch { evaluateScheduledTasks() }
         refreshApps()
         withContext(Dispatchers.IO) { updates.load() }
         scope.launch {
@@ -752,6 +780,8 @@ class Runtime(
         if (linux) scope.launch { updates.check() }
         if (assistantTasksLazy.isInitialized()) {
             assistantTasks.onEventTrigger("foreground", linux)
+            assistantTasks.resyncScheduledWakes()
+            scope.launch { evaluateScheduledTasks() }
             val allowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
             assistantTasks.evaluatePendingNotifications(allowed) { decision ->
                 context.postNotification("assistant_tasks", context.getString(R.string.assistant_tasks_title), decision.title, decision.summary)
@@ -958,9 +988,108 @@ class Runtime(
         }
     }
 
+    suspend fun evaluateScheduledTasks(triggerTaskId: String? = null) {
+        val locked = isDeviceLocked()
+        val actions =
+            withContext(Dispatchers.IO) {
+                assistantTasks.claimDueScheduledTasks(
+                    isDeviceLocked = locked,
+                    targetTaskId = triggerTaskId,
+                )
+            }
+        if (actions.isEmpty()) return
+        withContext(Dispatchers.Main.immediate) {
+            for (action in actions) {
+                when (action) {
+                    is ScheduledDispatchAction.NotifyWaitingUnlock -> {
+                        ScheduledTaskNotifier.postWaitingUnlock(context, action.task)
+                    }
+                    is ScheduledDispatchAction.DispatchNow -> {
+                        ScheduledTaskNotifier.cancel(context, action.task.taskId)
+                        dispatchScheduledTaskToAgent(action.task)
+                    }
+                }
+            }
+        }
+    }
+
+    fun runScheduledTaskNow(taskId: String) {
+        scope.launch {
+            val claimed =
+                withContext(Dispatchers.IO) {
+                    assistantTasks.claimScheduledTaskNow(taskId)
+                } ?: return@launch
+            withContext(Dispatchers.Main.immediate) {
+                ScheduledTaskNotifier.cancel(context, taskId)
+                dispatchScheduledTaskToAgent(claimed)
+            }
+        }
+    }
+
+    fun snoozeScheduledTask(
+        taskId: String,
+        delayMs: Long = 15L * 60_000L,
+    ) {
+        scope.launch(Dispatchers.IO) {
+            assistantTasks.snoozeScheduledTask(taskId, delayMs)
+        }
+        ScheduledTaskNotifier.cancel(context, taskId)
+    }
+
+    fun cancelScheduledTask(taskId: String) {
+        scope.launch(Dispatchers.IO) {
+            assistantTasks.cancelTask(taskId)
+        }
+        ScheduledTaskNotifier.cancel(context, taskId)
+    }
+
+    private fun dispatchScheduledTaskToAgent(task: AssistantTask) {
+        val installed = agents.installed.map { it.bin }
+        val targetBin =
+            task.targetAgentBin?.takeIf { it in installed }
+                ?: agentHub.activeBin.takeIf { it.isNotBlank() && (installed.isEmpty() || it in installed) }
+                ?: installed.firstOrNull()
+                ?: return
+        val prompt =
+            if (task.requiresDevice) {
+                "Scheduled task triggered now. Execute this on the virtual screen via android-operator: ${task.goal}"
+            } else {
+                "Scheduled task triggered now: ${task.goal}"
+            }
+        agentHub.sendPrompt(
+            text = prompt,
+            bin = targetBin,
+            displayText = task.goal,
+        )
+    }
+
+    private fun registerUnlockReceiver() {
+        if (unlockReceiverRegistered) return
+        unlockReceiverRegistered =
+            runCatching {
+                ContextCompat.registerReceiver(
+                    context,
+                    unlockReceiver,
+                    IntentFilter(Intent.ACTION_USER_PRESENT),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                true
+            }.getOrDefault(false)
+    }
+
+    private fun isDeviceLocked(): Boolean =
+        runCatching {
+            val km = context.getSystemService(KeyguardManager::class.java)
+            km?.isKeyguardLocked == true
+        }.getOrDefault(false)
+
     fun continueAssistantTask(taskId: String) {
         if (!linux) return
         val task = assistantTasks.store.snapshot().tasks[taskId] ?: return
+        if (task.isScheduledDispatch) {
+            runScheduledTaskNow(taskId)
+            return
+        }
         val env = currentAssistantEnvironment()
         val bin = env.verifiedBackgroundBin ?: agents.installed.firstOrNull()?.bin ?: return
         val version = env.verifiedBackgroundVersion

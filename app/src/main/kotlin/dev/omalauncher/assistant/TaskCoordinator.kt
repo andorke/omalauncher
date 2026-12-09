@@ -72,6 +72,16 @@ sealed class CardActionOutcome {
     ) : CardActionOutcome()
 }
 
+sealed class ScheduledDispatchAction {
+    data class DispatchNow(
+        val task: AssistantTask,
+    ) : ScheduledDispatchAction()
+
+    data class NotifyWaitingUnlock(
+        val task: AssistantTask,
+    ) : ScheduledDispatchAction()
+}
+
 sealed class BackgroundTickOutcome {
     data class Executed(
         val taskId: String,
@@ -126,9 +136,19 @@ class TaskCoordinator(
                     onEventTrigger("watch_added", linuxAvailable = true)
                 }
             },
+            onSchedule = { goal, scheduledAtMs, requiresDevice, targetAgentBin ->
+                scheduleTask(
+                    goal = goal,
+                    scheduledAtMs = scheduledAtMs,
+                    requiresDevice = requiresDevice,
+                    targetAgentBin = targetAgentBin,
+                )
+            },
             onPause = { id -> pauseTask(id) },
             onResume = { id -> resumeTask(id) },
             onStop = { id -> cancelTask(id) },
+            clock = clock,
+            zoneIdProvider = zoneIdProvider,
         )
 
     fun refreshState(): AssistantState {
@@ -471,6 +491,7 @@ class TaskCoordinator(
     }
 
     fun cancelTask(taskId: String): AssistantTask? {
+        wakeScheduler?.cancelOneShot(taskId)
         val now = clock()
         val res =
             store.update { state ->
@@ -528,10 +549,198 @@ class TaskCoordinator(
         return (res as? StoreUpdateResult.Applied)?.value
     }
 
+    fun scheduleTask(
+        goal: String,
+        scheduledAtMs: Long,
+        requiresDevice: Boolean = false,
+        targetAgentBin: String? = null,
+    ): AssistantTask? {
+        val cleanGoal = goal.trim()
+        if (cleanGoal.isEmpty()) return null
+        val now = clock()
+        val id = "sched-${UUID.randomUUID().toString().take(8)}"
+        val basis = AssistantHashing.basisHash("scheduled", "$id-$now", cleanGoal)
+        val task =
+            AssistantTask(
+                taskId = id,
+                origin = TaskLifecycleOrigin.MANUAL_CREATED,
+                basisHash = basis,
+                sourceRefs = emptyList(),
+                title = cleanGoal.take(64),
+                goal = cleanGoal,
+                constraints = emptyList(),
+                criterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, cleanGoal),
+                nextStep = cleanGoal,
+                status = TaskStatus.Waiting,
+                nextCheckAtMs = scheduledAtMs,
+                scheduledAtMs = scheduledAtMs,
+                oneShot = true,
+                dispatchToAgent = true,
+                requiresDevice = requiresDevice,
+                targetAgentBin = targetAgentBin?.trim()?.takeIf { it.isNotEmpty() },
+                waitingForUnlock = false,
+                scope =
+                    TaskScope(
+                        allowedSourceIds = emptySet(),
+                        allowWebResearch = true,
+                        allowDraftCreation = true,
+                        allowBackground = true,
+                    ),
+                createdAtMs = now,
+                updatedAtMs = now,
+            )
+        val res = store.upsertTaskFromBasis(task, now)
+        syncUiState(res)
+        val saved = (res as? StoreUpdateResult.Applied)?.value ?: return null
+        wakeScheduler?.scheduleOneShot(saved.taskId, scheduledAtMs)
+        return saved
+    }
+
+    fun hasTasksWaitingForUnlock(): Boolean =
+        store.snapshot().tasks.values.any { !it.isTerminal && it.isScheduledDispatch && it.waitingForUnlock }
+
+    fun resyncScheduledWakes() {
+        val now = clock()
+        store.snapshot().tasks.values
+            .filter { !it.isTerminal && it.status != TaskStatus.Paused && it.isScheduledDispatch }
+            .forEach { task ->
+                val triggerAt = task.scheduledAtMs ?: return@forEach
+                if (triggerAt > now && !task.waitingForUnlock) {
+                    wakeScheduler?.scheduleOneShot(task.taskId, triggerAt)
+                }
+            }
+    }
+
+    fun claimDueScheduledTasks(
+        isDeviceLocked: Boolean,
+        targetTaskId: String? = null,
+    ): List<ScheduledDispatchAction> {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val actions = ArrayList<ScheduledDispatchAction>()
+                var updatedTasks = state.tasks
+                val candidates =
+                    state.tasks.values
+                        .filter { task ->
+                            !task.isTerminal &&
+                                task.status != TaskStatus.Paused &&
+                                task.isScheduledDispatch &&
+                                (targetTaskId == null || task.taskId == targetTaskId) &&
+                                (task.scheduledAtMs ?: Long.MAX_VALUE) <= now
+                        }
+                        .sortedBy { it.scheduledAtMs ?: Long.MAX_VALUE }
+                for (task in candidates) {
+                    if (task.requiresDevice && isDeviceLocked) {
+                        if (!task.waitingForUnlock) {
+                            val waiting =
+                                task.copy(
+                                    waitingForUnlock = true,
+                                    revision = task.revision + 1L,
+                                    updatedAtMs = now,
+                                )
+                            updatedTasks = updatedTasks + (task.taskId to waiting)
+                            actions += ScheduledDispatchAction.NotifyWaitingUnlock(waiting)
+                        } else if (targetTaskId != null) {
+                            actions += ScheduledDispatchAction.NotifyWaitingUnlock(task)
+                        }
+                    } else {
+                        val dispatched =
+                            task.copy(
+                                status = TaskStatus.Completed,
+                                waitingForUnlock = false,
+                                nextCheckAtMs = null,
+                                revision = task.revision + 1L,
+                                updatedAtMs = now,
+                                result =
+                                    TaskResult(
+                                        resultRevision = (task.result?.resultRevision ?: 0L) + 1L,
+                                        summary = task.goal,
+                                        producedAtMs = now,
+                                        partial = false,
+                                    ),
+                            )
+                        updatedTasks = updatedTasks + (task.taskId to dispatched)
+                        actions += ScheduledDispatchAction.DispatchNow(dispatched)
+                    }
+                }
+                state.copy(tasks = updatedTasks) to actions
+            }
+        syncUiState(res)
+        val actions = (res as? StoreUpdateResult.Applied)?.value.orEmpty()
+        for (action in actions) {
+            if (action is ScheduledDispatchAction.DispatchNow) {
+                wakeScheduler?.cancelOneShot(action.task.taskId)
+            }
+        }
+        return actions
+    }
+
+    fun claimScheduledTaskNow(taskId: String): AssistantTask? {
+        val now = clock()
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                if (task.isTerminal || !task.isScheduledDispatch) return@update state to null
+                val dispatched =
+                    task.copy(
+                        status = TaskStatus.Completed,
+                        waitingForUnlock = false,
+                        nextCheckAtMs = null,
+                        revision = task.revision + 1L,
+                        updatedAtMs = now,
+                        result =
+                            TaskResult(
+                                resultRevision = (task.result?.resultRevision ?: 0L) + 1L,
+                                summary = task.goal,
+                                producedAtMs = now,
+                                partial = false,
+                            ),
+                    )
+                state.copy(tasks = state.tasks + (taskId to dispatched)) to dispatched
+            }
+        syncUiState(res)
+        val claimed = (res as? StoreUpdateResult.Applied)?.value
+        if (claimed != null) {
+            wakeScheduler?.cancelOneShot(taskId)
+        }
+        return claimed
+    }
+
+    fun snoozeScheduledTask(
+        taskId: String,
+        delayMs: Long = 15L * 60_000L,
+    ): AssistantTask? {
+        val now = clock()
+        val triggerAt = now + delayMs.coerceAtLeast(60_000L)
+        val res =
+            store.update { state ->
+                val task = state.tasks[taskId] ?: return@update state to null
+                if (task.isTerminal || !task.isScheduledDispatch) return@update state to null
+                val updated =
+                    task.copy(
+                        status = TaskStatus.Waiting,
+                        scheduledAtMs = triggerAt,
+                        nextCheckAtMs = triggerAt,
+                        waitingForUnlock = false,
+                        revision = task.revision + 1L,
+                        updatedAtMs = now,
+                    )
+                state.copy(tasks = state.tasks + (taskId to updated)) to updated
+            }
+        syncUiState(res)
+        val saved = (res as? StoreUpdateResult.Applied)?.value
+        if (saved != null) {
+            wakeScheduler?.scheduleOneShot(taskId, triggerAt)
+        }
+        return saved
+    }
+
     fun deleteTask(
         taskId: String,
         forgetSuppression: Boolean = false,
     ): Boolean {
+        wakeScheduler?.cancelOneShot(taskId)
         store.snapshot().runs.filter { it.taskId == taskId && it.isActive }.forEach {
             cancelledRuns[it.runId] = "task_deleted"
         }

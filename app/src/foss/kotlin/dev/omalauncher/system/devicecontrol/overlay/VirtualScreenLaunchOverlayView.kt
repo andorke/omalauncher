@@ -2,14 +2,13 @@ package dev.omalauncher.system.devicecontrol.overlay
 
 import android.content.Context
 import android.graphics.BlurMaskFilter
-import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
@@ -27,6 +26,7 @@ import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import dev.omalauncher.system.devicecontrol.OverlayPalette
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -36,128 +36,77 @@ data class VirtualLaunchSample(
     val elapsedMs: Long,
     val edgeTraceProgress: Float,
     val edgeGlowAlpha: Float,
-    val sweepYFraction: Float,
-    val sweepAlpha: Float,
-    val twinVisible: Boolean,
-    val twinScale: Float,
-    val twinAlpha: Float,
-    val twinRotationY: Float,
-    val twinRotationZ: Float,
-    val twinShiftXFraction: Float,
-    val twinShiftYFraction: Float,
-    val tapPulseProgress: Float,
-    val tapVisible: Boolean,
-    val captionAlpha: Float,
-    val captionOffsetFraction: Float,
-    val captionScale: Float,
+    val convergeProgress: Float,
+    val orbScale: Float,
+    val orbAlpha: Float,
+    val haloScale: Float,
+    val haloAlpha: Float,
+    val ringAlpha: Float,
     val finished: Boolean,
 )
 
 object VirtualScreenLaunchTimeline {
-    const val PHASE1_END_MS = 500L
-    const val PHASE2_END_MS = 1000L
-    const val PHASE3_END_MS = 1850L
-    const val TOTAL_DURATION_MS = 2250L
+    const val PHASE1_END_MS = 320L
+    const val PHASE2_END_MS = 640L
+    const val TOTAL_DURATION_MS = 840L
 
     fun sample(elapsedMs: Long): VirtualLaunchSample {
         val ms = elapsedMs.coerceAtLeast(0L)
         if (ms < PHASE1_END_MS) {
             val t = (ms / PHASE1_END_MS.toFloat()).coerceIn(0f, 1f)
             val eased = easeOutCubic(t)
+            val spawnT = ((t - 0.62f) / 0.38f).coerceIn(0f, 1f)
             return VirtualLaunchSample(
                 phase = 1,
                 elapsedMs = ms,
                 edgeTraceProgress = eased,
-                edgeGlowAlpha = smoothstep(0f, 0.18f, t),
-                sweepYFraction = 1f - eased * 0.60f,
-                sweepAlpha = sin(t * PI).toFloat() * 0.36f,
-                twinVisible = false,
-                twinScale = 1f,
-                twinAlpha = 0f,
-                twinRotationY = 0f,
-                twinRotationZ = 0f,
-                twinShiftXFraction = 0f,
-                twinShiftYFraction = 0f,
-                tapPulseProgress = 0f,
-                tapVisible = false,
-                captionAlpha = 0f,
-                captionOffsetFraction = 0f,
-                captionScale = 1f,
+                edgeGlowAlpha = smoothstep(0f, 0.22f, t) * (1f - 0.25f * smoothstep(0.65f, 1f, t)),
+                convergeProgress = easeInOutCubic(t),
+                orbScale = lerp(0.18f, 0.56f, easeOutCubic(spawnT)),
+                orbAlpha = smoothstep(0f, 0.6f, spawnT),
+                haloScale = lerp(0.65f, 1.35f, easeOutCubic(spawnT)),
+                haloAlpha = spawnT * 0.72f,
+                ringAlpha = spawnT * 0.85f,
                 finished = false,
             )
         }
         if (ms < PHASE2_END_MS) {
             val t = ((ms - PHASE1_END_MS) / (PHASE2_END_MS - PHASE1_END_MS).toFloat()).coerceIn(0f, 1f)
-            val eased = easeInOutCubic(t)
+            val overshoot =
+                if (t < 0.65f) {
+                    val u = t / 0.65f
+                    lerp(0.56f, 1.07f, easeOutCubic(u))
+                } else {
+                    val u = (t - 0.65f) / 0.35f
+                    lerp(1.07f, 1.00f, easeInOutCubic(u))
+                }
             return VirtualLaunchSample(
                 phase = 2,
                 elapsedMs = ms,
                 edgeTraceProgress = 1f,
-                edgeGlowAlpha = (1f - t * 0.72f).coerceAtLeast(0f),
-                sweepYFraction = 0.40f,
-                sweepAlpha = 0f,
-                twinVisible = true,
-                twinScale = lerp(1.0f, 0.30f, eased),
-                twinAlpha = smoothstep(0f, 0.22f, t),
-                twinRotationY = lerp(0f, -16f, eased),
-                twinRotationZ = lerp(0f, 3f, eased),
-                twinShiftXFraction = lerp(0f, 0.24f, eased),
-                twinShiftYFraction = lerp(0f, -0.22f, eased),
-                tapPulseProgress = 0f,
-                tapVisible = false,
-                captionAlpha = 0f,
-                captionOffsetFraction = 0f,
-                captionScale = 1f,
+                edgeGlowAlpha = (0.75f * (1f - smoothstep(0f, 0.78f, t))).coerceAtLeast(0f),
+                convergeProgress = 1f,
+                orbScale = overshoot,
+                orbAlpha = 1f,
+                haloScale = lerp(1.35f, 2.25f, easeOutCubic(t)),
+                haloAlpha = lerp(0.72f, 0.22f, easeInOutCubic(t)),
+                ringAlpha = lerp(0.85f, 1.0f, easeOutCubic(t)),
                 finished = false,
             )
         }
-        if (ms < PHASE3_END_MS) {
-            val t = ((ms - PHASE2_END_MS) / (PHASE3_END_MS - PHASE2_END_MS).toFloat()).coerceIn(0f, 1f)
-            val hover = sin(t * PI).toFloat() * 0.012f
-            return VirtualLaunchSample(
-                phase = 3,
-                elapsedMs = ms,
-                edgeTraceProgress = 1f,
-                edgeGlowAlpha = (0.28f * (1f - t)).coerceAtLeast(0f),
-                sweepYFraction = 0.40f,
-                sweepAlpha = 0f,
-                twinVisible = true,
-                twinScale = 0.30f,
-                twinAlpha = 1f,
-                twinRotationY = -16f,
-                twinRotationZ = 3f,
-                twinShiftXFraction = 0.24f,
-                twinShiftYFraction = -0.22f - hover,
-                tapPulseProgress = t,
-                tapVisible = true,
-                captionAlpha = 0f,
-                captionOffsetFraction = 0f,
-                captionScale = 1f,
-                finished = false,
-            )
-        }
-        val t = ((ms - PHASE3_END_MS) / (TOTAL_DURATION_MS - PHASE3_END_MS).toFloat()).coerceIn(0f, 1f)
-        val eased = easeInCubic(t)
+        val t = ((ms - PHASE2_END_MS) / (TOTAL_DURATION_MS - PHASE2_END_MS).toFloat()).coerceIn(0f, 1f)
         val finished = ms >= TOTAL_DURATION_MS
         return VirtualLaunchSample(
-            phase = 4,
+            phase = 3,
             elapsedMs = ms,
             edgeTraceProgress = 1f,
             edgeGlowAlpha = 0f,
-            sweepYFraction = 0.40f,
-            sweepAlpha = 0f,
-            twinVisible = !finished,
-            twinScale = lerp(0.30f, 0.16f, eased),
-            twinAlpha = (1f - eased).coerceIn(0f, 1f),
-            twinRotationY = lerp(-16f, -8f, eased),
-            twinRotationZ = lerp(3f, 0f, eased),
-            twinShiftXFraction = lerp(0.24f, 0.28f, eased),
-            twinShiftYFraction = lerp(-0.22f, -0.44f, eased),
-            tapPulseProgress = 1f,
-            tapVisible = false,
-            captionAlpha = 0f,
-            captionOffsetFraction = 0f,
-            captionScale = 1f,
+            convergeProgress = 1f,
+            orbScale = 1.0f,
+            orbAlpha = if (finished) 0f else 1f,
+            haloScale = lerp(2.25f, 2.55f, easeOutCubic(t)),
+            haloAlpha = (0.22f * (1f - easeInCubic(t))).coerceAtLeast(0f),
+            ringAlpha = if (finished) 0f else 1f,
             finished = finished,
         )
     }
@@ -204,6 +153,10 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     private var themeAccentRgb = floatArrayOf(0.478f, 0.635f, 0.969f)
     private var paletteStops = GeminiEdgeShaders.resolvePalette(palette, themeAccentRgb)
 
+    private var anchorCenterX = -1f
+    private var anchorCenterY = -1f
+    private var orbRadiusPx = 27f * density
+
     private var running = false
     private var completed = false
     private var startNs = 0L
@@ -216,81 +169,67 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     private val rightSegmentPath = Path()
     private val leftMeasure = PathMeasure()
     private val rightMeasure = PathMeasure()
-    private val twinPath = Path()
     private val pathRect = RectF()
+    private val orbStarPath = Path()
     private var pathsBuiltW = 0
     private var pathsBuiltH = 0
     private var pathsDirty = true
 
     private var edgeGradient: SweepGradient? = null
-    private var sweepGradient: LinearGradient? = null
+    private var orbRingGradient: SweepGradient? = null
     private var gradientW = 0
     private var gradientH = 0
     private var gradientDirty = true
     private val gradientMatrix = Matrix()
-    private val sweepMatrix = Matrix()
+    private val ringMatrix = Matrix()
 
     private val edgeHaloPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
-            strokeWidth = 15f * density
-            maskFilter = BlurMaskFilter(13f * density, BlurMaskFilter.Blur.NORMAL)
+            strokeWidth = 11f * density
+            maskFilter = BlurMaskFilter(11f * density, BlurMaskFilter.Blur.NORMAL)
         }
     private val edgeCrispPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
+            strokeWidth = 2.4f * density
+        }
+    private val convergeArcPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
             strokeWidth = 3.2f * density
+            maskFilter = BlurMaskFilter(6f * density, BlurMaskFilter.Blur.NORMAL)
         }
-    private val sweepPaint =
+    private val haloGlowPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
         }
-    private val sweepPath = Path()
-
-    private val camera = Camera()
-    private val cameraMatrix = Matrix()
-    private val twinRect = RectF()
-    private val skeletonRect = RectF()
-
-    private val twinFillPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(214, 16, 20, 32)
-        }
-    private val twinSheenPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-    private val twinBorderHaloPaint =
+    private val haloRingPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 11f * density
-            maskFilter = BlurMaskFilter(10f * density, BlurMaskFilter.Blur.NORMAL)
+            strokeWidth = 2.4f * density
+            maskFilter = BlurMaskFilter(4.5f * density, BlurMaskFilter.Blur.NORMAL)
         }
-    private val twinBorderCrispPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2.8f * density
-        }
-    private val skeletonBarPaint =
+    private val orbCorePaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
-            color = Color.argb(64, 238, 240, 246)
+            color = Color.argb(240, 12, 16, 26)
         }
-    private val skeletonAccentPaint =
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(92, 77, 142, 255)
-        }
-    private val tapRingPaint =
+    private val orbRimPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 4.0f * density
-            color = Color.rgb(77, 142, 255)
+            strokeWidth = 2.6f * density
         }
-    private val tapDotPaint =
+    private val orbInnerSpecPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.0f * density
+            color = Color.argb(80, 255, 255, 255)
+        }
+    private val orbSparkPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
             color = Color.WHITE
@@ -324,6 +263,18 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
 
     fun setGoal(goal: String) {
         normalizeLaunchGoal(goal)
+    }
+
+    fun setOrbAnchor(
+        centerX: Float,
+        centerY: Float,
+        radiusPx: Float,
+    ) {
+        anchorCenterX = centerX
+        anchorCenterY = centerY
+        orbRadiusPx = radiusPx.coerceAtLeast(18f * density)
+        gradientDirty = true
+        invalidate()
     }
 
     fun setPalette(
@@ -391,18 +342,6 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         gradientDirty = true
         pathsDirty = true
         refreshCornerRadii(rootWindowInsets)
-        if (w > 0 && h > 0) {
-            twinSheenPaint.shader =
-                LinearGradient(
-                    0f,
-                    0f,
-                    w.toFloat(),
-                    h * 0.65f,
-                    Color.argb(40, 255, 255, 255),
-                    Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP,
-                )
-        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -410,46 +349,21 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         val h = height
         if (w <= 0 || h <= 0 || currentSample.finished) return
         ensureGeometry(w, h)
-        ensureGradient(w, h)
+        val cx = if (anchorCenterX > 0f) anchorCenterX else w - orbRadiusPx - 12f * density
+        val cy = if (anchorCenterY > 0f) anchorCenterY else h * 0.40f
+        ensureGradients(w, h, cx, cy)
         val gradient = edgeGradient ?: return
-        val angleDeg = (currentSample.elapsedMs / 1800f) * 360f
+        val angleDeg = (currentSample.elapsedMs / 1200f) * 360f
         gradientMatrix.setRotate(angleDeg, w * 0.5f, h * 0.5f)
         gradient.setLocalMatrix(gradientMatrix)
 
-        if (currentSample.sweepAlpha > 0.01f) {
-            drawUpwardSweep(canvas, w.toFloat(), h.toFloat(), currentSample)
-        }
         if (currentSample.edgeGlowAlpha > 0.01f && currentSample.edgeTraceProgress > 0.001f) {
             drawPerimeterTrace(canvas, gradient, currentSample)
+            drawConvergingSparks(canvas, w.toFloat(), h.toFloat(), cx, cy, currentSample)
         }
-        if (currentSample.twinVisible && currentSample.twinAlpha > 0.01f) {
-            drawMiniatureTwin(canvas, w.toFloat(), h.toFloat(), gradient, currentSample)
+        if (currentSample.haloAlpha > 0.01f || currentSample.orbAlpha > 0.01f) {
+            drawOrbBirth(canvas, cx, cy, angleDeg, currentSample)
         }
-    }
-
-    private fun drawUpwardSweep(
-        canvas: Canvas,
-        w: Float,
-        h: Float,
-        sample: VirtualLaunchSample,
-    ) {
-        val shader = sweepGradient ?: return
-        val yApex = h * sample.sweepYFraction
-        val yEdge = (yApex + h * 0.14f).coerceAtMost(h)
-        sweepPath.reset()
-        sweepPath.moveTo(0f, h)
-        sweepPath.lineTo(0f, yEdge)
-        sweepPath.quadTo(w * 0.5f, yApex - h * 0.08f, w, yEdge)
-        sweepPath.lineTo(w, h)
-        sweepPath.close()
-
-        val span = (h - yApex).coerceAtLeast(1f)
-        sweepMatrix.setScale(1f, span)
-        sweepMatrix.postTranslate(0f, yApex)
-        shader.setLocalMatrix(sweepMatrix)
-        sweepPaint.shader = shader
-        sweepPaint.alpha = (sample.sweepAlpha * 255f).roundToInt().coerceIn(0, 255)
-        canvas.drawPath(sweepPath, sweepPaint)
     }
 
     private fun drawPerimeterTrace(
@@ -459,120 +373,114 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     ) {
         leftSegmentPath.reset()
         rightSegmentPath.reset()
-        leftMeasure.getSegment(0f, leftMeasure.length * sample.edgeTraceProgress, leftSegmentPath, true)
-        rightMeasure.getSegment(0f, rightMeasure.length * sample.edgeTraceProgress, rightSegmentPath, true)
-
+        val endFrac = sample.edgeTraceProgress.coerceIn(0f, 1f)
+        val startFrac = (sample.convergeProgress * 0.65f).coerceAtMost(endFrac)
+        val leftStart = leftMeasure.length * startFrac
+        val leftEnd = leftMeasure.length * endFrac
+        val rightStart = rightMeasure.length * startFrac
+        val rightEnd = rightMeasure.length * endFrac
+        if (leftEnd > leftStart) {
+            leftMeasure.getSegment(leftStart, leftEnd, leftSegmentPath, true)
+        }
+        if (rightEnd > rightStart) {
+            rightMeasure.getSegment(rightStart, rightEnd, rightSegmentPath, true)
+        }
+        val baseAlpha = sample.edgeGlowAlpha.coerceIn(0f, 1f) * 0.52f
         edgeHaloPaint.shader = gradient
-        edgeHaloPaint.alpha = (sample.edgeGlowAlpha * 125f).roundToInt().coerceIn(0, 255)
+        edgeHaloPaint.alpha = (baseAlpha * 145f).roundToInt().coerceIn(0, 255)
         canvas.drawPath(leftSegmentPath, edgeHaloPaint)
         canvas.drawPath(rightSegmentPath, edgeHaloPaint)
 
         edgeCrispPaint.shader = gradient
-        edgeCrispPaint.alpha = (sample.edgeGlowAlpha * 195f).roundToInt().coerceIn(0, 255)
+        edgeCrispPaint.alpha = (baseAlpha * 200f).roundToInt().coerceIn(0, 255)
         canvas.drawPath(leftSegmentPath, edgeCrispPaint)
         canvas.drawPath(rightSegmentPath, edgeCrispPaint)
     }
 
-    private fun drawMiniatureTwin(
+    private fun drawConvergingSparks(
         canvas: Canvas,
         w: Float,
         h: Float,
-        gradient: SweepGradient,
+        cx: Float,
+        cy: Float,
         sample: VirtualLaunchSample,
     ) {
-        val cx = w * 0.5f
-        val cy = h * 0.5f
-        val alphaFactor = sample.twinAlpha.coerceIn(0f, 1f)
+        val conv = sample.convergeProgress
+        val alpha = (sin(conv * PI).toFloat() * sample.edgeGlowAlpha * 150f).roundToInt().coerceIn(0, 255)
+        if (alpha <= 2) return
+        val accentA = stopToArgb(paletteStops.c1, alpha)
+        val accentB = stopToArgb(paletteStops.c2, alpha)
+        val travelRadius = min(w, h) * 0.28f * (1f - conv)
+        val baseAngle = conv * 2.4f
+        convergeArcPaint.color = accentA
+        for (i in 0..2) {
+            val angle = baseAngle + i * (2f * PI.toFloat() / 3f)
+            val px = cx + cos(angle) * travelRadius
+            val py = cy + sin(angle) * travelRadius
+            val tailAngle = angle - 0.35f
+            val tx = cx + cos(tailAngle) * (travelRadius + 16f * density * (1f - conv))
+            val ty = cy + sin(tailAngle) * (travelRadius + 16f * density * (1f - conv))
+            convergeArcPaint.color = if (i % 2 == 0) accentA else accentB
+            canvas.drawLine(tx, ty, px, py, convergeArcPaint)
+        }
+    }
 
-        canvas.save()
-        canvas.translate(w * sample.twinShiftXFraction, h * sample.twinShiftYFraction)
+    private fun drawOrbBirth(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        angleDeg: Float,
+        sample: VirtualLaunchSample,
+    ) {
+        val r = orbRadiusPx * sample.orbScale
+        val haloR = (orbRadiusPx * sample.haloScale).coerceAtLeast(1f)
+        if (sample.haloAlpha > 0.01f) {
+            val c1 = stopToArgb(paletteStops.c1, (sample.haloAlpha * 135f).roundToInt())
+            val c2 = stopToArgb(paletteStops.c2, (sample.haloAlpha * 80f).roundToInt())
+            haloGlowPaint.shader =
+                RadialGradient(
+                    cx,
+                    cy,
+                    haloR,
+                    intArrayOf(c1, c2, Color.TRANSPARENT),
+                    floatArrayOf(0.28f, 0.62f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            canvas.drawCircle(cx, cy, haloR, haloGlowPaint)
 
-        camera.save()
-        camera.setLocation(0f, 0f, -12f * density)
-        camera.rotateY(sample.twinRotationY)
-        camera.rotateZ(sample.twinRotationZ)
-        camera.getMatrix(cameraMatrix)
-        camera.restore()
-
-        cameraMatrix.preTranslate(-cx, -cy)
-        cameraMatrix.postTranslate(cx, cy)
-        canvas.concat(cameraMatrix)
-        canvas.scale(sample.twinScale, sample.twinScale, cx, cy)
-
-        twinFillPaint.alpha = (alphaFactor * 214f).roundToInt().coerceIn(0, 255)
-        canvas.drawPath(twinPath, twinFillPaint)
-
-        twinSheenPaint.alpha = (alphaFactor * 180f).roundToInt().coerceIn(0, 255)
-        canvas.drawPath(twinPath, twinSheenPaint)
-
-        drawSkeletonInsideTwin(canvas, w, h, alphaFactor)
-
-        if (sample.tapVisible) {
-            drawTwinTapIndicator(canvas, w * 0.62f, h * 0.52f, sample.tapPulseProgress, alphaFactor)
+            haloRingPaint.color = stopToArgb(paletteStops.c3, (sample.haloAlpha * 175f).roundToInt())
+            canvas.drawCircle(cx, cy, haloR * 0.78f, haloRingPaint)
         }
 
-        twinBorderHaloPaint.shader = gradient
-        twinBorderHaloPaint.alpha = (alphaFactor * 132f).roundToInt().coerceIn(0, 255)
-        canvas.drawPath(twinPath, twinBorderHaloPaint)
+        if (sample.orbAlpha > 0.01f && r > 1f) {
+            val alphaByte = (sample.orbAlpha * 255f).roundToInt().coerceIn(0, 255)
+            orbCorePaint.alpha = (sample.orbAlpha * 242f).roundToInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, r, orbCorePaint)
 
-        twinBorderCrispPaint.shader = gradient
-        twinBorderCrispPaint.alpha = (alphaFactor * 195f).roundToInt().coerceIn(0, 255)
-        canvas.drawPath(twinPath, twinBorderCrispPaint)
+            val ringShader = orbRingGradient
+            if (ringShader != null) {
+                ringMatrix.setRotate(angleDeg * 1.4f, cx, cy)
+                ringShader.setLocalMatrix(ringMatrix)
+                orbRimPaint.shader = ringShader
+                orbRimPaint.alpha = (sample.ringAlpha * alphaByte).roundToInt().coerceIn(0, 255)
+                canvas.drawCircle(cx, cy, (r - 1.5f * density).coerceAtLeast(1f), orbRimPaint)
+            }
 
-        canvas.restore()
-    }
+            orbInnerSpecPaint.alpha = (sample.orbAlpha * 74f).roundToInt().coerceIn(0, 255)
+            canvas.drawCircle(cx, cy, (r - 4.2f * density).coerceAtLeast(1f), orbInnerSpecPaint)
 
-    private fun drawSkeletonInsideTwin(
-        canvas: Canvas,
-        w: Float,
-        h: Float,
-        alphaFactor: Float,
-    ) {
-        val padX = w * 0.08f
-        skeletonBarPaint.alpha = (alphaFactor * 70f).roundToInt().coerceIn(0, 255)
-        skeletonAccentPaint.alpha = (alphaFactor * 108f).roundToInt().coerceIn(0, 255)
-
-        skeletonRect.set(w * 0.34f, h * 0.06f, w * 0.66f, h * 0.075f)
-        canvas.drawRoundRect(skeletonRect, h * 0.01f, h * 0.01f, skeletonBarPaint)
-
-        skeletonRect.set(padX, h * 0.13f, w - padX, h * 0.21f)
-        canvas.drawRoundRect(skeletonRect, w * 0.04f, w * 0.04f, skeletonBarPaint)
-
-        val midGap = w * 0.03f
-        val colW = (w - padX * 2f - midGap) * 0.5f
-        skeletonRect.set(padX, h * 0.25f, padX + colW, h * 0.44f)
-        canvas.drawRoundRect(skeletonRect, w * 0.04f, w * 0.04f, skeletonBarPaint)
-
-        skeletonRect.set(padX + colW + midGap, h * 0.25f, w - padX, h * 0.44f)
-        canvas.drawRoundRect(skeletonRect, w * 0.04f, w * 0.04f, skeletonAccentPaint)
-
-        skeletonRect.set(padX, h * 0.48f, w - padX, h * 0.60f)
-        canvas.drawRoundRect(skeletonRect, w * 0.04f, w * 0.04f, skeletonBarPaint)
-
-        skeletonRect.set(padX, h * 0.64f, w * 0.74f, h * 0.675f)
-        canvas.drawRoundRect(skeletonRect, w * 0.02f, w * 0.02f, skeletonBarPaint)
-
-        skeletonRect.set(padX, h * 0.70f, w * 0.58f, h * 0.735f)
-        canvas.drawRoundRect(skeletonRect, w * 0.02f, w * 0.02f, skeletonBarPaint)
-    }
-
-    private fun drawTwinTapIndicator(
-        canvas: Canvas,
-        x: Float,
-        y: Float,
-        progress: Float,
-        alphaFactor: Float,
-    ) {
-        val p = progress.coerceIn(0f, 1f)
-        val ease = 1f - (1f - p) * (1f - p) * (1f - p)
-        val ringAlpha = ((1f - p) * alphaFactor * 225f).roundToInt().coerceIn(0, 255)
-        val ringRadius = (18f + 78f * ease) * density
-        tapRingPaint.color = GeminiEdgeShaders.rgbToColor(paletteStops.c2, alpha = ringAlpha / 255f)
-        canvas.drawCircle(x, y, ringRadius, tapRingPaint)
-
-        val dotAlpha = ((1f - p * 0.65f) * alphaFactor * 240f).roundToInt().coerceIn(0, 255)
-        tapDotPaint.alpha = dotAlpha
-        canvas.drawCircle(x, y, (14f * (1f - p * 0.35f)) * density, tapDotPaint)
+            val starR = r * 0.34f
+            val inner = starR * 0.28f
+            orbStarPath.reset()
+            orbStarPath.moveTo(cx, cy - starR)
+            orbStarPath.quadTo(cx + inner * 0.35f, cy - inner * 0.35f, cx + starR, cy)
+            orbStarPath.quadTo(cx + inner * 0.35f, cy + inner * 0.35f, cx, cy + starR)
+            orbStarPath.quadTo(cx - inner * 0.35f, cy + inner * 0.35f, cx - starR, cy)
+            orbStarPath.quadTo(cx - inner * 0.35f, cy - inner * 0.35f, cx, cy - starR)
+            orbStarPath.close()
+            orbSparkPaint.alpha = alphaByte
+            canvas.drawPath(orbStarPath, orbSparkPaint)
+        }
     }
 
     private fun ensureGeometry(
@@ -584,125 +492,132 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         pathsBuiltH = h
         pathsDirty = false
 
-        val wf = w.toFloat()
-        val hf = h.toFloat()
-        val maxR = min(wf, hf) * 0.5f
-        val tl = cornerRadiiPx[0].coerceIn(0f, maxR)
-        val tr = cornerRadiiPx[1].coerceIn(0f, maxR)
-        val br = cornerRadiiPx[2].coerceIn(0f, maxR)
-        val bl = cornerRadiiPx[3].coerceIn(0f, maxR)
-        val midX = wf * 0.5f
+        val inset = 2.5f * density
+        val maxR = min(w, h) * 0.45f
+        val rTL = cornerRadiiPx[0].coerceIn(6f * density, maxR)
+        val rTR = cornerRadiiPx[1].coerceIn(6f * density, maxR)
+        val rBR = cornerRadiiPx[2].coerceIn(6f * density, maxR)
+        val rBL = cornerRadiiPx[3].coerceIn(6f * density, maxR)
+        val left = inset
+        val top = inset
+        val right = w - inset
+        val bottom = h - inset
+        val midX = w * 0.5f
 
         leftHalfPath.reset()
-        leftHalfPath.moveTo(midX, hf)
-        leftHalfPath.lineTo(bl, hf)
-        if (bl > 0f) {
-            pathRect.set(0f, hf - 2f * bl, 2f * bl, hf)
-            leftHalfPath.arcTo(pathRect, 90f, 90f, false)
-        }
-        leftHalfPath.lineTo(0f, tl)
-        if (tl > 0f) {
-            pathRect.set(0f, 0f, 2f * tl, 2f * tl)
-            leftHalfPath.arcTo(pathRect, 180f, 90f, false)
-        }
-        leftHalfPath.lineTo(midX, 0f)
-        leftMeasure.setPath(leftHalfPath, false)
+        leftHalfPath.moveTo(midX, bottom)
+        leftHalfPath.lineTo(left + rBL, bottom)
+        pathRect.set(left, bottom - rBL * 2f, left + rBL * 2f, bottom)
+        leftHalfPath.arcTo(pathRect, 90f, 90f, false)
+        leftHalfPath.lineTo(left, top + rTL)
+        pathRect.set(left, top, left + rTL * 2f, top + rTL * 2f)
+        leftHalfPath.arcTo(pathRect, 180f, 90f, false)
+        leftHalfPath.lineTo(midX, top)
 
         rightHalfPath.reset()
-        rightHalfPath.moveTo(midX, hf)
-        rightHalfPath.lineTo(wf - br, hf)
-        if (br > 0f) {
-            pathRect.set(wf - 2f * br, hf - 2f * br, wf, hf)
-            rightHalfPath.arcTo(pathRect, 90f, -90f, false)
-        }
-        rightHalfPath.lineTo(wf, tr)
-        if (tr > 0f) {
-            pathRect.set(wf - 2f * tr, 0f, wf, 2f * tr)
-            rightHalfPath.arcTo(pathRect, 0f, -90f, false)
-        }
-        rightHalfPath.lineTo(midX, 0f)
-        rightMeasure.setPath(rightHalfPath, false)
+        rightHalfPath.moveTo(midX, bottom)
+        rightHalfPath.lineTo(right - rBR, bottom)
+        pathRect.set(right - rBR * 2f, bottom - rBR * 2f, right, bottom)
+        rightHalfPath.arcTo(pathRect, 90f, -90f, false)
+        rightHalfPath.lineTo(right, top + rTR)
+        pathRect.set(right - rTR * 2f, top, right, top + rTR * 2f)
+        rightHalfPath.arcTo(pathRect, 0f, -90f, false)
+        rightHalfPath.lineTo(midX, top)
 
-        twinRect.set(0f, 0f, wf, hf)
-        twinPath.reset()
-        twinPath.addRoundRect(
-            twinRect,
-            floatArrayOf(tl, tl, tr, tr, br, br, bl, bl),
-            Path.Direction.CW,
-        )
+        leftMeasure.setPath(leftHalfPath, false)
+        rightMeasure.setPath(rightHalfPath, false)
     }
 
-    private fun ensureGradient(
+    private fun ensureGradients(
         w: Int,
         h: Int,
+        cx: Float,
+        cy: Float,
     ) {
-        if (edgeGradient != null && sweepGradient != null && !gradientDirty && gradientW == w && gradientH == h) return
-        val c1 = GeminiEdgeShaders.rgbToColor(paletteStops.c1)
-        val c2 = GeminiEdgeShaders.rgbToColor(paletteStops.c2)
-        val c3 = GeminiEdgeShaders.rgbToColor(paletteStops.c3)
-        val c4 = GeminiEdgeShaders.rgbToColor(paletteStops.c4)
-        edgeGradient = SweepGradient(w * 0.5f, h * 0.5f, intArrayOf(c1, c2, c3, c4, c1), null)
-        val sweepC1 = GeminiEdgeShaders.rgbToColor(paletteStops.c1, alpha = 0.45f)
-        val sweepC2 = GeminiEdgeShaders.rgbToColor(paletteStops.c2, alpha = 0.25f)
-        sweepGradient =
-            LinearGradient(
-                0f,
-                0f,
-                0f,
-                1f,
-                intArrayOf(Color.TRANSPARENT, sweepC2, sweepC1),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP,
-            )
+        if (!gradientDirty && gradientW == w && gradientH == h && edgeGradient != null && orbRingGradient != null) return
         gradientW = w
         gradientH = h
         gradientDirty = false
+        val c1 = stopToArgb(paletteStops.c1, 255)
+        val c2 = stopToArgb(paletteStops.c2, 255)
+        val c3 = stopToArgb(paletteStops.c3, 255)
+        val c4 = stopToArgb(paletteStops.c4, 255)
+        val colors = intArrayOf(c1, c2, c3, c4, c1)
+        val positions = floatArrayOf(0f, 0.25f, 0.50f, 0.75f, 1f)
+        edgeGradient = SweepGradient(w * 0.5f, h * 0.5f, colors, positions)
+        orbRingGradient = SweepGradient(cx, cy, colors, positions)
+    }
+
+    private fun stopToArgb(
+        rgb: FloatArray,
+        alpha: Int,
+    ): Int {
+        val r = (rgb.getOrElse(0) { 0.4f }.coerceIn(0f, 1f) * 255f).roundToInt()
+        val g = (rgb.getOrElse(1) { 0.7f }.coerceIn(0f, 1f) * 255f).roundToInt()
+        val b = (rgb.getOrElse(2) { 1f }.coerceIn(0f, 1f) * 255f).roundToInt()
+        return Color.argb(alpha.coerceIn(0, 255), r, g, b)
     }
 
     private fun refreshCornerRadii(insets: WindowInsets? = null) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val fromInsets = insets?.let(::readCornersFromInsets)
-        val fromRoot = rootWindowInsets?.let(::readCornersFromInsets)
-        val fromMetrics =
-            runCatching {
-                context.getSystemService(WindowManager::class.java)
-                    ?.currentWindowMetrics
-                    ?.windowInsets
-                    ?.let(::readCornersFromInsets)
-            }.getOrNull()
-        val fromDisplay =
-            runCatching {
-                val activeDisplay: Display? = display ?: context.display
-                activeDisplay?.let(::readCornersFromDisplay)
-            }.getOrNull()
-        val chosen =
-            listOfNotNull(fromInsets, fromRoot, fromMetrics, fromDisplay)
-                .firstOrNull { radii -> radii.any { it > 0f } }
-                ?: return
-        if (!cornerRadiiPx.contentEquals(chosen)) {
-            chosen.copyInto(cornerRadiiPx)
-            pathsDirty = true
-            invalidate()
+        val fallback = 36f * density
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val fromInsets = insets?.let(::readInsetCorners)
+            val fromDisplay = if (fromInsets == null) readDisplayCorners() else null
+            val resolved = fromInsets ?: fromDisplay
+            if (resolved != null) {
+                var changed = false
+                for (i in 0..3) {
+                    val v = resolved[i].coerceAtLeast(8f * density)
+                    if (cornerRadiiPx[i] != v) {
+                        cornerRadiiPx[i] = v
+                        changed = true
+                    }
+                }
+                if (changed) pathsDirty = true
+                return
+            }
         }
+        for (i in 0..3) {
+            cornerRadiiPx[i] = fallback
+        }
+        pathsDirty = true
     }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun readCornersFromInsets(insets: WindowInsets): FloatArray =
-        floatArrayOf(
-            insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f,
-            insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f,
-            insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f,
-            insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f,
+    private fun readInsetCorners(insets: WindowInsets): FloatArray? {
+        val tl = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+        val tr = insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f
+        val br = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f
+        val bl = insets.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f
+        if (tl <= 0f && tr <= 0f && br <= 0f && bl <= 0f) return null
+        val fallback = maxOf(tl, tr, br, bl)
+        return floatArrayOf(
+            if (tl > 0f) tl else fallback,
+            if (tr > 0f) tr else fallback,
+            if (br > 0f) br else fallback,
+            if (bl > 0f) bl else fallback,
         )
+    }
 
     @RequiresApi(Build.VERSION_CODES.S)
-    private fun readCornersFromDisplay(display: Display): FloatArray =
-        floatArrayOf(
-            display.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f,
-            display.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f,
-            display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f,
-            display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f,
+    private fun readDisplayCorners(): FloatArray? {
+        val display: Display =
+            runCatching { context.display }.getOrNull()
+                ?: runCatching { context.getSystemService(WindowManager::class.java)?.defaultDisplay }.getOrNull()
+                ?: return null
+        val tl = display.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius?.toFloat() ?: 0f
+        val tr = display.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius?.toFloat() ?: 0f
+        val br = display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius?.toFloat() ?: 0f
+        val bl = display.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius?.toFloat() ?: 0f
+        if (tl <= 0f && tr <= 0f && br <= 0f && bl <= 0f) return null
+        val fallback = maxOf(tl, tr, br, bl)
+        return floatArrayOf(
+            if (tl > 0f) tl else fallback,
+            if (tr > 0f) tr else fallback,
+            if (br > 0f) br else fallback,
+            if (bl > 0f) bl else fallback,
         )
+    }
 
     private fun isAnimatorDisabled(): Boolean =
         runCatching {
@@ -710,17 +625,17 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         }.getOrDefault(false)
 
     private fun finishNow() {
-        if (completed) return
-        completed = true
         running = false
         runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
-        val cb = onCompleteCallback
+        if (completed) return
+        completed = true
+        val callback = onCompleteCallback
         onCompleteCallback = null
-        cb?.invoke()
+        callback?.invoke()
     }
 
     companion object {
-        fun normalizeLaunchGoal(goal: String): String =
-            goal.trim().replace(Regex("\\s+"), " ")
+        fun normalizeLaunchGoal(raw: String): String =
+            raw.trim().replace(Regex("\\s+"), " ").take(48)
     }
 }

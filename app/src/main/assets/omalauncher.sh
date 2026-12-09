@@ -97,6 +97,9 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
        omalauncher tasks watch <goal> [constraints]
                                   registers a background watch (web research allowed;
                                   global background toggle still controlled by user)
+       omalauncher tasks schedule <goal> (--in <dur> | --at <time>) [--device] [--agent <bin>]
+                                  schedules a one-shot task for later (if --device and locked,
+                                  notifies and runs automatically on unlock)
        omalauncher tasks pause <id>
        omalauncher tasks resume <id>
        omalauncher tasks stop <id>
@@ -143,6 +146,8 @@ if [ "$cmd" = shell ]; then
   [ "$1" = -- ] && shift
   [ $# -ge 1 ] || usage
   set -- shell "$*"
+elif [ "$cmd" = tasks ] && [ "${1-}" = schedule ]; then
+  set -- tasks "$@"
 else
   words=()
   while [ $# -gt 0 ]; do
@@ -215,6 +220,8 @@ case $1 in
     elif [ "${2-}" = show ] && [ $# -eq 3 ] && [ -n "$3" ]; then
       :
     elif [ "${2-}" = watch ] && [ $# -ge 3 ] && [ $# -le 4 ] && [ -n "$3" ]; then
+      :
+    elif [ "${2-}" = schedule ] && [ $# -ge 4 ] && [ -n "$3" ]; then
       :
     elif { [ "${2-}" = pause ] || [ "${2-}" = resume ] || [ "${2-}" = stop ]; } && [ $# -eq 3 ] && [ -n "$3" ]; then
       :

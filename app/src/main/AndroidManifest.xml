@@ -445,5 +445,8 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs a user-started Linux environment and its display server" />
         </service>
+        <receiver
+            android:name=".assistant.ScheduledTaskActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>

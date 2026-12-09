@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">plein écran</string>
     <string name="device_control_viewer_minimize">réduire</string>
     <string name="device_control_viewer_dock_toggle">afficher ou masquer les contrôles</string>
+    <string name="device_control_notif_show_orb">afficher la bulle</string>
+    <string name="device_control_notif_multi_title">%1$d écrans virtuels</string>
+    <string name="device_control_bubble_hide_to_shade">masquer en notification</string>
+    <string name="device_control_bubble_collapse">réduire en bulle</string>
+    <string name="device_control_bubble_stop_all">tout arrêter</string>
+    <string name="device_control_screen_n">écran %1$d</string>
+    <string name="device_control_deck_vd_working">écran virtuel</string>
+    <string name="device_control_sched_channel">tâches planifiées</string>
+    <string name="device_control_sched_channel_desc">alertes lorsqu’une tâche planifiée est prête</string>
+    <string name="device_control_sched_ready_title">prête à démarrer</string>
+    <string name="device_control_sched_waiting_unlock">déverrouille pour lancer sur l’écran virtuel</string>
+    <string name="device_control_sched_run_now">lancer</string>
+    <string name="device_control_sched_snooze_15m">+15 min</string>
+    <string name="device_control_sched_cancel">annuler</string>
+    <string name="device_control_sched_badge">planifiée · %1$s</string>
 </resources>

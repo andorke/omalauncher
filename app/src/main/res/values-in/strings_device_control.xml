@@ -76,4 +76,19 @@
     <string name="device_control_bubble_fullscreen">layar penuh</string>
     <string name="device_control_viewer_minimize">perkecil</string>
     <string name="device_control_viewer_dock_toggle">alih tampilan kontrol</string>
+    <string name="device_control_notif_show_orb">tampilkan bola</string>
+    <string name="device_control_notif_multi_title">%1$d layar virtual</string>
+    <string name="device_control_bubble_hide_to_shade">sembunyikan ke notifikasi</string>
+    <string name="device_control_bubble_collapse">ciutkan ke bola</string>
+    <string name="device_control_bubble_stop_all">hentikan semua</string>
+    <string name="device_control_screen_n">layar %1$d</string>
+    <string name="device_control_deck_vd_working">layar virtual</string>
+    <string name="device_control_sched_channel">tugas terjadwal</string>
+    <string name="device_control_sched_channel_desc">pengingat saat tugas terjadwal siap dijalankan</string>
+    <string name="device_control_sched_ready_title">siap dijalankan</string>
+    <string name="device_control_sched_waiting_unlock">buka kunci untuk jalankan di layar virtual</string>
+    <string name="device_control_sched_run_now">jalankan</string>
+    <string name="device_control_sched_snooze_15m">+15 mnt</string>
+    <string name="device_control_sched_cancel">batal</string>
+    <string name="device_control_sched_badge">terjadwal · %1$s</string>
 </resources>

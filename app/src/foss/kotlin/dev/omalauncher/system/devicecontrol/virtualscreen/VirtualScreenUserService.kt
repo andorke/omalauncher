@@ -23,6 +23,7 @@ import android.view.Surface
 import androidx.annotation.Keep
 import dev.omalauncher.system.devicecontrol.IVirtualScreenService
 import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 
 object VirtualScreenFlags {
@@ -68,8 +69,8 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
     private val displayLock = Any()
     private val lifecycleLock = Any()
     private val clipboardLock = Any()
-    private var virtualDisplay: VirtualDisplay? = null
-    private var displayId: Int = Display.INVALID_DISPLAY
+    private val displays = LinkedHashMap<Int, VirtualDisplay>()
+    private val displaySeq = AtomicInteger(0)
 
     @Volatile
     private var cachedClipboardManager: ClipboardManager? = null
@@ -106,18 +107,18 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
             return Display.INVALID_DISPLAY
         }
         return synchronized(lifecycleLock) {
-            releaseDisplayLocked(false)
             val dm = buildDisplayManager(shellContext) ?: return@synchronized Display.INVALID_DISPLAY
             val d0Refresh =
                 runCatching {
                     dm.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate?.takeIf { it > 0f }
                 }.getOrNull() ?: DEFAULT_REFRESH_HZ
             val flags = VirtualScreenFlags.forSdk(Build.VERSION.SDK_INT)
+            val name = "$DISPLAY_NAME-${displaySeq.incrementAndGet()}"
             val created =
                 runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         val config =
-                            VirtualDisplayConfig.Builder(DISPLAY_NAME, width, height, densityDpi)
+                            VirtualDisplayConfig.Builder(name, width, height, densityDpi)
                                 .setFlags(flags)
                                 .setSurface(surface)
                                 .setRequestedRefreshRate(d0Refresh)
@@ -125,7 +126,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                         dm.createVirtualDisplay(config)
                     } else {
                         @Suppress("DEPRECATION")
-                        dm.createVirtualDisplay(DISPLAY_NAME, width, height, densityDpi, surface, flags)
+                        dm.createVirtualDisplay(name, width, height, densityDpi, surface, flags)
                     }
                 }.onFailure { error ->
                     Log.w(TAG, "createVirtualDisplay failed", error)
@@ -137,48 +138,67 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                 return@synchronized Display.INVALID_DISPLAY
             }
             synchronized(displayLock) {
-                virtualDisplay = created
-                displayId = id
+                displays[id] = created
             }
             configureDisplayPowerAndIme(id)
             id
         }
     }
 
-    override fun releaseDisplay(evacuate: Boolean) {
+    override fun releaseDisplay(
+        displayId: Int,
+        evacuate: Boolean,
+    ) {
         synchronized(lifecycleLock) {
-            releaseDisplayLocked(evacuate)
+            releaseDisplayLocked(displayId, evacuate)
+        }
+    }
+
+    override fun releaseAll(evacuate: Boolean) {
+        synchronized(lifecycleLock) {
+            val snapshot =
+                synchronized(displayLock) {
+                    val entries = displays.entries.map { it.key to it.value }
+                    displays.clear()
+                    entries
+                }
+            for ((id, vd) in snapshot) {
+                if (id > Display.DEFAULT_DISPLAY) {
+                    handleTasksOnDisplay(id, evacuate)
+                }
+                runCatching { vd.release() }
+            }
         }
     }
 
     override fun tap(
+        displayId: Int,
         x: Int,
         y: Int,
     ): Boolean {
-        val id = currentDisplayId()
-        if (id <= Display.DEFAULT_DISPLAY) return false
+        if (!hasDisplay(displayId)) return false
         val downTime = SystemClock.uptimeMillis()
-        if (!injectMotion(id, downTime, downTime, MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat())) {
+        if (!injectMotion(displayId, downTime, downTime, MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat())) {
             return false
         }
         SystemClock.sleep(HOLD_MS)
-        return injectMotion(id, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x.toFloat(), y.toFloat())
+        return injectMotion(displayId, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x.toFloat(), y.toFloat())
     }
 
     override fun swipe(
+        displayId: Int,
         x1: Int,
         y1: Int,
         x2: Int,
         y2: Int,
         durationMs: Long,
     ): Boolean {
-        val id = currentDisplayId()
-        if (id <= Display.DEFAULT_DISPLAY) return false
+        if (!hasDisplay(displayId)) return false
         val clampedDuration = durationMs.coerceAtLeast(MIN_SWIPE_DURATION_MS)
         val steps = (clampedDuration / MOVE_STEP_MS).toInt().coerceIn(MIN_MOVE_STEPS, MAX_MOVE_STEPS)
         val stepSleepMs = (clampedDuration / steps).coerceAtLeast(1L)
         val downTime = SystemClock.uptimeMillis()
-        if (!injectMotion(id, downTime, downTime, MotionEvent.ACTION_DOWN, x1.toFloat(), y1.toFloat())) {
+        if (!injectMotion(displayId, downTime, downTime, MotionEvent.ACTION_DOWN, x1.toFloat(), y1.toFloat())) {
             return false
         }
         for (i in 1..steps) {
@@ -186,18 +206,20 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
             val px = x1 + (x2 - x1) * fraction
             val py = y1 + (y2 - y1) * fraction
             SystemClock.sleep(stepSleepMs)
-            injectMotion(id, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, px, py)
+            injectMotion(displayId, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, px, py)
         }
         repeat(SETTLE_MOVES) {
             SystemClock.sleep(SETTLE_STEP_MS)
-            injectMotion(id, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x2.toFloat(), y2.toFloat())
+            injectMotion(displayId, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, x2.toFloat(), y2.toFloat())
         }
-        return injectMotion(id, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat())
+        return injectMotion(displayId, downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x2.toFloat(), y2.toFloat())
     }
 
-    override fun key(keyCode: Int): Boolean {
-        val id = currentDisplayId()
-        if (id <= Display.DEFAULT_DISPLAY) return false
+    override fun key(
+        displayId: Int,
+        keyCode: Int,
+    ): Boolean {
+        if (!hasDisplay(displayId)) return false
         val downTime = SystemClock.uptimeMillis()
         val down =
             KeyEvent(
@@ -212,7 +234,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                 0,
                 InputDevice.SOURCE_KEYBOARD,
             )
-        val downOk = injectEvent(down, id)
+        val downOk = injectEvent(down, displayId)
         val up =
             KeyEvent(
                 downTime,
@@ -226,48 +248,58 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                 0,
                 InputDevice.SOURCE_KEYBOARD,
             )
-        val upOk = injectEvent(up, id)
+        val upOk = injectEvent(up, displayId)
         return downOk && upOk
     }
 
-    override fun pasteText(text: String?): Boolean {
-        if (!setClipboard(text)) return false
-        SystemClock.sleep(HOLD_MS)
-        return key(KeyEvent.KEYCODE_PASTE)
+    override fun pasteText(
+        displayId: Int,
+        text: String?,
+    ): Boolean {
+        if (!hasDisplay(displayId) || text == null) return false
+        return synchronized(clipboardLock) {
+            if (!setClipboardLocked(text)) return@synchronized false
+            SystemClock.sleep(HOLD_MS)
+            val pasted = key(displayId, KeyEvent.KEYCODE_PASTE)
+            SystemClock.sleep(HOLD_MS)
+            pasted
+        }
     }
 
     override fun setClipboard(text: String?): Boolean {
         if (text == null) return false
-        return runCatching {
-            val cm = clipboardManager() ?: return false
+        return synchronized(clipboardLock) {
+            setClipboardLocked(text)
+        }
+    }
+
+    private fun setClipboardLocked(text: String): Boolean =
+        runCatching {
+            val cm = clipboardManagerLocked() ?: return false
             cm.setPrimaryClip(ClipData.newPlainText(CLIPBOARD_LABEL, text))
             true
         }.onFailure { error ->
             Log.w(TAG, "setClipboard failed", error)
         }.getOrDefault(false)
-    }
 
     override fun destroy() {
-        releaseDisplay(false)
+        releaseAll(false)
         exitProcess(0)
     }
 
-    private fun releaseDisplayLocked(evacuate: Boolean) {
-        val (vd, id) =
-            synchronized(displayLock) {
-                val currentVd = virtualDisplay
-                val currentId = displayId
-                virtualDisplay = null
-                displayId = Display.INVALID_DISPLAY
-                currentVd to currentId
-            }
+    private fun releaseDisplayLocked(
+        id: Int,
+        evacuate: Boolean,
+    ) {
+        val vd = synchronized(displayLock) { displays.remove(id) } ?: return
         if (id > Display.DEFAULT_DISPLAY) {
             handleTasksOnDisplay(id, evacuate)
         }
-        runCatching { vd?.release() }
+        runCatching { vd.release() }
     }
 
-    private fun currentDisplayId(): Int = synchronized(displayLock) { displayId }
+    private fun hasDisplay(id: Int): Boolean =
+        id > Display.DEFAULT_DISPLAY && synchronized(displayLock) { displays.containsKey(id) }
 
     private fun resolveContext(): Context {
         baseContext?.let { return it }
@@ -513,11 +545,9 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         }.getOrNull()
     }
 
-    private fun clipboardManager(): ClipboardManager? {
+    private fun clipboardManagerLocked(): ClipboardManager? {
         cachedClipboardManager?.let { return it }
-        return synchronized(clipboardLock) {
-            cachedClipboardManager ?: resolveClipboardManager()?.also { cachedClipboardManager = it }
-        }
+        return resolveClipboardManager()?.also { cachedClipboardManager = it }
     }
 
     private fun resolveClipboardManager(): ClipboardManager? {

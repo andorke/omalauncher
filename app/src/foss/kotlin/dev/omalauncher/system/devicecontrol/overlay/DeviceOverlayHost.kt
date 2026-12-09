@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +16,7 @@ import android.widget.FrameLayout
 import dev.omalauncher.system.PhoneControlService
 import dev.omalauncher.system.devicecontrol.ApprovalOutcome
 import dev.omalauncher.system.devicecontrol.DeviceControlSettings
+import dev.omalauncher.system.devicecontrol.DeviceControlUiState
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
@@ -25,19 +27,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 data class DeviceOverlayCallbacks(
-    val onPause: () -> Unit = {},
-    val onResume: () -> Unit = {},
-    val onStop: () -> Unit = {},
-    val onApproval: (ApprovalOutcome) -> Unit = {},
-    val onAnswer: (String?) -> Unit = {},
-    val onOpenViewer: () -> Unit = {},
-    val onHandOff: () -> Unit = {},
+    val onPause: (String?) -> Unit = {},
+    val onResume: (String?) -> Unit = {},
+    val onStop: (String?) -> Unit = {},
+    val onStopAll: () -> Unit = {},
+    val onApproval: (ApprovalOutcome, String?) -> Unit = { _, _ -> },
+    val onAnswer: (String?, String?) -> Unit = { _, _ -> },
+    val onOpenViewer: (String?) -> Unit = {},
+    val onHandOff: (String?) -> Unit = {},
     val onOpenChat: () -> Unit = {},
+    val onFocusSession: (String) -> Unit = {},
 )
 
 data class OverlayHostPlan(
@@ -48,10 +54,12 @@ data class OverlayHostPlan(
     val confirmFocusable: Boolean,
     val triggerVirtualLaunch: Boolean,
     val cancelVirtualLaunch: Boolean,
+    val pulseMultiVirtualAdded: Boolean = false,
 )
 
 class OverlayHostPlanner {
     private var virtualSessionActive = false
+    private var previousVirtualCount = 0
     private var previousPhase = OverlayPhase.Idle
     private var mainEdgeActive = false
 
@@ -61,41 +69,73 @@ class OverlayHostPlanner {
         bubbleDismissed: Boolean = false,
         launchAnimating: Boolean = false,
     ): OverlayHostPlan {
-        val isVirtualRunning =
-            state.active &&
-                state.mode == DisplayMode.Virtual &&
-                state.phase != OverlayPhase.Exit &&
-                state.phase != OverlayPhase.Idle
+        val ui =
+            if (state.active) {
+                DeviceControlUiState(
+                    sessions = listOf(state),
+                    focusedSessionId = state.sessionId,
+                    palette = state.palette,
+                    paletteVersion = state.paletteVersion,
+                )
+            } else {
+                DeviceControlUiState(
+                    sessions = emptyList(),
+                    focusedSessionId = null,
+                    palette = state.palette,
+                    paletteVersion = state.paletteVersion,
+                )
+            }
+        return plan(ui, viewerVisible, bubbleDismissed, launchAnimating)
+    }
+
+    fun plan(
+        ui: DeviceControlUiState,
+        viewerVisible: Boolean = false,
+        bubbleDismissed: Boolean = false,
+        launchAnimating: Boolean = false,
+    ): OverlayHostPlan {
+        val virtuals = ui.virtualSessions
+        val virtualCount = virtuals.size
+        val isVirtualRunning = virtualCount > 0
+        val main = ui.mainSession
+        val isMainRunning = main != null
+        val focused = ui.focused
 
         val triggerVirtualLaunch =
             isVirtualRunning &&
-                (!virtualSessionActive || (state.phase == OverlayPhase.Invocation && previousPhase != OverlayPhase.Invocation))
+                !bubbleDismissed &&
+                !viewerVisible &&
+                (
+                    !virtualSessionActive ||
+                        (virtualCount == 1 && focused.mode == DisplayMode.Virtual && focused.phase == OverlayPhase.Invocation && previousPhase != OverlayPhase.Invocation)
+                )
+        val pulseMultiVirtualAdded =
+            isVirtualRunning &&
+                virtualSessionActive &&
+                virtualCount > previousVirtualCount &&
+                !triggerVirtualLaunch &&
+                !bubbleDismissed &&
+                !viewerVisible
         val cancelVirtualLaunch =
-            virtualSessionActive &&
-                (!state.active || state.mode != DisplayMode.Virtual || state.phase == OverlayPhase.Exit || state.phase == OverlayPhase.Idle)
+            virtualSessionActive && !isVirtualRunning
         virtualSessionActive = isVirtualRunning
+        previousVirtualCount = virtualCount
 
-        val isMainRunning =
-            state.active &&
-                state.mode == DisplayMode.Main &&
-                state.phase != OverlayPhase.Exit &&
-                state.phase != OverlayPhase.Idle
-
-        val hasCard = state.pendingApproval != null || state.pendingQuestion != null
+        val hasMainCard = main != null && (main.pendingApproval != null || main.pendingQuestion != null)
         val mountMainEdge = isMainRunning
         val fadeOutMainEdge =
-            !isMainRunning && mainEdgeActive && (state.phase == OverlayPhase.Exit || !state.active || state.mode != DisplayMode.Main)
-        val mountConfirm = isMainRunning && hasCard
-        val confirmFocusable = mountConfirm && state.pendingQuestion != null
+            !isMainRunning && mainEdgeActive && (focused.phase == OverlayPhase.Exit || !focused.active || focused.mode != DisplayMode.Main)
+        val mountConfirm = isMainRunning && hasMainCard
+        val confirmFocusable = mountConfirm && main.pendingQuestion != null
         val mountBubble =
             when {
-                isMainRunning -> !hasCard && !bubbleDismissed
+                isMainRunning -> !hasMainCard && !bubbleDismissed
                 isVirtualRunning -> !viewerVisible && !bubbleDismissed && !launchAnimating && !triggerVirtualLaunch
                 else -> false
             }
 
         mainEdgeActive = mountMainEdge
-        previousPhase = state.phase
+        previousPhase = focused.phase
 
         return OverlayHostPlan(
             mountMainEdge = mountMainEdge,
@@ -105,11 +145,13 @@ class OverlayHostPlanner {
             confirmFocusable = confirmFocusable,
             triggerVirtualLaunch = triggerVirtualLaunch,
             cancelVirtualLaunch = cancelVirtualLaunch,
+            pulseMultiVirtualAdded = pulseMultiVirtualAdded,
         )
     }
 
     fun reset() {
         virtualSessionActive = false
+        previousVirtualCount = 0
         previousPhase = OverlayPhase.Idle
         mainEdgeActive = false
     }
@@ -120,12 +162,15 @@ class DeviceOverlayHost(
     private val settings: DeviceControlSettings,
     private val callbacks: DeviceOverlayCallbacks = DeviceOverlayCallbacks(),
     private val themeAccentProvider: () -> FloatArray = ::defaultThemeAccentRgb,
-    private val framesFlow: StateFlow<Bitmap?>? = null,
-    private val displaySpecProvider: () -> DisplaySpec? = { null },
+    private val framesForSession: (String) -> StateFlow<Bitmap?> = { MutableStateFlow<Bitmap?>(null).asStateFlow() },
+    private val displaySpecForSession: (String) -> DisplaySpec? = { null },
     private val scope: CoroutineScope? = null,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val planner = OverlayHostPlanner()
+
+    private val _bubbleHiddenInShade = MutableStateFlow(false)
+    val bubbleHiddenInShade: StateFlow<Boolean> = _bubbleHiddenInShade.asStateFlow()
 
     private var ownedScope: CoroutineScope? = null
     private var activeScope: CoroutineScope? = null
@@ -145,7 +190,6 @@ class DeviceOverlayHost(
 
     private var popoverWm: WindowManager? = null
     private var popoverView: OrbPopoverView? = null
-    private var popoverParams: WindowManager.LayoutParams? = null
 
     private var dismissWm: WindowManager? = null
     private var dismissView: BubbleDismissOverlayView? = null
@@ -161,7 +205,7 @@ class DeviceOverlayHost(
     private var viewerVisible = false
     private var bubbleDismissedForSession = false
     private var launchAnimating = false
-    private var latestState = DeviceSessionUiState()
+    private var latestUi = DeviceControlUiState()
 
     @Volatile
     private var destroyed = false
@@ -171,14 +215,6 @@ class DeviceOverlayHost(
 
     val maskRect: Rect?
         get() = currentMaskRect?.let { Rect(it) }
-
-    fun bind(stateFlow: StateFlow<DeviceSessionUiState>) {
-        val targetScope =
-            scope ?: ownedScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also {
-                ownedScope = it
-            }
-        bind(targetScope, stateFlow)
-    }
 
     fun bind(
         scope: CoroutineScope,
@@ -191,10 +227,65 @@ class DeviceOverlayHost(
             scope.launch(Dispatchers.Main.immediate) {
                 stateFlow.collect { state ->
                     if (!destroyed) {
-                        applyStateOnMain(state)
+                        val wrapped =
+                            if (state.active) {
+                                DeviceControlUiState(
+                                    sessions = listOf(state),
+                                    focusedSessionId = state.sessionId,
+                                    palette = state.palette,
+                                    paletteVersion = state.paletteVersion,
+                                )
+                            } else {
+                                DeviceControlUiState(
+                                    sessions = emptyList(),
+                                    focusedSessionId = null,
+                                    palette = state.palette,
+                                    paletteVersion = state.paletteVersion,
+                                )
+                            }
+                        applyStateOnMain(wrapped)
                     }
                 }
             }
+    }
+
+    fun bindSessions(
+        scope: CoroutineScope,
+        sessionsFlow: StateFlow<DeviceControlUiState>,
+    ) {
+        bindJob?.cancel()
+        activeScope = scope
+        destroyed = false
+        bindJob =
+            scope.launch(Dispatchers.Main.immediate) {
+                sessionsFlow.collect { ui ->
+                    if (!destroyed) {
+                        applyStateOnMain(ui)
+                    }
+                }
+            }
+    }
+
+    fun showBubble() {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            bubbleDismissedForSession = false
+            _bubbleHiddenInShade.value = false
+            applyStateOnMain(latestUi)
+        }
+    }
+
+    fun hideBubbleToShade() {
+        runOnMain {
+            if (destroyed) return@runOnMain
+            bubbleDismissedForSession = true
+            _bubbleHiddenInShade.value = true
+            removePopoverWindow()
+            removeDismissWindow()
+            removeVirtualLaunchWindow()
+            launchAnimating = false
+            removeBubbleWindow()
+        }
     }
 
     fun setViewerVisible(visible: Boolean) {
@@ -205,7 +296,7 @@ class DeviceOverlayHost(
                 removePopoverWindow()
                 removeDismissWindow()
             }
-            applyStateOnMain(latestState)
+            applyStateOnMain(latestUi)
         }
     }
 
@@ -221,6 +312,7 @@ class DeviceOverlayHost(
             planner.reset()
             viewerVisible = false
             bubbleDismissedForSession = false
+            _bubbleHiddenInShade.value = false
             launchAnimating = false
             removePopoverWindow()
             removeDismissWindow()
@@ -234,15 +326,17 @@ class DeviceOverlayHost(
         }
     }
 
-    private fun applyStateOnMain(state: DeviceSessionUiState) {
-        latestState = state
-        if (!state.active || state.phase == OverlayPhase.Idle || state.phase == OverlayPhase.Exit) {
+    private fun applyStateOnMain(ui: DeviceControlUiState) {
+        latestUi = ui
+        val focused = ui.focused
+        if (!ui.hasActiveSession) {
             bubbleDismissedForSession = false
+            _bubbleHiddenInShade.value = false
             launchAnimating = false
         }
         val plan =
             planner.plan(
-                state = state,
+                ui = ui,
                 viewerVisible = viewerVisible,
                 bubbleDismissed = bubbleDismissedForSession,
                 launchAnimating = launchAnimating,
@@ -261,12 +355,12 @@ class DeviceOverlayHost(
             removeBubbleWindow()
             removeMainEdgeWindow()
             launchAnimating = true
-            showVirtualLaunchWindow(state, accentRgb)
+            showVirtualLaunchWindow(focused, accentRgb)
             return
         }
 
-        launchOverlayView?.setPalette(state.palette, accentRgb)
-        launchOverlayView?.setGoal(state.goal)
+        launchOverlayView?.setPalette(focused.palette, accentRgb)
+        launchOverlayView?.setGoal(focused.goal)
 
         val service = serviceProvider()
         if (service == null) {
@@ -279,12 +373,13 @@ class DeviceOverlayHost(
             return
         }
 
-        if (plan.mountMainEdge) {
+        val main = ui.mainSession
+        if (plan.mountMainEdge && main != null) {
             ensureMainEdgeWindow(service)
             edgeOverlayView?.setOnExitFinishedListener(null)
-            edgeOverlayView?.setPalette(state.palette, accentRgb)
-            edgeOverlayView?.setPhase(state.phase)
-            dispatchIndicators(state)
+            edgeOverlayView?.setPalette(main.palette, accentRgb)
+            edgeOverlayView?.setPhase(main.phase)
+            dispatchIndicators(main)
 
             if (plan.mountConfirm) {
                 if (plan.confirmFocusable) {
@@ -294,20 +389,20 @@ class DeviceOverlayHost(
                     }
                 } else if (imeShownForQuestion) {
                     imeShownForQuestion = false
-                    if (state.phase != OverlayPhase.Manual && !state.paused) {
+                    if (main.phase != OverlayPhase.Manual && !main.paused) {
                         service.setSoftKeyboardHidden(true)
                     }
                 }
                 ensureConfirmWindow(service, plan.confirmFocusable)
                 confirmView?.render(
-                    approval = state.pendingApproval,
-                    question = state.pendingQuestion,
-                    showHandOff = state.pendingApproval?.isVirtual == true,
+                    approval = main.pendingApproval,
+                    question = main.pendingQuestion,
+                    showHandOff = main.pendingApproval?.isVirtual == true,
                 )
             } else {
                 if (imeShownForQuestion) {
                     imeShownForQuestion = false
-                    if (state.phase != OverlayPhase.Manual && !state.paused) {
+                    if (main.phase != OverlayPhase.Manual && !main.paused) {
                         service.setSoftKeyboardHidden(true)
                     }
                 }
@@ -332,18 +427,23 @@ class DeviceOverlayHost(
                 }
                 lastTapSeq = -1
                 lastSwipeSeq = -1
-            } else if (!state.active && state.phase == OverlayPhase.Idle && edgeOverlayView == null) {
+            } else if (!ui.hasActiveSession && edgeOverlayView == null) {
                 lastTapSeq = -1
                 lastSwipeSeq = -1
             }
         }
 
         if (plan.mountBubble) {
-            ensureBubbleWindow(service, state, accentRgb)
-            bubbleView?.setPalette(state.palette, accentRgb)
-            bubbleView?.updateState(state)
+            val virtualCount = ui.virtualSessions.size.coerceAtLeast(1)
+            ensureBubbleWindow(service, focused, virtualCount, accentRgb)
+            bubbleView?.setPalette(focused.palette, accentRgb)
+            bubbleView?.updateState(focused, virtualCount)
             bubbleView?.clampToVisibleBounds()
-            popoverView?.render(state, displaySpecProvider())
+            if (plan.pulseMultiVirtualAdded) {
+                bubbleView?.playMultiAddPulse()
+            }
+            popoverView?.setPalette(focused.palette, accentRgb)
+            popoverView?.render(ui)
         } else {
             removePopoverWindow()
             removeDismissWindow()
@@ -425,10 +525,32 @@ class DeviceOverlayHost(
             launchAnimating = false
             return
         }
+        val density = service.resources.displayMetrics.density
+        val marginPx = (8f * density).roundToInt()
+        val orbSize = (58f * density).roundToInt()
+        val screen = screenBounds(service, wm)
+        val (topInset, bottomInset) = verticalInsets(service, wm)
+        val (orbX, orbY) =
+            BubbleSnap.positionFor(
+                left = settings.bubbleLeft,
+                yFraction = settings.bubbleYFraction,
+                bubbleW = orbSize,
+                bubbleH = orbSize,
+                screenW = screen.width(),
+                screenH = screen.height(),
+                marginPx = marginPx,
+                topInsetPx = topInset.coerceAtLeast(marginPx),
+                bottomInsetPx = bottomInset.coerceAtLeast(marginPx),
+            )
         val launchView =
             VirtualScreenLaunchOverlayView(service).apply {
                 setPalette(state.palette, accentRgb)
                 setGoal(state.goal)
+                setOrbAnchor(
+                    centerX = orbX + orbSize * 0.5f,
+                    centerY = orbY + orbSize * 0.5f,
+                    radiusPx = 25f * density,
+                )
             }
         val added = runCatching { wm.addView(launchView, nonTouchableFullscreenParams()); true }.getOrDefault(false)
         if (!added) {
@@ -441,10 +563,10 @@ class DeviceOverlayHost(
             runOnMain {
                 if (launchOverlayView === launchView) {
                     launchAnimating = false
-                    removeVirtualLaunchWindow()
                     if (!destroyed) {
-                        applyStateOnMain(latestState)
+                        applyStateOnMain(latestUi)
                     }
+                    removeVirtualLaunchWindow()
                 }
             }
         }
@@ -467,6 +589,7 @@ class DeviceOverlayHost(
     private fun ensureBubbleWindow(
         service: PhoneControlService,
         state: DeviceSessionUiState,
+        virtualCount: Int,
         accentRgb: FloatArray,
     ) {
         if (bubbleView != null) return
@@ -510,11 +633,11 @@ class DeviceOverlayHost(
                 context = service,
                 onTapToggle = { togglePopover(service) },
                 onLongPressTogglePause = {
-                    val cur = latestState
+                    val cur = latestUi.focused
                     if (cur.paused || cur.phase == OverlayPhase.Manual) {
-                        callbacks.onResume()
+                        callbacks.onResume(cur.sessionId)
                     } else {
-                        callbacks.onPause()
+                        callbacks.onPause(cur.sessionId)
                     }
                 },
                 onDragStateChanged = { draggingNow, cx, cy ->
@@ -522,16 +645,11 @@ class DeviceOverlayHost(
                 },
                 onDragReleasedOnTarget = { target ->
                     when (target) {
-                        DismissTarget.Hide -> {
-                            bubbleDismissedForSession = true
-                            removePopoverWindow()
-                            removeDismissWindow()
-                            removeBubbleWindow()
-                        }
+                        DismissTarget.Hide -> hideBubbleToShade()
                         DismissTarget.Stop -> {
                             removePopoverWindow()
                             removeDismissWindow()
-                            callbacks.onStop()
+                            callbacks.onStopAll()
                         }
                         DismissTarget.None -> Unit
                     }
@@ -551,14 +669,14 @@ class DeviceOverlayHost(
                 },
                 onMaskRectChanged = { rect ->
                     if (bubbleView === createdView) {
-                        currentMaskRect = if (latestState.mode == DisplayMode.Main) Rect(rect) else null
+                        currentMaskRect = if (latestUi.mainSession != null) Rect(rect) else null
                     }
                 },
                 screenBoundsProvider = { screenBounds(service, wm) },
                 verticalInsetsProvider = { verticalInsets(service, wm) },
             ).apply {
                 setPalette(state.palette, accentRgb)
-                updateState(state)
+                updateState(state, virtualCount)
                 setWindowPosition(
                     x = initX,
                     y = initY,
@@ -590,8 +708,9 @@ class DeviceOverlayHost(
 
     @SuppressLint("RtlHardcoded")
     private fun togglePopover(service: PhoneControlService) {
-        if (popoverView != null) {
-            removePopoverWindow()
+        val existing = popoverView
+        if (existing != null) {
+            existing.collapseToOrb()
             return
         }
         val orb = bubbleView ?: return
@@ -599,38 +718,28 @@ class DeviceOverlayHost(
         val density = service.resources.displayMetrics.density
         val screen = screenBounds(service, wm)
         val (topInset, bottomInset) = verticalInsets(service, wm)
-        val gap = (8f * density).roundToInt()
-        val cardW = (228f * density).roundToInt()
-        val approxH =
-            if (latestState.mode == DisplayMode.Virtual) {
-                (306f * density).roundToInt()
-            } else {
-                (128f * density).roundToInt()
-            }
-        val px =
-            if (orb.isDockedLeft) {
-                (orb.currentWindowX + orb.width + gap).coerceAtMost((screen.width() - cardW - gap).coerceAtLeast(gap))
-            } else {
-                (orb.currentWindowX - cardW - gap).coerceAtLeast(gap)
-            }
-        val minY = topInset.coerceAtLeast(gap)
-        val maxY = (screen.height() - approxH - bottomInset.coerceAtLeast(gap)).coerceAtLeast(minY)
-        val py = (orb.currentWindowY + orb.height / 2 - approxH / 2).coerceIn(minY, maxY)
+        val orbW = orb.width.takeIf { it > 0 } ?: (58f * density).roundToInt()
+        val orbH = orb.height.takeIf { it > 0 } ?: (58f * density).roundToInt()
+        val orbRect =
+            RectF(
+                orb.currentWindowX.toFloat(),
+                orb.currentWindowY.toFloat(),
+                (orb.currentWindowX + orbW).toFloat(),
+                (orb.currentWindowY + orbH).toFloat(),
+            )
+        val accentRgb = runCatching { themeAccentProvider() }.getOrElse { defaultThemeAccentRgb() }
 
         val params =
             WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.LEFT
-                x = px
-                y = py
                 applyCutoutMode(this)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     fitInsetsTypes = 0
@@ -640,45 +749,63 @@ class DeviceOverlayHost(
         val view =
             OrbPopoverView(
                 context = service,
-                onOpenViewer = {
+                orbStartRect = orbRect,
+                dockLeft = orb.isDockedLeft,
+                screenW = screen.width(),
+                screenH = screen.height(),
+                topInset = topInset,
+                bottomInset = bottomInset,
+                onSelectSession = { sid -> callbacks.onFocusSession(sid) },
+                onOpenViewer = { sid ->
                     removePopoverWindow()
-                    callbacks.onOpenViewer()
+                    callbacks.onOpenViewer(sid)
                 },
-                onPause = callbacks.onPause,
-                onResume = callbacks.onResume,
-                onHandOff = {
+                onPause = { sid -> callbacks.onPause(sid) },
+                onResume = { sid -> callbacks.onResume(sid) },
+                onHandOff = { sid ->
                     removePopoverWindow()
-                    callbacks.onHandOff()
+                    callbacks.onHandOff(sid)
                 },
                 onOpenChat = {
                     removePopoverWindow()
                     callbacks.onOpenChat()
                 },
-                onApprove = { outcome ->
-                    removePopoverWindow()
-                    callbacks.onApproval(outcome)
+                onApprove = { outcome, sid ->
+                    if (outcome == ApprovalOutcome.HandOffToMain) {
+                        removePopoverWindow()
+                    }
+                    callbacks.onApproval(outcome, sid)
                 },
-                onStop = {
-                    removePopoverWindow()
-                    callbacks.onStop()
+                onHideToShade = { hideBubbleToShade() },
+                onStop = { sid ->
+                    if (latestUi.virtualSessions.size <= 1) {
+                        removePopoverWindow()
+                    }
+                    callbacks.onStop(sid)
                 },
-                onDismissOutside = {
+                onStopAll = {
+                    removePopoverWindow()
+                    callbacks.onStopAll()
+                },
+                onCollapsed = {
                     removePopoverWindow()
                 },
             ).apply {
-                render(latestState, displaySpecProvider())
+                setPalette(latestUi.palette, accentRgb)
                 val targetScope = activeScope
-                if (targetScope != null && latestState.mode == DisplayMode.Virtual) {
-                    bindFrames(targetScope, framesFlow)
+                if (targetScope != null) {
+                    bind(targetScope, framesForSession, displaySpecForSession)
                 }
+                render(latestUi)
             }
 
         val added = runCatching { wm.addView(view, params); true }.getOrDefault(false)
         if (added) {
             popoverWm = wm
             popoverView = view
-            popoverParams = params
             orb.setExpanded(true)
+            orb.visibility = View.INVISIBLE
+            view.expandFromOrb()
         }
     }
 
@@ -686,9 +813,11 @@ class DeviceOverlayHost(
         val view = popoverView
         val wm = popoverWm
         popoverView = null
-        popoverParams = null
         popoverWm = null
-        bubbleView?.setExpanded(false)
+        bubbleView?.let { orb ->
+            orb.setExpanded(false)
+            orb.visibility = View.VISIBLE
+        }
         if (view != null) {
             view.release()
             if (wm != null) {
@@ -783,9 +912,9 @@ class DeviceOverlayHost(
         val view =
             ConfirmCardView(
                 context = service,
-                onApproval = callbacks.onApproval,
-                onAnswer = { answer -> callbacks.onAnswer(answer) },
-                onStop = callbacks.onStop,
+                onApproval = { outcome -> callbacks.onApproval(outcome, latestUi.mainSession?.sessionId) },
+                onAnswer = { answer -> callbacks.onAnswer(answer, latestUi.mainSession?.sessionId) },
+                onStop = { callbacks.onStop(latestUi.mainSession?.sessionId) },
             )
         val added = runCatching { wm.addView(view, params); true }.getOrDefault(false)
         if (added) {

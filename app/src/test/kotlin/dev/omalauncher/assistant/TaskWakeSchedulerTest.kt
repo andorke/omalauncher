@@ -20,6 +20,8 @@ class TaskWakeSchedulerTest {
         var lastIntervalMs = 0L
         val coalescedReasons = ArrayList<String>()
         var cancelCalls = 0
+        val oneShotSchedules = linkedMapOf<String, Long>()
+        val cancelledOneShots = ArrayList<String>()
 
         override fun schedulePeriodic(intervalMs: Long) {
             periodicCalls++
@@ -28,6 +30,17 @@ class TaskWakeSchedulerTest {
 
         override fun requestCoalescedEvaluation(reason: String) {
             coalescedReasons += reason
+        }
+
+        override fun scheduleOneShotAt(
+            taskId: String,
+            triggerAtMs: Long,
+        ) {
+            oneShotSchedules[taskId] = triggerAtMs
+        }
+
+        override fun cancelOneShot(taskId: String) {
+            cancelledOneShots += taskId
         }
 
         override fun cancelAll() {
@@ -217,4 +230,80 @@ class TaskWakeSchedulerTest {
             assertEquals(0, calls)
             assertEquals(TaskStatus.NeedsInput, coordinator.store.snapshot().tasks[task.taskId]?.status)
         }
+
+    @Test
+    fun scheduledTasksRespectLockScreenVariantASnoozeAndOneShotDeduplication() {
+        val backend = FakeWakeBackend()
+        val scheduler = TaskWakeScheduler(backend, clock = { nowMs })
+        val store = AssistantTaskStore(tempDir)
+        val index = SourceIndexStore(tempDir)
+        val artifacts = TaskArtifactStore(tempDir)
+        val reader = TaskSourceReader(index, { emptyList() }, { _, _ -> Result.success("") })
+        val discovery = TaskDiscovery { DiscoveryModelResponse("{\"proposals\":[]}") }
+        val runner =
+            TaskRunner(
+                artifactStore = artifacts,
+                transport = { _, _, _, _ -> TaskTransportResult("""{"summary":"ok","claimedComplete":true}""") },
+                clock = { nowMs },
+            )
+        val coordinator =
+            TaskCoordinator(
+                store = store,
+                sourceIndexStore = index,
+                artifactStore = artifacts,
+                sourceReader = reader,
+                discovery = discovery,
+                runner = runner,
+                wakeScheduler = scheduler,
+                sandboxBaseDir = tempDir,
+                clock = { nowMs },
+            )
+
+        val deviceTask =
+            coordinator.scheduleTask(
+                goal = "Заказать молоко в Самокате",
+                scheduledAtMs = nowMs + 60_000L,
+                requiresDevice = true,
+                targetAgentBin = "claude",
+            )!!
+        val headlessTask =
+            coordinator.scheduleTask(
+                goal = "Проверить цены на билеты",
+                scheduledAtMs = nowMs + 60_000L,
+                requiresDevice = false,
+            )!!
+        assertEquals(nowMs + 60_000L, backend.oneShotSchedules[deviceTask.taskId])
+        assertEquals(nowMs + 60_000L, backend.oneShotSchedules[headlessTask.taskId])
+
+        assertTrue(coordinator.claimDueScheduledTasks(isDeviceLocked = false).isEmpty())
+
+        nowMs += 65_000L
+        val lockedActions = coordinator.claimDueScheduledTasks(isDeviceLocked = true)
+        assertEquals(2, lockedActions.size)
+        assertTrue(lockedActions.any { it is ScheduledDispatchAction.NotifyWaitingUnlock && it.task.taskId == deviceTask.taskId })
+        assertTrue(lockedActions.any { it is ScheduledDispatchAction.DispatchNow && it.task.taskId == headlessTask.taskId })
+        assertTrue(coordinator.hasTasksWaitingForUnlock())
+        assertTrue(headlessTask.taskId in backend.cancelledOneShots)
+
+        val duplicateLocked = coordinator.claimDueScheduledTasks(isDeviceLocked = true)
+        assertTrue(duplicateLocked.isEmpty())
+
+        val unlockedActions = coordinator.claimDueScheduledTasks(isDeviceLocked = false)
+        assertEquals(1, unlockedActions.size)
+        val dispatched = unlockedActions.single() as ScheduledDispatchAction.DispatchNow
+        assertEquals(deviceTask.taskId, dispatched.task.taskId)
+        assertFalse(coordinator.hasTasksWaitingForUnlock())
+        assertTrue(coordinator.claimDueScheduledTasks(isDeviceLocked = false).isEmpty())
+
+        val snoozeTask = coordinator.scheduleTask(goal = "Напомнить позже", scheduledAtMs = nowMs + 10_000L, requiresDevice = true)!!
+        nowMs += 15_000L
+        coordinator.claimDueScheduledTasks(isDeviceLocked = true)
+        val snoozed = coordinator.snoozeScheduledTask(snoozeTask.taskId, delayMs = 15L * 60_000L)!!
+        assertFalse(snoozed.waitingForUnlock)
+        assertEquals(nowMs + 15L * 60_000L, snoozed.scheduledAtMs)
+
+        val cancelled = coordinator.cancelTask(snoozeTask.taskId)!!
+        assertEquals(TaskStatus.Cancelled, cancelled.status)
+        assertTrue(snoozeTask.taskId in backend.cancelledOneShots)
+    }
 }

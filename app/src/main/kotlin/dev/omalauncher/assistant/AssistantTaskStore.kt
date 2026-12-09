@@ -481,6 +481,12 @@ class AssistantTaskStore(
             .put("blockDetail", t.blockDetail)
             .put("nextCheckAtMs", t.nextCheckAtMs)
             .put("deadlineAtMs", t.deadlineAtMs)
+            .put("scheduledAtMs", t.scheduledAtMs)
+            .put("oneShot", t.oneShot)
+            .put("dispatchToAgent", t.dispatchToAgent)
+            .put("requiresDevice", t.requiresDevice)
+            .put("targetAgentBin", t.targetAgentBin)
+            .put("waitingForUnlock", t.waitingForUnlock)
             .put("noProgressCount", t.noProgressCount)
             .put("transientErrorCount", t.transientErrorCount)
             .put("scope", encodeScope(t.scope))
@@ -511,6 +517,12 @@ class AssistantTaskStore(
             blockDetail = o.optNullableString("blockDetail"),
             nextCheckAtMs = o.optNullableLong("nextCheckAtMs"),
             deadlineAtMs = o.optNullableLong("deadlineAtMs"),
+            scheduledAtMs = o.optNullableLong("scheduledAtMs"),
+            oneShot = o.optBoolean("oneShot", false),
+            dispatchToAgent = o.optBoolean("dispatchToAgent", false),
+            requiresDevice = o.optBoolean("requiresDevice", false),
+            targetAgentBin = o.optNullableString("targetAgentBin"),
+            waitingForUnlock = o.optBoolean("waitingForUnlock", false),
             noProgressCount = o.optInt("noProgressCount", 0),
             transientErrorCount = o.optInt("transientErrorCount", 0),
             scope = o.optJSONObject("scope")?.let(::parseScope) ?: TaskScope(),

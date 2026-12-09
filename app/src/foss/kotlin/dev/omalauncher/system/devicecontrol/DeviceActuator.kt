@@ -13,6 +13,7 @@ import dev.omalauncher.system.PhoneControlService
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayController
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayLauncher
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePump
+import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePumpPool
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -150,6 +151,10 @@ data class FocusedTextState(
 )
 
 internal interface ActuatorPlatform {
+    fun forDisplay(displayId: Int?): ActuatorPlatform = this
+
+    suspend fun pasteVirtualText(text: String): Boolean? = null
+
     fun captureLiveTree(
         mode: DisplayMode,
         screenWidth: Int,
@@ -249,6 +254,7 @@ class DeviceActuator internal constructor(
         controllerProvider: () -> VirtualDisplayController? = { null },
         launcherProvider: () -> VirtualDisplayLauncher? = { null },
         framePumpProvider: () -> VirtualScreenFramePump? = { null },
+        framePumpPoolProvider: () -> VirtualScreenFramePumpPool? = { null },
         resolveAppPackage: ((String) -> String?)? = null,
     ) : this(
         platform =
@@ -258,6 +264,7 @@ class DeviceActuator internal constructor(
                 controllerProvider = controllerProvider,
                 launcherProvider = launcherProvider,
                 framePumpProvider = framePumpProvider,
+                framePumpPoolProvider = framePumpPoolProvider,
                 resolveAppPackage = resolveAppPackage,
             ),
     )
@@ -273,13 +280,15 @@ class DeviceActuator internal constructor(
         screenWidth: Int,
         screenHeight: Int,
         confirmSensitive: Boolean = true,
+        displayId: Int? = null,
     ): ActResult {
+        val targetPlatform = platform.forDisplay(displayId)
         if (index == null && text.isNullOrBlank() && x != null && y != null) {
             val (rawX, rawY) = ScreenScale.toDevice(x, y, scale)
             val dx = clampCoord(rawX, screenWidth)
             val dy = clampCoord(rawY, screenHeight)
             val screenArea = screenWidth.toLong() * screenHeight.toLong()
-            val liveTree = platform.captureLiveTree(mode, screenWidth, screenHeight)
+            val liveTree = targetPlatform.captureLiveTree(mode, screenWidth, screenHeight)
             val cachedGuard =
                 SensitiveActionGuard.checkTap(
                     index = null,
@@ -333,7 +342,7 @@ class DeviceActuator internal constructor(
                     paymentClicked = false,
                 )
             }
-            val ok = platform.tapPoint(mode, dx, dy)
+            val ok = targetPlatform.tapPoint(mode, dx, dy)
             return ActResult(
                 ok = ok,
                 summary = if (ok) "tapped ($dx, $dy)" else "tap failed at ($dx, $dy)",
@@ -342,7 +351,7 @@ class DeviceActuator internal constructor(
             )
         }
 
-        val liveTree = platform.captureLiveTree(mode, screenWidth, screenHeight)
+        val liveTree = targetPlatform.captureLiveTree(mode, screenWidth, screenHeight)
         val preHash = liveTree.treeHash
         val cachedNode =
             when {
@@ -387,7 +396,7 @@ class DeviceActuator internal constructor(
                     null
                 }
             if (center != null) {
-                if (platform.tapPoint(mode, center.first, center.second)) {
+                if (targetPlatform.tapPoint(mode, center.first, center.second)) {
                     return ActResult(
                         ok = true,
                         summary = "tapped ${describeNode(liveNode)} at (${center.first}, ${center.second})",
@@ -397,10 +406,10 @@ class DeviceActuator internal constructor(
                 }
             }
 
-            val clicked = platform.performActionClick(mode, liveNode)
+            val clicked = targetPlatform.performActionClick(mode, liveNode)
             if (clicked) {
                 if (verifyDelayMs > 0L) delay(verifyDelayMs)
-                val postTree = platform.captureLiveTree(mode, screenWidth, screenHeight)
+                val postTree = targetPlatform.captureLiveTree(mode, screenWidth, screenHeight)
                 if (postTree.treeHash != preHash) {
                     return ActResult(
                         ok = true,
@@ -418,7 +427,7 @@ class DeviceActuator internal constructor(
                     )
                 }
                 if (center != null) {
-                    val retryOk = platform.tapPoint(mode, center.first, center.second)
+                    val retryOk = targetPlatform.tapPoint(mode, center.first, center.second)
                     return ActResult(
                         ok = retryOk,
                         summary = if (retryOk) "verified retry tap ${describeNode(liveNode)}" else "retry tap failed for ${describeNode(liveNode)}",
@@ -485,7 +494,7 @@ class DeviceActuator internal constructor(
                     paymentClicked = false,
                 )
             }
-            val ok = platform.tapPoint(mode, cx, cy)
+            val ok = targetPlatform.tapPoint(mode, cx, cy)
             return ActResult(
                 ok = ok,
                 summary = if (ok) "stale tapped ${describeNode(cachedNode)} at ($cx, $cy)" else "stale tap failed at ($cx, $cy)",
@@ -510,8 +519,10 @@ class DeviceActuator internal constructor(
         cachedNodes: Map<Int, UiNode>,
         screenWidth: Int,
         screenHeight: Int,
+        displayId: Int? = null,
     ): ActResult {
-        val liveTree = platform.captureLiveTree(mode, screenWidth, screenHeight)
+        val targetPlatform = platform.forDisplay(displayId)
+        val liveTree = targetPlatform.captureLiveTree(mode, screenWidth, screenHeight)
         val cachedTarget = index?.let { cachedNodes[it] }
         val target =
             when {
@@ -525,15 +536,15 @@ class DeviceActuator internal constructor(
             }
 
         if (mode == DisplayMode.Main) {
-            platform.setMainSoftKeyboardHidden(true)
+            targetPlatform.setMainSoftKeyboardHidden(true)
             if (tapCoords != null) {
-                platform.tapPoint(mode, tapCoords.first, tapCoords.second)
+                targetPlatform.tapPoint(mode, tapCoords.first, tapCoords.second)
                 if (typeSettleMs > 0L) delay(typeSettleMs)
             }
-            platform.focusEditableNode(mode, editableTarget)
-            val ok = platform.performSetText(mode, editableTarget, text)
+            targetPlatform.focusEditableNode(mode, editableTarget)
+            val ok = targetPlatform.performSetText(mode, editableTarget, text)
             if (ok && submit) {
-                submitInput(mode, editableTarget)
+                submitInput(targetPlatform, mode, editableTarget)
             }
             return ActResult(
                 ok = ok,
@@ -543,39 +554,49 @@ class DeviceActuator internal constructor(
         }
 
         if (tapCoords != null) {
-            platform.tapPoint(mode, tapCoords.first, tapCoords.second)
+            targetPlatform.tapPoint(mode, tapCoords.first, tapCoords.second)
         }
-        platform.focusEditableNode(mode, editableTarget)
+        targetPlatform.focusEditableNode(mode, editableTarget)
         if (typeSettleMs > 0L) delay(typeSettleMs)
 
-        val setOk = platform.performSetText(mode, editableTarget, text)
+        val setOk = targetPlatform.performSetText(mode, editableTarget, text)
         if (setOk) {
             if (typeSettleMs > 0L) delay(typeSettleMs)
-            if (isTypedVerified(platform.readFocusedText(mode, editableTarget), text, actionSucceeded = true)) {
-                if (submit) submitInput(mode, editableTarget)
+            if (isTypedVerified(targetPlatform.readFocusedText(mode, editableTarget), text, actionSucceeded = true)) {
+                if (submit) submitInput(targetPlatform, mode, editableTarget)
                 return ActResult(ok = true, summary = "typed via ACTION_SET_TEXT", tappedAt = tapCoords)
             }
         }
 
-        val clipOk = platform.setVirtualClipboard(text)
+        val atomicPasteOk = targetPlatform.pasteVirtualText(text)
+        if (atomicPasteOk != null) {
+            if (atomicPasteOk && typeSettleMs > 0L) delay(typeSettleMs)
+            val verifiedAtomic = isTypedVerified(targetPlatform.readFocusedText(mode, editableTarget), text, actionSucceeded = atomicPasteOk)
+            if (atomicPasteOk && verifiedAtomic) {
+                if (submit) submitInput(targetPlatform, mode, editableTarget)
+                return ActResult(ok = true, summary = "typed via KEYCODE_PASTE", tappedAt = tapCoords)
+            }
+        }
+
+        val clipOk = targetPlatform.setVirtualClipboard(text)
         if (clipOk) {
-            val pasteActionOk = platform.performActionPaste(mode, editableTarget)
+            val pasteActionOk = targetPlatform.performActionPaste(mode, editableTarget)
             if (pasteActionOk) {
                 if (typeSettleMs > 0L) delay(typeSettleMs)
-                if (isTypedVerified(platform.readFocusedText(mode, editableTarget), text, actionSucceeded = true)) {
-                    if (submit) submitInput(mode, editableTarget)
+                if (isTypedVerified(targetPlatform.readFocusedText(mode, editableTarget), text, actionSucceeded = true)) {
+                    if (submit) submitInput(targetPlatform, mode, editableTarget)
                     return ActResult(ok = true, summary = "typed via clipboard ACTION_PASTE", tappedAt = tapCoords)
                 }
             }
         }
 
-        val ensuredClip = if (clipOk) true else platform.setVirtualClipboard(text)
-        val keyPasteOk = if (ensuredClip) platform.sendKey(mode, KeyEvent.KEYCODE_PASTE) else false
+        val ensuredClip = if (clipOk) true else targetPlatform.setVirtualClipboard(text)
+        val keyPasteOk = if (ensuredClip) targetPlatform.sendKey(mode, KeyEvent.KEYCODE_PASTE) else false
         if (keyPasteOk && typeSettleMs > 0L) delay(typeSettleMs)
-        val verifiedKeyPaste = isTypedVerified(platform.readFocusedText(mode, editableTarget), text, actionSucceeded = keyPasteOk)
+        val verifiedKeyPaste = isTypedVerified(targetPlatform.readFocusedText(mode, editableTarget), text, actionSucceeded = keyPasteOk)
         val finalOk = keyPasteOk && verifiedKeyPaste
         if (finalOk && submit) {
-            submitInput(mode, editableTarget)
+            submitInput(targetPlatform, mode, editableTarget)
         }
         return ActResult(
             ok = finalOk,
@@ -593,7 +614,9 @@ class DeviceActuator internal constructor(
         screenWidth: Int,
         screenHeight: Int,
         escalateScroll: Boolean = false,
+        displayId: Int? = null,
     ): ActResult {
+        val targetPlatform = platform.forDisplay(displayId)
         val points =
             when {
                 coords != null && coords.size == 4 -> {
@@ -612,7 +635,7 @@ class DeviceActuator internal constructor(
 
         if (escalateScroll) {
             val action = SwipeGeometry.scrollActionFor(direction, points)
-            if (platform.performScrollAction(mode, action)) {
+            if (targetPlatform.performScrollAction(mode, action)) {
                 val label = if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) "ACTION_SCROLL_FORWARD" else "ACTION_SCROLL_BACKWARD"
                 return ActResult(
                     ok = true,
@@ -624,7 +647,7 @@ class DeviceActuator internal constructor(
 
         val ok =
             if (mode == DisplayMode.Virtual) {
-                platform.performVirtualSwipe(
+                targetPlatform.performVirtualSwipe(
                     points[0],
                     points[1],
                     points[2],
@@ -632,7 +655,7 @@ class DeviceActuator internal constructor(
                     SwipeGeometry.VD_SWIPE_DURATION_MS,
                 )
             } else {
-                platform.performCurvedSwipe(
+                targetPlatform.performCurvedSwipe(
                     points[0].toFloat(),
                     points[1].toFloat(),
                     points[2].toFloat(),
@@ -650,35 +673,37 @@ class DeviceActuator internal constructor(
     suspend fun key(
         mode: DisplayMode,
         key: String,
+        displayId: Int? = null,
     ): ActResult {
+        val targetPlatform = platform.forDisplay(displayId)
         val normalized = key.trim().lowercase()
         val ok =
             when (normalized) {
                 "back" ->
-                    if (mode == DisplayMode.Virtual) platform.sendKey(mode, KeyEvent.KEYCODE_BACK)
-                    else platform.sendMainGlobalKey("back")
+                    if (mode == DisplayMode.Virtual) targetPlatform.sendKey(mode, KeyEvent.KEYCODE_BACK)
+                    else targetPlatform.sendMainGlobalKey("back")
                 "home" ->
-                    if (mode == DisplayMode.Virtual) platform.sendKey(mode, KeyEvent.KEYCODE_HOME)
-                    else platform.sendMainGlobalKey("home")
+                    if (mode == DisplayMode.Virtual) targetPlatform.sendKey(mode, KeyEvent.KEYCODE_HOME)
+                    else targetPlatform.sendMainGlobalKey("home")
                 "recents" ->
-                    if (mode == DisplayMode.Virtual) platform.sendKey(mode, KeyEvent.KEYCODE_APP_SWITCH)
-                    else platform.sendMainGlobalKey("recents")
+                    if (mode == DisplayMode.Virtual) targetPlatform.sendKey(mode, KeyEvent.KEYCODE_APP_SWITCH)
+                    else targetPlatform.sendMainGlobalKey("recents")
                 "enter" -> {
-                    val imeOk = platform.performImeEnter(mode, target = null)
+                    val imeOk = targetPlatform.performImeEnter(mode, target = null)
                     if (imeOk) {
                         true
                     } else if (mode == DisplayMode.Virtual) {
-                        platform.sendKey(mode, KeyEvent.KEYCODE_ENTER)
+                        targetPlatform.sendKey(mode, KeyEvent.KEYCODE_ENTER)
                     } else {
                         false
                     }
                 }
                 "hide_keyboard" -> {
                     if (mode == DisplayMode.Virtual) {
-                        if (platform.isKeyboardVisible(mode)) platform.sendKey(mode, KeyEvent.KEYCODE_BACK) else true
+                        if (targetPlatform.isKeyboardVisible(mode)) targetPlatform.sendKey(mode, KeyEvent.KEYCODE_BACK) else true
                     } else {
-                        platform.setMainSoftKeyboardHidden(true)
-                        if (platform.isKeyboardVisible(mode)) platform.sendMainGlobalKey("back") else true
+                        targetPlatform.setMainSoftKeyboardHidden(true)
+                        if (targetPlatform.isKeyboardVisible(mode)) targetPlatform.sendMainGlobalKey("back") else true
                     }
                 }
                 else -> return ActResult(ok = false, summary = "unsupported key '$key'")
@@ -690,7 +715,9 @@ class DeviceActuator internal constructor(
         mode: DisplayMode,
         app: String?,
         url: String?,
+        displayId: Int? = null,
     ): ActResult {
+        val targetPlatform = platform.forDisplay(displayId)
         val cleanUrl = url?.trim()?.takeIf { it.isNotEmpty() }
         val cleanApp = app?.trim()?.takeIf { it.isNotEmpty() }
         if (cleanUrl == null && cleanApp == null) {
@@ -699,12 +726,12 @@ class DeviceActuator internal constructor(
         return if (mode == DisplayMode.Virtual) {
             val result =
                 if (cleanUrl != null) {
-                    platform.launchVirtualUrl(cleanUrl)
+                    targetPlatform.launchVirtualUrl(cleanUrl)
                 } else {
-                    platform.launchVirtualApp(cleanApp!!)
+                    targetPlatform.launchVirtualApp(cleanApp!!)
                 }
             if (result.isSuccess) {
-                platform.invalidateVirtualFramePump()
+                targetPlatform.invalidateVirtualFramePump()
                 ActResult(ok = true, summary = "opened ${cleanUrl ?: cleanApp} on virtual display")
             } else {
                 ActResult(ok = false, summary = result.exceptionOrNull()?.message ?: "failed to open on virtual display")
@@ -712,9 +739,9 @@ class DeviceActuator internal constructor(
         } else {
             val result =
                 if (cleanUrl != null) {
-                    platform.launchMainUrl(cleanUrl)
+                    targetPlatform.launchMainUrl(cleanUrl)
                 } else {
-                    platform.launchMainApp(cleanApp!!)
+                    targetPlatform.launchMainApp(cleanApp!!)
                 }
             if (result.isSuccess) {
                 ActResult(ok = true, summary = "opened ${cleanUrl ?: cleanApp} on main display")
@@ -725,11 +752,12 @@ class DeviceActuator internal constructor(
     }
 
     private suspend fun submitInput(
+        targetPlatform: ActuatorPlatform,
         mode: DisplayMode,
         target: UiNode?,
     ) {
-        if (!platform.performImeEnter(mode, target) && mode == DisplayMode.Virtual) {
-            platform.sendKey(mode, KeyEvent.KEYCODE_ENTER)
+        if (!targetPlatform.performImeEnter(mode, target) && mode == DisplayMode.Virtual) {
+            targetPlatform.sendKey(mode, KeyEvent.KEYCODE_ENTER)
         }
     }
 
@@ -858,8 +886,33 @@ internal class AndroidActuatorPlatform(
     private val controllerProvider: () -> VirtualDisplayController?,
     private val launcherProvider: () -> VirtualDisplayLauncher?,
     private val framePumpProvider: () -> VirtualScreenFramePump?,
+    private val framePumpPoolProvider: () -> VirtualScreenFramePumpPool? = { null },
     private val resolveAppPackage: ((String) -> String?)?,
+    private val explicitDisplayId: Int? = null,
 ) : ActuatorPlatform {
+    override fun forDisplay(displayId: Int?): ActuatorPlatform =
+        if (displayId == null || displayId == explicitDisplayId) {
+            this
+        } else {
+            AndroidActuatorPlatform(
+                context = context,
+                serviceProvider = serviceProvider,
+                controllerProvider = controllerProvider,
+                launcherProvider = launcherProvider,
+                framePumpProvider = framePumpProvider,
+                framePumpPoolProvider = framePumpPoolProvider,
+                resolveAppPackage = resolveAppPackage,
+                explicitDisplayId = displayId,
+            )
+        }
+
+    private fun virtualDisplayId(): Int? = explicitDisplayId ?: controllerProvider()?.displayId
+
+    override suspend fun pasteVirtualText(text: String): Boolean? {
+        val id = virtualDisplayId() ?: return false
+        return controllerProvider()?.pasteText(id, text) == true
+    }
+
     override fun captureLiveTree(
         mode: DisplayMode,
         screenWidth: Int,
@@ -870,7 +923,7 @@ internal class AndroidActuatorPlatform(
                 ?: return VdWindowTree.build(emptyList(), screenWidth, screenHeight, keyboardVisible = false, focusedNode = null)
         return if (mode == DisplayMode.Virtual) {
             val displayId =
-                controllerProvider()?.displayId
+                virtualDisplayId()
                     ?: return VdWindowTree.build(emptyList(), screenWidth, screenHeight, keyboardVisible = false, focusedNode = null)
             VdWindowTree.captureVirtual(service, displayId, screenWidth, screenHeight)
         } else {
@@ -884,7 +937,8 @@ internal class AndroidActuatorPlatform(
         y: Int,
     ): Boolean =
         if (mode == DisplayMode.Virtual) {
-            controllerProvider()?.tap(x, y) == true
+            val id = virtualDisplayId() ?: return false
+            controllerProvider()?.tap(id, x, y) == true
         } else {
             serviceProvider()?.performTap(x.toFloat(), y.toFloat()) == true
         }
@@ -956,7 +1010,8 @@ internal class AndroidActuatorPlatform(
         keyCode: Int,
     ): Boolean =
         if (mode == DisplayMode.Virtual) {
-            controllerProvider()?.key(keyCode) == true
+            val id = virtualDisplayId() ?: return false
+            controllerProvider()?.key(id, keyCode) == true
         } else {
             false
         }
@@ -971,7 +1026,7 @@ internal class AndroidActuatorPlatform(
     override fun isKeyboardVisible(mode: DisplayMode): Boolean {
         val service = serviceProvider() ?: return false
         return if (mode == DisplayMode.Virtual) {
-            val id = controllerProvider()?.displayId ?: return false
+            val id = virtualDisplayId() ?: return false
             service.isKeyboardVisible(id)
         } else {
             service.isKeyboardVisible()
@@ -992,7 +1047,10 @@ internal class AndroidActuatorPlatform(
         x2: Int,
         y2: Int,
         durationMs: Long,
-    ): Boolean = controllerProvider()?.swipe(x1, y1, x2, y2, durationMs) == true
+    ): Boolean {
+        val id = virtualDisplayId() ?: return false
+        return controllerProvider()?.swipe(id, x1, y1, x2, y2, durationMs) == true
+    }
 
     override fun performScrollAction(
         mode: DisplayMode,
@@ -1020,7 +1078,7 @@ internal class AndroidActuatorPlatform(
 
     override suspend fun launchVirtualApp(packageName: String): Result<String> {
         val displayId =
-            controllerProvider()?.displayId
+            virtualDisplayId()
                 ?: return Result.failure(IllegalStateException("virtual display not active"))
         val launcher =
             launcherProvider()
@@ -1031,7 +1089,7 @@ internal class AndroidActuatorPlatform(
 
     override suspend fun launchVirtualUrl(url: String): Result<String> {
         val displayId =
-            controllerProvider()?.displayId
+            virtualDisplayId()
                 ?: return Result.failure(IllegalStateException("virtual display not active"))
         val launcher =
             launcherProvider()
@@ -1040,7 +1098,13 @@ internal class AndroidActuatorPlatform(
     }
 
     override fun invalidateVirtualFramePump() {
-        framePumpProvider()?.invalidate()
+        val id = virtualDisplayId()
+        val pool = framePumpPoolProvider()
+        if (pool != null && id != null) {
+            pool.invalidate(id)
+        } else {
+            framePumpProvider()?.invalidate()
+        }
     }
 
     override fun launchMainApp(packageName: String): Result<String> {
@@ -1078,7 +1142,7 @@ internal class AndroidActuatorPlatform(
     private fun liveRoots(mode: DisplayMode): List<AccessibilityNodeInfo> {
         val service = serviceProvider() ?: return emptyList()
         return if (mode == DisplayMode.Virtual) {
-            val id = controllerProvider()?.displayId ?: return emptyList()
+            val id = virtualDisplayId() ?: return emptyList()
             service.windowsOnDisplay(id)
         } else {
             service.windowsOnDisplay(Display.DEFAULT_DISPLAY).ifEmpty {
@@ -1125,7 +1189,7 @@ internal class AndroidActuatorPlatform(
         val service = serviceProvider() ?: return null
         val displayId =
             if (mode == DisplayMode.Virtual) {
-                controllerProvider()?.displayId ?: return null
+                virtualDisplayId() ?: return null
             } else {
                 Display.DEFAULT_DISPLAY
             }
