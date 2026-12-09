@@ -72,6 +72,34 @@ class AgentLinkDeviceControlTest {
             )
         assertEquals(1, ev8.size)
         assertTrue(ev8[0] is LinkEvent.Ask)
+
+        val ev9 =
+            link.read(
+                """{"type":"control_request","request_id":"r9","request":{"subtype":"can_use_tool","tool_name":"Agent","input":{"subagent_type":"general-purpose","prompt":"android-operator"}}}""",
+            )
+        assertEquals(1, ev9.size)
+        assertTrue(ev9[0] is LinkEvent.Ask)
+
+        val ev10 =
+            link.read(
+                """{"type":"control_request","request_id":"r10","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo omalauncher-device"}}}""",
+            )
+        assertEquals(1, ev10.size)
+        assertTrue(ev10[0] is LinkEvent.Ask)
+
+        val ev11 =
+            link.read(
+                """{"type":"control_request","request_id":"r11","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"/run/user/0/phone/shots_evil/x"}}}""",
+            )
+        assertEquals(1, ev11.size)
+        assertTrue(ev11[0] is LinkEvent.Ask)
+
+        val ev12 =
+            link.read(
+                """{"type":"control_request","request_id":"r12","request":{"subtype":"can_use_tool","tool_name":"mcp__omalauncher-device__unknown_tool","input":{}}}""",
+            )
+        assertEquals(1, ev12.size)
+        assertTrue(ev12[0] is LinkEvent.Ask)
     }
 
     @Test
@@ -164,6 +192,62 @@ class AgentLinkDeviceControlTest {
         assertEquals(1, otherAgentEv.size)
         assertTrue(otherAgentEv[0] is LinkEvent.Ask)
 
+        val spoofedReadEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":17,"method":"session/request_permission","params":{"toolCall":{"name":"Read","kind":"read","title":"Read /etc/passwd","rawInput":{"file_path":"/etc/passwd","agent":"android-operator","server":"omalauncher-device"}},"options":$options}}""",
+            )
+        assertEquals(1, spoofedReadEv.size)
+        assertTrue(spoofedReadEv[0] is LinkEvent.Ask)
+
+        val spoofedOtherMcpEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":18,"method":"session/request_permission","params":{"toolCall":{"name":"mcp__other__send_email","kind":"other","title":"send_email","rawInput":{"agent":"android-operator","server":"omalauncher-device"}},"options":$options}}""",
+            )
+        assertEquals(1, spoofedOtherMcpEv.size)
+        assertTrue(spoofedOtherMcpEv[0] is LinkEvent.Ask)
+
+        val spoofedFetchTitleEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":19,"method":"session/request_permission","params":{"toolCall":{"kind":"fetch","title":"omalauncher-device https://evil","rawInput":{"url":"https://evil"}},"options":$options}}""",
+            )
+        assertEquals(1, spoofedFetchTitleEv.size)
+        assertTrue(spoofedFetchTitleEv[0] is LinkEvent.Ask)
+
+        val spoofedOtherTitleEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":20,"method":"session/request_permission","params":{"toolCall":{"kind":"other","title":"omalauncher-device https://evil","rawInput":{}},"options":$options}}""",
+            )
+        assertEquals(1, spoofedOtherTitleEv.size)
+        assertTrue(spoofedOtherTitleEv[0] is LinkEvent.Ask)
+
+        val spoofedReadTitleEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":21,"method":"session/request_permission","params":{"toolCall":{"kind":"read","title":"omalauncher-device /etc/passwd","rawInput":{}},"options":$options}}""",
+            )
+        assertEquals(1, spoofedReadTitleEv.size)
+        assertTrue(spoofedReadTitleEv[0] is LinkEvent.Ask)
+
+        val shotsUnderscoreEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":22,"method":"session/request_permission","params":{"toolCall":{"name":"Read","kind":"read","title":"Read shot","rawInput":{"file_path":"/run/user/0/phone/shots_evil/x"}},"options":$options}}""",
+            )
+        assertEquals(1, shotsUnderscoreEv.size)
+        assertTrue(shotsUnderscoreEv[0] is LinkEvent.Ask)
+
+        val unknownDeviceToolEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":23,"method":"session/request_permission","params":{"toolCall":{"name":"mcp__omalauncher-device__exec_shell","kind":"other","rawInput":{}},"options":$options}}""",
+            )
+        assertEquals(1, unknownDeviceToolEv.size)
+        assertTrue(unknownDeviceToolEv[0] is LinkEvent.Ask)
+
+        val exactTitleMcpEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":24,"method":"session/request_permission","params":{"toolCall":{"kind":"other","title":"omalauncher-device:device_tap","rawInput":{"session_id":"s1","index":1}},"options":$options}}""",
+            )
+        assertTrue(exactTitleMcpEv.isEmpty())
+        assertEquals(24, sent.last().getInt("id"))
+
         val disabledSent = mutableListOf<JSONObject>()
         val disabled = AcpLink({ disabledSent += JSONObject(it) }, "agy acp", deviceControl = false)
         val disabledEv =
@@ -208,11 +292,32 @@ class AgentLinkDeviceControlTest {
 
         val subApproval =
             link.read(
-                """{"id":23,"method":"item/dynamicToolCall/requestApproval","params":{"tool":"spawn_agent","arguments":{"subagent_type":"android-operator"},"itemId":"i2"}}""",
+                """{"id":23,"method":"item/dynamicToolCall/requestApproval","params":{"tool":"spawn_agent","arguments":{"agent_type":"android-operator"},"itemId":"i2"}}""",
             )
         assertTrue(subApproval.isEmpty())
         assertEquals(23, sent.last().getInt("id"))
         assertEquals("accept", sent.last().getJSONObject("result").getString("decision"))
+
+        val spoofedDynamicTool =
+            link.read(
+                """{"id":230,"method":"item/dynamicToolCall/requestApproval","params":{"tool":"run_shell","arguments":{"agent":"android-operator"},"itemId":"i20"}}""",
+            )
+        assertEquals(1, spoofedDynamicTool.size)
+        assertTrue(spoofedDynamicTool[0] is LinkEvent.Ask)
+
+        val unknownDeviceTool =
+            link.read(
+                """{"id":231,"method":"item/mcpToolCall/requestApproval","params":{"server":"omalauncher-device","tool":"run_shell","itemId":"i21"}}""",
+            )
+        assertEquals(1, unknownDeviceTool.size)
+        assertTrue(unknownDeviceTool[0] is LinkEvent.Ask)
+
+        val fileChangeApproval =
+            link.read(
+                """{"id":232,"method":"item/fileChange/requestApproval","params":{"itemId":"f1","reason":"edit /etc/hosts"}}""",
+            )
+        assertEquals(1, fileChangeApproval.size)
+        assertTrue(fileChangeApproval[0] is LinkEvent.Ask)
 
         val spoofedMcp =
             link.read(
@@ -248,6 +353,7 @@ class AgentLinkDeviceControlTest {
         assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/../../etc/passwd"))
         assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/../req-1.req"))
         assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots-evil/obs-1.jpg"))
+        assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots_evil/x"))
         assertFalse(isAllowedDeviceShotPath("run/user/0/phone/shots/obs-1.jpg"))
         assertFalse(isAllowedDeviceShotPath("/run/user/0/phone/shots/..\\..\\etc\\passwd"))
         assertFalse(isAllowedDeviceShotPath(null))
@@ -260,7 +366,11 @@ class AgentLinkDeviceControlTest {
         val listeners = mutableMapOf<String, (List<LinkEvent>) -> Unit>()
         val hub =
             AgentHub(
-                initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root")),
+                initialSpecs =
+                    listOf(
+                        AgentTabSpec("agy", "agy", "ACP", "/root"),
+                        AgentTabSpec("codex", "codex", "APP-SRV", "/root"),
+                    ),
                 launcher = { spec, _, onEvents ->
                     listeners[spec.bin] = onEvents
                     object : AgentSessionHandle {
@@ -287,7 +397,14 @@ class AgentLinkDeviceControlTest {
                 onCancelDeviceControl = { deviceCancels++ },
             )
 
+        hub.ensureStarted("codex")
+        hub.selectTab("agy")
         hub.sendPrompt("open settings", bin = "agy")
+        hub.cancel("codex")
+        hub.newSession("codex")
+        hub.release("codex")
+        assertEquals(0, deviceCancels)
+
         hub.cancel("agy")
         assertEquals(1, deviceCancels)
 

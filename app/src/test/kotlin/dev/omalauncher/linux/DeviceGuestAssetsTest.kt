@@ -40,6 +40,15 @@ class DeviceGuestAssetsTest {
         assertTrue("--mcp-config /etc/omalauncher/device-mcp.json" in cmd)
         assertFalse("OMALAUNCHER_DEVICE_READONLY=1" in cmd)
         assertTrue("' --check'" in cmd)
+
+        val claude = AGENTS.first { it.bin == "claude" }
+        val agy = AGENTS.first { it.bin == "agy" }
+        assertEquals(
+            "env MCP_TOOL_TIMEOUT=120000 claude --mcp-config /etc/omalauncher/device-mcp.json",
+            agentLaunchCommand(claude, deviceControl = true),
+        )
+        assertEquals("claude", agentLaunchCommand(claude, deviceControl = false))
+        assertEquals("agy", agentLaunchCommand(agy, deviceControl = true))
     }
 
     @Test

@@ -2168,9 +2168,22 @@ private fun parsePlanEntries(arr: JSONArray?): List<PlanStep> {
 
 private const val DEVICE_MCP_TOOL_PREFIX = "mcp__omalauncher-device__"
 private const val DEVICE_SHOTS_PREFIX = "/run/user/0/phone/shots/"
-private val ACP_DISALLOWED_AUTO_KINDS = setOf("execute", "edit", "delete", "write")
+private val DEVICE_MCP_TOOL_NAMES =
+    setOf(
+        "device_start",
+        "device_observe",
+        "device_tap",
+        "device_type",
+        "device_swipe",
+        "device_key",
+        "device_open",
+        "device_ask_user",
+        "device_wait",
+        "device_finish",
+    )
 private val ACP_SUBAGENT_TOOLS = setOf("Agent", "Task", "agent", "task", "dispatch_agent", "subagent")
 private val ACP_READ_TOOLS = setOf("Read", "read", "read_file", "readTextFile")
+private val CODEX_SUBAGENT_TOOLS = setOf("spawn_agent", "Agent", "Task", "agent", "task", "subagent")
 
 internal fun isAllowedDeviceShotPath(rawPath: String?): Boolean {
     if (rawPath.isNullOrBlank()) return false
@@ -2189,12 +2202,25 @@ internal fun isAllowedDeviceShotPath(rawPath: String?): Boolean {
     return normalized.startsWith(DEVICE_SHOTS_PREFIX) && normalized.length > DEVICE_SHOTS_PREFIX.length
 }
 
+private fun isExactDeviceMcpToolIdentifier(raw: String): Boolean {
+    val value = raw.trim()
+    val tool =
+        when {
+            value.startsWith(DEVICE_MCP_TOOL_PREFIX) -> value.removePrefix(DEVICE_MCP_TOOL_PREFIX)
+            value.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}:") -> value.removePrefix("${DeviceGuestAssets.MCP_SERVER_NAME}:")
+            value.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}/") -> value.removePrefix("${DeviceGuestAssets.MCP_SERVER_NAME}/")
+            value.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}.") -> value.removePrefix("${DeviceGuestAssets.MCP_SERVER_NAME}.")
+            else -> return false
+        }
+    return tool in DEVICE_MCP_TOOL_NAMES
+}
+
 internal fun shouldAutoAllowClaudeTool(
     name: String,
     input: JSONObject,
 ): Boolean =
     when {
-        name.startsWith(DEVICE_MCP_TOOL_PREFIX) -> true
+        name.startsWith(DEVICE_MCP_TOOL_PREFIX) -> name.removePrefix(DEVICE_MCP_TOOL_PREFIX) in DEVICE_MCP_TOOL_NAMES
         name == "Read" -> isAllowedDeviceShotPath(input.optString("file_path"))
         name == "Agent" || name == "Task" -> input.optString("subagent_type").trim() == DeviceGuestAssets.SUBAGENT_NAME
         else -> false
@@ -2202,44 +2228,35 @@ internal fun shouldAutoAllowClaudeTool(
 
 internal fun shouldAutoAllowAcpPermission(call: JSONObject): Boolean {
     val kind = call.optString("kind").trim().lowercase()
-    if (kind in ACP_DISALLOWED_AUTO_KINDS) return false
-    val raw = call.optJSONObject("rawInput") ?: JSONObject()
-    if (raw.has("command") || raw.has("cmd")) return false
-
     val name = call.optString("name").trim()
     val title = call.optString("title").trim()
-    val server = raw.firstString("server", "serverName", "server_name", "mcpServer").trim()
-    if (server.isNotEmpty() && server != DeviceGuestAssets.MCP_SERVER_NAME) return false
-    if (
-        name.startsWith(DEVICE_MCP_TOOL_PREFIX) ||
-        name.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}:") ||
-        name.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}/") ||
-        name.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}.") ||
-        server == DeviceGuestAssets.MCP_SERVER_NAME
-    ) {
-        return true
-    }
-    if (
-        name.isEmpty() &&
-        (
-            title.startsWith(DEVICE_MCP_TOOL_PREFIX) ||
-                title == DeviceGuestAssets.MCP_SERVER_NAME ||
-                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}:") ||
-                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}/") ||
-                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME}.") ||
-                title.startsWith("${DeviceGuestAssets.MCP_SERVER_NAME} ")
-        )
-    ) {
-        return true
-    }
-
-    val subagent = raw.firstString("subagent_type", "agent", "agent_name", "agentName", "agentType").trim()
-    if (subagent == DeviceGuestAssets.SUBAGENT_NAME) return true
-    if (name in ACP_SUBAGENT_TOOLS && raw.optString("name").trim() == DeviceGuestAssets.SUBAGENT_NAME) return true
+    val raw = call.optJSONObject("rawInput") ?: JSONObject()
 
     if (kind == "read" || name in ACP_READ_TOOLS) {
+        if (kind.isNotEmpty() && kind != "read" && kind != "other") return false
+        if (raw.has("command") || raw.has("cmd")) return false
         val paths = Steps.acpPaths(call)
         return paths.isNotEmpty() && paths.all(::isAllowedDeviceShotPath)
+    }
+
+    if (kind.isNotEmpty() && kind != "other") return false
+    if (raw.has("command") || raw.has("cmd")) return false
+
+    if (name.isNotEmpty()) {
+        if (isExactDeviceMcpToolIdentifier(name)) return true
+        if (name in ACP_SUBAGENT_TOOLS) {
+            val subagent =
+                raw.firstString("subagent_type", "agent_type", "agent", "agent_name", "agentName", "agentType", "name").trim()
+            return subagent == DeviceGuestAssets.SUBAGENT_NAME
+        }
+        return false
+    }
+
+    if (isExactDeviceMcpToolIdentifier(title)) return true
+    if (title in ACP_SUBAGENT_TOOLS || title == DeviceGuestAssets.SUBAGENT_NAME) {
+        val subagent =
+            raw.firstString("subagent_type", "agent_type", "agent", "agent_name", "agentName", "agentType", "name").trim()
+        return subagent == DeviceGuestAssets.SUBAGENT_NAME
     }
     return false
 }
@@ -2250,12 +2267,17 @@ internal fun isCodexDeviceControlElicitation(params: JSONObject): Boolean =
 
 internal fun isCodexDeviceControlApproval(params: JSONObject): Boolean {
     val server = params.firstString("server", "serverName", "server_name", "mcpServer").trim()
-    if (server.isNotEmpty()) return server == DeviceGuestAssets.MCP_SERVER_NAME
     val tool = params.firstString("tool", "toolName", "tool_name", "name").trim()
-    if (tool.startsWith(DEVICE_MCP_TOOL_PREFIX)) return true
+    if (server.isNotEmpty()) {
+        return server == DeviceGuestAssets.MCP_SERVER_NAME && (tool.isEmpty() || tool in DEVICE_MCP_TOOL_NAMES)
+    }
+    if (tool.startsWith(DEVICE_MCP_TOOL_PREFIX)) {
+        return tool.removePrefix(DEVICE_MCP_TOOL_PREFIX) in DEVICE_MCP_TOOL_NAMES
+    }
+    if (tool !in CODEX_SUBAGENT_TOOLS) return false
     val nested = params.optJSONObject("arguments") ?: params.optJSONObject("input")
     val subagent =
-        params.firstString("subagent_type", "agent", "agent_name", "agentName", "agentType").trim()
-            .ifEmpty { nested?.firstString("subagent_type", "agent", "agent_name", "agentName", "agentType")?.trim().orEmpty() }
+        params.firstString("subagent_type", "agent_type", "agent", "agent_name", "agentName", "agentType").trim()
+            .ifEmpty { nested?.firstString("subagent_type", "agent_type", "agent", "agent_name", "agentName", "agentType")?.trim().orEmpty() }
     return subagent == DeviceGuestAssets.SUBAGENT_NAME
 }

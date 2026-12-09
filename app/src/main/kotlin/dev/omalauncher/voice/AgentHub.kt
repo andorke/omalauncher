@@ -792,7 +792,7 @@ class AgentHub(
 
     fun cancel(bin: String = activeBin) {
         val t = tab(bin) ?: return
-        onCancelDeviceControl()
+        if (t.turns > 0 || t.bin == activeBin) onCancelDeviceControl()
         t.proxyWaitJob?.cancel()
         t.proxyWaitJob = null
         for (a in t.approvals.toList()) {
@@ -880,7 +880,8 @@ class AgentHub(
     }
 
     fun closeAll() {
-        for (t in tabs) closeTab(t)
+        for (t in tabs) closeTab(t, notifyDeviceCancel = false)
+        onCancelDeviceControl()
     }
 
     fun refreshBranch(tab: AgentTab) {
@@ -961,7 +962,10 @@ class AgentHub(
         saveTranscript(t)
     }
 
-    private fun closeTab(t: AgentTab) {
+    private fun closeTab(
+        t: AgentTab,
+        notifyDeviceCancel: Boolean = true,
+    ) {
         t.generation++
         t.proxyWaitJob?.cancel()
         t.proxyWaitJob = null
@@ -969,7 +973,7 @@ class AgentHub(
         val hadTurns = t.turns > 0
         t.handle = null
         if (hadTurns) saveSession(t, busy = true)
-        if (h != null || hadTurns) onCancelDeviceControl()
+        if (notifyDeviceCancel && (hadTurns || (h != null && t.bin == activeBin))) onCancelDeviceControl()
         t.approvals.clear()
         t.turns = 0
         flushReply(t)

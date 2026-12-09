@@ -11,6 +11,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
 import android.view.KeyEvent
+import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -244,15 +245,39 @@ class Runtime(
 
     val deckAttachments by lazy { dev.omalauncher.voice.DeckAttachmentStore(context, proot) }
 
-    private val voiceSession = lazy { VoiceSession(context, proot, agents, speaker, agentHub, deviceControlAvailable = deviceControl.available) { style.style[Style.AGENT_DECK] == "on" } }
+    private val voiceSession =
+        lazy {
+            VoiceSession(
+                context = context,
+                proot = proot,
+                agents = agents,
+                speaker = speaker,
+                hub = agentHub,
+                deviceControlAvailable = deviceControl.available,
+                initialSttPausedForDeviceControl = mainDeviceControlActive,
+            ) { style.style[Style.AGENT_DECK] == "on" }
+        }
     val voice by voiceSession
 
+    @Volatile
     private var activeVoiceActivity = WeakReference<VoiceActivity>(null)
 
+    @Volatile
+    private var mainDeviceControlActive = false
+
+    @MainThread
     fun attachVoiceActivity(activity: VoiceActivity) {
         activeVoiceActivity = WeakReference(activity)
+        if (mainDeviceControlActive) {
+            if (voiceSession.isInitialized()) {
+                voice.pauseSttForDeviceControl(backgroundedVoice = false)
+            } else {
+                Speech.cancelActive()
+            }
+        }
     }
 
+    @MainThread
     fun detachVoiceActivity(activity: VoiceActivity) {
         if (activeVoiceActivity.get() === activity) activeVoiceActivity.clear()
     }
@@ -278,14 +303,19 @@ class Runtime(
                 scope = scope,
                 onMainSessionStart = {
                     scope.launch(Dispatchers.Main.immediate) {
-                        if (voiceSession.isInitialized()) voice.pauseSttForDeviceControl() else Speech.cancelActive()
-                        activeVoiceActivity.get()?.takeIf { !it.isFinishing && !it.isDestroyed }?.let { activity ->
-                            runCatching { activity.moveTaskToBack(true) }
+                        mainDeviceControlActive = true
+                        val activity = activeVoiceActivity.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
+                        if (voiceSession.isInitialized()) {
+                            voice.pauseSttForDeviceControl(backgroundedVoice = activity != null)
+                        } else {
+                            Speech.cancelActive()
                         }
+                        activity?.let { runCatching { it.moveTaskToBack(true) } }
                     }
                 },
                 onMainSessionEnd = {
                     scope.launch(Dispatchers.Main.immediate) {
+                        mainDeviceControlActive = false
                         if (voiceSession.isInitialized()) voice.resumeSttAfterDeviceControl()
                     }
                 },

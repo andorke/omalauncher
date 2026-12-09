@@ -228,6 +228,16 @@ fun agentInvocation(
     }
 }
 
+fun agentLaunchCommand(
+    agent: Agent,
+    deviceControl: Boolean = false,
+): String =
+    if (deviceControl && agent.bin == "claude") {
+        "env MCP_TOOL_TIMEOUT=120000 claude --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}"
+    } else {
+        agent.command
+    }
+
 internal fun renderCodexSystemConfig(deviceControl: Boolean = false): String =
     buildString {
         append("# Written by the launcher.\nsandbox_mode = \"danger-full-access\"\n\n[features]\ndaemon_auto_start = false\n")
@@ -331,12 +341,7 @@ class AgentStore(
 
     fun managed(deviceControl: Boolean = false): List<Managed> =
         installed.map { agent ->
-            val exec =
-                if (deviceControl && agent.bin == "claude") {
-                    "env MCP_TOOL_TIMEOUT=120000 claude --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}"
-                } else {
-                    agent.command
-                }
+            val exec = agentLaunchCommand(agent, deviceControl)
             Managed.text(File(proot.applications, "agent-${agent.bin}.desktop"), Policy.Owned) {
                 "[Desktop Entry]\nType=Application\nName=${agent.name}\nTerminal=true\nExec=$exec\nIcon=${bundledIcon("agent-${agent.bin}")}\n"
             }
