@@ -48,23 +48,27 @@ class DeviceMcpHandler(
         val req = parsed as? JSONObject ?: return errorResponse(JSONObject.NULL, CODE_INVALID_REQUEST, "request must be a JSON object")
 
         val hasId = req.has("id")
+        val method = req.opt("method") as? String
         if (!hasId) {
+            if (method == null) {
+                return errorResponse(JSONObject.NULL, CODE_INVALID_REQUEST, "missing method")
+            }
+            if (req.has("jsonrpc") && req.opt("jsonrpc") != JSONRPC_VERSION) {
+                return errorResponse(JSONObject.NULL, CODE_INVALID_REQUEST, "unsupported jsonrpc version")
+            }
             return null
         }
 
         val rawId = req.get("id")
-        val id: Any =
-            when (rawId) {
-                is String, is Number -> rawId
-                JSONObject.NULL -> JSONObject.NULL
-                else -> return errorResponse(JSONObject.NULL, CODE_INVALID_REQUEST, "invalid id")
-            }
+        val id: Any = normalizeId(rawId) ?: return errorResponse(JSONObject.NULL, CODE_INVALID_REQUEST, "invalid id")
 
         if (req.has("jsonrpc") && req.opt("jsonrpc") != JSONRPC_VERSION) {
             return errorResponse(id, CODE_INVALID_REQUEST, "unsupported jsonrpc version")
         }
 
-        val method = req.opt("method") as? String ?: return errorResponse(id, CODE_INVALID_REQUEST, "missing method")
+        if (method == null) {
+            return errorResponse(id, CODE_INVALID_REQUEST, "missing method")
+        }
 
         val rawParams = if (req.has("params") && !req.isNull("params")) req.get("params") else null
         return when (method) {
@@ -695,48 +699,59 @@ class DeviceMcpHandler(
             .put("description", description)
             .apply { if (minimum != null) put("minimum", minimum) }
 
-    private companion object {
-        const val JSONRPC_VERSION = "2.0"
-        const val DEFAULT_PROTOCOL_VERSION = "2024-11-05"
-        const val SERVER_NAME = "omalauncher-device"
-        const val SERVER_VERSION = "1.0.0"
-        const val DEFAULT_IMAGE_MIME = "image/jpeg"
+    internal companion object {
+        internal fun normalizeId(rawId: Any?): Any? =
+            when (rawId) {
+                is String -> rawId
+                is Double -> if (rawId.isFinite()) rawId else null
+                is Float -> if (rawId.isFinite()) rawId else null
+                is BigDecimal -> if (rawId.toDouble().isFinite()) rawId else null
+                is Number -> rawId
+                JSONObject.NULL -> JSONObject.NULL
+                else -> null
+            }
 
-        const val CODE_PARSE_ERROR = -32700
-        const val CODE_INVALID_REQUEST = -32600
-        const val CODE_METHOD_NOT_FOUND = -32601
-        const val CODE_INVALID_PARAMS = -32602
+        private const val JSONRPC_VERSION = "2.0"
+        private const val DEFAULT_PROTOCOL_VERSION = "2024-11-05"
+        private const val SERVER_NAME = "omalauncher-device"
+        private const val SERVER_VERSION = "1.0.0"
+        private const val DEFAULT_IMAGE_MIME = "image/jpeg"
 
-        const val TOOL_START = "device_start"
-        const val TOOL_OBSERVE = "device_observe"
-        const val TOOL_TAP = "device_tap"
-        const val TOOL_TYPE = "device_type"
-        const val TOOL_SWIPE = "device_swipe"
-        const val TOOL_KEY = "device_key"
-        const val TOOL_OPEN = "device_open"
-        const val TOOL_ASK_USER = "device_ask_user"
-        const val TOOL_WAIT = "device_wait"
-        const val TOOL_FINISH = "device_finish"
+        private const val CODE_PARSE_ERROR = -32700
+        private const val CODE_INVALID_REQUEST = -32600
+        private const val CODE_METHOD_NOT_FOUND = -32601
+        private const val CODE_INVALID_PARAMS = -32602
 
-        val SUPPORTED_PROTOCOL_VERSIONS = setOf("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
-        val SWIPE_DIRECTIONS = setOf("up", "down", "left", "right")
-        val SWIPE_STRENGTHS = setOf("short", "medium", "long")
-        val KEY_NAMES = setOf("back", "home", "recents", "enter", "hide_keyboard")
-        val FINISH_STATUSES_LIST = listOf("done", "failed", "cancelled", "blocked", "needs_user", "timeout", "limit")
-        val FINISH_STATUSES = FINISH_STATUSES_LIST.toSet()
+        private const val TOOL_START = "device_start"
+        private const val TOOL_OBSERVE = "device_observe"
+        private const val TOOL_TAP = "device_tap"
+        private const val TOOL_TYPE = "device_type"
+        private const val TOOL_SWIPE = "device_swipe"
+        private const val TOOL_KEY = "device_key"
+        private const val TOOL_OPEN = "device_open"
+        private const val TOOL_ASK_USER = "device_ask_user"
+        private const val TOOL_WAIT = "device_wait"
+        private const val TOOL_FINISH = "device_finish"
 
-        val START_KEYS = setOf("goal", "mode")
-        val OBSERVE_KEYS = setOf("session_id", "grid")
-        val TAP_KEYS = setOf("session_id", "index", "text", "x", "y", "reason")
-        val TYPE_KEYS = setOf("session_id", "text", "index", "submit")
-        val SWIPE_KEYS = setOf("session_id", "direction", "strength", "x1", "y1", "x2", "y2")
-        val KEY_KEYS = setOf("session_id", "key")
-        val OPEN_KEYS = setOf("session_id", "app", "url")
-        val ASK_USER_KEYS = setOf("session_id", "question")
-        val WAIT_KEYS = setOf("session_id", "wait_id")
-        val FINISH_KEYS = setOf("session_id", "status", "summary", "keep_app_on_main")
+        private val SUPPORTED_PROTOCOL_VERSIONS = setOf("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+        private val SWIPE_DIRECTIONS = setOf("up", "down", "left", "right")
+        private val SWIPE_STRENGTHS = setOf("short", "medium", "long")
+        private val KEY_NAMES = setOf("back", "home", "recents", "enter", "hide_keyboard")
+        private val FINISH_STATUSES_LIST = listOf("done", "failed", "cancelled", "blocked", "needs_user", "timeout", "limit")
+        private val FINISH_STATUSES = FINISH_STATUSES_LIST.toSet()
 
-        val MIN_INT_BIG: BigInteger = BigInteger.valueOf(Int.MIN_VALUE.toLong())
-        val MAX_INT_BIG: BigInteger = BigInteger.valueOf(Int.MAX_VALUE.toLong())
+        private val START_KEYS = setOf("goal", "mode")
+        private val OBSERVE_KEYS = setOf("session_id", "grid")
+        private val TAP_KEYS = setOf("session_id", "index", "text", "x", "y", "reason")
+        private val TYPE_KEYS = setOf("session_id", "text", "index", "submit")
+        private val SWIPE_KEYS = setOf("session_id", "direction", "strength", "x1", "y1", "x2", "y2")
+        private val KEY_KEYS = setOf("session_id", "key")
+        private val OPEN_KEYS = setOf("session_id", "app", "url")
+        private val ASK_USER_KEYS = setOf("session_id", "question")
+        private val WAIT_KEYS = setOf("session_id", "wait_id")
+        private val FINISH_KEYS = setOf("session_id", "status", "summary", "keep_app_on_main")
+
+        private val MIN_INT_BIG: BigInteger = BigInteger.valueOf(Int.MIN_VALUE.toLong())
+        private val MAX_INT_BIG: BigInteger = BigInteger.valueOf(Int.MAX_VALUE.toLong())
     }
 }

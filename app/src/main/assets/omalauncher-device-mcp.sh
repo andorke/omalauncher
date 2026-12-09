@@ -16,8 +16,9 @@ active_id=
 send_close() {
   [ "$closed" -eq 0 ] || return 0
   closed=1
+  trap '' HUP INT TERM
   if [ -n "$active_id" ]; then
-    rm -f "$inbox/$active_id.ack" "$inbox/$active_id.done"
+    rm -f "$inbox/$active_id.req" "$inbox/$active_id.ack" "$inbox/$active_id.done"
     active_id=
   fi
   [ -d "$inbox" ] || return 0
@@ -62,38 +63,38 @@ send_bridge() {
   }
   local acked=
   local ms=0
-  local reply=
+  local status=
   local body=
   while :; do
     if [ -f "$inbox/$id.done" ]; then
-      reply=
-      IFS= read -r -d '' reply <"$inbox/$id.done" || :
-      reply=${reply%$'\n'}
+      status=
+      body=
+      {
+        IFS= read -r status || :
+        IFS= read -r body || :
+      } <"$inbox/$id.done"
       rm -f "$inbox/$id.done" "$inbox/$id.ack"
       active_id=
-      case ${reply%%$'\n'*} in
+      case $status in
         ok)
-          if [ "$reply" != ok ]; then
-            body=${reply#*$'\n'}
-            [ -n "$body" ] && printf '%s\n' "$body"
-          fi
+          [ -n "$body" ] && printf '%s\n' "$body"
           return 0
           ;;
         *)
-          printf 'omalauncher-device-mcp: %s\n' "${reply#*: }" >&2
+          printf 'omalauncher-device-mcp: %s\n' "${status#*: }" >&2
           return 1
           ;;
       esac
     fi
     [ -n "$acked" ] || [ ! -f "$inbox/$id.ack" ] || acked=$ms
     if [ -z "$acked" ] && ((ms >= 5000)); then
-      rm -f "$inbox/$id.req"
+      rm -f "$inbox/$id.req" "$inbox/$id.ack" "$inbox/$id.done"
       active_id=
       printf 'omalauncher-device-mcp: bridge did not accept request\n' >&2
       return 4
     fi
     if [ -n "$acked" ] && ((ms - acked >= 35000)); then
-      rm -f "$inbox/$id.ack"
+      rm -f "$inbox/$id.req" "$inbox/$id.ack" "$inbox/$id.done"
       active_id=
       printf 'omalauncher-device-mcp: bridge timed out\n' >&2
       return 4
@@ -111,5 +112,5 @@ send_bridge() {
 while IFS= read -r line || [ -n "$line" ]; do
   line=${line%$'\r'}
   [ -n "${line//[$' \t']/}" ] || continue
-  send_bridge "device-mcp" "$$" "$readonly_flag" "$line"
+  send_bridge "device-mcp" "$$" "$readonly_flag" "$line" || exit $?
 done

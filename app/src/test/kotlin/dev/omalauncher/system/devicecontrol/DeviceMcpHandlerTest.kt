@@ -330,6 +330,14 @@ class DeviceMcpHandlerTest {
             val strIdResp =
                 handler.handleLine("10", """{"jsonrpc":"2.0","id":"req-99","method":"ping"}""", readOnly = false)!!
             assertEquals("req-99", JSONObject(strIdResp).get("id"))
+
+            val nullIdResp =
+                JSONObject(
+                    handler.handleLine("10", """{"jsonrpc":"2.0","id":null,"method":"ping"}""", readOnly = false)!!,
+                )
+            assertTrue(nullIdResp.has("id"))
+            assertTrue(nullIdResp.isNull("id"))
+            assertEquals(0, nullIdResp.getJSONObject("result").length())
         }
 
     @Test
@@ -351,6 +359,26 @@ class DeviceMcpHandlerTest {
             val missingMethod = JSONObject(handler.handleLine("10", """{"jsonrpc":"2.0","id":7}""", readOnly = false)!!)
             assertEquals(-32600, missingMethod.getJSONObject("error").getInt("code"))
             assertEquals(7, missingMethod.get("id"))
+
+            val emptyObj = JSONObject(handler.handleLine("10", "{}", readOnly = false)!!)
+            assertEquals(-32600, emptyObj.getJSONObject("error").getInt("code"))
+            assertTrue(emptyObj.isNull("id"))
+
+            val versionOnlyObj = JSONObject(handler.handleLine("10", """{"jsonrpc":"2.0"}""", readOnly = false)!!)
+            assertEquals(-32600, versionOnlyObj.getJSONObject("error").getInt("code"))
+            assertTrue(versionOnlyObj.isNull("id"))
+
+            val overflowId = JSONObject(handler.handleLine("10", """{"jsonrpc":"2.0","id":1e400,"method":"ping"}""", readOnly = false)!!)
+            assertEquals(-32600, overflowId.getJSONObject("error").getInt("code"))
+            assertTrue(overflowId.isNull("id"))
+
+            assertNull(DeviceMcpHandler.normalizeId(Double.NaN))
+            assertNull(DeviceMcpHandler.normalizeId(Double.POSITIVE_INFINITY))
+            assertNull(DeviceMcpHandler.normalizeId(Double.NEGATIVE_INFINITY))
+            assertNull(DeviceMcpHandler.normalizeId(Float.NaN))
+            assertNull(DeviceMcpHandler.normalizeId(Float.POSITIVE_INFINITY))
+            assertNull(DeviceMcpHandler.normalizeId(true))
+            assertEquals(1.5, DeviceMcpHandler.normalizeId(1.5))
 
             val unknownMethod =
                 JSONObject(handler.handleLine("10", """{"jsonrpc":"2.0","id":"u1","method":"resources/list"}""", readOnly = false)!!)
@@ -869,4 +897,111 @@ class DeviceMcpHandlerTest {
             } catch (_: CancellationException) {
             }
         }
+
+    @Test
+    fun bashShimHandlesLargeObservePayloadBackslashesAndFailsFastOnBridgeError() {
+        val script = File("src/main/assets/omalauncher-device-mcp.sh")
+        val inbox = Files.createTempDirectory("omalauncher-mcp-shim-large-test").toFile()
+        val largeBase64 = "A".repeat(280_000)
+        val dispatcher = FakeDispatcher()
+        dispatcher.nextObserveReply =
+            SessionReply(
+                ok = true,
+                jsonPayload =
+                    JSONObject()
+                        .put("status", "ok")
+                        .put("session_id", "s1")
+                        .put("screenshot_path", "/run/user/0/phone/shots/obs-99.jpg")
+                        .toString(),
+                imageBase64 = largeBase64,
+                imageMimeType = "image/jpeg",
+            )
+        val handler = DeviceMcpHandler(dispatcher)
+        val host = FakeControlHost(available = true, handler = handler)
+        val failNextBridgeCall = AtomicBoolean(false)
+        val stop = AtomicBoolean(false)
+        val seenRequests = CopyOnWriteArrayList<List<String>>()
+        val bridgeThread =
+            Thread {
+                while (!stop.get()) {
+                    val reqs = inbox.listFiles { _, name -> name.endsWith(".req") }.orEmpty().sortedBy { it.name }
+                    for (req in reqs) {
+                        val id = req.name.removeSuffix(".req")
+                        val ack = File(inbox, "$id.ack")
+                        ack.createNewFile()
+                        val raw = runCatching { req.readText() }.getOrNull()
+                        req.delete()
+                        if (raw == null) continue
+                        val parts = raw.removeSuffix("\u0000").split('\u0000')
+                        seenRequests += parts
+                        val ans =
+                            runBlocking {
+                                when (parts.firstOrNull()) {
+                                    "device-mcp" ->
+                                        if (failNextBridgeCall.get()) {
+                                            PhoneBridge.Answer.Denied("bridge unavailable")
+                                        } else {
+                                            PhoneBridge.handleDeviceMcp(host, parts.drop(1))
+                                        }
+                                    "device-mcp-close" -> PhoneBridge.handleDeviceMcpClose(host, parts.drop(1))
+                                    else -> PhoneBridge.Answer.Usage("unknown")
+                                }
+                            }
+                        if (ack.exists()) {
+                            val tmp = File(inbox, "$id.done.tmp")
+                            tmp.writeText(ans.text + "\n")
+                            tmp.renameTo(File(inbox, "$id.done"))
+                        }
+                    }
+                    Thread.sleep(5)
+                }
+            }
+        bridgeThread.isDaemon = true
+        bridgeThread.start()
+        try {
+            val pb = ProcessBuilder("/bin/bash", script.absolutePath)
+            pb.environment()["OMALAUNCHER_INBOX"] = inbox.absolutePath
+            pb.environment()["OMALAUNCHER_DEVICE_READONLY"] = "0"
+            val proc = pb.start()
+            val writer = proc.outputStream.bufferedWriter(Charsets.UTF_8)
+            val reader = proc.inputStream.bufferedReader(Charsets.UTF_8)
+
+            writer.write(
+                """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"device_observe","arguments":{"session_id":"s1"}}}""" + "\n",
+            )
+            writer.flush()
+            val obsLine = reader.readLine()
+            val obsJson = JSONObject(obsLine)
+            val obsContent = obsJson.getJSONObject("result").getJSONArray("content")
+            assertEquals("image", obsContent.getJSONObject(0).getString("type"))
+            assertEquals(largeBase64, obsContent.getJSONObject(0).getString("data"))
+
+            writer.write(
+                """   {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"device_type","arguments":{"session_id":"s1","text":"C:\\Users\\test \"q\" \\n end"}}}""" + "\n",
+            )
+            writer.flush()
+            val typeLine = reader.readLine()
+            assertFalse(JSONObject(typeLine).getJSONObject("result").getBoolean("isError"))
+            assertEquals("""C:\Users\test "q" \n end""", dispatcher.lastType?.text)
+
+            failNextBridgeCall.set(true)
+            writer.write("""{"jsonrpc":"2.0","id":3,"method":"ping"}""" + "\n")
+            writer.flush()
+
+            assertTrue("shim should fail fast on bridge error while stdin stays open", proc.waitFor(10, TimeUnit.SECONDS))
+            assertTrue("expected non-zero exit code on bridge error", proc.exitValue() != 0)
+            assertEquals("", reader.readText())
+            val stderr = proc.errorStream.bufferedReader(Charsets.UTF_8).readText()
+            assertTrue("expected bridge diagnostic on stderr, got: $stderr", stderr.contains("bridge unavailable"))
+            runCatching { writer.close() }
+
+            val closeCalls = seenRequests.filter { it.firstOrNull() == "device-mcp-close" }
+            assertEquals("expected exactly one close call on fail-fast exit, got $closeCalls", 1, closeCalls.size)
+            assertEquals(1, host.closed.size)
+        } finally {
+            stop.set(true)
+            bridgeThread.join(2_000)
+            inbox.deleteRecursively()
+        }
+    }
 }
