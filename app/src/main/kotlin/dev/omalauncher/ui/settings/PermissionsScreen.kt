@@ -428,9 +428,11 @@ private fun DeviceControlSettingsSection(
             diagRunning = true
             diagResult = null
             scope.launch {
-                val result = deviceControl.runDiagnostic()
-                diagResult = result
-                diagRunning = false
+                try {
+                    diagResult = deviceControl.runDiagnostic()
+                } finally {
+                    diagRunning = false
+                }
             }
         }
     }

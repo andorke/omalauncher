@@ -231,4 +231,92 @@ class VdViewerMappingTest {
         assertEquals(VdNotificationKind.Question, questionPlan.kind)
         assertEquals("w-1-2", questionPlan.alertWaitId)
     }
+
+    @Test
+    fun notificationSyncSeedsForegroundWithoutDuplicateProgressAndCancelsAlertOnlyOnce() {
+        val sync = VdNotificationSync()
+        val step1 =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Processing, step = 1),
+            )
+        assertEquals(
+            VdNotificationOps(notifyProgress = false, notifyAlert = false, cancelAlert = false),
+            sync.seedForeground(step1),
+        )
+        assertEquals(
+            VdNotificationOps(notifyProgress = false, notifyAlert = false, cancelAlert = false),
+            sync.onPlan(step1),
+        )
+
+        val step2 =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Processing, step = 2),
+            )
+        assertEquals(
+            VdNotificationOps(notifyProgress = true, notifyAlert = false, cancelAlert = false),
+            sync.onPlan(step2),
+        )
+
+        val approval = PendingApproval(waitId = "w-1", label = "Pay", appPackage = "com.shop", isVirtual = true)
+        val approvalPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.AwaitingUser,
+                    step = 2,
+                    pendingApproval = approval,
+                ),
+            )
+        assertEquals(
+            VdNotificationOps(notifyProgress = true, notifyAlert = true, cancelAlert = false),
+            sync.onPlan(approvalPlan),
+        )
+        assertEquals(
+            VdNotificationOps(notifyProgress = false, notifyAlert = false, cancelAlert = false),
+            sync.onPlan(approvalPlan),
+        )
+
+        val step3 =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Processing, step = 3),
+            )
+        assertEquals(
+            VdNotificationOps(notifyProgress = true, notifyAlert = false, cancelAlert = true),
+            sync.onPlan(step3),
+        )
+
+        val step4 =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Processing, step = 4),
+            )
+        assertEquals(
+            VdNotificationOps(notifyProgress = true, notifyAlert = false, cancelAlert = false),
+            sync.onPlan(step4),
+        )
+
+        val freshSync = VdNotificationSync()
+        assertEquals(
+            VdNotificationOps(notifyProgress = false, notifyAlert = true, cancelAlert = false),
+            freshSync.seedForeground(approvalPlan),
+        )
+    }
+
+    @Test
+    fun pendingStopGuardPreventsStoppingWhileStartForegroundPending() {
+        val guard = VdPendingStopGuard()
+        assertTrue(guard.requestStart())
+        guard.recordForegroundStarted()
+        assertEquals(1, guard.pending)
+
+        assertFalse(guard.onStopAction())
+        assertFalse(guard.wanted)
+        assertFalse(guard.canStopNow())
+
+        assertTrue(guard.onStartCommandConsumed())
+        assertEquals(0, guard.pending)
+        assertTrue(guard.canStopNow())
+
+        assertTrue(guard.onStopAction())
+    }
 }

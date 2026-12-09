@@ -3,6 +3,7 @@ package dev.omalauncher.system.devicecontrol
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -46,17 +47,20 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -73,6 +77,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.omalauncher.R
 import dev.omalauncher.system.AppLanguage
 import dev.omalauncher.system.devicecontrol.overlay.ActionIndicatorView
@@ -82,6 +90,7 @@ import dev.omalauncher.ui.LauncherDirection
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.TextSize
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.min
@@ -230,34 +239,105 @@ class VdViewerActivity : ComponentActivity() {
     }
 }
 
+private fun Modifier.consumeMirrorTouches(): Modifier =
+    pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = true)
+            down.consume()
+            while (true) {
+                val event = awaitPointerEvent()
+                event.changes.forEach { change ->
+                    if (!change.isConsumed) {
+                        change.consume()
+                    }
+                }
+                if (event.changes.none { it.pressed }) break
+            }
+        }
+    }
+
+@Composable
+private fun ViewerFrameLayer(
+    frames: StateFlow<Bitmap?>,
+    onFrameSizeChanged: (Int, Int) -> Unit,
+) {
+    val frame by frames.collectAsStateWithLifecycle()
+    val currentFrame = frame
+    LaunchedEffect(currentFrame?.width, currentFrame?.height) {
+        if (currentFrame != null && !currentFrame.isRecycled && currentFrame.width > 0 && currentFrame.height > 0) {
+            onFrameSizeChanged(currentFrame.width, currentFrame.height)
+        }
+    }
+    if (currentFrame != null && !currentFrame.isRecycled) {
+        val bitmap = remember(currentFrame) { currentFrame.asImageBitmap() }
+        Image(
+            bitmap = bitmap,
+            contentDescription = stringResource(R.string.device_control_viewer_title),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
+    } else {
+        BasicText(
+            text = stringResource(R.string.device_control_waiting_frame),
+            style = Mono.copy(color = Color(0xFFB8C0D4), fontSize = TextSize.Body),
+        )
+    }
+}
+
 @Composable
 private fun VdViewerScreen(
     bridge: VdSessionBridge,
     onMinimize: () -> Unit,
 ) {
-    val uiState by bridge.state.collectAsState()
-    val frame by bridge.frames.collectAsState()
+    val uiState by bridge.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var mirrorSize by remember { mutableStateOf(IntSize.Zero) }
+    var frameWidth by remember { mutableIntStateOf(0) }
+    var frameHeight by remember { mutableIntStateOf(0) }
     var keyboardOpen by remember { mutableStateOf(false) }
+    var handingOff by remember { mutableStateOf(false) }
     val inputState = rememberTextFieldState()
     val replyState = rememberTextFieldState()
     var activeQuestionId by remember { mutableStateOf<String?>(null) }
     val indicatorViewState = remember { mutableStateOf<ActionIndicatorView?>(null) }
-    var lastTapSeq by remember { mutableIntStateOf(-1) }
-    var lastSwipeSeq by remember { mutableIntStateOf(-1) }
+    val edgeViewState = remember { mutableStateOf<GeminiEdgeOverlayView?>(null) }
+    var lastTapSeq by remember { mutableIntStateOf(bridge.state.value.lastTap?.seq ?: -1) }
+    var lastSwipeSeq by remember { mutableIntStateOf(bridge.state.value.lastSwipe?.seq ?: -1) }
 
     val spec = bridge.displaySpec()
-    val displayW = frame?.width?.takeIf { it > 0 } ?: spec?.width ?: DeviceControlSession.DEFAULT_SCREEN_WIDTH
-    val displayH = frame?.height?.takeIf { it > 0 } ?: spec?.height ?: DeviceControlSession.DEFAULT_SCREEN_HEIGHT
+    val displayW = frameWidth.takeIf { it > 0 } ?: spec?.width ?: DeviceControlSession.DEFAULT_SCREEN_WIDTH
+    val displayH = frameHeight.takeIf { it > 0 } ?: spec?.height ?: DeviceControlSession.DEFAULT_SCREEN_HEIGHT
     val manualMode = uiState.paused || uiState.phase == OverlayPhase.Manual
+    val latestPhase by rememberUpdatedState(uiState.phase)
+    val latestPalette by rememberUpdatedState(uiState.palette)
+
+    val triggerHandOff: () -> Unit = {
+        if (!handingOff) {
+            handingOff = true
+            scope.launch {
+                try {
+                    bridge.handOffToMainAndAwait()
+                } finally {
+                    onMinimize()
+                }
+            }
+        }
+    }
+
+    val ensurePausedForInput: () -> Unit = {
+        if (!manualMode) {
+            bridge.onPause()
+        }
+    }
 
     BackHandler {
         onMinimize()
     }
 
-    LaunchedEffect(uiState.active, uiState.mode, uiState.phase) {
+    LaunchedEffect(uiState.active, uiState.mode, uiState.phase, handingOff) {
+        if (handingOff) return@LaunchedEffect
         when {
             !uiState.active || uiState.mode != DisplayMode.Virtual || uiState.phase == OverlayPhase.Idle -> onMinimize()
             uiState.phase == OverlayPhase.Exit -> {
@@ -275,7 +355,37 @@ private fun VdViewerScreen(
         }
     }
 
-    LaunchedEffect(uiState.lastTap, mirrorSize, displayW, displayH) {
+    LaunchedEffect(edgeViewState.value, uiState.palette, uiState.phase) {
+        val edge = edgeViewState.value ?: return@LaunchedEffect
+        edge.setPalette(uiState.palette, bridge.themeAccentRgb())
+        edge.setPhase(uiState.phase)
+    }
+
+    DisposableEffect(lifecycleOwner, edgeViewState.value, indicatorViewState.value) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> {
+                        edgeViewState.value?.pauseLoop()
+                        indicatorViewState.value?.clear()
+                    }
+                    Lifecycle.Event.ON_START -> {
+                        val edge = edgeViewState.value ?: return@LifecycleEventObserver
+                        edge.setPalette(latestPalette, bridge.themeAccentRgb())
+                        edge.setPhase(latestPhase)
+                        edge.resumeLoop()
+                    }
+                    else -> Unit
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(uiState.lastTap, mirrorSize, displayW, displayH, indicatorViewState.value) {
+        val indicator = indicatorViewState.value ?: return@LaunchedEffect
         val tap = uiState.lastTap ?: return@LaunchedEffect
         if (tap.seq == lastTapSeq || mirrorSize.width <= 0 || mirrorSize.height <= 0) return@LaunchedEffect
         lastTapSeq = tap.seq
@@ -287,11 +397,12 @@ private fun VdViewerScreen(
             displayW = displayW,
             displayH = displayH,
         )?.let { (vx, vy) ->
-            indicatorViewState.value?.showTap(vx, vy)
+            indicator.showTap(vx, vy)
         }
     }
 
-    LaunchedEffect(uiState.lastSwipe, mirrorSize, displayW, displayH) {
+    LaunchedEffect(uiState.lastSwipe, mirrorSize, displayW, displayH, indicatorViewState.value) {
+        val indicator = indicatorViewState.value ?: return@LaunchedEffect
         val swipe = uiState.lastSwipe ?: return@LaunchedEffect
         if (swipe.seq == lastSwipeSeq || mirrorSize.width <= 0 || mirrorSize.height <= 0) return@LaunchedEffect
         lastSwipeSeq = swipe.seq
@@ -314,7 +425,7 @@ private fun VdViewerScreen(
                 displayH = displayH,
             )
         if (p1 != null && p2 != null) {
-            indicatorViewState.value?.showSwipe(p1.first, p1.second, p2.first, p2.second)
+            indicator.showSwipe(p1.first, p1.second, p2.first, p2.second)
         }
     }
 
@@ -333,7 +444,7 @@ private fun VdViewerScreen(
                         if (!manualMode) return@pointerInput
                         val slopPx = viewConfiguration.touchSlop
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = true)
                             val startPos = down.position
                             val startMs = SystemClock.uptimeMillis()
                             var lastPos = startPos
@@ -389,7 +500,18 @@ private fun VdViewerScreen(
                                         clampOutside = true,
                                     )
                                 if (p1 != null && p2 != null) {
-                                    indicatorViewState.value?.showSwipe(startPos.x, startPos.y, lastPos.x, lastPos.y)
+                                    val clampedEndView =
+                                        VdCoordinateMapper.toViewFitted(
+                                            displayX = p2.first.toFloat(),
+                                            displayY = p2.second.toFloat(),
+                                            viewW = vw,
+                                            viewH = vh,
+                                            displayW = displayW,
+                                            displayH = displayH,
+                                        )
+                                    val endX = clampedEndView?.first ?: lastPos.x
+                                    val endY = clampedEndView?.second ?: lastPos.y
+                                    indicatorViewState.value?.showSwipe(startPos.x, startPos.y, endX, endY)
                                     scope.launch {
                                         bridge.manualSwipe(p1.first, p1.second, p2.first, p2.second, elapsedMs)
                                     }
@@ -399,21 +521,13 @@ private fun VdViewerScreen(
                     },
             contentAlignment = Alignment.Center,
         ) {
-            val currentFrame = frame
-            if (currentFrame != null && !currentFrame.isRecycled) {
-                val bitmap = remember(currentFrame) { currentFrame.asImageBitmap() }
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = stringResource(R.string.device_control_viewer_title),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                BasicText(
-                    text = stringResource(R.string.device_control_waiting_frame),
-                    style = Mono.copy(color = Color(0xFFB8C0D4), fontSize = TextSize.Body),
-                )
-            }
+            ViewerFrameLayer(
+                frames = bridge.frames,
+                onFrameSizeChanged = { w, h ->
+                    frameWidth = w
+                    frameHeight = h
+                },
+            )
 
             AndroidView(
                 factory = { ctx ->
@@ -430,12 +544,15 @@ private fun VdViewerScreen(
         }
 
         AndroidView(
-            factory = { ctx -> GeminiEdgeOverlayView(ctx) },
-            update = { view ->
-                view.setPalette(uiState.palette, bridge.themeAccentRgb())
-                view.setPhase(uiState.phase)
+            factory = { ctx ->
+                GeminiEdgeOverlayView(ctx).also { edgeViewState.value = it }
             },
-            onRelease = { view -> view.stopImmediately() },
+            onRelease = { view ->
+                view.stopImmediately()
+                if (edgeViewState.value === view) {
+                    edgeViewState.value = null
+                }
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -460,6 +577,7 @@ private fun VdViewerScreen(
                         .clip(CircleShape)
                         .background(Color(0xD90E1018))
                         .border(1.dp, Color(0x38FFFFFF), CircleShape)
+                        .consumeMirrorTouches()
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -498,6 +616,7 @@ private fun VdViewerScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xCC0F172A))
                             .border(1.dp, Color(0x6622C55E), RoundedCornerShape(12.dp))
+                            .consumeMirrorTouches()
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     BasicText(
@@ -528,10 +647,7 @@ private fun VdViewerScreen(
                 ViewerApprovalCard(
                     approval = approval,
                     onAllow = { bridge.onApproval(ApprovalOutcome.Allow) },
-                    onHandOff = {
-                        bridge.onApproval(ApprovalOutcome.HandOffToMain)
-                        onMinimize()
-                    },
+                    onHandOff = triggerHandOff,
                     onDeny = { bridge.onApproval(ApprovalOutcome.Deny) },
                 )
             } else if (question != null) {
@@ -556,14 +672,17 @@ private fun VdViewerScreen(
                     onSendText = {
                         val text = inputState.text.toString()
                         if (text.isNotEmpty()) {
+                            ensurePausedForInput()
                             inputState.clearText()
                             scope.launch { bridge.manualPasteText(text) }
                         }
                     },
                     onEnterKey = {
+                        ensurePausedForInput()
                         scope.launch { bridge.manualKey(KeyEvent.KEYCODE_ENTER) }
                     },
                     onBackKey = {
+                        ensurePausedForInput()
                         scope.launch { bridge.manualKey(KeyEvent.KEYCODE_BACK) }
                     },
                 )
@@ -575,6 +694,7 @@ private fun VdViewerScreen(
                         .clip(RoundedCornerShape(22.dp))
                         .background(Color(0xEB10121B))
                         .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(22.dp))
+                        .consumeMirrorTouches()
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -607,10 +727,7 @@ private fun VdViewerScreen(
                     label = "↗ ${stringResource(R.string.device_control_on_screen)}",
                     bg = Color(0x384D8EFF),
                     fg = Color(0xFFBFDBFE),
-                    onClick = {
-                        bridge.onHandOffToMain()
-                        onMinimize()
-                    },
+                    onClick = triggerHandOff,
                 )
 
                 ViewerControlPill(
@@ -659,6 +776,10 @@ private fun ViewerInlineKeyboardBar(
     onEnterKey: () -> Unit,
     onBackKey: () -> Unit,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
     Column(
         modifier =
             Modifier
@@ -666,6 +787,7 @@ private fun ViewerInlineKeyboardBar(
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xF2121521))
                 .border(1.dp, Color(0x404D8EFF), RoundedCornerShape(18.dp))
+                .consumeMirrorTouches()
                 .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -680,6 +802,7 @@ private fun ViewerInlineKeyboardBar(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .focusRequester(focusRequester)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF1A1F2E))
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
@@ -740,6 +863,7 @@ private fun ViewerApprovalCard(
                 .clip(RoundedCornerShape(22.dp))
                 .background(Color(0xF50F1118))
                 .border(1.5.dp, Color(0xA6F59E0B), RoundedCornerShape(22.dp))
+                .consumeMirrorTouches()
                 .padding(16.dp),
     ) {
         Box(
@@ -816,6 +940,7 @@ private fun ViewerQuestionCard(
                 .clip(RoundedCornerShape(22.dp))
                 .background(Color(0xF50F1118))
                 .border(1.5.dp, Color(0xA04D8EFF), RoundedCornerShape(22.dp))
+                .consumeMirrorTouches()
                 .padding(16.dp),
     ) {
         Box(

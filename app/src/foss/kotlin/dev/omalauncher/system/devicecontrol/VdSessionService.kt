@@ -39,7 +39,7 @@ internal interface VdSessionBridge {
 
     fun onStop()
 
-    fun onHandOffToMain()
+    suspend fun handOffToMainAndAwait()
 
     fun onApproval(outcome: ApprovalOutcome)
 
@@ -150,11 +150,91 @@ object VdNotificationPlanner {
     }
 }
 
+internal data class VdNotificationOps(
+    val notifyProgress: Boolean,
+    val notifyAlert: Boolean,
+    val cancelAlert: Boolean,
+)
+
+internal class VdNotificationSync {
+    private var lastPlan: VdNotificationPlan? = null
+    private var lastAlertWaitId: String? = null
+
+    fun seedForeground(plan: VdNotificationPlan): VdNotificationOps {
+        lastPlan = plan
+        val waitId = plan.alertWaitId
+        return if (waitId != null && waitId != lastAlertWaitId) {
+            lastAlertWaitId = waitId
+            VdNotificationOps(notifyProgress = false, notifyAlert = true, cancelAlert = false)
+        } else {
+            VdNotificationOps(notifyProgress = false, notifyAlert = false, cancelAlert = false)
+        }
+    }
+
+    fun onPlan(plan: VdNotificationPlan): VdNotificationOps {
+        val progressChanged = plan != lastPlan
+        if (progressChanged) {
+            lastPlan = plan
+        }
+        val waitId = plan.alertWaitId
+        return if (waitId != null) {
+            val alertChanged = waitId != lastAlertWaitId
+            if (alertChanged) {
+                lastAlertWaitId = waitId
+            }
+            VdNotificationOps(notifyProgress = progressChanged, notifyAlert = alertChanged, cancelAlert = false)
+        } else {
+            val hadAlert = lastAlertWaitId != null
+            lastAlertWaitId = null
+            VdNotificationOps(notifyProgress = progressChanged, notifyAlert = false, cancelAlert = hadAlert)
+        }
+    }
+
+    fun reset(): Boolean {
+        lastPlan = null
+        val hadAlert = lastAlertWaitId != null
+        lastAlertWaitId = null
+        return hadAlert
+    }
+}
+
+internal class VdPendingStopGuard {
+    var wanted: Boolean = false
+        private set
+    var pending: Int = 0
+        private set
+
+    fun requestStart(): Boolean {
+        wanted = true
+        return true
+    }
+
+    fun recordForegroundStarted() {
+        pending++
+    }
+
+    fun requestStop(): Boolean {
+        wanted = false
+        return pending == 0
+    }
+
+    fun onStartCommandConsumed(): Boolean {
+        pending = (pending - 1).coerceAtLeast(0)
+        return !wanted && pending == 0
+    }
+
+    fun onStopAction(): Boolean {
+        wanted = false
+        return pending == 0
+    }
+
+    fun canStopNow(): Boolean = pending == 0
+}
+
 class VdSessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watchJob: Job? = null
-    private var lastAppliedPlan: VdNotificationPlan? = null
-    private var lastAlertWaitId: String? = null
+    private val notificationSync = VdNotificationSync()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -167,19 +247,23 @@ class VdSessionService : Service() {
     ): Int {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm == null) {
-            pending = (pending - 1).coerceAtLeast(0)
+            if (intent?.action != ACTION_STOP) {
+                stopGuard.onStartCommandConsumed()
+            }
             stopSelf()
             return START_NOT_STICKY
         }
         ensureChannels(nm)
 
         if (intent?.action == ACTION_STOP) {
+            val shouldStop = stopGuard.onStopAction()
             VdSessionBridgeHolder.current?.onStop()
-            lastAppliedPlan = null
-            clearAlert(nm)
-            wanted = false
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            notificationSync.reset()
+            nm.cancel(NOTIFICATION_ID_ALERT)
+            if (shouldStop) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
             return START_NOT_STICKY
         }
 
@@ -189,37 +273,39 @@ class VdSessionService : Service() {
                 ?: VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
 
         if (!startForegroundCompat(buildProgressNotification(initialPlan))) {
-            pending = (pending - 1).coerceAtLeast(0)
+            stopGuard.onStartCommandConsumed()
             stopSelf()
             return START_NOT_STICKY
         }
 
-        pending = (pending - 1).coerceAtLeast(0)
-        if (!wanted || bridge == null || !initialPlan.active) {
-            lastAppliedPlan = null
-            clearAlert(nm)
-            if (pending == 0) {
+        val shouldStopAfterConsume = stopGuard.onStartCommandConsumed()
+        if (shouldStopAfterConsume || !stopGuard.wanted || bridge == null || !initialPlan.active) {
+            if (notificationSync.reset()) {
+                nm.cancel(NOTIFICATION_ID_ALERT)
+            }
+            if (stopGuard.canStopNow()) {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
             return START_NOT_STICKY
         }
 
-        applyPlan(nm, initialPlan)
+        applyOps(nm, initialPlan, notificationSync.seedForeground(initialPlan))
         if (watchJob == null) {
             watchJob =
                 scope.launch {
                     bridge.state.collect { state ->
                         val plan = VdNotificationPlanner.plan(state)
                         if (!plan.active) {
-                            lastAppliedPlan = null
-                            clearAlert(nm)
-                            if (pending == 0) {
+                            if (notificationSync.reset()) {
+                                nm.cancel(NOTIFICATION_ID_ALERT)
+                            }
+                            if (stopGuard.canStopNow()) {
                                 ServiceCompat.stopForeground(this@VdSessionService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                                 stopSelf()
                             }
                         } else {
-                            applyPlan(nm, plan)
+                            applyOps(nm, plan, notificationSync.onPlan(plan))
                         }
                     }
                 }
@@ -230,9 +316,9 @@ class VdSessionService : Service() {
     override fun onDestroy() {
         watchJob?.cancel()
         watchJob = null
-        lastAppliedPlan = null
+        notificationSync.reset()
         scope.cancel()
-        getSystemService(NotificationManager::class.java)?.let(::clearAlert)
+        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID_ALERT)
         super.onDestroy()
     }
 
@@ -253,30 +339,19 @@ class VdSessionService : Service() {
         }
     }
 
-    private fun applyPlan(
+    private fun applyOps(
         nm: NotificationManager,
         plan: VdNotificationPlan,
+        ops: VdNotificationOps,
     ) {
-        if (plan != lastAppliedPlan) {
-            lastAppliedPlan = plan
+        if (ops.notifyProgress) {
             nm.notify(NOTIFICATION_ID_PROGRESS, buildProgressNotification(plan))
         }
-        val waitId = plan.alertWaitId
-        if (waitId != null) {
-            if (waitId != lastAlertWaitId) {
-                lastAlertWaitId = waitId
-                nm.notify(NOTIFICATION_ID_ALERT, buildAlertNotification(plan))
-            }
-        } else {
-            clearAlert(nm)
+        if (ops.notifyAlert) {
+            nm.notify(NOTIFICATION_ID_ALERT, buildAlertNotification(plan))
+        } else if (ops.cancelAlert) {
+            nm.cancel(NOTIFICATION_ID_ALERT)
         }
-    }
-
-    private fun clearAlert(nm: NotificationManager) {
-        if (lastAlertWaitId != null) {
-            lastAlertWaitId = null
-        }
-        nm.cancel(NOTIFICATION_ID_ALERT)
     }
 
     private fun ensureChannels(nm: NotificationManager) {
@@ -394,8 +469,7 @@ class VdSessionService : Service() {
         private const val STOP_REQUEST_CODE = 1003
 
         private val mainHandler = Handler(Looper.getMainLooper())
-        private var wanted = false
-        private var pending = 0
+        private val stopGuard = VdPendingStopGuard()
 
         fun set(
             context: Context,
@@ -413,18 +487,18 @@ class VdSessionService : Service() {
             context: Context,
             on: Boolean,
         ) {
-            wanted = on
             val intent = Intent(context, VdSessionService::class.java)
             if (on) {
+                stopGuard.requestStart()
                 val started =
                     runCatching {
                         ContextCompat.startForegroundService(context, intent)
                         true
                     }.getOrDefault(false)
                 if (started) {
-                    pending++
+                    stopGuard.recordForegroundStarted()
                 }
-            } else if (pending == 0) {
+            } else if (stopGuard.requestStop()) {
                 runCatching { context.stopService(intent) }
             }
         }

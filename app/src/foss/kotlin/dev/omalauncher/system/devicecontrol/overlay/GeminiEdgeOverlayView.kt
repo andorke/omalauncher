@@ -377,6 +377,7 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
         palette: OverlayPalette,
         themeAccentRgb: FloatArray,
     ) {
+        if (this.palette == palette && this.themeAccentRgb.contentEquals(themeAccentRgb)) return
         this.palette = palette
         this.themeAccentRgb = themeAccentRgb.copyOf()
         paletteStops = GeminiEdgeShaders.resolvePalette(palette, this.themeAccentRgb)
@@ -386,6 +387,9 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
 
     fun setPhase(phase: OverlayPhase) {
         val previous = currentPhase
+        if (phase == previous && (running || phase == OverlayPhase.Idle || (phase == OverlayPhase.Exit && fade <= GeminiEdgeShaders.STOP_FADE_THRESHOLD))) {
+            return
+        }
         currentPhase = phase
         val targets = GeminiEdgeShaders.targetsFor(phase)
         targetFade = targets.fade
@@ -410,6 +414,16 @@ class GeminiEdgeOverlayView @JvmOverloads constructor(
             return
         }
         ensureRunning()
+    }
+
+    fun pauseLoop() {
+        stopLoop()
+    }
+
+    fun resumeLoop() {
+        if (currentPhase != OverlayPhase.Idle && (targetFade > 0f || fade > GeminiEdgeShaders.STOP_FADE_THRESHOLD)) {
+            ensureRunning()
+        }
     }
 
     fun stopImmediately() {

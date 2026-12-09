@@ -30,9 +30,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class DeviceControlHostImpl(
     private val context: Context,
@@ -49,6 +52,8 @@ class DeviceControlHostImpl(
     private val virtualDisplayController = VirtualDisplayController(appContext, shizuku)
     private val virtualDisplayLauncher = VirtualDisplayLauncher(appContext, shizuku)
     private val framePump = VirtualScreenFramePump(virtualDisplayController, scope)
+    private val manualInputMutex = Mutex()
+    private val diagSeq = AtomicLong(0L)
     private val perception =
         ScreenPerception(
             serviceProvider = { PhoneControlService.current.get() },
@@ -123,7 +128,7 @@ class DeviceControlHostImpl(
 
             override fun onStop() = session.onUserStop()
 
-            override fun onHandOffToMain() = session.onUserHandOffToMain()
+            override suspend fun handOffToMainAndAwait() = session.handOffToMainAndAwait()
 
             override fun onApproval(outcome: ApprovalOutcome) = session.onUserApproval(outcome)
 
@@ -132,7 +137,12 @@ class DeviceControlHostImpl(
             override suspend fun manualTap(
                 x: Int,
                 y: Int,
-            ): Boolean = virtualDisplayController.tap(x, y)
+            ): Boolean =
+                withContext(Dispatchers.IO) {
+                    manualInputMutex.withLock {
+                        virtualDisplayController.tap(x, y)
+                    }
+                }
 
             override suspend fun manualSwipe(
                 x1: Int,
@@ -140,11 +150,26 @@ class DeviceControlHostImpl(
                 x2: Int,
                 y2: Int,
                 durationMs: Long,
-            ): Boolean = virtualDisplayController.swipe(x1, y1, x2, y2, durationMs)
+            ): Boolean =
+                withContext(Dispatchers.IO) {
+                    manualInputMutex.withLock {
+                        virtualDisplayController.swipe(x1, y1, x2, y2, durationMs)
+                    }
+                }
 
-            override suspend fun manualPasteText(text: String): Boolean = virtualDisplayController.pasteText(text)
+            override suspend fun manualPasteText(text: String): Boolean =
+                withContext(Dispatchers.IO) {
+                    manualInputMutex.withLock {
+                        virtualDisplayController.pasteText(text)
+                    }
+                }
 
-            override suspend fun manualKey(keyCode: Int): Boolean = virtualDisplayController.key(keyCode)
+            override suspend fun manualKey(keyCode: Int): Boolean =
+                withContext(Dispatchers.IO) {
+                    manualInputMutex.withLock {
+                        virtualDisplayController.key(keyCode)
+                    }
+                }
 
             override fun themeAccentRgb(): FloatArray = DeviceOverlayHost.defaultThemeAccentRgb()
         }
@@ -236,15 +261,24 @@ class DeviceControlHostImpl(
                 detail = ShizukuContract.denialMessage(shizukuState),
             )
         }
-        if (session.hasActiveSession() || !PhoneControlService.acquireSessionLock(DIAGNOSTIC_LOCK_OWNER)) {
+        val lockOwner = "$DIAGNOSTIC_LOCK_PREFIX-${diagSeq.incrementAndGet()}"
+        if (!PhoneControlService.acquireSessionLock(lockOwner)) {
             return DiagnosticResult(
                 ok = false,
                 status = "busy",
                 detail = "device control session is active",
             )
         }
-        var created = false
+        var ownedDisplay = false
         try {
+            if (session.hasActiveSession()) {
+                return DiagnosticResult(
+                    ok = false,
+                    status = "busy",
+                    detail = "device control session is active",
+                )
+            }
+            ownedDisplay = true
             val createResult = virtualDisplayController.create()
             if (createResult.isFailure) {
                 return DiagnosticResult(
@@ -253,7 +287,6 @@ class DeviceControlHostImpl(
                     detail = createResult.exceptionOrNull()?.message ?: "failed to create virtual display",
                 )
             }
-            created = true
             val displayId = createResult.getOrThrow()
             val spec = virtualDisplayController.displaySpec
             val launchResult = virtualDisplayLauncher.launchApp(DIAGNOSTIC_PACKAGE, displayId)
@@ -269,20 +302,22 @@ class DeviceControlHostImpl(
             var nonBlack = false
             var frameSize = ""
             while (SystemClock.uptimeMillis() < deadline) {
-                val bmp =
+                val sample =
                     withContext(Dispatchers.IO) {
-                        virtualDisplayController.imageReader?.let(VirtualDisplayCapture::capture)
-                    }
-                if (bmp != null) {
-                    sawFrame = true
-                    frameSize = "${bmp.width}x${bmp.height}"
-                    val black =
+                        val bmp = virtualDisplayController.imageReader?.let(VirtualDisplayCapture::capture) ?: return@withContext null
                         try {
-                            VirtualDisplayCapture.isBlack(bmp)
+                            DiagnosticFrameSample(
+                                dims = "${bmp.width}x${bmp.height}",
+                                isBlack = VirtualDisplayCapture.isBlack(bmp),
+                            )
                         } finally {
                             bmp.recycle()
                         }
-                    if (!black) {
+                    }
+                if (sample != null) {
+                    sawFrame = true
+                    frameSize = sample.dims
+                    if (!sample.isBlack) {
                         nonBlack = true
                         break
                     }
@@ -309,10 +344,10 @@ class DeviceControlHostImpl(
             )
         } finally {
             withContext(NonCancellable) {
-                if (created) {
+                if (ownedDisplay) {
                     runCatching { virtualDisplayController.teardown(evacuate = false) }
                 }
-                PhoneControlService.releaseSessionLock(DIAGNOSTIC_LOCK_OWNER)
+                PhoneControlService.releaseSessionLock(lockOwner)
             }
         }
     }
@@ -348,8 +383,13 @@ class DeviceControlHostImpl(
         return null
     }
 
+    private data class DiagnosticFrameSample(
+        val dims: String,
+        val isBlack: Boolean,
+    )
+
     companion object {
-        private const val DIAGNOSTIC_LOCK_OWNER = "vd-diagnostic"
+        private const val DIAGNOSTIC_LOCK_PREFIX = "vd-diagnostic"
         private const val DIAGNOSTIC_PACKAGE = "com.android.settings"
         private const val DIAGNOSTIC_FRAME_TIMEOUT_MS = 3_000L
         private const val DIAGNOSTIC_POLL_MS = 150L

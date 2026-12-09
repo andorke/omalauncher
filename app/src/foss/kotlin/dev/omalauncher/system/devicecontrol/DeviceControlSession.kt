@@ -820,29 +820,56 @@ class DeviceControlSession internal constructor(
     }
 
     fun onUserHandOffToMain() {
-        val hasPendingApproval =
-            synchronized(stateLock) {
-                activeSession?.pendingWait?.reason == WaitReason.Approval
-            }
-        if (hasPendingApproval) {
-            onUserApproval(ApprovalOutcome.HandOffToMain)
-            return
-        }
-        val detached =
-            synchronized(stateLock) {
-                val current = activeSession ?: return
-                val evacuate = current.mode == DisplayMode.Virtual
-                detachForStopLocked(
-                    session = current,
-                    evacuate = evacuate,
-                    waitResolution = WaitResolution.HandedOffToUser,
-                    terminatedReply = handedOffReply(current.id, evacuate),
-                )
-                true
-            }
+        val detached = synchronized(stateLock) { detachHandOffToMainLocked() }
         if (detached) {
             launchDrainPendingTeardowns()
         }
+    }
+
+    suspend fun handOffToMainAndAwait() {
+        synchronized(stateLock) { detachHandOffToMainLocked() }
+        withContext(NonCancellable) {
+            drainPendingTeardowns()
+        }
+    }
+
+    private fun detachHandOffToMainLocked(): Boolean {
+        val current = activeSession ?: return false
+        val evacuate = current.mode == DisplayMode.Virtual
+        val pending = current.pendingWait
+        if (pending != null &&
+            pending.reason == WaitReason.Approval &&
+            completeWaitLocked(pending, WaitResolution.Approval(ApprovalOutcome.HandOffToMain))
+        ) {
+            current.lastActivityMs = nowMs()
+            lastTerminatedOutcome =
+                TerminatedWaitOutcome(
+                    sessionId = current.id,
+                    waitId = pending.waitId,
+                    reply = handedOffReply(current.id, evacuate),
+                )
+            updateUiLocked(current) {
+                copy(
+                    phase = OverlayPhase.Exit,
+                    paused = false,
+                    pendingApproval = null,
+                    pendingQuestion = null,
+                )
+            }
+            activeSession = null
+            current.stopping = true
+            current.watchdogJob?.cancel()
+            current.pendingWait = null
+            enqueueTeardownLocked(current, evacuate)
+            return true
+        }
+        detachForStopLocked(
+            session = current,
+            evacuate = evacuate,
+            waitResolution = WaitResolution.HandedOffToUser,
+            terminatedReply = handedOffReply(current.id, evacuate),
+        )
+        return true
     }
 
     fun onUserApproval(decision: ApprovalOutcome) {

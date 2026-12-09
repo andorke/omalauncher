@@ -914,6 +914,88 @@ class DeviceControlSessionTest {
             }
         }
 
+    @Test
+    fun handOffToMainAndAwaitSuspendsUntilEvacuationCompletes() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val teardownStarted = CompletableDeferred<Unit>()
+                val teardownGate = CompletableDeferred<Unit>()
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                backend.teardownStarted = teardownStarted
+                backend.teardownGate = teardownGate
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        timings = SessionTimings(idleTimeoutMs = 0L),
+                    )
+                startVirtual(session)
+
+                val handOffJob = launch(Dispatchers.Default) { session.handOffToMainAndAwait() }
+                teardownStarted.await()
+                delay(20L)
+                assertTrue(handOffJob.isActive)
+
+                teardownGate.complete(Unit)
+                handOffJob.join()
+
+                assertEquals(listOf(true), backend.teardowns)
+                assertFalse(session.hasActiveSession())
+                assertFalse(session.uiState.value.active)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun handOffToMainAndAwaitAtomicallyResolvesPendingApprovalAndEvacuates() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val payNode =
+                    UiNode(
+                        id = "n1",
+                        role = "button",
+                        text = "Pay 500 RUB",
+                        desc = null,
+                        viewId = "btn_pay",
+                        bounds = ScreenBounds(100, 1600, 800, 140),
+                        clickable = true,
+                        editable = false,
+                        scrollable = false,
+                        isPassword = false,
+                    )
+                backend.nextObservation = sampleObservation(DisplayMode.Virtual, mapOf(1 to payNode), "h-pay", 42)
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        timings = SessionTimings(longPollMs = 5_000L, approvalTimeoutMs = 15_000L, idleTimeoutMs = 0L),
+                    )
+                val sid = startVirtual(session)
+                assertTrue(session.observe(sid, false).ok)
+
+                val tapDeferred = async { session.tap(sid, index = 1, text = null, x = null, y = null, reason = "checkout") }
+                awaitUntil { session.uiState.value.pendingApproval != null && session.hasActiveWaiter() }
+
+                session.handOffToMainAndAwait()
+                val tapReply = tapDeferred.await()
+
+                assertTrue(tapReply.ok)
+                val json = JSONObject(tapReply.jsonPayload)
+                assertEquals("handed_off_to_user", json.getString("status"))
+                assertTrue(json.getBoolean("evacuated"))
+                assertEquals(listOf(true), backend.teardowns)
+                assertFalse(session.uiState.value.active)
+            } finally {
+                scope.cancel()
+            }
+        }
+
     private suspend fun startVirtual(session: DeviceControlSession): String {
         val reply = session.start("pid-1", "test goal", DisplayMode.Auto)
         assertTrue(reply.ok)
