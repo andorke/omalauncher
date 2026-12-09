@@ -9,6 +9,7 @@ import android.hardware.display.VirtualDisplayConfig
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
@@ -37,6 +38,7 @@ object VirtualScreenFlags {
     const val FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
     const val FLAG_OWN_FOCUS = 1 shl 14
     const val FLAG_DEVICE_DISPLAY_GROUP = 1 shl 15
+    const val FLAG_STEAL_TOP_FOCUS_DISABLED = 1 shl 16
 
     fun forSdk(sdk: Int): Int {
         var flags =
@@ -54,7 +56,7 @@ object VirtualScreenFlags {
                     FLAG_TOUCH_FEEDBACK_DISABLED
         }
         if (sdk >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            flags = flags or FLAG_OWN_FOCUS
+            flags = flags or FLAG_OWN_FOCUS or FLAG_STEAL_TOP_FOCUS_DISABLED
         }
         return flags
     }
@@ -310,8 +312,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
-                val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-                val wms = wmgClass.getMethod("getWindowManagerService").apply { isAccessible = true }.invoke(null) ?: return@runCatching
+                val wms = resolveWindowManagerService() ?: error("IWindowManager unavailable")
                 val iwmClass = Class.forName("android.view.IWindowManager")
                 val method =
                     iwmClass.getMethod(
@@ -321,10 +322,57 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                     )
                 method.isAccessible = true
                 method.invoke(wms, id, DISPLAY_IME_POLICY_HIDE)
+                Log.i(TAG, "setDisplayImePolicy($id, HIDE) applied")
             }.onFailure { error ->
                 Log.w(TAG, "setDisplayImePolicy failed", error)
             }
         }
+    }
+
+    private fun resolveWindowManagerService(): Any? {
+        val viaServiceManager =
+            runCatching {
+                val smClass = Class.forName("android.os.ServiceManager")
+                val binder =
+                    smClass.getMethod("getService", String::class.java)
+                        .apply { isAccessible = true }
+                        .invoke(null, Context.WINDOW_SERVICE) as? IBinder
+                        ?: return@runCatching null
+                val stubClass = Class.forName("android.view.IWindowManager\$Stub")
+                stubClass.getMethod("asInterface", IBinder::class.java)
+                    .apply { isAccessible = true }
+                    .invoke(null, binder)
+            }.getOrNull()
+        if (viaServiceManager != null) return viaServiceManager
+        return runCatching {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            wmgClass.getMethod("getWindowManagerService")
+                .apply { isAccessible = true }
+                .invoke(null)
+        }.getOrNull()
+    }
+
+    private fun resolveActivityTaskManagerService(): Any? {
+        val viaServiceManager =
+            runCatching {
+                val smClass = Class.forName("android.os.ServiceManager")
+                val binder =
+                    smClass.getMethod("getService", String::class.java)
+                        .apply { isAccessible = true }
+                        .invoke(null, ACTIVITY_TASK_SERVICE) as? IBinder
+                        ?: return@runCatching null
+                val stubClass = Class.forName("android.app.IActivityTaskManager\$Stub")
+                stubClass.getMethod("asInterface", IBinder::class.java)
+                    .apply { isAccessible = true }
+                    .invoke(null, binder)
+            }.getOrNull()
+        if (viaServiceManager != null) return viaServiceManager
+        return runCatching {
+            val atmClass = Class.forName("android.app.ActivityTaskManager")
+            atmClass.getMethod("getService")
+                .apply { isAccessible = true }
+                .invoke(null)
+        }.getOrNull()
     }
 
     private fun handleTasksOnDisplay(
@@ -332,8 +380,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         evacuate: Boolean,
     ) {
         runCatching {
-            val atmClass = Class.forName("android.app.ActivityTaskManager")
-            val service = atmClass.getMethod("getService").apply { isAccessible = true }.invoke(null) ?: return
+            val service = resolveActivityTaskManagerService() ?: return
             val iAtmClass = Class.forName("android.app.IActivityTaskManager")
             val listMethod =
                 iAtmClass.getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType).apply {
@@ -502,6 +549,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         const val SETTLE_MOVES = 5
         const val SETTLE_STEP_MS = 28L
         private const val DISPLAY_IME_POLICY_HIDE = 2
+        private const val ACTIVITY_TASK_SERVICE = "activity_task"
         private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
         private const val DEFAULT_REFRESH_HZ = 60f
         private const val CLIPBOARD_LABEL = "omalauncher"

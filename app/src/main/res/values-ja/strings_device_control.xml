@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">返信を入力</string>
     <string name="device_control_send">送信</string>
     <string name="device_control_virtual_screen_launch">仮想画面</string>
+    <string name="device_control_virtual_screen_launch_hint">バックグラウンドで実行中 · 画面は自由に使えます</string>
 
     <string name="device_control_channel_ongoing">仮想画面</string>
     <string name="device_control_channel_ongoing_desc">仮想画面で実行中のエージェントセッション</string>

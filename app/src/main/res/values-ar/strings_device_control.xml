@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">اكتب ردك</string>
     <string name="device_control_send">إرسال</string>
     <string name="device_control_virtual_screen_launch">شاشة افتراضية</string>
+    <string name="device_control_virtual_screen_launch_hint">يعمل في الخلفية · شاشتك حرة</string>
 
     <string name="device_control_channel_ongoing">الشاشة الافتراضية</string>
     <string name="device_control_channel_ongoing_desc">جلسات الوكيل النشطة على الشاشة الافتراضية</string>

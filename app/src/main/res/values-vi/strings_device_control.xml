@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">nhập câu trả lời</string>
     <string name="device_control_send">gửi</string>
     <string name="device_control_virtual_screen_launch">màn hình ảo</string>
+    <string name="device_control_virtual_screen_launch_hint">đang chạy nền · màn hình vẫn rảnh</string>
 
     <string name="device_control_channel_ongoing">màn hình ảo</string>
     <string name="device_control_channel_ongoing_desc">phiên tác nhân đang chạy trên màn hình ảo</string>

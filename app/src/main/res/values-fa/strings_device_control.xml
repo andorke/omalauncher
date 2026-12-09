@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">پاسخ خود را بنویسید</string>
     <string name="device_control_send">ارسال</string>
     <string name="device_control_virtual_screen_launch">صفحه مجازی</string>
+    <string name="device_control_virtual_screen_launch_hint">در پس‌زمینه کار می‌کند · صفحه آزاد است</string>
 
     <string name="device_control_channel_ongoing">صفحه مجازی</string>
     <string name="device_control_channel_ongoing_desc">نشست‌های فعال عامل روی صفحه مجازی</string>

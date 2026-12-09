@@ -13,11 +13,17 @@ import android.graphics.PathMeasure
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.text.TextUtils
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.Choreographer
 import android.view.RoundedCorner
 import android.view.View
@@ -45,17 +51,23 @@ data class VirtualLaunchSample(
     val twinShiftYFraction: Float,
     val tapPulseProgress: Float,
     val tapVisible: Boolean,
+    val captionAlpha: Float,
+    val captionOffsetFraction: Float,
+    val captionScale: Float,
     val finished: Boolean,
 )
 
 object VirtualScreenLaunchTimeline {
     const val PHASE1_END_MS = 550L
     const val PHASE2_END_MS = 1100L
-    const val PHASE3_END_MS = 1700L
-    const val TOTAL_DURATION_MS = 2100L
+    const val PHASE3_END_MS = 2250L
+    const val TOTAL_DURATION_MS = 2700L
+    const val CAPTION_ENTER_START_MS = 260L
+    const val CAPTION_ENTER_END_MS = 680L
 
     fun sample(elapsedMs: Long): VirtualLaunchSample {
         val ms = elapsedMs.coerceAtLeast(0L)
+        val (captionAlpha, captionOffsetFraction, captionScale) = sampleCaption(ms)
         if (ms < PHASE1_END_MS) {
             val t = (ms / PHASE1_END_MS.toFloat()).coerceIn(0f, 1f)
             val eased = easeOutCubic(t)
@@ -75,6 +87,9 @@ object VirtualScreenLaunchTimeline {
                 twinShiftYFraction = 0f,
                 tapPulseProgress = 0f,
                 tapVisible = false,
+                captionAlpha = captionAlpha,
+                captionOffsetFraction = captionOffsetFraction,
+                captionScale = captionScale,
                 finished = false,
             )
         }
@@ -97,6 +112,9 @@ object VirtualScreenLaunchTimeline {
                 twinShiftYFraction = lerp(0f, -0.22f, eased),
                 tapPulseProgress = 0f,
                 tapVisible = false,
+                captionAlpha = captionAlpha,
+                captionOffsetFraction = captionOffsetFraction,
+                captionScale = captionScale,
                 finished = false,
             )
         }
@@ -119,6 +137,9 @@ object VirtualScreenLaunchTimeline {
                 twinShiftYFraction = -0.22f - hover,
                 tapPulseProgress = t,
                 tapVisible = true,
+                captionAlpha = captionAlpha,
+                captionOffsetFraction = captionOffsetFraction,
+                captionScale = captionScale,
                 finished = false,
             )
         }
@@ -141,7 +162,38 @@ object VirtualScreenLaunchTimeline {
             twinShiftYFraction = lerp(-0.22f, -0.44f, eased),
             tapPulseProgress = 1f,
             tapVisible = false,
+            captionAlpha = captionAlpha,
+            captionOffsetFraction = captionOffsetFraction,
+            captionScale = captionScale,
             finished = finished,
+        )
+    }
+
+    private fun sampleCaption(ms: Long): Triple<Float, Float, Float> {
+        if (ms <= CAPTION_ENTER_START_MS) {
+            return Triple(0f, 1f, 0.94f)
+        }
+        if (ms < CAPTION_ENTER_END_MS) {
+            val t = ((ms - CAPTION_ENTER_START_MS) / (CAPTION_ENTER_END_MS - CAPTION_ENTER_START_MS).toFloat()).coerceIn(0f, 1f)
+            val eased = easeOutCubic(t)
+            return Triple(
+                smoothstep(0f, 1f, t),
+                lerp(1f, 0f, eased),
+                lerp(0.94f, 1f, eased),
+            )
+        }
+        if (ms < PHASE3_END_MS) {
+            return Triple(1f, 0f, 1f)
+        }
+        if (ms >= TOTAL_DURATION_MS) {
+            return Triple(0f, -1.2f, 0.96f)
+        }
+        val t = ((ms - PHASE3_END_MS) / (TOTAL_DURATION_MS - PHASE3_END_MS).toFloat()).coerceIn(0f, 1f)
+        val eased = easeInCubic(t)
+        return Triple(
+            (1f - eased).coerceIn(0f, 1f),
+            lerp(0f, -1.2f, eased),
+            lerp(1f, 0.96f, eased),
         )
     }
 
@@ -183,6 +235,12 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private var cornerRadiusPx = 36f * density
     private val launchLabel = context.getString(R.string.device_control_virtual_screen_launch)
+    private val launchHint = context.getString(R.string.device_control_virtual_screen_launch_hint)
+    private var goalText = ""
+    private var captionLayoutWidth = 0
+    private var captionGoalLayout: StaticLayout? = null
+    private var captionHintLayout: StaticLayout? = null
+    private var captionLayoutDirty = true
 
     private var palette = OverlayPalette.Aurora
     private var themeAccentRgb = floatArrayOf(0.478f, 0.635f, 0.969f)
@@ -285,6 +343,64 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
             color = Color.WHITE
         }
 
+    private val captionRect = RectF()
+    private val sparklePath = Path()
+    private val captionSheenMatrix = Matrix()
+    private val captionSheenShader =
+        LinearGradient(
+            0f,
+            0f,
+            0f,
+            1f,
+            Color.WHITE,
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP,
+        )
+    private val captionHaloPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 10f * density
+            maskFilter = BlurMaskFilter(14f * density, BlurMaskFilter.Blur.NORMAL)
+        }
+    private val captionFillPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(232, 14, 18, 30)
+        }
+    private val captionSheenPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = captionSheenShader
+        }
+    private val captionBorderPaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f * density
+        }
+    private val captionSparklePaint =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+    private val captionEyebrowPaint =
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, resources.displayMetrics)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            letterSpacing = 0.05f
+            textAlign = Paint.Align.LEFT
+        }
+    private val captionGoalPaint =
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(245, 248, 255)
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16.5f, resources.displayMetrics)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        }
+    private val captionHintPaint =
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(174, 188, 214)
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.5f, resources.displayMetrics)
+            typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+
     private val frameCallback =
         object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
@@ -308,6 +424,14 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         isClickable = false
         isFocusable = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    fun setGoal(goal: String) {
+        val normalized = normalizeLaunchGoal(goal)
+        if (goalText == normalized) return
+        goalText = normalized
+        captionLayoutDirty = true
+        invalidate()
     }
 
     fun setPalette(
@@ -374,6 +498,7 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         gradientDirty = true
         pathsBuiltW = 0
+        captionLayoutDirty = true
         if (w > 0 && h > 0) {
             twinSheenPaint.shader =
                 LinearGradient(
@@ -408,6 +533,165 @@ class VirtualScreenLaunchOverlayView @JvmOverloads constructor(
         if (currentSample.twinVisible && currentSample.twinAlpha > 0.01f) {
             drawMiniatureTwin(canvas, w.toFloat(), h.toFloat(), gradient, currentSample)
         }
+        if (currentSample.captionAlpha > 0.01f) {
+            drawLaunchCaption(canvas, w.toFloat(), h.toFloat(), gradient, currentSample)
+        }
+    }
+
+    private fun drawLaunchCaption(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        gradient: SweepGradient,
+        sample: VirtualLaunchSample,
+    ) {
+        val alphaFactor = sample.captionAlpha.coerceIn(0f, 1f)
+        val cardW = min(w * 0.84f, 344f * density).coerceAtLeast(160f * density)
+        val padH = 20f * density
+        val padV = 15f * density
+        val contentW = (cardW - padH * 2f).roundToInt().coerceAtLeast(1)
+        ensureCaptionLayouts(contentW)
+
+        val eyebrowMetrics = captionEyebrowPaint.fontMetrics
+        val eyebrowH = (eyebrowMetrics.descent - eyebrowMetrics.ascent).coerceAtLeast(1f)
+        val goalLayout = captionGoalLayout
+        val hintLayout = captionHintLayout
+        val gapAfterEyebrow = if (goalLayout != null) 7f * density else 6f * density
+        val gapAfterGoal = if (goalLayout != null && hintLayout != null) 6f * density else 0f
+        val contentH =
+            eyebrowH +
+                (if (goalLayout != null) gapAfterEyebrow + goalLayout.height else 0f) +
+                (if (hintLayout != null) (if (goalLayout != null) gapAfterGoal else gapAfterEyebrow) + hintLayout.height else 0f)
+        val cardH = contentH + padV * 2f
+
+        val cx = w * 0.5f
+        val cy = h * 0.60f + sample.captionOffsetFraction * 26f * density
+        val left = cx - cardW * 0.5f
+        val top = cy - cardH * 0.5f
+        val radius = 24f * density
+        captionRect.set(left, top, left + cardW, top + cardH)
+
+        canvas.save()
+        canvas.scale(sample.captionScale, sample.captionScale, cx, cy)
+
+        captionHaloPaint.shader = gradient
+        captionHaloPaint.alpha = (alphaFactor * 115f).roundToInt().coerceIn(0, 255)
+        canvas.drawRoundRect(captionRect, radius, radius, captionHaloPaint)
+
+        captionFillPaint.alpha = (alphaFactor * 234f).roundToInt().coerceIn(0, 255)
+        canvas.drawRoundRect(captionRect, radius, radius, captionFillPaint)
+
+        captionSheenMatrix.setScale(1f, (cardH * 0.7f).coerceAtLeast(1f))
+        captionSheenMatrix.postTranslate(left, top)
+        captionSheenShader.setLocalMatrix(captionSheenMatrix)
+        captionSheenPaint.alpha = (alphaFactor * 30f).roundToInt().coerceIn(0, 255)
+        canvas.drawRoundRect(captionRect, radius, radius, captionSheenPaint)
+
+        captionBorderPaint.shader = gradient
+        captionBorderPaint.alpha = (alphaFactor * 238f).roundToInt().coerceIn(0, 255)
+        canvas.drawRoundRect(captionRect, radius, radius, captionBorderPaint)
+
+        val accentColor = blendWithWhite(paletteStops.c2, 0.35f)
+        captionSparklePaint.color = accentColor
+        captionSparklePaint.alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
+        captionEyebrowPaint.color = accentColor
+        captionEyebrowPaint.alpha = (alphaFactor * 250f).roundToInt().coerceIn(0, 255)
+
+        val sparkleRadius = 6f * density
+        val sparkleGap = 7f * density
+        val eyebrowTextW = captionEyebrowPaint.measureText(launchLabel)
+        val rowW = sparkleRadius * 2f + sparkleGap + eyebrowTextW
+        val rowStartX = cx - rowW * 0.5f
+        val eyebrowTop = top + padV
+        drawSparkle(canvas, rowStartX + sparkleRadius, eyebrowTop + eyebrowH * 0.5f, sparkleRadius)
+        canvas.drawText(
+            launchLabel,
+            rowStartX + sparkleRadius * 2f + sparkleGap,
+            eyebrowTop - eyebrowMetrics.ascent,
+            captionEyebrowPaint,
+        )
+
+        var nextY = eyebrowTop + eyebrowH + gapAfterEyebrow
+        if (goalLayout != null) {
+            captionGoalPaint.alpha = (alphaFactor * 255f).roundToInt().coerceIn(0, 255)
+            canvas.save()
+            canvas.translate(left + padH, nextY)
+            goalLayout.draw(canvas)
+            canvas.restore()
+            nextY += goalLayout.height + gapAfterGoal
+        }
+        if (hintLayout != null) {
+            captionHintPaint.alpha = (alphaFactor * 225f).roundToInt().coerceIn(0, 255)
+            canvas.save()
+            canvas.translate(left + padH, nextY)
+            hintLayout.draw(canvas)
+            canvas.restore()
+        }
+
+        canvas.restore()
+    }
+
+    private fun ensureCaptionLayouts(contentW: Int) {
+        if (!captionLayoutDirty && captionLayoutWidth == contentW) return
+        captionLayoutWidth = contentW
+        captionLayoutDirty = false
+        captionGoalLayout =
+            if (goalText.isNotEmpty()) {
+                StaticLayout.Builder
+                    .obtain(goalText, 0, goalText.length, captionGoalPaint, contentW)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setLineSpacing(0f, 1.18f)
+                    .setIncludePad(false)
+                    .setMaxLines(2)
+                    .setEllipsize(TextUtils.TruncateAt.END)
+                    .build()
+            } else {
+                null
+            }
+        captionHintLayout =
+            if (launchHint.isNotBlank()) {
+                StaticLayout.Builder
+                    .obtain(launchHint, 0, launchHint.length, captionHintPaint, contentW)
+                    .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                    .setIncludePad(false)
+                    .setMaxLines(1)
+                    .setEllipsize(TextUtils.TruncateAt.END)
+                    .build()
+            } else {
+                null
+            }
+    }
+
+    private fun drawSparkle(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+    ) {
+        val inner = radius * 0.28f
+        sparklePath.reset()
+        sparklePath.moveTo(cx, cy - radius)
+        sparklePath.quadTo(cx + inner * 0.35f, cy - inner * 0.35f, cx + radius, cy)
+        sparklePath.quadTo(cx + inner * 0.35f, cy + inner * 0.35f, cx, cy + radius)
+        sparklePath.quadTo(cx - inner * 0.35f, cy + inner * 0.35f, cx - radius, cy)
+        sparklePath.quadTo(cx - inner * 0.35f, cy - inner * 0.35f, cx, cy - radius)
+        sparklePath.close()
+        canvas.drawPath(sparklePath, captionSparklePaint)
+    }
+
+    private fun blendWithWhite(
+        rgb: FloatArray,
+        amount: Float,
+    ): Int {
+        val r = (rgb.getOrElse(0) { 0.4f } * (1f - amount) + amount).coerceIn(0f, 1f)
+        val g = (rgb.getOrElse(1) { 0.7f } * (1f - amount) + amount).coerceIn(0f, 1f)
+        val b = (rgb.getOrElse(2) { 1f } * (1f - amount) + amount).coerceIn(0f, 1f)
+        return Color.rgb((r * 255f).roundToInt(), (g * 255f).roundToInt(), (b * 255f).roundToInt())
+    }
+
+    companion object {
+        fun normalizeLaunchGoal(goal: String): String =
+            goal.trim().replace(Regex("\\s+"), " ")
     }
 
     private fun drawUpwardSweep(

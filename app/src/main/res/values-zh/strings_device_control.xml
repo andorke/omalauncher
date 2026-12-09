@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">输入回复</string>
     <string name="device_control_send">发送</string>
     <string name="device_control_virtual_screen_launch">虚拟屏幕</string>
+    <string name="device_control_virtual_screen_launch_hint">后台运行中 · 屏幕可自由使用</string>
 
     <string name="device_control_channel_ongoing">虚拟屏幕</string>
     <string name="device_control_channel_ongoing_desc">在虚拟屏幕上运行的智能体会话</string>

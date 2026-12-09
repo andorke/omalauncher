@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">yanıtını yaz</string>
     <string name="device_control_send">gönder</string>
     <string name="device_control_virtual_screen_launch">sanal ekran</string>
+    <string name="device_control_virtual_screen_launch_hint">arka planda çalışıyor · ekran serbest</string>
 
     <string name="device_control_channel_ongoing">sanal ekran</string>
     <string name="device_control_channel_ongoing_desc">sanal ekrandaki etkin ajan oturumları</string>

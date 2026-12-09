@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">schreib deine antwort</string>
     <string name="device_control_send">senden</string>
     <string name="device_control_virtual_screen_launch">virtueller bildschirm</string>
+    <string name="device_control_virtual_screen_launch_hint">läuft im hintergrund · dein bildschirm bleibt frei</string>
 
     <string name="device_control_channel_ongoing">virtueller bildschirm</string>
     <string name="device_control_channel_ongoing_desc">aktive agenten-sitzungen auf dem virtuellen bildschirm</string>

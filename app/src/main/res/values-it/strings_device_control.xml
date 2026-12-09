@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">scrivi la tua risposta</string>
     <string name="device_control_send">invia</string>
     <string name="device_control_virtual_screen_launch">schermo virtuale</string>
+    <string name="device_control_virtual_screen_launch_hint">lavoro in background · schermo libero</string>
 
     <string name="device_control_channel_ongoing">schermo virtuale</string>
     <string name="device_control_channel_ongoing_desc">sessioni attive dell\'agente sullo schermo virtuale</string>

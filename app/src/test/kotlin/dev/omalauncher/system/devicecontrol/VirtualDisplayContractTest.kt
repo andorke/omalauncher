@@ -44,17 +44,24 @@ class VirtualDisplayContractTest {
         assertTrue((flags and VirtualScreenFlags.FLAG_ALWAYS_UNLOCKED) != 0)
         assertTrue((flags and VirtualScreenFlags.FLAG_TOUCH_FEEDBACK_DISABLED) != 0)
         assertTrue((flags and VirtualScreenFlags.FLAG_OWN_FOCUS) != 0)
+        assertTrue((flags and VirtualScreenFlags.FLAG_STEAL_TOP_FOCUS_DISABLED) != 0)
         assertEquals(0, flags and VirtualScreenFlags.FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS)
         assertEquals(0, flags and VirtualScreenFlags.FLAG_DEVICE_DISPLAY_GROUP)
+
+        val api34 = VirtualScreenFlags.forSdk(34)
+        assertTrue((api34 and VirtualScreenFlags.FLAG_OWN_FOCUS) != 0)
+        assertTrue((api34 and VirtualScreenFlags.FLAG_STEAL_TOP_FOCUS_DISABLED) != 0)
 
         val api33 = VirtualScreenFlags.forSdk(33)
         assertTrue((api33 and VirtualScreenFlags.FLAG_TRUSTED) != 0)
         assertEquals(0, api33 and VirtualScreenFlags.FLAG_OWN_FOCUS)
+        assertEquals(0, api33 and VirtualScreenFlags.FLAG_STEAL_TOP_FOCUS_DISABLED)
 
         val api32 = VirtualScreenFlags.forSdk(32)
         assertEquals(0, api32 and VirtualScreenFlags.FLAG_TRUSTED)
         assertEquals(0, api32 and VirtualScreenFlags.FLAG_OWN_DISPLAY_GROUP)
         assertEquals(0, api32 and VirtualScreenFlags.FLAG_ALWAYS_UNLOCKED)
+        assertEquals(0, api32 and VirtualScreenFlags.FLAG_STEAL_TOP_FOCUS_DISABLED)
     }
 
     @Test

@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">введіть відповідь</string>
     <string name="device_control_send">надіслати</string>
     <string name="device_control_virtual_screen_launch">другий екран</string>
+    <string name="device_control_virtual_screen_launch_hint">працюю у фоні · екран вільний</string>
 
     <string name="device_control_channel_ongoing">віртуальний екран</string>
     <string name="device_control_channel_ongoing_desc">активні сесії агента на віртуальному екрані</string>

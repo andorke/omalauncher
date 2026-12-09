@@ -3,6 +3,7 @@ package dev.omalauncher.system.devicecontrol
 import dev.omalauncher.system.devicecontrol.overlay.BubbleSnap
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeShaders
 import dev.omalauncher.system.devicecontrol.overlay.OverlayHostPlanner
+import dev.omalauncher.system.devicecontrol.overlay.VirtualScreenLaunchOverlayView
 import dev.omalauncher.system.devicecontrol.overlay.VirtualScreenLaunchTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -158,6 +159,7 @@ class OverlayStateTest {
         assertEquals(0f, start.edgeTraceProgress, 0.001f)
         assertFalse(start.twinVisible)
         assertFalse(start.tapVisible)
+        assertEquals(0f, start.captionAlpha, 0.001f)
         assertFalse(start.finished)
 
         val midPhase1 = VirtualScreenLaunchTimeline.sample(275L)
@@ -175,29 +177,41 @@ class OverlayStateTest {
         assertTrue(midPhase2.twinRotationZ in 0.2f..2.9f)
         assertTrue(midPhase2.twinShiftXFraction > 0f)
         assertTrue(midPhase2.twinShiftYFraction < 0f)
+        assertEquals(1f, midPhase2.captionAlpha, 0.001f)
+        assertEquals(0f, midPhase2.captionOffsetFraction, 0.001f)
 
-        val phase3 = VirtualScreenLaunchTimeline.sample(1400L)
+        val phase3 = VirtualScreenLaunchTimeline.sample(1675L)
         assertEquals(3, phase3.phase)
         assertTrue(phase3.twinVisible)
         assertEquals(0.30f, phase3.twinScale, 0.01f)
         assertEquals(-16f, phase3.twinRotationY, 0.1f)
         assertEquals(3f, phase3.twinRotationZ, 0.1f)
         assertEquals(1f, phase3.twinAlpha, 0.01f)
+        assertEquals(1f, phase3.captionAlpha, 0.001f)
         assertTrue(phase3.tapVisible)
         assertTrue(phase3.tapPulseProgress in 0.4f..0.6f)
 
-        val phase4 = VirtualScreenLaunchTimeline.sample(1900L)
+        val phase4 = VirtualScreenLaunchTimeline.sample(2475L)
         assertEquals(4, phase4.phase)
         assertTrue(phase4.twinScale in 0.16f..0.29f)
         assertTrue(phase4.twinAlpha in 0.05f..0.95f)
+        assertTrue(phase4.captionAlpha in 0.05f..0.95f)
+        assertTrue(phase4.captionOffsetFraction < 0f)
         assertTrue(phase4.twinShiftYFraction < -0.24f)
         assertFalse(phase4.finished)
 
         val done = VirtualScreenLaunchTimeline.sample(VirtualScreenLaunchTimeline.TOTAL_DURATION_MS)
         assertTrue(done.finished)
         assertEquals(0f, done.twinAlpha, 0.001f)
+        assertEquals(0f, done.captionAlpha, 0.001f)
         assertEquals(0f, done.edgeGlowAlpha, 0.001f)
         assertEquals(0.16f, done.twinScale, 0.01f)
+
+        assertEquals(
+            "купи молоко в самокате",
+            VirtualScreenLaunchOverlayView.normalizeLaunchGoal("  купи   молоко\nв самокате  "),
+        )
+        assertEquals("", VirtualScreenLaunchOverlayView.normalizeLaunchGoal("   \n\t "))
     }
 
     @Test

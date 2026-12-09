@@ -206,6 +206,7 @@ class DeviceOverlayHost(
         }
 
         launchOverlayView?.setPalette(state.palette, accentRgb)
+        launchOverlayView?.setGoal(state.goal)
 
         if (plan.mountMainEdge) {
             val service = serviceProvider()
@@ -352,6 +353,7 @@ class DeviceOverlayHost(
         val launchView =
             VirtualScreenLaunchOverlayView(service).apply {
                 setPalette(state.palette, accentRgb)
+                setGoal(state.goal)
             }
         val added = runCatching { wm.addView(launchView, nonTouchableFullscreenParams()); true }.getOrDefault(false)
         if (!added) return
