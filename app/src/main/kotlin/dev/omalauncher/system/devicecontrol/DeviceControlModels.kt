@@ -1,5 +1,6 @@
 package dev.omalauncher.system.devicecontrol
 
+import androidx.compose.runtime.Stable
 import kotlinx.coroutines.flow.StateFlow
 
 enum class DisplayMode {
@@ -221,6 +222,7 @@ interface DeviceMcpDispatcher {
     suspend fun onClientClosed(clientPid: String)
 }
 
+@Stable
 interface DeviceControlHost {
     val available: Boolean
     val state: StateFlow<DeviceSessionUiState>

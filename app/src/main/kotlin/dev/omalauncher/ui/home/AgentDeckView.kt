@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -160,7 +161,6 @@ import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
-import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.ui.AccentSwatchRow
@@ -465,36 +465,11 @@ fun AgentDeckView(
 ) {
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
-    val alert = active?.approvals?.isNotEmpty() == true
-    val busy = active?.busy == true
     val deckFill = lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.09f).copy(alpha = 0.97f)
     val topGlow = lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.24f)
-    val borderColor =
-        animateColorAsState(
-            targetValue =
-                when {
-                    alert -> scheme.primary
-                    busy -> lerp(scheme.outlineVariant, scheme.primary, 0.56f)
-                    else -> lerp(scheme.outlineVariant, scheme.primary, 0.36f)
-                },
-            animationSpec = tween(220),
-            label = "deckBorder",
-        )
 
     var smartspaceOpen by remember { mutableStateOf(false) }
     var tasksSheetOpen by remember { mutableStateOf(false) }
-    val assistantState = runtime.assistantTasks.uiState
-    val readyHelp = remember(assistantState) { dev.omalauncher.assistant.TaskDelivery.readyHelpSummary(assistantState, System.currentTimeMillis()) }
-    val visibleTaskCount =
-        remember(assistantState) {
-            val now = System.currentTimeMillis()
-            assistantState.tasks.values.count { dev.omalauncher.assistant.TaskDelivery.isCardVisible(it, assistantState.presentations[it.taskId], now) }
-        }
-    val needsBackgroundOptIn =
-        remember(assistantState) {
-            !assistantState.settings.backgroundEnabled &&
-                assistantState.tasks.values.any { !it.isTerminal && it.scope.allowBackground }
-        }
 
     Box(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -513,34 +488,13 @@ fun AgentDeckView(
                         onOpenSmartspace = { smartspaceOpen = !smartspaceOpen },
                     )
                 }
-                AnimatedVisibility(
-                    visible = readyHelp.visible || visibleTaskCount > 0 || needsBackgroundOptIn,
-                    enter =
-                        fadeIn(tween(150, easing = FastOutSlowInEasing)) +
-                            scaleIn(spring(dampingRatio = 0.82f, stiffness = 480f), initialScale = 0.88f) +
-                            expandHorizontally(
-                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
-                                expandFrom = Alignment.End,
-                            ),
-                    exit =
-                        fadeOut(tween(110)) +
-                            scaleOut(tween(110), targetScale = 0.90f) +
-                            shrinkHorizontally(
-                                animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
-                                shrinkTowards = Alignment.End,
-                            ),
-                ) {
-                    ReadyHelpIndicatorChip(
-                        summary = readyHelp,
-                        totalTasks = visibleTaskCount,
-                        needsBackgroundOptIn = needsBackgroundOptIn,
-                        onClick = {
-                            runtime.syncAssistantSources()
-                            tasksSheetOpen = true
-                        },
-                        modifier = Modifier.padding(end = 6.dp),
-                    )
-                }
+                DeckReadyHelpSlot(
+                    runtime = runtime,
+                    onOpen = {
+                        runtime.syncAssistantSources()
+                        tasksSheetOpen = true
+                    },
+                )
             }
 
             VirtualScreenLiveChip(
@@ -548,16 +502,14 @@ fun AgentDeckView(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             )
 
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             Surface(
                 modifier =
                     Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .drawWithCache {
                             val stroke = 1.15.dp.toPx()
-                            val half = stroke * 0.5f
                             val radius = CornerRadius(18.dp.toPx())
-                            val border = Stroke(stroke)
                             val clip = Path()
                             onDrawWithContent {
                                 val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
@@ -570,13 +522,6 @@ fun AgentDeckView(
                                 clip.reset()
                                 clip.addRoundRect(RoundRect(0f, 0f, size.width, bottom, radius))
                                 clipPath(clip) { this@onDrawWithContent.drawContent() }
-                                drawRoundRect(
-                                    color = borderColor.value,
-                                    topLeft = Offset(half, half),
-                                    size = Size((size.width - stroke).coerceAtLeast(0f), bottom - stroke),
-                                    cornerRadius = radius,
-                                    style = border,
-                                )
                             }
                         },
                 shape = RoundedCornerShape(18.dp),
@@ -1349,6 +1294,12 @@ fun AgentDeckView(
                 }
             }
         }
+        DeckSurfaceBorder(
+            tab = active,
+            imeOverlapPx = imeOverlapPx,
+            modifier = Modifier.fillMaxSize(),
+        )
+        }
         }
 
         androidx.compose.animation.AnimatedVisibility(
@@ -1412,6 +1363,90 @@ fun AgentDeckView(
             )
         }
     }
+}
+
+@Composable
+private fun RowScope.DeckReadyHelpSlot(
+    runtime: Runtime,
+    onOpen: () -> Unit,
+) {
+    val assistantState = runtime.assistantTasks.uiState
+    val readyHelp = remember(assistantState) { dev.omalauncher.assistant.TaskDelivery.readyHelpSummary(assistantState, System.currentTimeMillis()) }
+    val visibleTaskCount =
+        remember(assistantState) {
+            val now = System.currentTimeMillis()
+            assistantState.tasks.values.count { dev.omalauncher.assistant.TaskDelivery.isCardVisible(it, assistantState.presentations[it.taskId], now) }
+        }
+    val needsBackgroundOptIn =
+        remember(assistantState) {
+            !assistantState.settings.backgroundEnabled &&
+                assistantState.tasks.values.any { !it.isTerminal && it.scope.allowBackground }
+        }
+    AnimatedVisibility(
+        visible = readyHelp.visible || visibleTaskCount > 0 || needsBackgroundOptIn,
+        enter =
+            fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                scaleIn(spring(dampingRatio = 0.82f, stiffness = 480f), initialScale = 0.88f) +
+                expandHorizontally(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
+                    expandFrom = Alignment.End,
+                ),
+        exit =
+            fadeOut(tween(110)) +
+                scaleOut(tween(110), targetScale = 0.90f) +
+                shrinkHorizontally(
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
+                    shrinkTowards = Alignment.End,
+                ),
+    ) {
+        ReadyHelpIndicatorChip(
+            summary = readyHelp,
+            totalTasks = visibleTaskCount,
+            needsBackgroundOptIn = needsBackgroundOptIn,
+            onClick = onOpen,
+            modifier = Modifier.padding(end = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun DeckSurfaceBorder(
+    tab: AgentTab?,
+    imeOverlapPx: () -> Int,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val alert = tab?.approvals?.isNotEmpty() == true
+    val busy = tab?.busy == true
+    val borderColor =
+        animateColorAsState(
+            targetValue =
+                when {
+                    alert -> scheme.primary
+                    busy -> lerp(scheme.outlineVariant, scheme.primary, 0.56f)
+                    else -> lerp(scheme.outlineVariant, scheme.primary, 0.36f)
+                },
+            animationSpec = tween(220),
+            label = "deckBorder",
+        )
+    Spacer(
+        modifier.drawWithCache {
+            val stroke = 1.15.dp.toPx()
+            val half = stroke * 0.5f
+            val radius = CornerRadius(18.dp.toPx())
+            val border = Stroke(stroke)
+            onDrawBehind {
+                val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
+                drawRoundRect(
+                    color = borderColor.value,
+                    topLeft = Offset(half, half),
+                    size = Size((size.width - stroke).coerceAtLeast(0f), (bottom - stroke).coerceAtLeast(0f)),
+                    cornerRadius = radius,
+                    style = border,
+                )
+            }
+        },
+    )
 }
 
 @Composable
@@ -2847,7 +2882,6 @@ private fun AgentTabFeed(
     imeOverlapPx: () -> Int = { 0 },
 ) {
     val scheme = MaterialTheme.colorScheme
-    val dotField = LocalDotField.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val chatState = tab.chat.state
@@ -3026,7 +3060,6 @@ private fun AgentTabFeed(
                 ) {
                     CleanEmptyStage(
                         onQuickSend = { prompt ->
-                            dotField?.trigger(0.5f, 0.55f)
                             hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
                         },
                     )

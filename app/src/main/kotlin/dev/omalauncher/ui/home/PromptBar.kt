@@ -164,6 +164,11 @@ internal fun canDispatchLinuxPrompt(
     linuxStopped: Boolean,
 ): Boolean = linuxInstalled || (rootfsReady && !linuxStopped)
 
+internal fun shouldClearPromptFocusImmediately(
+    deckDirect: Boolean,
+    imeBottomPx: Int,
+): Boolean = !deckDirect || imeBottomPx <= 0
+
 val PromptBarHeight = 52.dp
 
 @Composable
@@ -237,6 +242,8 @@ internal fun PromptBar(
     val activeAgent = deckAgent ?: agent
     val linux = linuxPhase(runtime) == LinuxPhase.Installed
     val opensVoice = rememberOpensVoice(runtime, activeAgent, linux)
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
 
     fun offerLinux() {
         focusManager.clearFocus()
@@ -259,7 +266,6 @@ internal fun PromptBar(
             }
             val stagedAttachments = attachStore.items.toList()
             val willQueue = activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.isNotEmpty() && !activeTab.queuePaused)
-            dotField?.trigger(0.85f, 0.94f)
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
             }
@@ -271,7 +277,9 @@ internal fun PromptBar(
             }
             if (willQueue) return
             keyboard?.hide()
-            focusManager.clearFocus()
+            if (shouldClearPromptFocusImmediately(deckDirect, ime.getBottom(density))) {
+                focusManager.clearFocus()
+            }
             return
         }
         val target = runtime.agents.default
@@ -474,8 +482,6 @@ internal fun PromptBar(
             keyboard?.hide()
         }
     }
-    val density = LocalDensity.current
-    val ime = WindowInsets.ime
     LaunchedEffect(deckDirect) {
         if (!deckDirect) return@LaunchedEffect
         var wasOpen = false
@@ -711,7 +717,9 @@ internal fun PromptBar(
                                     .tactilePress(
                                         onTap = {
                                             keyboard?.hide()
-                                            focusManager.clearFocus()
+                                            if (shouldClearPromptFocusImmediately(deckDirect = true, imeBottomPx = ime.getBottom(density))) {
+                                                focusManager.clearFocus()
+                                            }
                                             attachSheetOpen = !attachSheetOpen
                                         },
                                         hapticOnTap = true,

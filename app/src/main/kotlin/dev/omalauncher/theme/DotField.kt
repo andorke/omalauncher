@@ -32,6 +32,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 data class DotRipple(
     val originX: Float,
@@ -236,6 +237,8 @@ fun DotFieldCanvas(
             val waveR = progress * maxDim * 1.45f
             val rMin = (waveR - bandWidth).coerceAtLeast(0f)
             val rMax = waveR + bandWidth
+            val rMin2 = rMin * rMin
+            val rMax2 = rMax * rMax
             val minRow = floor(((oy - rMax - spacing * 0.5f) / spacing).toDouble()).toInt().coerceAtLeast(0)
             val maxRow = ceil(((oy + rMax - spacing * 0.5f) / spacing).toDouble()).toInt()
             val minCol = floor(((ox - rMax - startX) / spacing).toDouble()).toInt().coerceAtLeast(0)
@@ -246,12 +249,14 @@ fun DotFieldCanvas(
                 if (y < 0f || y >= size.height) continue
                 val dy = y - oy
                 val dy2 = dy * dy
-                if (dy2 > rMax * rMax) continue
+                if (dy2 > rMax2) continue
                 for (col in minCol..maxCol) {
                     val x = startX + col * spacing
                     if (x < -spacing || x >= size.width + spacing) continue
-                    val dist = hypot(x - ox, dy)
-                    if (dist < rMin || dist > rMax) continue
+                    val dx = x - ox
+                    val d2 = dx * dx + dy2
+                    if (d2 < rMin2 || d2 > rMax2) continue
+                    val dist = sqrt(d2)
                     val boost = ((1f - abs(dist - waveR) / bandWidth).coerceIn(0f, 1f)) * fade
                     if (boost > 0.04f) {
                         val a = min(0.95f, 0.24f + boost * 0.72f)

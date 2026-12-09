@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -192,6 +193,7 @@ internal class DeckStreamCoalescer(
     }
 }
 
+@Stable
 class AgentTab(
     val bin: String,
     val label: String,
@@ -310,6 +312,7 @@ class AgentTab(
     val busy get() = turns > 0
 }
 
+@Stable
 class AgentHub(
     initialSpecs: List<AgentTabSpec>,
     private val launcher: (spec: AgentTabSpec, resume: String?, onEvents: (List<LinkEvent>) -> Unit) -> AgentSessionHandle?,

@@ -1,6 +1,7 @@
 package dev.omalauncher.ui.home
 
 import android.content.Context
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -232,6 +233,7 @@ object GlanceReducer {
     }
 }
 
+@Stable
 class GlanceStore(
     private val context: Context,
     private val calendar: PhoneCalendar,

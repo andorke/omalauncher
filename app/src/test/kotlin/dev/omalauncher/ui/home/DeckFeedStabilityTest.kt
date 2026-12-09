@@ -515,4 +515,11 @@ class DeckFeedStabilityTest {
                 }
             }
         }
+
+    @Test fun promptSendDefersFocusClearWhileDeckKeyboardIsOpen() {
+        assertFalse(shouldClearPromptFocusImmediately(deckDirect = true, imeBottomPx = 860))
+        assertTrue(shouldClearPromptFocusImmediately(deckDirect = true, imeBottomPx = 0))
+        assertTrue(shouldClearPromptFocusImmediately(deckDirect = false, imeBottomPx = 860))
+        assertTrue(shouldClearPromptFocusImmediately(deckDirect = false, imeBottomPx = 0))
+    }
 }
