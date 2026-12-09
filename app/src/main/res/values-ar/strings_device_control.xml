@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">جارٍ اختبار الشاشة الافتراضية…</string>
     <string name="device_control_test_vd_ok">الشاشة الافتراضية تعمل · %1$s</string>
     <string name="device_control_test_vd_failed">فشل اختبار الشاشة الافتراضية · %1$s</string>
+    <string name="device_control_bubble_hide">إخفاء</string>
+    <string name="device_control_bubble_fullscreen">ملء الشاشة</string>
+    <string name="device_control_viewer_minimize">تصغير</string>
+    <string name="device_control_viewer_dock_toggle">إظهار أو إخفاء عناصر التحكم</string>
 </resources>

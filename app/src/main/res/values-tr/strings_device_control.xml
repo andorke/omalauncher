@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">sanal ekran test ediliyor…</string>
     <string name="device_control_test_vd_ok">sanal ekran çalışıyor · %1$s</string>
     <string name="device_control_test_vd_failed">sanal ekran testi başarısız · %1$s</string>
+    <string name="device_control_bubble_hide">gizle</string>
+    <string name="device_control_bubble_fullscreen">tam ekran</string>
+    <string name="device_control_viewer_minimize">küçült</string>
+    <string name="device_control_viewer_dock_toggle">kontrolleri aç/kapat</string>
 </resources>

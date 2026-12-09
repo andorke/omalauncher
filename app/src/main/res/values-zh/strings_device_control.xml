@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">正在测试虚拟屏幕…</string>
     <string name="device_control_test_vd_ok">虚拟屏幕正常 · %1$s</string>
     <string name="device_control_test_vd_failed">虚拟屏幕测试失败 · %1$s</string>
+    <string name="device_control_bubble_hide">隐藏</string>
+    <string name="device_control_bubble_fullscreen">全屏</string>
+    <string name="device_control_viewer_minimize">最小化</string>
+    <string name="device_control_viewer_dock_toggle">切换控制栏</string>
 </resources>

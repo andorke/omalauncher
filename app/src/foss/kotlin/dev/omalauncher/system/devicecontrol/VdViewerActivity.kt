@@ -6,22 +6,26 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +40,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -50,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,11 +66,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,6 +94,7 @@ import dev.omalauncher.system.AppLanguage
 import dev.omalauncher.system.devicecontrol.overlay.ActionIndicatorView
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeOverlayView
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeShaders
+import dev.omalauncher.system.devicecontrol.overlay.OverlayAppVisuals
 import dev.omalauncher.ui.LauncherDirection
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.TextSize
@@ -277,11 +286,14 @@ private fun VdViewerScreen(
     val uiState by bridge.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val hostView = LocalView.current
 
     var mirrorSize by remember { mutableStateOf(IntSize.Zero) }
     var frameWidth by remember { mutableIntStateOf(0) }
     var frameHeight by remember { mutableIntStateOf(0) }
     var keyboardOpen by remember { mutableStateOf(false) }
+    var dockCollapsed by remember { mutableStateOf(false) }
     var handingOff by remember { mutableStateOf(false) }
     val inputState = rememberTextFieldState()
     val replyState = rememberTextFieldState()
@@ -295,16 +307,25 @@ private fun VdViewerScreen(
     val displayW = frameWidth.takeIf { it > 0 } ?: spec?.width ?: DeviceControlSession.DEFAULT_SCREEN_WIDTH
     val displayH = frameHeight.takeIf { it > 0 } ?: spec?.height ?: DeviceControlSession.DEFAULT_SCREEN_HEIGHT
     val manualMode = uiState.paused || uiState.phase == OverlayPhase.Manual
+    val hasBlockingCard = uiState.pendingApproval != null || uiState.pendingQuestion != null
     val effectiveEdgePhase =
         when {
             uiState.phase == OverlayPhase.Exit -> OverlayPhase.Exit
-            uiState.heldForChat || uiState.pendingApproval != null || uiState.pendingQuestion != null -> OverlayPhase.AwaitingUser
+            uiState.heldForChat || hasBlockingCard -> OverlayPhase.AwaitingUser
             manualMode -> OverlayPhase.Manual
             uiState.phase == OverlayPhase.Idle -> OverlayPhase.Processing
             else -> uiState.phase
         }
     val latestPhase by rememberUpdatedState(effectiveEdgePhase)
     val latestPalette by rememberUpdatedState(uiState.palette)
+    val latestManualMode by rememberUpdatedState(manualMode)
+    val latestBlockingCard by rememberUpdatedState(hasBlockingCard)
+
+    val appBadgeBitmap =
+        remember(uiState.currentPackage) {
+            val sizePx = (24f * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(24)
+            OverlayAppVisuals.appSquircleBitmap(context, uiState.currentPackage, sizePx).asImageBitmap()
+        }
 
     val triggerHandOff: () -> Unit = {
         if (!handingOff) {
@@ -320,13 +341,25 @@ private fun VdViewerScreen(
     }
 
     val ensurePausedForInput: () -> Unit = {
-        if (!manualMode) {
+        if (!latestManualMode) {
+            hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             bridge.onPause()
         }
     }
 
+    val openChatAndClose: () -> Unit = {
+        bridge.openChat()
+        onMinimize()
+    }
+
     BackHandler {
         onMinimize()
+    }
+
+    LaunchedEffect(hasBlockingCard, keyboardOpen) {
+        if (hasBlockingCard || keyboardOpen) {
+            dockCollapsed = false
+        }
     }
 
     LaunchedEffect(uiState.active, uiState.mode, uiState.phase, handingOff) {
@@ -359,10 +392,12 @@ private fun VdViewerScreen(
             LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_STOP -> {
+                        bridge.setViewerVisible(false)
                         edgeViewState.value?.pauseLoop()
                         indicatorViewState.value?.clear()
                     }
                     Lifecycle.Event.ON_START -> {
+                        bridge.setViewerVisible(true)
                         val edge = edgeViewState.value ?: return@LifecycleEventObserver
                         edge.setPalette(latestPalette, bridge.themeAccentRgb())
                         edge.setPhase(latestPhase)
@@ -371,8 +406,10 @@ private fun VdViewerScreen(
                     else -> Unit
                 }
             }
+        bridge.setViewerVisible(true)
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            bridge.setViewerVisible(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -433,11 +470,11 @@ private fun VdViewerScreen(
                 Modifier
                     .fillMaxSize()
                     .onSizeChanged { mirrorSize = it }
-                    .pointerInput(manualMode, mirrorSize, displayW, displayH) {
-                        if (!manualMode) return@pointerInput
+                    .pointerInput(mirrorSize, displayW, displayH) {
                         val slopPx = viewConfiguration.touchSlop
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
+                            if (latestBlockingCard) return@awaitEachGesture
                             val startPos = down.position
                             val startMs = SystemClock.uptimeMillis()
                             var lastPos = startPos
@@ -468,6 +505,7 @@ private fun VdViewerScreen(
                                         clampOutside = false,
                                     )
                                 if (mapped != null) {
+                                    ensurePausedForInput()
                                     indicatorViewState.value?.showTap(startPos.x, startPos.y)
                                     scope.launch { bridge.manualTap(mapped.first, mapped.second) }
                                 }
@@ -493,6 +531,7 @@ private fun VdViewerScreen(
                                         clampOutside = true,
                                     )
                                 if (p1 != null && p2 != null) {
+                                    ensurePausedForInput()
                                     val clampedEndView =
                                         VdCoordinateMapper.toViewFitted(
                                             displayX = p2.first.toFloat(),
@@ -558,121 +597,104 @@ private fun VdViewerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        Column(
+        val topDotColor =
+            when {
+                uiState.heldForChat || hasBlockingCard -> Color(0xFFF59E0B)
+                manualMode -> Color(0xFF22C55E)
+                else -> Color(0xFF4D8EFF)
+            }
+        val topBorderColor =
+            when {
+                uiState.heldForChat || hasBlockingCard -> Color(0x88F59E0B)
+                manualMode -> Color(0x7022C55E)
+                else -> Color(0x40FFFFFF)
+            }
+        val topHeadline =
+            when {
+                uiState.heldForChat -> uiState.heldQuestion.ifBlank { stringResource(R.string.device_control_notif_waiting_chat) }
+                manualMode -> stringResource(R.string.device_control_manual_banner)
+                else -> viewerActionLine(uiState)
+            }
+        val minimizeDesc = stringResource(R.string.device_control_viewer_minimize)
+
+        Row(
             modifier =
                 Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 10.dp, start = 14.dp, end = 14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(top = 8.dp, start = 14.dp, end = 14.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xE60C101A))
+                    .border(1.dp, topBorderColor, CircleShape)
+                    .then(
+                        if (uiState.heldForChat) {
+                            Modifier.clickable(onClick = openChatAndClose)
+                        } else {
+                            Modifier.blockMirrorTouches()
+                        },
+                    )
+                    .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val dotColor =
-                when {
-                    uiState.heldForChat || uiState.pendingApproval != null || uiState.pendingQuestion != null -> Color(0xFFF59E0B)
-                    manualMode -> Color(0xFF22C55E)
-                    else -> Color(0xFF4D8EFF)
-                }
-            Row(
-                modifier =
-                    Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xD90E1018))
-                        .border(1.dp, Color(0x38FFFFFF), CircleShape)
-                        .blockMirrorTouches()
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            Box(modifier = Modifier.size(24.dp)) {
+                Image(
+                    bitmap = appBadgeBitmap,
+                    contentDescription = null,
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(7.dp)),
+                )
                 Box(
                     modifier =
                         Modifier
+                            .align(Alignment.BottomEnd)
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(dotColor),
+                            .background(topDotColor)
+                            .border(1.5.dp, Color(0xFF0C101A), CircleShape),
                 )
-                BasicText(
-                    text = stringResource(R.string.device_control_viewer_title),
-                    style = Mono.copy(color = Color(0xFFF3F4F8), fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                BasicText(
-                    text = stringResource(R.string.device_control_step_of, uiState.step, uiState.maxSteps),
-                    style = Mono.copy(color = Color(0xFFA7B1C8), fontSize = TextSize.Small),
-                    maxLines = 1,
-                )
-                if (manualMode) {
-                    BasicText(
-                        text = stringResource(R.string.device_control_paused_short),
-                        style = Mono.copy(color = Color(0xFF4ADE80), fontSize = TextSize.Small),
-                        maxLines = 1,
-                    )
-                }
             }
 
-            val actionLine = viewerActionLine(uiState)
-            if (uiState.heldForChat) {
-                Row(
-                    modifier =
-                        Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xE01A140A))
-                            .border(1.dp, Color(0x88F59E0B), RoundedCornerShape(14.dp))
-                            .clickable(onClick = onMinimize)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    BasicText(
-                        text = uiState.heldQuestion.ifBlank { stringResource(R.string.device_control_notif_waiting_chat) },
-                        style = Mono.copy(color = Color(0xFFFEF3C7), fontSize = 11.sp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    BasicText(
-                        text = "${stringResource(R.string.device_control_notif_open_chat)} ↩",
-                        style = Mono.copy(color = Color(0xFFFBBF24), fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                    )
-                }
-            } else if (!manualMode && actionLine.isNotEmpty()) {
-                Box(
-                    modifier =
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xCC0E1018))
-                            .border(1.dp, Color(0x334D8EFF), RoundedCornerShape(12.dp))
-                            .blockMirrorTouches()
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                ) {
-                    BasicText(
-                        text = actionLine,
-                        style = Mono.copy(color = Color(0xFFDCE7FF), fontSize = 11.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            BasicText(
+                text = topHeadline,
+                style =
+                    Mono.copy(
+                        color = if (uiState.heldForChat) Color(0xFFFEF3C7) else Color(0xFFF3F4F8),
+                        fontSize = TextSize.Small,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
 
-            AnimatedVisibility(visible = manualMode, enter = fadeIn(), exit = fadeOut()) {
-                Box(
-                    modifier =
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xCC0F172A))
-                            .border(1.dp, Color(0x6622C55E), RoundedCornerShape(12.dp))
-                            .blockMirrorTouches()
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                ) {
-                    BasicText(
-                        text = stringResource(R.string.device_control_manual_banner),
-                        style = Mono.copy(color = Color(0xFFDCFCE7), fontSize = 11.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            BasicText(
+                text = stringResource(R.string.device_control_step_of, uiState.step, uiState.maxSteps),
+                style = Mono.copy(color = Color(0xFF94A3B8), fontSize = 11.sp),
+                maxLines = 1,
+            )
+
+            Box(
+                modifier =
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x1EFFFFFF))
+                        .semantics { contentDescription = minimizeDesc }
+                        .clickable {
+                            hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            onMinimize()
+                        },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_vd_chevron_down),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(Color(0xFFE2E8F0)),
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
 
@@ -683,7 +705,7 @@ private fun VdViewerScreen(
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .imePadding()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -735,57 +757,178 @@ private fun VdViewerScreen(
                 )
             }
 
-            Row(
-                modifier =
-                    Modifier
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xEB10121B))
-                        .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(22.dp))
-                        .blockMirrorTouches()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            val toggleDockDesc = stringResource(R.string.device_control_viewer_dock_toggle)
+            var dragAccum by remember { mutableFloatStateOf(0f) }
+
+            AnimatedVisibility(
+                visible = !dockCollapsed,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
             ) {
-                ViewerControlPill(
-                    label =
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xEB0E111B))
+                            .border(1.dp, Color(0x36FFFFFF), RoundedCornerShape(24.dp))
+                            .blockMirrorTouches()
+                            .pointerInput(Unit) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { dragAccum = 0f },
+                                    onVerticalDrag = { _, delta -> dragAccum += delta },
+                                    onDragEnd = {
+                                        if (dragAccum > 36f && !hasBlockingCard && !keyboardOpen) {
+                                            hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                            dockCollapsed = true
+                                        }
+                                        dragAccum = 0f
+                                    },
+                                )
+                            }
+                            .padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(34.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x44FFFFFF))
+                                .semantics { contentDescription = toggleDockDesc }
+                                .clickable {
+                                    if (!hasBlockingCard && !keyboardOpen) {
+                                        hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        dockCollapsed = true
+                                    }
+                                },
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        when {
+                            uiState.heldForChat -> {
+                                ViewerActionButton(
+                                    iconRes = R.drawable.ic_vd_chat,
+                                    label = stringResource(R.string.device_control_notif_open_chat),
+                                    bg = Color(0xFFF59E0B),
+                                    fg = Color(0xFF1C1002),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = openChatAndClose,
+                                )
+                            }
+                            manualMode -> {
+                                ViewerActionButton(
+                                    iconRes = R.drawable.ic_vd_play,
+                                    label = stringResource(R.string.device_control_resume),
+                                    bg = Color(0xFF22C55E),
+                                    fg = Color(0xFF042211),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        keyboardOpen = false
+                                        bridge.onResume()
+                                    },
+                                )
+                            }
+                            else -> {
+                                ViewerActionButton(
+                                    iconRes = R.drawable.ic_vd_pause,
+                                    label = stringResource(R.string.device_control_pause),
+                                    bg = Color(0xFF4D8EFF),
+                                    fg = Color(0xFF051126),
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                        bridge.onPause()
+                                    },
+                                )
+                            }
+                        }
+
                         if (manualMode) {
-                            "▶ ${stringResource(R.string.device_control_resume)}"
-                        } else {
-                            "✋ ${stringResource(R.string.device_control_take_control)}"
-                        },
-                    bg = if (manualMode) Color(0xFF16A34A) else Color(0x2EFFFFFF),
-                    fg = if (manualMode) Color(0xFF042211) else Color(0xFFF3F4F8),
-                    onClick = {
-                        if (manualMode) bridge.onResume() else bridge.onPause()
-                    },
-                )
+                            ViewerIconSquareButton(
+                                iconRes = R.drawable.ic_vd_back,
+                                desc = stringResource(R.string.device_control_back),
+                                bg = Color(0x26FFFFFF),
+                                fg = Color(0xFFF3F4F8),
+                                onClick = {
+                                    hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                    scope.launch { bridge.manualKey(KeyEvent.KEYCODE_BACK) }
+                                },
+                            )
+                        }
 
-                val kbLabel = stringResource(R.string.device_control_keyboard)
-                ViewerControlPill(
-                    label = "⌨",
-                    bg = if (keyboardOpen) Color(0xFF3B82F6) else Color(0x2EFFFFFF),
-                    fg = if (keyboardOpen) Color(0xFF071124) else Color(0xFFF3F4F8),
-                    modifier = Modifier.semantics { contentDescription = kbLabel },
-                    onClick = { keyboardOpen = !keyboardOpen },
-                )
+                        ViewerIconSquareButton(
+                            iconRes = R.drawable.ic_vd_keyboard,
+                            desc = stringResource(R.string.device_control_keyboard),
+                            bg = if (keyboardOpen) Color(0xFF3B82F6) else Color(0x26FFFFFF),
+                            fg = if (keyboardOpen) Color(0xFF071124) else Color(0xFFF3F4F8),
+                            onClick = {
+                                hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                keyboardOpen = !keyboardOpen
+                            },
+                        )
 
-                ViewerControlPill(
-                    label = "↗ ${stringResource(R.string.device_control_on_screen)}",
-                    bg = Color(0x384D8EFF),
-                    fg = Color(0xFFBFDBFE),
-                    onClick = triggerHandOff,
-                )
+                        ViewerIconSquareButton(
+                            iconRes = R.drawable.ic_vd_handoff,
+                            desc = stringResource(R.string.device_control_on_screen),
+                            bg = Color(0x334D8EFF),
+                            fg = Color(0xFFBFDBFE),
+                            onClick = {
+                                hostView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                triggerHandOff()
+                            },
+                        )
 
-                ViewerControlPill(
-                    label = "✕ ${stringResource(R.string.device_control_stop)}",
-                    bg = Color(0x40EF4444),
-                    fg = Color(0xFFFCA5A5),
-                    onClick = {
-                        bridge.onStop()
-                        onMinimize()
-                    },
-                )
+                        ViewerIconSquareButton(
+                            iconRes = R.drawable.ic_vd_stop,
+                            desc = stringResource(R.string.device_control_stop),
+                            bg = Color(0x40EF4444),
+                            fg = Color(0xFFFCA5A5),
+                            onClick = {
+                                hostView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                bridge.onStop()
+                                onMinimize()
+                            },
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = dockCollapsed,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xCC0E111B))
+                            .border(1.dp, Color(0x38FFFFFF), CircleShape)
+                            .semantics { contentDescription = toggleDockDesc }
+                            .clickable {
+                                hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                dockCollapsed = false
+                            }
+                            .padding(horizontal = 24.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(34.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99FFFFFF)),
+                    )
+                }
             }
         }
     }
@@ -822,6 +965,68 @@ private fun viewerActionLine(uiState: DeviceSessionUiState): String {
 }
 
 @Composable
+private fun ViewerActionButton(
+    @DrawableRes iconRes: Int,
+    label: String,
+    bg: Color,
+    fg: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier =
+            modifier
+                .height(38.dp)
+                .clip(RoundedCornerShape(15.dp))
+                .background(bg)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        Image(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(fg),
+            modifier = Modifier.size(15.dp),
+        )
+        BasicText(
+            text = label,
+            style = Mono.copy(color = fg, fontSize = TextSize.Small, fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun ViewerIconSquareButton(
+    @DrawableRes iconRes: Int,
+    desc: String,
+    bg: Color,
+    fg: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier =
+            Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(bg)
+                .semantics { contentDescription = desc }
+                .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(fg),
+            modifier = Modifier.size(17.dp),
+        )
+    }
+}
+
+@Composable
 private fun ViewerControlPill(
     label: String,
     bg: Color,
@@ -832,10 +1037,11 @@ private fun ViewerControlPill(
     Box(
         modifier =
             modifier
-                .clip(RoundedCornerShape(16.dp))
+                .height(36.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(bg)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(
@@ -978,25 +1184,27 @@ private fun ViewerApprovalCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ViewerControlPill(
-                label = "✓ ${stringResource(R.string.device_control_allow)}",
+            ViewerActionButton(
+                iconRes = R.drawable.ic_vd_check,
+                label = stringResource(R.string.device_control_allow),
                 bg = Color(0xFF22C55E),
                 fg = Color(0xFF052E16),
                 modifier = Modifier.weight(1f),
                 onClick = onAllow,
             )
-            ViewerControlPill(
-                label = "↗ ${stringResource(R.string.device_control_on_screen)}",
+            ViewerActionButton(
+                iconRes = R.drawable.ic_vd_handoff,
+                label = stringResource(R.string.device_control_on_screen),
                 bg = Color(0x384D8EFF),
                 fg = Color(0xFFBFDBFE),
                 modifier = Modifier.weight(1f),
                 onClick = onHandOff,
             )
-            ViewerControlPill(
-                label = "✕ ${stringResource(R.string.device_control_deny)}",
+            ViewerIconSquareButton(
+                iconRes = R.drawable.ic_vd_stop,
+                desc = stringResource(R.string.device_control_deny),
                 bg = Color(0x40EF4444),
                 fg = Color(0xFFFCA5A5),
-                modifier = Modifier.weight(1f),
                 onClick = onDeny,
             )
         }
@@ -1080,12 +1288,11 @@ private fun ViewerQuestionCard(
                 modifier = Modifier.weight(1f),
                 onClick = onSend,
             )
-            Spacer(Modifier.width(4.dp))
-            ViewerControlPill(
-                label = "✕ ${stringResource(R.string.device_control_stop)}",
+            ViewerIconSquareButton(
+                iconRes = R.drawable.ic_vd_stop,
+                desc = stringResource(R.string.device_control_stop),
                 bg = Color(0x40EF4444),
                 fg = Color(0xFFFCA5A5),
-                modifier = Modifier.weight(1f),
                 onClick = onStop,
             )
         }

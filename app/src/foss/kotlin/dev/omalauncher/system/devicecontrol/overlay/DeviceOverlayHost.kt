@@ -1,6 +1,7 @@
 package dev.omalauncher.system.devicecontrol.overlay
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
@@ -17,6 +18,7 @@ import dev.omalauncher.system.devicecontrol.DeviceControlSettings
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
+import dev.omalauncher.system.devicecontrol.virtualscreen.DisplaySpec
 import dev.omalauncher.ui.Palette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,9 @@ data class DeviceOverlayCallbacks(
     val onStop: () -> Unit = {},
     val onApproval: (ApprovalOutcome) -> Unit = {},
     val onAnswer: (String?) -> Unit = {},
+    val onOpenViewer: () -> Unit = {},
+    val onHandOff: () -> Unit = {},
+    val onOpenChat: () -> Unit = {},
 )
 
 data class OverlayHostPlan(
@@ -50,7 +55,12 @@ class OverlayHostPlanner {
     private var previousPhase = OverlayPhase.Idle
     private var mainEdgeActive = false
 
-    fun plan(state: DeviceSessionUiState): OverlayHostPlan {
+    fun plan(
+        state: DeviceSessionUiState,
+        viewerVisible: Boolean = false,
+        bubbleDismissed: Boolean = false,
+        launchAnimating: Boolean = false,
+    ): OverlayHostPlan {
         val isVirtualRunning =
             state.active &&
                 state.mode == DisplayMode.Virtual &&
@@ -73,10 +83,16 @@ class OverlayHostPlanner {
 
         val hasCard = state.pendingApproval != null || state.pendingQuestion != null
         val mountMainEdge = isMainRunning
-        val fadeOutMainEdge = !isMainRunning && mainEdgeActive && (state.phase == OverlayPhase.Exit || !state.active || state.mode != DisplayMode.Main)
-        val mountBubble = isMainRunning && !hasCard
+        val fadeOutMainEdge =
+            !isMainRunning && mainEdgeActive && (state.phase == OverlayPhase.Exit || !state.active || state.mode != DisplayMode.Main)
         val mountConfirm = isMainRunning && hasCard
         val confirmFocusable = mountConfirm && state.pendingQuestion != null
+        val mountBubble =
+            when {
+                isMainRunning -> !hasCard && !bubbleDismissed
+                isVirtualRunning -> !viewerVisible && !bubbleDismissed && !launchAnimating && !triggerVirtualLaunch
+                else -> false
+            }
 
         mainEdgeActive = mountMainEdge
         previousPhase = state.phase
@@ -104,12 +120,15 @@ class DeviceOverlayHost(
     private val settings: DeviceControlSettings,
     private val callbacks: DeviceOverlayCallbacks = DeviceOverlayCallbacks(),
     private val themeAccentProvider: () -> FloatArray = ::defaultThemeAccentRgb,
+    private val framesFlow: StateFlow<Bitmap?>? = null,
+    private val displaySpecProvider: () -> DisplaySpec? = { null },
     private val scope: CoroutineScope? = null,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val planner = OverlayHostPlanner()
 
     private var ownedScope: CoroutineScope? = null
+    private var activeScope: CoroutineScope? = null
     private var bindJob: Job? = null
 
     private var edgeWm: WindowManager? = null
@@ -124,6 +143,13 @@ class DeviceOverlayHost(
     private var bubbleView: ControlBubbleView? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
 
+    private var popoverWm: WindowManager? = null
+    private var popoverView: OrbPopoverView? = null
+    private var popoverParams: WindowManager.LayoutParams? = null
+
+    private var dismissWm: WindowManager? = null
+    private var dismissView: BubbleDismissOverlayView? = null
+
     private var confirmWm: WindowManager? = null
     private var confirmView: ConfirmCardView? = null
     private var confirmParams: WindowManager.LayoutParams? = null
@@ -132,6 +158,10 @@ class DeviceOverlayHost(
     private var lastTapSeq = -1
     private var lastSwipeSeq = -1
     private var imeShownForQuestion = false
+    private var viewerVisible = false
+    private var bubbleDismissedForSession = false
+    private var launchAnimating = false
+    private var latestState = DeviceSessionUiState()
 
     @Volatile
     private var destroyed = false
@@ -155,6 +185,7 @@ class DeviceOverlayHost(
         stateFlow: StateFlow<DeviceSessionUiState>,
     ) {
         bindJob?.cancel()
+        activeScope = scope
         destroyed = false
         bindJob =
             scope.launch(Dispatchers.Main.immediate) {
@@ -166,15 +197,33 @@ class DeviceOverlayHost(
             }
     }
 
+    fun setViewerVisible(visible: Boolean) {
+        runOnMain {
+            if (destroyed || viewerVisible == visible) return@runOnMain
+            viewerVisible = visible
+            if (visible) {
+                removePopoverWindow()
+                removeDismissWindow()
+            }
+            applyStateOnMain(latestState)
+        }
+    }
+
     fun destroy() {
         destroyed = true
         bindJob?.cancel()
         bindJob = null
         ownedScope?.cancel()
         ownedScope = null
+        activeScope = null
         currentMaskRect = null
         runOnMain {
             planner.reset()
+            viewerVisible = false
+            bubbleDismissedForSession = false
+            launchAnimating = false
+            removePopoverWindow()
+            removeDismissWindow()
             removeVirtualLaunchWindow()
             removeConfirmWindow()
             removeBubbleWindow()
@@ -186,17 +235,32 @@ class DeviceOverlayHost(
     }
 
     private fun applyStateOnMain(state: DeviceSessionUiState) {
-        val plan = planner.plan(state)
+        latestState = state
+        if (!state.active || state.phase == OverlayPhase.Idle || state.phase == OverlayPhase.Exit) {
+            bubbleDismissedForSession = false
+            launchAnimating = false
+        }
+        val plan =
+            planner.plan(
+                state = state,
+                viewerVisible = viewerVisible,
+                bubbleDismissed = bubbleDismissedForSession,
+                launchAnimating = launchAnimating,
+            )
         val accentRgb = runCatching { themeAccentProvider() }.getOrElse { defaultThemeAccentRgb() }
 
         if (plan.cancelVirtualLaunch || plan.mountMainEdge) {
+            launchAnimating = false
             removeVirtualLaunchWindow()
         }
 
         if (plan.triggerVirtualLaunch) {
+            removePopoverWindow()
+            removeDismissWindow()
             removeConfirmWindow()
             removeBubbleWindow()
             removeMainEdgeWindow()
+            launchAnimating = true
             showVirtualLaunchWindow(state, accentRgb)
             return
         }
@@ -204,28 +268,23 @@ class DeviceOverlayHost(
         launchOverlayView?.setPalette(state.palette, accentRgb)
         launchOverlayView?.setGoal(state.goal)
 
+        val service = serviceProvider()
+        if (service == null) {
+            imeShownForQuestion = false
+            removePopoverWindow()
+            removeDismissWindow()
+            removeConfirmWindow()
+            removeBubbleWindow()
+            removeMainEdgeWindow()
+            return
+        }
+
         if (plan.mountMainEdge) {
-            val service = serviceProvider()
-            if (service == null) {
-                imeShownForQuestion = false
-                removeConfirmWindow()
-                removeBubbleWindow()
-                removeMainEdgeWindow()
-                return
-            }
             ensureMainEdgeWindow(service)
             edgeOverlayView?.setOnExitFinishedListener(null)
             edgeOverlayView?.setPalette(state.palette, accentRgb)
             edgeOverlayView?.setPhase(state.phase)
             dispatchIndicators(state)
-
-            if (plan.mountBubble) {
-                ensureBubbleWindow(service, state, accentRgb)
-                bubbleView?.setPalette(state.palette, accentRgb)
-                bubbleView?.updateState(state.step, state.phase, state.paused)
-            } else {
-                removeBubbleWindow()
-            }
 
             if (plan.mountConfirm) {
                 if (plan.confirmFocusable) {
@@ -254,29 +313,41 @@ class DeviceOverlayHost(
                 }
                 removeConfirmWindow()
             }
-            return
-        }
-
-        imeShownForQuestion = false
-        removeConfirmWindow()
-        removeBubbleWindow()
-
-        if (plan.fadeOutMainEdge) {
-            actionIndicatorView?.clear()
-            val edge = edgeOverlayView
-            if (edge != null) {
-                edge.setOnExitFinishedListener {
+        } else {
+            if (imeShownForQuestion) {
+                imeShownForQuestion = false
+                service.setSoftKeyboardHidden(false)
+            }
+            removeConfirmWindow()
+            if (plan.fadeOutMainEdge) {
+                actionIndicatorView?.clear()
+                val edge = edgeOverlayView
+                if (edge != null) {
+                    edge.setOnExitFinishedListener {
+                        removeMainEdgeWindow()
+                    }
+                    edge.setPhase(OverlayPhase.Exit)
+                } else {
                     removeMainEdgeWindow()
                 }
-                edge.setPhase(OverlayPhase.Exit)
-            } else {
-                removeMainEdgeWindow()
+                lastTapSeq = -1
+                lastSwipeSeq = -1
+            } else if (!state.active && state.phase == OverlayPhase.Idle && edgeOverlayView == null) {
+                lastTapSeq = -1
+                lastSwipeSeq = -1
             }
-            lastTapSeq = -1
-            lastSwipeSeq = -1
-        } else if (!state.active && state.phase == OverlayPhase.Idle && edgeOverlayView == null) {
-            lastTapSeq = -1
-            lastSwipeSeq = -1
+        }
+
+        if (plan.mountBubble) {
+            ensureBubbleWindow(service, state, accentRgb)
+            bubbleView?.setPalette(state.palette, accentRgb)
+            bubbleView?.updateState(state)
+            bubbleView?.clampToVisibleBounds()
+            popoverView?.render(state, displaySpecProvider())
+        } else {
+            removePopoverWindow()
+            removeDismissWindow()
+            removeBubbleWindow()
         }
     }
 
@@ -346,21 +417,34 @@ class DeviceOverlayHost(
         accentRgb: FloatArray,
     ) {
         removeVirtualLaunchWindow()
-        val service = serviceProvider() ?: return
-        val wm = service.getSystemService(WindowManager::class.java) ?: return
+        val service = serviceProvider() ?: run {
+            launchAnimating = false
+            return
+        }
+        val wm = service.getSystemService(WindowManager::class.java) ?: run {
+            launchAnimating = false
+            return
+        }
         val launchView =
             VirtualScreenLaunchOverlayView(service).apply {
                 setPalette(state.palette, accentRgb)
                 setGoal(state.goal)
             }
         val added = runCatching { wm.addView(launchView, nonTouchableFullscreenParams()); true }.getOrDefault(false)
-        if (!added) return
+        if (!added) {
+            launchAnimating = false
+            return
+        }
         launchWm = wm
         launchOverlayView = launchView
         launchView.start {
             runOnMain {
                 if (launchOverlayView === launchView) {
+                    launchAnimating = false
                     removeVirtualLaunchWindow()
+                    if (!destroyed) {
+                        applyStateOnMain(latestState)
+                    }
                 }
             }
         }
@@ -389,16 +473,15 @@ class DeviceOverlayHost(
         val wm = service.getSystemService(WindowManager::class.java) ?: return
         val density = service.resources.displayMetrics.density
         val marginPx = (8f * density).roundToInt()
-        val approxW = (58f * density).roundToInt()
-        val approxH = (164f * density).roundToInt()
+        val orbSize = (58f * density).roundToInt()
         val screen = screenBounds(service, wm)
         val (topInset, bottomInset) = verticalInsets(service, wm)
         val (initX, initY) =
             BubbleSnap.positionFor(
                 left = settings.bubbleLeft,
                 yFraction = settings.bubbleYFraction,
-                bubbleW = approxW,
-                bubbleH = approxH,
+                bubbleW = orbSize,
+                bubbleH = orbSize,
                 screenW = screen.width(),
                 screenH = screen.height(),
                 marginPx = marginPx,
@@ -425,9 +508,34 @@ class DeviceOverlayHost(
         val view =
             ControlBubbleView(
                 context = service,
-                onPauseClick = callbacks.onPause,
-                onResumeClick = callbacks.onResume,
-                onStopClick = callbacks.onStop,
+                onTapToggle = { togglePopover(service) },
+                onLongPressTogglePause = {
+                    val cur = latestState
+                    if (cur.paused || cur.phase == OverlayPhase.Manual) {
+                        callbacks.onResume()
+                    } else {
+                        callbacks.onPause()
+                    }
+                },
+                onDragStateChanged = { draggingNow, cx, cy ->
+                    handleBubbleDrag(service, wm, draggingNow, cx, cy)
+                },
+                onDragReleasedOnTarget = { target ->
+                    when (target) {
+                        DismissTarget.Hide -> {
+                            bubbleDismissedForSession = true
+                            removePopoverWindow()
+                            removeDismissWindow()
+                            removeBubbleWindow()
+                        }
+                        DismissTarget.Stop -> {
+                            removePopoverWindow()
+                            removeDismissWindow()
+                            callbacks.onStop()
+                        }
+                        DismissTarget.None -> Unit
+                    }
+                },
                 onMoveWindow = { nx, ny ->
                     val p = bubbleParams
                     val targetWm = bubbleWm
@@ -443,14 +551,14 @@ class DeviceOverlayHost(
                 },
                 onMaskRectChanged = { rect ->
                     if (bubbleView === createdView) {
-                        currentMaskRect = Rect(rect)
+                        currentMaskRect = if (latestState.mode == DisplayMode.Main) Rect(rect) else null
                     }
                 },
                 screenBoundsProvider = { screenBounds(service, wm) },
                 verticalInsetsProvider = { verticalInsets(service, wm) },
             ).apply {
                 setPalette(state.palette, accentRgb)
-                updateState(state.step, state.phase, state.paused)
+                updateState(state)
                 setWindowPosition(
                     x = initX,
                     y = initY,
@@ -477,6 +585,169 @@ class DeviceOverlayHost(
         currentMaskRect = null
         if (view != null && wm != null) {
             runCatching { wm.removeViewImmediate(view) }
+        }
+    }
+
+    @SuppressLint("RtlHardcoded")
+    private fun togglePopover(service: PhoneControlService) {
+        if (popoverView != null) {
+            removePopoverWindow()
+            return
+        }
+        val orb = bubbleView ?: return
+        val wm = service.getSystemService(WindowManager::class.java) ?: return
+        val density = service.resources.displayMetrics.density
+        val screen = screenBounds(service, wm)
+        val (topInset, bottomInset) = verticalInsets(service, wm)
+        val gap = (8f * density).roundToInt()
+        val cardW = (228f * density).roundToInt()
+        val approxH =
+            if (latestState.mode == DisplayMode.Virtual) {
+                (306f * density).roundToInt()
+            } else {
+                (128f * density).roundToInt()
+            }
+        val px =
+            if (orb.isDockedLeft) {
+                (orb.currentWindowX + orb.width + gap).coerceAtMost((screen.width() - cardW - gap).coerceAtLeast(gap))
+            } else {
+                (orb.currentWindowX - cardW - gap).coerceAtLeast(gap)
+            }
+        val minY = topInset.coerceAtLeast(gap)
+        val maxY = (screen.height() - approxH - bottomInset.coerceAtLeast(gap)).coerceAtLeast(minY)
+        val py = (orb.currentWindowY + orb.height / 2 - approxH / 2).coerceIn(minY, maxY)
+
+        val params =
+            WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.LEFT
+                x = px
+                y = py
+                applyCutoutMode(this)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    fitInsetsTypes = 0
+                }
+            }
+
+        val view =
+            OrbPopoverView(
+                context = service,
+                onOpenViewer = {
+                    removePopoverWindow()
+                    callbacks.onOpenViewer()
+                },
+                onPause = callbacks.onPause,
+                onResume = callbacks.onResume,
+                onHandOff = {
+                    removePopoverWindow()
+                    callbacks.onHandOff()
+                },
+                onOpenChat = {
+                    removePopoverWindow()
+                    callbacks.onOpenChat()
+                },
+                onApprove = { outcome ->
+                    removePopoverWindow()
+                    callbacks.onApproval(outcome)
+                },
+                onStop = {
+                    removePopoverWindow()
+                    callbacks.onStop()
+                },
+                onDismissOutside = {
+                    removePopoverWindow()
+                },
+            ).apply {
+                render(latestState, displaySpecProvider())
+                val targetScope = activeScope
+                if (targetScope != null && latestState.mode == DisplayMode.Virtual) {
+                    bindFrames(targetScope, framesFlow)
+                }
+            }
+
+        val added = runCatching { wm.addView(view, params); true }.getOrDefault(false)
+        if (added) {
+            popoverWm = wm
+            popoverView = view
+            popoverParams = params
+            orb.setExpanded(true)
+        }
+    }
+
+    private fun removePopoverWindow() {
+        val view = popoverView
+        val wm = popoverWm
+        popoverView = null
+        popoverParams = null
+        popoverWm = null
+        bubbleView?.setExpanded(false)
+        if (view != null) {
+            view.release()
+            if (wm != null) {
+                runCatching { wm.removeViewImmediate(view) }
+            }
+        }
+    }
+
+    private fun handleBubbleDrag(
+        service: PhoneControlService,
+        wm: WindowManager,
+        draggingNow: Boolean,
+        centerX: Float,
+        centerY: Float,
+    ): DismissTargetHit {
+        if (!draggingNow) {
+            removeDismissWindow()
+            return DismissTargetHit(DismissTarget.None)
+        }
+        if (popoverView != null) {
+            removePopoverWindow()
+        }
+        val screen = screenBounds(service, wm)
+        val (_, bottomInset) = systemBarVerticalInsets(service, wm)
+        if (dismissView == null) {
+            val view =
+                BubbleDismissOverlayView(service).apply {
+                    setBottomInset(bottomInset)
+                }
+            val added = runCatching { wm.addView(view, nonTouchableFullscreenParams()); true }.getOrDefault(false)
+            if (added) {
+                dismissWm = wm
+                dismissView = view
+                view.animateIn()
+            }
+        }
+        val hit =
+            DismissTargetZone.hitTest(
+                orbCenterX = centerX,
+                orbCenterY = centerY,
+                screenW = screen.width(),
+                screenH = screen.height(),
+                density = service.resources.displayMetrics.density,
+                bottomInsetPx = bottomInset,
+            )
+        dismissView?.setActiveTarget(hit.target)
+        return hit
+    }
+
+    private fun removeDismissWindow() {
+        val view = dismissView
+        val wm = dismissWm
+        dismissView = null
+        dismissWm = null
+        if (view != null) {
+            view.stopImmediately()
+            if (wm != null) {
+                runCatching { wm.removeViewImmediate(view) }
+            }
         }
     }
 
@@ -595,13 +866,13 @@ class DeviceOverlayHost(
             Rect(0, 0, dm.widthPixels, dm.heightPixels)
         }
 
-    private fun verticalInsets(
+    private fun systemBarVerticalInsets(
         service: PhoneControlService,
         wm: WindowManager,
     ): Pair<Int, Int> {
         val density = service.resources.displayMetrics.density
         val fallbackTop = (40f * density).toInt()
-        val fallbackBottom = (40f * density).toInt()
+        val fallbackBottom = (24f * density).toInt()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             return runCatching {
                 val insets = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars())
@@ -609,6 +880,21 @@ class DeviceOverlayHost(
             }.getOrDefault(fallbackTop to fallbackBottom)
         }
         return fallbackTop to fallbackBottom
+    }
+
+    private fun verticalInsets(
+        service: PhoneControlService,
+        wm: WindowManager,
+    ): Pair<Int, Int> {
+        val (top, baseBottom) = systemBarVerticalInsets(service, wm)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val imeBottom =
+                runCatching {
+                    wm.currentWindowMetrics.windowInsets.getInsets(WindowInsets.Type.ime()).bottom
+                }.getOrDefault(0)
+            return top to maxOf(baseBottom, imeBottom)
+        }
+        return top to baseBottom
     }
 
     private fun runOnMain(block: () -> Unit) {

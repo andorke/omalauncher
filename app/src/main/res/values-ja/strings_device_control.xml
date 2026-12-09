@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">仮想画面をテスト中…</string>
     <string name="device_control_test_vd_ok">仮想画面は正常です · %1$s</string>
     <string name="device_control_test_vd_failed">仮想画面のテストに失敗 · %1$s</string>
+    <string name="device_control_bubble_hide">隠す</string>
+    <string name="device_control_bubble_fullscreen">全画面</string>
+    <string name="device_control_viewer_minimize">最小化</string>
+    <string name="device_control_viewer_dock_toggle">操作パネルを切り替え</string>
 </resources>

@@ -74,6 +74,10 @@ internal interface VdSessionBridge {
 
     suspend fun manualKey(keyCode: Int): Boolean
 
+    fun setViewerVisible(visible: Boolean)
+
+    fun openChat()
+
     fun themeAccentRgb(): FloatArray
 }
 

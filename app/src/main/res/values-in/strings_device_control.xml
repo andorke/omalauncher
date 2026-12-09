@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">menguji layar virtual…</string>
     <string name="device_control_test_vd_ok">layar virtual berfungsi · %1$s</string>
     <string name="device_control_test_vd_failed">uji layar virtual gagal · %1$s</string>
+    <string name="device_control_bubble_hide">sembunyikan</string>
+    <string name="device_control_bubble_fullscreen">layar penuh</string>
+    <string name="device_control_viewer_minimize">perkecil</string>
+    <string name="device_control_viewer_dock_toggle">alih tampilan kontrol</string>
 </resources>

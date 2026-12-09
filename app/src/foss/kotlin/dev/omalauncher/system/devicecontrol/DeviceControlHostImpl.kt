@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import dev.omalauncher.MainActivity
 import dev.omalauncher.apps.AndroidAppCatalog
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.system.PhoneControlService
@@ -110,7 +111,12 @@ class DeviceControlHostImpl(
                     onStop = session::onUserStop,
                     onApproval = session::onUserApproval,
                     onAnswer = session::onUserAnswer,
+                    onOpenViewer = ::openViewer,
+                    onHandOff = { scope.launch { session.handOffToMainAndAwait() } },
+                    onOpenChat = ::openMainChat,
                 ),
+            framesFlow = framePump.frames,
+            displaySpecProvider = { virtualDisplayController.displaySpec },
             scope = scope,
         )
 
@@ -172,6 +178,10 @@ class DeviceControlHostImpl(
                         virtualDisplayController.key(keyCode)
                     }
                 }
+
+            override fun setViewerVisible(visible: Boolean) = overlayHost.setViewerVisible(visible)
+
+            override fun openChat() = openMainChat()
 
             override fun themeAccentRgb(): FloatArray = DeviceOverlayHost.defaultThemeAccentRgb()
         }
@@ -253,6 +263,14 @@ class DeviceControlHostImpl(
 
     override fun openViewer() {
         VdViewerActivity.open(appContext)
+    }
+
+    private fun openMainChat() {
+        val intent =
+            Intent(appContext, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+        runCatching { appContext.startActivity(intent) }
     }
 
     override suspend fun runDiagnostic(): DiagnosticResult {

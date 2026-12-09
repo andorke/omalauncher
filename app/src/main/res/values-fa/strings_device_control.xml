@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">در حال آزمایش صفحه مجازی…</string>
     <string name="device_control_test_vd_ok">صفحه مجازی کار می‌کند · %1$s</string>
     <string name="device_control_test_vd_failed">آزمایش صفحه مجازی ناموفق بود · %1$s</string>
+    <string name="device_control_bubble_hide">پنهان کردن</string>
+    <string name="device_control_bubble_fullscreen">تمام‌صفحه</string>
+    <string name="device_control_viewer_minimize">کوچک کردن</string>
+    <string name="device_control_viewer_dock_toggle">تغییر وضعیت کنترل‌ها</string>
 </resources>

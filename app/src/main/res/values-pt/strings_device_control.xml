@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">testando tela virtual…</string>
     <string name="device_control_test_vd_ok">a tela virtual funciona · %1$s</string>
     <string name="device_control_test_vd_failed">falha no teste da tela virtual · %1$s</string>
+    <string name="device_control_bubble_hide">ocultar</string>
+    <string name="device_control_bubble_fullscreen">tela cheia</string>
+    <string name="device_control_viewer_minimize">minimizar</string>
+    <string name="device_control_viewer_dock_toggle">alternar controles</string>
 </resources>

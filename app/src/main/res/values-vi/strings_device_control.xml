@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">đang kiểm tra màn hình ảo…</string>
     <string name="device_control_test_vd_ok">màn hình ảo hoạt động tốt · %1$s</string>
     <string name="device_control_test_vd_failed">kiểm tra màn hình ảo thất bại · %1$s</string>
+    <string name="device_control_bubble_hide">ẩn</string>
+    <string name="device_control_bubble_fullscreen">toàn màn hình</string>
+    <string name="device_control_viewer_minimize">thu nhỏ</string>
+    <string name="device_control_viewer_dock_toggle">bật/tắt điều khiển</string>
 </resources>

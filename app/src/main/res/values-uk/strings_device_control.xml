@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">перевірка віртуального екрана…</string>
     <string name="device_control_test_vd_ok">віртуальний екран працює · %1$s</string>
     <string name="device_control_test_vd_failed">помилка віртуального екрана · %1$s</string>
+    <string name="device_control_bubble_hide">сховати</string>
+    <string name="device_control_bubble_fullscreen">на весь екран</string>
+    <string name="device_control_viewer_minimize">згорнути</string>
+    <string name="device_control_viewer_dock_toggle">панель керування</string>
 </resources>

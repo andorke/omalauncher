@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">verifica schermo virtuale…</string>
     <string name="device_control_test_vd_ok">lo schermo virtuale funziona · %1$s</string>
     <string name="device_control_test_vd_failed">test schermo virtuale non riuscito · %1$s</string>
+    <string name="device_control_bubble_hide">nascondi</string>
+    <string name="device_control_bubble_fullscreen">schermo intero</string>
+    <string name="device_control_viewer_minimize">riduci a icona</string>
+    <string name="device_control_viewer_dock_toggle">mostra o nascondi controlli</string>
 </resources>

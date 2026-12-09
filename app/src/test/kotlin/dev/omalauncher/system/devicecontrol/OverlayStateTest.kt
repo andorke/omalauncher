@@ -1,6 +1,8 @@
 package dev.omalauncher.system.devicecontrol
 
 import dev.omalauncher.system.devicecontrol.overlay.BubbleSnap
+import dev.omalauncher.system.devicecontrol.overlay.DismissTarget
+import dev.omalauncher.system.devicecontrol.overlay.DismissTargetZone
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeShaders
 import dev.omalauncher.system.devicecontrol.overlay.OverlayHostPlanner
 import dev.omalauncher.system.devicecontrol.overlay.VirtualScreenLaunchOverlayView
@@ -242,8 +244,32 @@ class OverlayStateTest {
             )
         assertFalse(vdProcessing.triggerVirtualLaunch)
         assertFalse(vdProcessing.mountMainEdge)
-        assertFalse(vdProcessing.mountBubble)
+        assertTrue(vdProcessing.mountBubble)
         assertFalse(vdProcessing.mountConfirm)
+
+        val vdViewerOpen =
+            planner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.Processing,
+                    step = 2,
+                ),
+                viewerVisible = true,
+            )
+        assertFalse(vdViewerOpen.mountBubble)
+
+        val vdDismissed =
+            planner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.Processing,
+                    step = 2,
+                ),
+                bubbleDismissed = true,
+            )
+        assertFalse(vdDismissed.mountBubble)
 
         val vdHeld =
             planner.plan(
@@ -258,6 +284,7 @@ class OverlayStateTest {
         assertFalse(vdHeld.triggerVirtualLaunch)
         assertFalse(vdHeld.cancelVirtualLaunch)
         assertFalse(vdHeld.mountMainEdge)
+        assertTrue(vdHeld.mountBubble)
 
         val vdResumedFromHold =
             planner.plan(
@@ -348,6 +375,18 @@ class OverlayStateTest {
         assertFalse(mainExit.mountBubble)
         assertFalse(mainExit.mountConfirm)
         assertTrue(mainExit.fadeOutMainEdge)
+    }
+
+    @Test
+    fun dismissTargetZoneDetectsHideStopAndMiss() {
+        val density = 3f
+        val (hideCenter, stopCenter) = DismissTargetZone.centers(1080, 2400, density, 80)
+        val hitHide = DismissTargetZone.hitTest(hideCenter.first, hideCenter.second, 1080, 2400, density, 80)
+        assertEquals(DismissTarget.Hide, hitHide.target)
+        val hitStop = DismissTargetZone.hitTest(stopCenter.first, stopCenter.second, 1080, 2400, density, 80)
+        assertEquals(DismissTarget.Stop, hitStop.target)
+        val miss = DismissTargetZone.hitTest(540f, 1200f, 1080, 2400, density, 80)
+        assertEquals(DismissTarget.None, miss.target)
     }
 
     @Test

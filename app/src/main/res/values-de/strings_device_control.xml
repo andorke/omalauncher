@@ -72,4 +72,8 @@
     <string name="device_control_testing_vd">teste virtuellen bildschirm…</string>
     <string name="device_control_test_vd_ok">virtueller bildschirm läuft · %1$s</string>
     <string name="device_control_test_vd_failed">test des virtuellen bildschirms fehlgeschlagen · %1$s</string>
+    <string name="device_control_bubble_hide">ausblenden</string>
+    <string name="device_control_bubble_fullscreen">vollbild</string>
+    <string name="device_control_viewer_minimize">minimieren</string>
+    <string name="device_control_viewer_dock_toggle">steuerung umschalten</string>
 </resources>
