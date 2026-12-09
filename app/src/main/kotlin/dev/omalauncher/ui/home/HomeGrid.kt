@@ -880,7 +880,7 @@ internal fun HomeGrid(
                                 val isDeckHere = deckPage != null && deckSlot != null && deckGrid != null && page == deckPage && !full(page)
                                 Box(Modifier.width(with(density) { g.width.toDp() }).fillMaxHeight()) {
                                     if (!isDeckHere || deckMode != AgentDeckMode.Full) {
-                                        TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen(), selected, tile, actions, onNoRoom, invite)
+                                        TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen(), selected, tile, actions, onNoRoom, invite, deckHere = isDeckHere)
                                     }
                                     if (isDeckHere) {
                                         val deckW = (width - pad.left - pad.right).coerceAtLeast(1)
@@ -970,6 +970,14 @@ private const val REORDER_MS = 250L
 /** Launcher3's ON_EXIT_CLOSE_DELAY. */
 private const val FOLDER_EXIT_MS = 400L
 
+internal fun shouldShowPageInvite(
+    page: Int,
+    hasVisibleItems: Boolean,
+    carrying: Boolean,
+    emptyPageRight: Boolean,
+    deckHere: Boolean,
+): Boolean = !hasVisibleItems && !carrying && !deckHere && page > FACE_PAGE && (emptyPageRight || page == 1)
+
 @Composable
 private fun TiledPage(
     page: Int,
@@ -983,6 +991,7 @@ private fun TiledPage(
     actions: @Composable (HomeItem) -> Unit,
     onNoRoom: (HomeItem) -> Unit,
     invite: @Composable () -> Unit,
+    deckHere: Boolean = false,
 ) {
     val density = LocalDensity.current
     val carried = arrange.carry?.item?.key
@@ -1017,7 +1026,7 @@ private fun TiledPage(
                         style = Mono,
                     )
                 }
-            } else if (page > FACE_PAGE && (LauncherStyle.emptyPageRight || page == 1)) {
+            } else if (shouldShowPageInvite(page, hasVisibleItems = false, carrying = false, emptyPageRight = LauncherStyle.emptyPageRight, deckHere = deckHere)) {
                 invite()
             }
         }

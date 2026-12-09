@@ -1,6 +1,8 @@
 package dev.omalauncher.ui.home
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PagerPagesTest {
@@ -59,5 +61,19 @@ class PagerPagesTest {
     @Test fun homeBeyondThePagesIsTheLastOne() {
         assertEquals(2, homePageIn(listOf(1, 2), 9))
         assertEquals(0, homePageIn(listOf(-1, 0), 1))
+    }
+
+    @Test fun pageInviteNeverShowsBehindAgentDeck() {
+        assertFalse(shouldShowPageInvite(page = 1, hasVisibleItems = false, carrying = false, emptyPageRight = true, deckHere = true))
+        assertFalse(shouldShowPageInvite(page = 1, hasVisibleItems = false, carrying = false, emptyPageRight = false, deckHere = true))
+    }
+
+    @Test fun pageInviteStaysAvailableWithoutDeckAndStaysHiddenOnLeftPage() {
+        assertTrue(shouldShowPageInvite(page = 1, hasVisibleItems = false, carrying = false, emptyPageRight = false, deckHere = false))
+        assertTrue(shouldShowPageInvite(page = 2, hasVisibleItems = false, carrying = false, emptyPageRight = true, deckHere = false))
+        assertFalse(shouldShowPageInvite(page = 2, hasVisibleItems = false, carrying = false, emptyPageRight = false, deckHere = false))
+        assertFalse(shouldShowPageInvite(page = 0, hasVisibleItems = false, carrying = false, emptyPageRight = true, deckHere = false))
+        assertFalse(shouldShowPageInvite(page = 1, hasVisibleItems = true, carrying = false, emptyPageRight = true, deckHere = false))
+        assertFalse(shouldShowPageInvite(page = 1, hasVisibleItems = false, carrying = true, emptyPageRight = true, deckHere = false))
     }
 }
