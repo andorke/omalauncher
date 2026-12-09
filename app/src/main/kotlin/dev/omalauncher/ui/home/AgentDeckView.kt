@@ -159,6 +159,7 @@ import dev.ai.elements.ui.voice.speakableText
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.shellQuote
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
@@ -169,6 +170,7 @@ import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.Symbol
+import dev.omalauncher.ui.VirtualScreenLiveChip
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
 import dev.omalauncher.ui.home.openui.DeckOpenUiMotion
@@ -464,6 +466,7 @@ fun AgentDeckView(
     onSwipeDownShade: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     imeOverlapPx: () -> Int = { 0 },
+    deviceControl: DeviceControlHost? = runtime.deviceControl,
 ) {
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
@@ -544,6 +547,11 @@ fun AgentDeckView(
                     )
                 }
             }
+
+            VirtualScreenLiveChip(
+                deviceControl = deviceControl,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            )
 
             Surface(
                 modifier =

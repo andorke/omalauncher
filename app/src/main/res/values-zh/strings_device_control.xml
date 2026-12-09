@@ -33,6 +33,7 @@
     <string name="device_control_take_control">接管控制</string>
     <string name="device_control_keyboard">键盘</string>
     <string name="device_control_input_hint">输入要发送到虚拟屏幕的文本</string>
+    <string name="device_control_enter">回车</string>
     <string name="device_control_back">返回</string>
     <string name="device_control_waiting_frame">正在等待虚拟屏幕画面…</string>
     <string name="device_control_manual_banner">手动控制 · 在镜像画面上点按或滑动</string>

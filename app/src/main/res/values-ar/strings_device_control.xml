@@ -33,6 +33,7 @@
     <string name="device_control_take_control">تولي التحكم</string>
     <string name="device_control_keyboard">لوحة المفاتيح</string>
     <string name="device_control_input_hint">اكتب نصًا للشاشة الافتراضية</string>
+    <string name="device_control_enter">إدخال</string>
     <string name="device_control_back">رجوع</string>
     <string name="device_control_waiting_frame">بانتظار الشاشة الافتراضية…</string>
     <string name="device_control_manual_banner">تحكم يدوي · انقر أو اسحب على العرض</string>

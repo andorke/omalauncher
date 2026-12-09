@@ -18,7 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -31,6 +33,11 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.ShizukuHost
 import dev.omalauncher.system.declares
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
+import dev.omalauncher.system.devicecontrol.DeviceControlSettings
+import dev.omalauncher.system.devicecontrol.DiagnosticResult
+import dev.omalauncher.system.devicecontrol.DisplayMode
+import dev.omalauncher.system.devicecontrol.OverlayPalette
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.ui.ActionsRow
 import dev.omalauncher.ui.BracketAction
@@ -38,12 +45,14 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.OverlayPanel
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.ReadingWidth
+import dev.omalauncher.ui.SectionLabel
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.appDetails
 import dev.omalauncher.ui.card
 import dev.omalauncher.ui.rememberAskPermission
 import dev.omalauncher.widgets.runtime.PhoneCalls
 import dev.omalauncher.widgets.runtime.VoipCalls
+import kotlinx.coroutines.launch
 
 private class Permission(
     @StringRes val title: Int,
@@ -58,6 +67,7 @@ private class Permission(
 fun PermissionsScreen(
     runtime: Runtime,
     onDismiss: () -> Unit,
+    deviceControl: DeviceControlHost? = runtime.deviceControl,
 ) {
     val context = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
@@ -272,6 +282,190 @@ fun PermissionsScreen(
             if (runtime.bootstrap.wanted) PhoneFoldersRow(runtime.phoneFolders)
             BasicText(stringResource(R.string.permissions_note), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
             for (row in rows) PermissionRow(row)
+            if (deviceControl?.available == true) {
+                DeviceControlSettingsSection(
+                    deviceControl = deviceControl,
+                    phoneControlEnabled = phoneControl.enabled(),
+                    shizukuReady = shizuku.ready(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceControlSettingsSection(
+    deviceControl: DeviceControlHost,
+    phoneControlEnabled: Boolean,
+    shizukuReady: Boolean,
+) {
+    val context = LocalContext.current
+    val settings = remember(context) { DeviceControlSettings(context) }
+    val scope = rememberCoroutineScope()
+
+    var displayMode by remember(settings) { mutableStateOf(settings.displayMode) }
+    var confirmSensitive by remember(settings) { mutableStateOf(settings.confirmSensitive) }
+    var overlayPalette by remember(settings) { mutableStateOf(settings.overlayPalette) }
+    var maxSteps by remember(settings) { mutableIntStateOf(settings.maxSteps) }
+    var diagRunning by remember { mutableStateOf(false) }
+    var diagResult by remember { mutableStateOf<DiagnosticResult?>(null) }
+
+    val sdk = Build.VERSION.SDK_INT
+    val readinessText =
+        when {
+            sdk < Build.VERSION_CODES.R -> stringResource(R.string.device_control_status_unsupported_api)
+            !phoneControlEnabled -> stringResource(R.string.device_control_status_needs_a11y)
+            sdk >= Build.VERSION_CODES.TIRAMISU && shizukuReady -> stringResource(R.string.device_control_status_ready)
+            else -> stringResource(R.string.device_control_status_main_only)
+        }
+    val readinessColor =
+        when {
+            sdk < Build.VERSION_CODES.R || !phoneControlEnabled -> Palette.muted
+            sdk >= Build.VERSION_CODES.TIRAMISU && shizukuReady -> Palette.green
+            else -> Palette.accent
+        }
+
+    SectionLabel(stringResource(R.string.device_control_settings_title))
+    BasicText(
+        stringResource(R.string.device_control_settings_subtitle),
+        style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+    )
+
+    Column(Modifier.card()) {
+        BasicText(readinessText, style = Mono.copy(color = readinessColor, fontSize = TextSize.Small))
+    }
+
+    val toggleMode = {
+        val next = if (displayMode == DisplayMode.Main) DisplayMode.Auto else DisplayMode.Main
+        displayMode = next
+        settings.displayMode = next
+    }
+    val modeLabel =
+        stringResource(
+            if (displayMode == DisplayMode.Main) {
+                R.string.device_control_mode_main
+            } else {
+                R.string.device_control_mode_auto
+            },
+        )
+    ActionsRow(
+        Modifier.card(onClick = toggleMode),
+        actions = {
+            BracketAction(modeLabel, Palette.accent, onClick = toggleMode)
+        },
+    ) {
+        BasicText(stringResource(R.string.device_control_display_mode), style = Mono.copy(fontSize = TextSize.Item))
+    }
+
+    SwitchRow(
+        title = stringResource(R.string.device_control_confirm_sensitive),
+        status = stringResource(R.string.device_control_confirm_sensitive_desc),
+        on = confirmSensitive,
+        turnOn = {
+            confirmSensitive = true
+            settings.confirmSensitive = true
+        },
+        turnOff = {
+            confirmSensitive = false
+            settings.confirmSensitive = false
+        },
+    )
+
+    val togglePalette = {
+        val next = if (overlayPalette == OverlayPalette.Aurora) OverlayPalette.Theme else OverlayPalette.Aurora
+        overlayPalette = next
+        settings.overlayPalette = next
+    }
+    val paletteLabel =
+        stringResource(
+            if (overlayPalette == OverlayPalette.Aurora) {
+                R.string.device_control_palette_aurora
+            } else {
+                R.string.device_control_palette_theme
+            },
+        )
+    ActionsRow(
+        Modifier.card(onClick = togglePalette),
+        actions = {
+            BracketAction(paletteLabel, Palette.accent, onClick = togglePalette)
+        },
+    ) {
+        BasicText(stringResource(R.string.device_control_palette), style = Mono.copy(fontSize = TextSize.Item))
+    }
+
+    ActionsRow(
+        Modifier.card(),
+        actions = {
+            BracketAction(
+                "-",
+                if (maxSteps > DeviceControlSettings.MIN_STEPS) Palette.accent else Palette.muted,
+            ) {
+                val next = (maxSteps - 5).coerceIn(DeviceControlSettings.MIN_STEPS, DeviceControlSettings.MAX_STEPS)
+                maxSteps = next
+                settings.maxSteps = next
+            }
+            BracketAction(
+                "+",
+                if (maxSteps < DeviceControlSettings.MAX_STEPS) Palette.accent else Palette.muted,
+            ) {
+                val next = (maxSteps + 5).coerceIn(DeviceControlSettings.MIN_STEPS, DeviceControlSettings.MAX_STEPS)
+                maxSteps = next
+                settings.maxSteps = next
+            }
+        },
+    ) {
+        Column {
+            BasicText(stringResource(R.string.device_control_max_steps), style = Mono.copy(fontSize = TextSize.Item))
+            BasicText(
+                stringResource(R.string.device_control_max_steps_value, maxSteps),
+                style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small),
+            )
+        }
+    }
+
+    val runDiag: () -> Unit = {
+        if (!diagRunning) {
+            diagRunning = true
+            diagResult = null
+            scope.launch {
+                val result = deviceControl.runDiagnostic()
+                diagResult = result
+                diagRunning = false
+            }
+        }
+    }
+    val diagStatusText =
+        when {
+            diagRunning -> stringResource(R.string.device_control_testing_vd)
+            diagResult != null -> {
+                val res = diagResult!!
+                stringResource(
+                    if (res.ok) R.string.device_control_test_vd_ok else R.string.device_control_test_vd_failed,
+                    res.detail,
+                )
+            }
+            else -> readinessText
+        }
+    val diagStatusColor =
+        when {
+            diagRunning -> Palette.accent
+            diagResult?.ok == true -> Palette.green
+            diagResult != null -> Palette.red
+            else -> Palette.muted
+        }
+    ActionsRow(
+        Modifier.card(onClick = runDiag),
+        actions = {
+            BracketAction(
+                stringResource(if (diagRunning) R.string.device_control_testing_vd else R.string.device_control_test_vd),
+                if (diagRunning) Palette.muted else Palette.accent,
+                onClick = runDiag,
+            )
+        },
+    ) {
+        Column {
+            BasicText(stringResource(R.string.device_control_test_vd), style = Mono.copy(fontSize = TextSize.Item))
+            BasicText(diagStatusText, style = Mono.copy(color = diagStatusColor, fontSize = TextSize.Small))
         }
     }
 }

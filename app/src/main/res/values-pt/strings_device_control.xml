@@ -33,6 +33,7 @@
     <string name="device_control_take_control">assumir controle</string>
     <string name="device_control_keyboard">teclado</string>
     <string name="device_control_input_hint">digite texto para a tela virtual</string>
+    <string name="device_control_enter">enter</string>
     <string name="device_control_back">voltar</string>
     <string name="device_control_waiting_frame">aguardando tela virtual…</string>
     <string name="device_control_manual_banner">controle manual · toque ou deslize no espelho</string>

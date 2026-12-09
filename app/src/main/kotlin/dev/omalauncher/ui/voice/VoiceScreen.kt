@@ -142,6 +142,7 @@ import androidx.compose.ui.unit.max as maxDp
 import androidx.compose.ui.unit.min as minDp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.omalauncher.system.AppLanguage
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.R
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.JobState
@@ -182,6 +183,7 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
+import dev.omalauncher.ui.VirtualScreenLiveChip
 import dev.omalauncher.ui.card
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.AgentDeckStatusBar
@@ -208,6 +210,7 @@ fun VoiceScreen(
     opens: Int,
     shown: Boolean,
     onExit: () -> Unit,
+    deviceControl: DeviceControlHost? = runtime.deviceControl,
 ) {
     val context = LocalContext.current
     val session = runtime.voice
@@ -418,6 +421,11 @@ fun VoiceScreen(
                     }
                 }
             }
+
+            VirtualScreenLiveChip(
+                deviceControl = deviceControl,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            )
 
             if (installing != null) {
                 val state = session.installState

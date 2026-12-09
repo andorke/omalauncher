@@ -1,0 +1,234 @@
+package dev.omalauncher.system.devicecontrol
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+
+class VdViewerMappingTest {
+    @Test
+    fun mirrorTapMapsLinearlyToVirtualDisplaySpec() {
+        val (dx, dy) =
+            VdCoordinateMapper.toDisplay(
+                tapX = 540f,
+                tapY = 1200f,
+                viewW = 1080,
+                viewH = 2400,
+                displayW = 1280,
+                displayH = 2856,
+            )
+        assertEquals(640, dx)
+        assertEquals(1428, dy)
+    }
+
+    @Test
+    fun linearMappingClampsEdgesAndHandlesInvalidDimensions() {
+        assertEquals(0 to 0, VdCoordinateMapper.toDisplay(-20f, -10f, 1080, 2400, 1280, 2856))
+        assertEquals(1279 to 2855, VdCoordinateMapper.toDisplay(1080f, 2400f, 1080, 2400, 1280, 2856))
+        assertEquals(1279 to 2855, VdCoordinateMapper.toDisplay(5000f, 5000f, 1080, 2400, 1280, 2856))
+        assertEquals(0 to 0, VdCoordinateMapper.toDisplay(100f, 100f, 0, 2400, 1280, 2856))
+        assertEquals(0 to 0, VdCoordinateMapper.toDisplay(100f, 100f, 1080, 0, 1280, 2856))
+        assertEquals(0 to 0, VdCoordinateMapper.toDisplay(100f, 100f, 1080, 2400, 0, 2856))
+    }
+
+    @Test
+    fun fitRectCentersHorizontalLetterboxForTallDisplayInWideView() {
+        val rect = VdCoordinateMapper.fitRect(viewW = 2000, viewH = 1000, displayW = 1000, displayH = 2000)
+        assertEquals(750f, rect.left, 0.01f)
+        assertEquals(0f, rect.top, 0.01f)
+        assertEquals(500f, rect.width, 0.01f)
+        assertEquals(1000f, rect.height, 0.01f)
+    }
+
+    @Test
+    fun fitRectCentersVerticalLetterboxForWideDisplayInTallView() {
+        val rect = VdCoordinateMapper.fitRect(viewW = 1000, viewH = 2000, displayW = 2000, displayH = 1000)
+        assertEquals(0f, rect.left, 0.01f)
+        assertEquals(750f, rect.top, 0.01f)
+        assertEquals(1000f, rect.width, 0.01f)
+        assertEquals(500f, rect.height, 0.01f)
+    }
+
+    @Test
+    fun fittedTapMapsCenterAndRejectsLetterboxUnlessClamped() {
+        val center =
+            VdCoordinateMapper.toDisplayFitted(
+                tapX = 1000f,
+                tapY = 500f,
+                viewW = 2000,
+                viewH = 1000,
+                displayW = 1000,
+                displayH = 2000,
+            )
+        assertEquals(500 to 1000, center)
+
+        val leftBar =
+            VdCoordinateMapper.toDisplayFitted(
+                tapX = 200f,
+                tapY = 500f,
+                viewW = 2000,
+                viewH = 1000,
+                displayW = 1000,
+                displayH = 2000,
+                clampOutside = false,
+            )
+        assertNull(leftBar)
+
+        val leftBarClamped =
+            VdCoordinateMapper.toDisplayFitted(
+                tapX = 200f,
+                tapY = 500f,
+                viewW = 2000,
+                viewH = 1000,
+                displayW = 1000,
+                displayH = 2000,
+                clampOutside = true,
+            )
+        assertEquals(0 to 1000, leftBarClamped)
+
+        val rightBarClamped =
+            VdCoordinateMapper.toDisplayFitted(
+                tapX = 1900f,
+                tapY = 500f,
+                viewW = 2000,
+                viewH = 1000,
+                displayW = 1000,
+                displayH = 2000,
+                clampOutside = true,
+            )
+        assertEquals(999 to 1000, rightBarClamped)
+
+        val topBar =
+            VdCoordinateMapper.toDisplayFitted(
+                tapX = 500f,
+                tapY = 100f,
+                viewW = 1000,
+                viewH = 2000,
+                displayW = 2000,
+                displayH = 1000,
+                clampOutside = false,
+            )
+        assertNull(topBar)
+
+        val bottomBarClamped =
+            VdCoordinateMapper.toDisplayFitted(
+                tapX = 500f,
+                tapY = 1900f,
+                viewW = 1000,
+                viewH = 2000,
+                displayW = 2000,
+                displayH = 1000,
+                clampOutside = true,
+            )
+        assertEquals(1000 to 999, bottomBarClamped)
+    }
+
+    @Test
+    fun fittedViewRoundTripMatchesDisplayCoordinatesWithZeroDrift() {
+        val cases =
+            listOf(
+                listOf(1080, 2400, 1280, 2856),
+                listOf(2400, 1080, 1280, 2856),
+                listOf(1080, 1920, 1440, 3120),
+            )
+        for (c in cases) {
+            val viewW = c[0]
+            val viewH = c[1]
+            val displayW = c[2]
+            val displayH = c[3]
+            val rect = VdCoordinateMapper.fitRect(viewW, viewH, displayW, displayH)
+            val points =
+                listOf(
+                    0 to 0,
+                    displayW / 4 to displayH / 3,
+                    displayW / 2 to displayH / 2,
+                    (displayW * 3) / 4 to (displayH * 4) / 5,
+                    displayW - 1 to displayH - 1,
+                )
+            for ((dx, dy) in points) {
+                val mappedView = VdCoordinateMapper.toViewFitted(dx.toFloat(), dy.toFloat(), viewW, viewH, displayW, displayH)
+                assertNotNull(mappedView)
+                val (vx, vy) = mappedView!!
+                assertTrue(rect.contains(vx, vy))
+                val roundTrip = VdCoordinateMapper.toDisplayFitted(vx, vy, viewW, viewH, displayW, displayH)
+                assertNotNull(roundTrip)
+                val (rx, ry) = roundTrip!!
+                assertTrue("x drift for ($dx,$dy) -> ($rx,$ry)", abs(dx - rx) <= 1)
+                assertTrue("y drift for ($dx,$dy) -> ($rx,$ry)", abs(dy - ry) <= 1)
+            }
+        }
+    }
+
+    @Test
+    fun notificationPlannerDistinguishesProgressPausedAndAlertStates() {
+        assertFalse(VdNotificationPlanner.plan(DeviceSessionUiState()).active)
+        assertFalse(
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Main, phase = OverlayPhase.Processing),
+            ).active,
+        )
+        assertFalse(
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Exit),
+            ).active,
+        )
+
+        val idlePlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Invocation, step = 0),
+            )
+        assertTrue(idlePlan.active)
+        assertEquals(VdNotificationKind.Idle, idlePlan.kind)
+        assertNull(idlePlan.alertWaitId)
+
+        val stepPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Processing, step = 4),
+            )
+        assertTrue(stepPlan.active)
+        assertEquals(VdNotificationKind.Step, stepPlan.kind)
+        assertEquals(4, stepPlan.step)
+        assertNull(stepPlan.alertWaitId)
+
+        val pausedPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Manual, paused = true, step = 3),
+            )
+        assertTrue(pausedPlan.active)
+        assertEquals(VdNotificationKind.Paused, pausedPlan.kind)
+        assertNull(pausedPlan.alertWaitId)
+
+        val approval = PendingApproval(waitId = "w-1-1", label = "Pay $12", appPackage = "com.shop", isVirtual = true)
+        val approvalPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.AwaitingUser,
+                    step = 5,
+                    pendingApproval = approval,
+                ),
+            )
+        assertTrue(approvalPlan.active)
+        assertEquals(VdNotificationKind.Approval, approvalPlan.kind)
+        assertEquals("w-1-1", approvalPlan.alertWaitId)
+
+        val question = PendingQuestion(waitId = "w-1-2", question = "Which milk?")
+        val questionPlan =
+            VdNotificationPlanner.plan(
+                DeviceSessionUiState(
+                    active = true,
+                    mode = DisplayMode.Virtual,
+                    phase = OverlayPhase.AwaitingUser,
+                    step = 6,
+                    pendingQuestion = question,
+                ),
+            )
+        assertTrue(questionPlan.active)
+        assertEquals(VdNotificationKind.Question, questionPlan.kind)
+        assertEquals("w-1-2", questionPlan.alertWaitId)
+    }
+}

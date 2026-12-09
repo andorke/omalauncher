@@ -33,6 +33,7 @@
     <string name="device_control_take_control">操作を引き継ぐ</string>
     <string name="device_control_keyboard">キーボード</string>
     <string name="device_control_input_hint">仮想画面に入力するテキスト</string>
+    <string name="device_control_enter">決定</string>
     <string name="device_control_back">戻る</string>
     <string name="device_control_waiting_frame">仮想画面を待機中…</string>
     <string name="device_control_manual_banner">手動操作中 · ミラーをタップまたはスワイプ</string>

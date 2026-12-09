@@ -33,6 +33,7 @@
     <string name="device_control_take_control">take control</string>
     <string name="device_control_keyboard">keyboard</string>
     <string name="device_control_input_hint">type text for virtual screen</string>
+    <string name="device_control_enter">enter</string>
     <string name="device_control_back">back</string>
     <string name="device_control_waiting_frame">waiting for virtual screen…</string>
     <string name="device_control_manual_banner">manual control · tap or swipe on the mirror</string>

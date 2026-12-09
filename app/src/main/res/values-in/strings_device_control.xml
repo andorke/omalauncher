@@ -33,6 +33,7 @@
     <string name="device_control_take_control">ambil alih</string>
     <string name="device_control_keyboard">papan ketik</string>
     <string name="device_control_input_hint">ketik teks untuk layar virtual</string>
+    <string name="device_control_enter">enter</string>
     <string name="device_control_back">kembali</string>
     <string name="device_control_waiting_frame">menunggu layar virtual…</string>
     <string name="device_control_manual_banner">kontrol manual · ketuk atau geser di cermin</string>

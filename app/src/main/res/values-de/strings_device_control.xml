@@ -33,6 +33,7 @@
     <string name="device_control_take_control">übernehmen</string>
     <string name="device_control_keyboard">tastatur</string>
     <string name="device_control_input_hint">text für virtuellen bildschirm eingeben</string>
+    <string name="device_control_enter">enter</string>
     <string name="device_control_back">zurück</string>
     <string name="device_control_waiting_frame">warte auf virtuellen bildschirm…</string>
     <string name="device_control_manual_banner">manuelle steuerung · tipp oder wisch auf dem spiegelbild</string>

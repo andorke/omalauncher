@@ -406,6 +406,8 @@ class DeviceControlSession internal constructor(
 
     fun activeDisplayId(): Int? = synchronized(stateLock) { activeSession?.displayId }
 
+    fun hasActiveSession(): Boolean = synchronized(stateLock) { activeSession != null }
+
     internal fun hasActiveWaiter(): Boolean = synchronized(stateLock) { activeSession?.pendingWait?.activeWaiter == true }
 
     override suspend fun start(
@@ -810,6 +812,32 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 val current = activeSession ?: return
                 detachForStopLocked(current, evacuate = false)
+                true
+            }
+        if (detached) {
+            launchDrainPendingTeardowns()
+        }
+    }
+
+    fun onUserHandOffToMain() {
+        val hasPendingApproval =
+            synchronized(stateLock) {
+                activeSession?.pendingWait?.reason == WaitReason.Approval
+            }
+        if (hasPendingApproval) {
+            onUserApproval(ApprovalOutcome.HandOffToMain)
+            return
+        }
+        val detached =
+            synchronized(stateLock) {
+                val current = activeSession ?: return
+                val evacuate = current.mode == DisplayMode.Virtual
+                detachForStopLocked(
+                    session = current,
+                    evacuate = evacuate,
+                    waitResolution = WaitResolution.HandedOffToUser,
+                    terminatedReply = handedOffReply(current.id, evacuate),
+                )
                 true
             }
         if (detached) {
@@ -1555,6 +1583,18 @@ class DeviceControlSession internal constructor(
                 }
                 stoppedByUserReply()
             }
+            WaitResolution.HandedOffToUser -> {
+                val evacuate = session.mode == DisplayMode.Virtual
+                synchronized(stateLock) {
+                    if (lastTerminatedOutcome?.waitId == pending.waitId) {
+                        lastTerminatedOutcome = null
+                    }
+                }
+                withContext(NonCancellable) {
+                    drainPendingTeardowns()
+                }
+                handedOffReply(session.id, evacuated = evacuate)
+            }
             is WaitResolution.Approval -> {
                 when (resolution.outcome) {
                     ApprovalOutcome.Allow -> {
@@ -1681,6 +1721,8 @@ class DeviceControlSession internal constructor(
         session: ActiveSession,
         evacuate: Boolean,
         recordWaitOutcome: Boolean = true,
+        waitResolution: WaitResolution = WaitResolution.StoppedByUser,
+        terminatedReply: SessionReply = stoppedByUserReply(),
     ): ActiveSession {
         updateUiLocked(session) {
             copy(
@@ -1703,10 +1745,10 @@ class DeviceControlSession internal constructor(
                     TerminatedWaitOutcome(
                         sessionId = session.id,
                         waitId = pending.waitId,
-                        reply = stoppedByUserReply(),
+                        reply = terminatedReply,
                     )
             }
-            completeWaitLocked(pending, WaitResolution.StoppedByUser)
+            completeWaitLocked(pending, waitResolution)
         }
         enqueueTeardownLocked(session, evacuate)
         return session
@@ -1957,6 +1999,8 @@ class DeviceControlSession internal constructor(
         data object Resumed : WaitResolution
 
         data object StoppedByUser : WaitResolution
+
+        data object HandedOffToUser : WaitResolution
     }
 
     private enum class WaitReason(

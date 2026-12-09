@@ -33,6 +33,7 @@
     <string name="device_control_take_control">tiếp quản</string>
     <string name="device_control_keyboard">bàn phím</string>
     <string name="device_control_input_hint">nhập văn bản cho màn hình ảo</string>
+    <string name="device_control_enter">enter</string>
     <string name="device_control_back">quay lại</string>
     <string name="device_control_waiting_frame">đang chờ màn hình ảo…</string>
     <string name="device_control_manual_banner">điều khiển thủ công · chạm hoặc vuốt trên màn hình phản chiếu</string>

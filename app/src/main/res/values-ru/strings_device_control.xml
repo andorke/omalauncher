@@ -33,6 +33,7 @@
     <string name="device_control_take_control">взять управление</string>
     <string name="device_control_keyboard">клавиатура</string>
     <string name="device_control_input_hint">введите текст для виртуального экрана</string>
+    <string name="device_control_enter">ввод</string>
     <string name="device_control_back">назад</string>
     <string name="device_control_waiting_frame">ожидание кадра виртуального экрана…</string>
     <string name="device_control_manual_banner">ручное управление · нажимайте и листайте на зеркале</string>

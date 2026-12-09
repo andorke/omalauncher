@@ -33,6 +33,7 @@
     <string name="device_control_take_control">prendre la main</string>
     <string name="device_control_keyboard">clavier</string>
     <string name="device_control_input_hint">saisis le texte pour l\'écran virtuel</string>
+    <string name="device_control_enter">entrée</string>
     <string name="device_control_back">retour</string>
     <string name="device_control_waiting_frame">en attente de l\'écran virtuel…</string>
     <string name="device_control_manual_banner">contrôle manuel · appuie ou glisse sur le miroir</string>

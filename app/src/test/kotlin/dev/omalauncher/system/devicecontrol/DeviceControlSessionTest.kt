@@ -856,6 +856,64 @@ class DeviceControlSessionTest {
             }
         }
 
+    @Test
+    fun handOffToMainWithoutPendingApprovalEvacuatesVirtualDisplay() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        timings = SessionTimings(idleTimeoutMs = 0L),
+                    )
+                startVirtual(session)
+                assertTrue(session.hasActiveSession())
+
+                session.onUserHandOffToMain()
+                awaitUntil { backend.teardowns.size == 1 && !session.uiState.value.active }
+
+                assertEquals(listOf(true), backend.teardowns)
+                assertFalse(session.hasActiveSession())
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun handOffToMainWhileWaitingQuestionReturnsHandedOffReplyAndEvacuates() =
+        runBlocking {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        timings = SessionTimings(longPollMs = 5_000L, approvalTimeoutMs = 15_000L, idleTimeoutMs = 0L),
+                    )
+                val sid = startVirtual(session)
+
+                val askDeferred = async { session.askUser(sid, "Confirm delivery address?") }
+                awaitUntil { session.uiState.value.pendingQuestion != null && session.hasActiveWaiter() }
+
+                session.onUserHandOffToMain()
+                val reply = askDeferred.await()
+
+                assertTrue(reply.ok)
+                val json = JSONObject(reply.jsonPayload)
+                assertEquals("handed_off_to_user", json.getString("status"))
+                assertTrue(json.getBoolean("evacuated"))
+                assertEquals(listOf(true), backend.teardowns)
+                assertFalse(session.uiState.value.active)
+            } finally {
+                scope.cancel()
+            }
+        }
+
     private suspend fun startVirtual(session: DeviceControlSession): String {
         val reply = session.start("pid-1", "test goal", DisplayMode.Auto)
         assertTrue(reply.ok)

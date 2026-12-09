@@ -74,6 +74,9 @@ import dev.omalauncher.assistant.TaskSourceType
 import dev.omalauncher.assistant.TaskWakeScheduler
 import dev.omalauncher.assistant.WorkManagerTaskWakeBackend
 import dev.omalauncher.system.postNotification
+import dev.omalauncher.system.ShizukuHost
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
+import dev.omalauncher.system.devicecontrol.DeviceControlHostImpl
 import dev.omalauncher.voice.AgentConnectionFactory
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.Speaker
@@ -241,6 +244,16 @@ class Runtime(
             dev.omalauncher.system.PhoneControlHost(context),
             dev.omalauncher.system.ShizukuHost(context),
             scope,
+        )
+    }
+
+    val deviceControl: DeviceControlHost by lazy {
+        DeviceControlHostImpl(
+            context = context,
+            proot = proot,
+            shizuku = ShizukuHost(context),
+            androidApps = androidApps,
+            scope = scope,
         )
     }
 

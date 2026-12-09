@@ -33,6 +33,7 @@
     <string name="device_control_take_control">در دست گرفتن کنترل</string>
     <string name="device_control_keyboard">صفحه‌کلید</string>
     <string name="device_control_input_hint">متن را برای صفحه مجازی بنویسید</string>
+    <string name="device_control_enter">ورود</string>
     <string name="device_control_back">بازگشت</string>
     <string name="device_control_waiting_frame">در انتظار صفحه مجازی…</string>
     <string name="device_control_manual_banner">کنترل دستی · روی تصویر لمس کنید یا بکشید</string>

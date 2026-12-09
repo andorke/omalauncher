@@ -33,6 +33,7 @@
     <string name="device_control_take_control">перехопити керування</string>
     <string name="device_control_keyboard">клавіатура</string>
     <string name="device_control_input_hint">введіть текст для віртуального екрана</string>
+    <string name="device_control_enter">введення</string>
     <string name="device_control_back">назад</string>
     <string name="device_control_waiting_frame">очікування кадру віртуального екрана…</string>
     <string name="device_control_manual_banner">ручне керування · торкайтеся або гортайте дзеркало</string>

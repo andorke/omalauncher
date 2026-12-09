@@ -33,6 +33,7 @@
     <string name="device_control_take_control">kontrolü al</string>
     <string name="device_control_keyboard">klavye</string>
     <string name="device_control_input_hint">sanal ekran için metin yaz</string>
+    <string name="device_control_enter">enter</string>
     <string name="device_control_back">geri</string>
     <string name="device_control_waiting_frame">sanal ekran bekleniyor…</string>
     <string name="device_control_manual_banner">manuel kontrol · ekranda dokun veya kaydır</string>
