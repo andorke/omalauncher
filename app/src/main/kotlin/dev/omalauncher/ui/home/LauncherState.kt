@@ -187,6 +187,8 @@ class LauncherState {
         drawerProgress = 0f
         drawerIme?.finish(false)
         drawerInputActive = false
+        folders.closeImmediately()
+        if (composeScope == null && pulled == null && pull.value == 0f) return Job().apply { complete() }
         return scope.launch {
             if (pulled != null && pull.targetValue > 0.5f) {
                 pull.snapTo(1f)

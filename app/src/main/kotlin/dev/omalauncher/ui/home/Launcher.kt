@@ -74,6 +74,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import dev.omalauncher.linux.ComputerLink
 import dev.omalauncher.ui.settings.LinkComputerScreen
 import dev.omalauncher.ui.settings.SettingsPage
@@ -144,17 +146,23 @@ private fun DesktopScreen(
 ) {
     val context = LocalContext.current
     val dockState = rememberDockFoldersState(context.filesDir)
-    val folderLift = remember { mutableFloatStateOf(0f) }
+    val folderLift = state.folders.visual.maxLift
     val haptics = LocalHapticFeedback.current
     val latestDockFolders by rememberUpdatedState(dockState.folders)
-    val openDockFolder: (DockFolder, Rect?) -> Unit = { folder, anchorRect ->
-        folderTapResultWithHaptic(
-            state.folders,
-            DockFolderRef(folder.index, folder.key),
-            anchorRect,
-            folder.toHomeFolder(),
-        ) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    val dockDropSlopPx = with(LocalDensity.current) { 6.dp.toPx() }
+    val openDockFolder: (DockFolder, Rect?, Rect?) -> Boolean = { folder, visualRect, restRect ->
+        if (!canOpenFolder(state)) {
+            false
+        } else {
+            folderTapResultWithHaptic(
+                state.folders,
+                DockFolderRef(folder.index, folder.key),
+                visualRect,
+                folder.toHomeFolder(),
+                restRect,
+            ) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            } == FolderTapResult.Opened
         }
     }
     SideEffect {
@@ -162,7 +170,7 @@ private fun DesktopScreen(
             if (!dockFolderAccepts(item)) {
                 null
             } else {
-                latestDockFolders.firstOrNull { f -> state.dockFolderBounds[f.key]?.contains(pos) == true }?.key
+                latestDockFolders.firstOrNull { f -> state.dockFolderBounds[f.key]?.inflate(dockDropSlopPx)?.contains(pos) == true }?.key
             }
         }
         state.dropIntoDock = { app, source, folderKey ->
@@ -180,7 +188,10 @@ private fun DesktopScreen(
                     is CarrySource.Dock -> {
                         if (targetFolder.index != source.folderIndex) {
                             if (dockState.addApp(targetFolder.index, source.appKey, source.label)) {
-                                dockState.removeAppByKey(source.folderIndex, source.appKey)
+                                if (dockState.removeAppByKey(source.folderIndex, source.appKey)) {
+                                    shiftDockBoundsAfterRemoval(state.dockFolderBounds, source.folderIndex)
+                                    state.folders.remapDockAfterRemoval(source.folderIndex)
+                                }
                             }
                         }
                     }
@@ -188,7 +199,10 @@ private fun DesktopScreen(
             }
         }
         state.removeDockSource = { source ->
-            dockState.removeAppByKey(source.folderIndex, source.appKey)
+            if (dockState.removeAppByKey(source.folderIndex, source.appKey)) {
+                shiftDockBoundsAfterRemoval(state.dockFolderBounds, source.folderIndex)
+                state.folders.remapDockAfterRemoval(source.folderIndex)
+            }
         }
     }
     BackHandler {
@@ -236,7 +250,14 @@ private fun DesktopScreen(
     val covered = remember(state) { { state.homeCovered || runtime.widgets.openScreen != null } }
     val backdrop = remember(runtime, state) { Backdrop({ if (LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots") null else runtime.themes.background }, { state.wallpaperOffset }) }
     CompositionLocalProvider(LocalHomeCovered provides covered, LocalBackdrop provides backdrop, LocalDotField provides dotController) {
-        HomeScreen(runtime, state, Modifier.fillMaxSize(), folderLift = folderLift)
+        HomeScreen(
+            runtime,
+            state,
+            Modifier
+                .fillMaxSize()
+                .semantics { if (state.folders.hasOpen) hideFromAccessibility() },
+            folderLift = folderLift,
+        )
     }
 
     fun launch(hit: AppHit) {
@@ -312,6 +333,7 @@ private fun DesktopScreen(
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
                     val stripMod =
                         Modifier
+                            .semantics { if (state.folders.hasOpen) hideFromAccessibility() }
                             .graphicsLayer {
                                 val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
                                 if (!state.drawerShown && !state.drawerDragging) translationX = state.barShift() * size.width + overlay.translationX
@@ -322,7 +344,7 @@ private fun DesktopScreen(
                                 scaleY = s
                             }
                             .leavesWith(state)
-                            .homeSwipe(runtime, state, enabled = !locked && !state.folders.hasOpen && !state.overlayActive)
+                            .homeSwipe(runtime, state, enabled = !locked && !state.overlayActive)
                             .lockedTaps(locked)
                             .focusRequester(state.stripEntry)
                             .focusGroup()
@@ -332,6 +354,7 @@ private fun DesktopScreen(
                             folders = dockState.folders,
                             onOpenFolder = openDockFolder,
                             hiddenFolderKeys = { state.folders.hiddenKeys() },
+                            visualDriver = state.folders.visual,
                             bounds = state.dockFolderBounds,
                             dropTarget = { state.arrange.dockTarget },
                             modifier = stripMod,
@@ -365,7 +388,9 @@ private fun DesktopScreen(
             )
             if (!runtime.terminals.typing || runtime.terminals.keyboardLeaving) {
                 Column(
-                    Modifier.graphicsLayer {
+                    Modifier
+                        .semantics { if (state.folders.hasOpen) hideFromAccessibility() }
+                        .graphicsLayer {
                         val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
                         if (!state.drawerShown && !state.drawerDragging) translationX = state.barShift() * size.width + overlay.translationX
                         alpha = overlay.alpha
@@ -377,7 +402,7 @@ private fun DesktopScreen(
                     },
                 ) {
                     CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                        PromptBar(runtime, state, modifier = Modifier.homeSwipe(runtime, state, enabled = !locked && !state.folders.hasOpen && !state.overlayActive).lockedTaps(locked))
+                        PromptBar(runtime, state, modifier = Modifier.homeSwipe(runtime, state, enabled = !locked && !state.overlayActive).lockedTaps(locked))
                     }
                 }
             }
@@ -727,6 +752,7 @@ private fun SideRailLayer(
                         side,
                         Modifier
                             .fillMaxSize()
+                            .semantics { if (state.folders.hasOpen) hideFromAccessibility() }
                             .graphicsLayer {
                                 val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
                                 translationX = state.barShift() * size.width + overlay.translationX
@@ -763,12 +789,14 @@ private fun SideRailLayer(
             )
             if (!runtime.terminals.typing || runtime.terminals.keyboardLeaving) {
                 Column(
-                    Modifier.graphicsLayer {
-                        translationY = -(ime.getBottom(this) - bars.getBottom(this)).coerceAtLeast(0).toFloat()
-                    },
+                    Modifier
+                        .semantics { if (state.folders.hasOpen) hideFromAccessibility() }
+                        .graphicsLayer {
+                            translationY = -(ime.getBottom(this) - bars.getBottom(this)).coerceAtLeast(0).toFloat()
+                        },
                 ) {
                     CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                        PromptBar(runtime, state, modifier = Modifier.homeSwipe(runtime, state, enabled = !locked && !state.folders.hasOpen).lockedTaps(locked))
+                        PromptBar(runtime, state, modifier = Modifier.homeSwipe(runtime, state, enabled = !locked).lockedTaps(locked))
                     }
                 }
             }

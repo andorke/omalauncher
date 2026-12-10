@@ -76,6 +76,7 @@
     <string name="home_folder">مجلد</string>
     <!-- An open folder's name while it has none. -->
     <string name="home_folder_tap_to_name">انقر للتسمية</string>
+    <string name="home_folder_page">الصفحة %1$d من %2$d</string>
 
     <!-- Screen reader labels of a list's refresh button. -->
     <string name="home_refresh">تحديث</string>

@@ -53,6 +53,7 @@
     <string name="home_app_has_notifications">%1$s, a des notifications</string>
     <string name="home_folder">dossier</string>
     <string name="home_folder_tap_to_name">touche pour nommer</string>
+    <string name="home_folder_page">page %1$d sur %2$d</string>
 
     <string name="home_refresh">actualiser</string>
     <string name="home_refreshing">actualisation</string>

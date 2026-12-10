@@ -52,6 +52,7 @@
     <string name="home_app_has_notifications">%1$s, hat benachrichtigungen</string>
     <string name="home_folder">ordner</string>
     <string name="home_folder_tap_to_name">zum benennen tippen</string>
+    <string name="home_folder_page">seite %1$d von %2$d</string>
 
     <string name="home_refresh">aktualisieren</string>
     <string name="home_refreshing">wird aktualisiert</string>

@@ -69,16 +69,12 @@ class AgentDeckRoutingTest {
         assertEquals(1300, computeDeckHeightPx(baseSplit, null, minDeck))
     }
 
-    @Test fun folderItemRevealStaggersOpeningAndReversesClosing() {
-        assertEquals(0f, folderItemReveal(0f, index = 0, total = 6, closing = false), 1e-4f)
-        assertEquals(1f, folderItemReveal(1f, index = 5, total = 6, closing = false), 1e-4f)
-        assertEquals(0.5f, folderItemReveal(0.5f, index = 0, total = 1, closing = false), 1e-4f)
-        val openFirst = folderItemReveal(0.35f, index = 0, total = 6, closing = false)
-        val openLast = folderItemReveal(0.35f, index = 5, total = 6, closing = false)
-        assertTrue("expected earlier item ($openFirst) ahead of later ($openLast) on open", openFirst > openLast)
-        val closeFirst = folderItemReveal(0.35f, index = 0, total = 6, closing = true)
-        val closeLast = folderItemReveal(0.35f, index = 5, total = 6, closing = true)
-        assertTrue("expected last item ($closeLast) ahead of first ($closeFirst) on close", closeLast > closeFirst)
+    @Test fun folderSecondaryRevealFadesInInsideCardAndClearsEarlyOnClose() {
+        assertEquals(0f, folderSecondaryItemAlpha(0f, closing = false), 1e-4f)
+        assertEquals(1f, folderSecondaryItemAlpha(1f, closing = false), 1e-4f)
+        assertTrue(folderSecondaryItemAlpha(0.5f, closing = false) in 0.1f..0.9f)
+        assertEquals(0f, folderSecondaryItemAlpha(0.5f, closing = true), 1e-4f)
+        assertTrue(folderSecondaryItemAlpha(0.85f, closing = true) > 0.5f)
     }
 
     @Test fun parseDockFoldersReadsValidJsonAndIgnoresInvalid() {
@@ -184,7 +180,7 @@ class AgentDeckRoutingTest {
         )
     }
 
-    @Test fun folderPreviewSlotRectFitsInsideAnchorAndProgressStaggers() {
+    @Test fun folderPreviewSlotRectFitsInsideAnchorAndFooterStaysAtBottom() {
         val anchor = Rect(100f, 500f, 196f, 596f)
         for (count in 1..4) {
             for (i in 0 until count) {
@@ -195,9 +191,18 @@ class AgentDeckRoutingTest {
                 assertTrue("slot $i/$count bottom out of anchor", slot.bottom <= anchor.bottom)
             }
         }
-        assertEquals(0f, folderPreviewProgress(0f, index = 0, closing = false), 1e-4f)
-        assertEquals(1f, folderPreviewProgress(1f, index = 3, closing = false), 1e-4f)
-        assertTrue(folderPreviewProgress(0.3f, index = 0, closing = false) > folderPreviewProgress(0.3f, index = 3, closing = false))
+        val geo =
+            FolderGeometry(
+                width = 1080,
+                height = 2400,
+                cellW = 200f,
+                cellH = 220f,
+                gap = 16,
+                count = 4,
+                density = Density(2f),
+                anchor = anchor.center,
+            )
+        assertTrue(geo.footer.top >= geo.gridBounds.bottom)
     }
 
     @Test fun oneSearchMathQsTilesAndMascotRenameWork() {
@@ -436,15 +441,21 @@ class AgentDeckRoutingTest {
         assertEquals("low", hub.tab("agy")?.effort)
     }
 
-    @Test fun folderBounceStaysUnifiedWithoutIconEdgeOvershoot() {
+    @Test fun folderPreviewTransformIsContinuousWithoutClampWall() {
+        val density = Density(2f)
+        val anchor = Rect(100f, 500f, 196f, 596f)
+        val cell = androidx.compose.ui.unit.IntRect(200, 300, 400, 520)
+        val openIcon = shortcutIconRectInCell(cell, density, bareIcons = true)
         for (idx in 0 until 4) {
-            assertEquals(1f, folderPreviewTravel(progress = 1.06f, index = idx, closing = false), 0.0001f)
-            assertTrue(folderPreviewTravel(progress = 0.5f, index = idx, closing = false) in 0f..1f)
+            val slot = folderPreviewSlotRect(anchor, idx, 4)
+            val atStart = folderPreviewItemTransform(slot, openIcon, cell, progress = 0f)
+            val atMid = folderPreviewItemTransform(slot, openIcon, cell, progress = 0.5f)
+            val atEnd = folderPreviewItemTransform(slot, openIcon, cell, progress = 1f)
+            assertTrue(atMid.scale in atStart.scale..atEnd.scale)
+            assertEquals(1f, atEnd.scale, 1e-4f)
+            assertEquals(0f, atEnd.translationX, 1e-3f)
+            assertEquals(0f, atEnd.translationY, 1e-3f)
         }
-        assertEquals(1f, folderContainerBounceScale(0.5f), 0.0001f)
-        assertEquals(1f, folderContainerBounceScale(1.0f), 0.0001f)
-        assertTrue(folderContainerBounceScale(1.06f) > 1.03f)
-        assertTrue(folderContainerBounceScale(1.06f) < 1.12f)
     }
 
     @Test fun dockFolderJsonSupportsAppRemovalAndReordering() {

@@ -50,6 +50,7 @@
     <string name="home_app_has_notifications">%1$s, ada notifikasi</string>
     <string name="home_folder">folder</string>
     <string name="home_folder_tap_to_name">ketuk untuk memberi nama</string>
+    <string name="home_folder_page">halaman %1$d dari %2$d</string>
 
     <string name="home_refresh">muat ulang</string>
     <string name="home_refreshing">memuat ulang</string>

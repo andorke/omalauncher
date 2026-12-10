@@ -55,6 +55,7 @@
     <string name="home_app_has_notifications">%1$s, є сповіщення</string>
     <string name="home_folder">папка</string>
     <string name="home_folder_tap_to_name">торкніться, щоб назвати</string>
+    <string name="home_folder_page">сторінка %1$d із %2$d</string>
 
     <string name="home_refresh">оновити</string>
     <string name="home_refreshing">оновлення</string>

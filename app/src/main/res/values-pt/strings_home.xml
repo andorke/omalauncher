@@ -54,6 +54,7 @@
     <string name="home_app_has_notifications">%1$s, tem notificações</string>
     <string name="home_folder">pasta</string>
     <string name="home_folder_tap_to_name">toque para nomear</string>
+    <string name="home_folder_page">página %1$d de %2$d</string>
 
     <string name="home_refresh">atualizar</string>
     <string name="home_refreshing">atualizando</string>

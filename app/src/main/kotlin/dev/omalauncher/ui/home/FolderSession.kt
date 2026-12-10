@@ -1,16 +1,21 @@
 package dev.omalauncher.ui.home
 
 import android.content.ComponentName
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntRect
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.HomeItem
 import dev.omalauncher.widgets.Shortcut
+
+internal const val MAX_CLOSING_FOLDERS = 3
 
 internal enum class FolderTapResult { Opened, Dismissed }
 
@@ -34,6 +39,7 @@ internal data class OpenFolder(
     val id: Any = Any(),
     val snapshot: Folder? = null,
     val removedEmpty: Boolean = false,
+    val restAnchor: Rect? = anchor,
 )
 
 internal sealed interface CarrySource {
@@ -73,6 +79,117 @@ internal fun dockFolderAccepts(item: HomeItem): Boolean =
     item is Shortcut && item.component != null && item.linux == null && item.owl == null && item.androidShortcut == null
 
 @Stable
+internal class FolderVisualDriver {
+    private class Slot {
+        val progress = mutableFloatStateOf(0f)
+        val badgeHidden = mutableStateOf(false)
+    }
+
+    private data class PanelTrack(
+        val key: String,
+        val progress: Float,
+        val hideBadge: Boolean,
+    )
+
+    private val slots = HashMap<String, Slot>()
+    private val panels = HashMap<Any, PanelTrack>()
+    val maxLift: MutableFloatState = mutableFloatStateOf(0f)
+
+    private fun slotFor(key: String): Slot = slots.getOrPut(key) { Slot() }
+
+    fun progressOf(key: String): Float = slotFor(key).progress.floatValue
+
+    fun isBadgeHidden(key: String): Boolean = slotFor(key).badgeHidden.value
+
+    fun markRendered(
+        id: Any,
+        key: String,
+        removedEmpty: Boolean = false,
+    ) {
+        val prev = panels[id]
+        panels[id] = PanelTrack(key, prev?.progress ?: 0f, hideBadge = !removedEmpty)
+        recomputeKey(key)
+    }
+
+    fun report(
+        id: Any,
+        key: String,
+        progress: Float,
+        removedEmpty: Boolean = false,
+    ) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val prevKey = panels[id]?.key
+        if (clamped <= 0.0005f) {
+            panels.remove(id)
+        } else {
+            panels[id] = PanelTrack(key, clamped, hideBadge = !removedEmpty)
+        }
+        if (prevKey != null && prevKey != key) recomputeKey(prevKey)
+        recomputeKey(key)
+        recomputeMax()
+    }
+
+    fun clearPanel(
+        id: Any,
+        key: String,
+    ) {
+        val prev = panels.remove(id)
+        if (prev != null && prev.key != key) recomputeKey(prev.key)
+        recomputeKey(key)
+        recomputeMax()
+    }
+
+    fun remapDockAfterRemoval(removedIndex: Int) {
+        val touched = HashSet<String>()
+        for ((id, track) in panels.entries.toList()) {
+            val idx = track.key.removePrefix("dock:").toIntOrNull() ?: continue
+            if (idx == removedIndex) {
+                panels[id] = track.copy(hideBadge = false)
+                touched.add(track.key)
+            } else if (idx > removedIndex) {
+                val nextKey = "dock:${idx - 1}"
+                panels[id] = track.copy(key = nextKey)
+                touched.add(track.key)
+                touched.add(nextKey)
+            }
+        }
+        for (k in touched) recomputeKey(k)
+        recomputeMax()
+    }
+
+    fun clearAll() {
+        panels.clear()
+        for (slot in slots.values) {
+            slot.progress.floatValue = 0f
+            slot.badgeHidden.value = false
+        }
+        maxLift.floatValue = 0f
+    }
+
+    private fun recomputeKey(key: String) {
+        var best = 0f
+        var hidden = false
+        for (track in panels.values) {
+            if (track.key == key) {
+                if (track.progress > best) best = track.progress
+                if (track.hideBadge) hidden = true
+            }
+        }
+        val slot = slotFor(key)
+        slot.progress.floatValue = best
+        slot.badgeHidden.value = hidden
+    }
+
+    private fun recomputeMax() {
+        var best = 0f
+        for (track in panels.values) {
+            if (track.progress > best) best = track.progress
+        }
+        maxLift.floatValue = best
+    }
+}
+
+@Stable
 internal class FolderSession {
     var active by mutableStateOf<OpenFolder?>(null)
         private set
@@ -90,11 +207,11 @@ internal class FolderSession {
 
     var holding by mutableStateOf(false)
 
-    val hasOpen: Boolean
-        get() = active != null
+    val visual = FolderVisualDriver()
 
-    val hasVisible: Boolean
-        get() = active != null || closing.isNotEmpty()
+    val hasOpen by derivedStateOf(structuralEqualityPolicy()) { active != null }
+
+    val hasVisible by derivedStateOf(structuralEqualityPolicy()) { active != null || closing.isNotEmpty() }
 
     fun hiddenKeys(): Set<String> =
         buildSet {
@@ -108,6 +225,7 @@ internal class FolderSession {
         ref: FolderRef,
         anchor: Rect?,
         snapshot: Folder? = null,
+        restAnchor: Rect? = anchor,
     ): FolderTapResult {
         if (active != null) {
             dismiss()
@@ -124,6 +242,7 @@ internal class FolderSession {
                 match.copy(
                     ref = ref,
                     anchor = anchor ?: match.anchor,
+                    restAnchor = restAnchor ?: match.restAnchor ?: anchor ?: match.anchor,
                     phase = FolderPhase.Opening,
                     snapshot = snapshot ?: match.snapshot,
                 )
@@ -132,6 +251,7 @@ internal class FolderSession {
                 OpenFolder(
                     ref = ref,
                     anchor = anchor,
+                    restAnchor = restAnchor ?: anchor,
                     phase = FolderPhase.Opening,
                     snapshot = snapshot,
                 )
@@ -147,7 +267,7 @@ internal class FolderSession {
         val cur = active ?: return
         active = null
         val nextClosing = cur.copy(phase = FolderPhase.Closing, snapshot = snapshot ?: cur.snapshot)
-        closing = (closing.filterNot { it.id === cur.id } + nextClosing).takeLast(1)
+        appendClosing(nextClosing)
     }
 
     fun closeEmpty(
@@ -161,18 +281,20 @@ internal class FolderSession {
             selectedBounds = null
             actionBarRect = null
             active = null
+            visual.report(cur.id, cur.ref.key, visual.progressOf(cur.ref.key), removedEmpty = true)
             val nextClosing =
                 cur.copy(
                     phase = FolderPhase.Closing,
                     snapshot = snapshot ?: cur.snapshot,
                     removedEmpty = true,
                 )
-            closing = (closing.filterNot { it.id === cur.id } + nextClosing).takeLast(1)
+            appendClosing(nextClosing)
         }
     }
 
-    fun closeAfterLaunch(liftProgress: androidx.compose.runtime.MutableFloatState? = null) {
+    fun closeImmediately(liftProgress: MutableFloatState? = null) {
         liftProgress?.floatValue = 0f
+        visual.clearAll()
         naming = false
         selectedKey = null
         selectedBounds = null
@@ -180,6 +302,27 @@ internal class FolderSession {
         holding = false
         active = null
         closing = emptyList()
+    }
+
+    fun closeAfterLaunch(liftProgress: MutableFloatState? = null) {
+        closeImmediately(liftProgress)
+    }
+
+    fun remapDockAfterRemoval(removedIndex: Int) {
+        fun remap(entry: OpenFolder): OpenFolder {
+            val ref = entry.ref as? DockFolderRef ?: return entry
+            return when {
+                ref.index == removedIndex -> entry.copy(removedEmpty = true)
+                ref.index > removedIndex -> {
+                    val nextIdx = ref.index - 1
+                    entry.copy(ref = DockFolderRef(nextIdx, "dock:$nextIdx"))
+                }
+                else -> entry
+            }
+        }
+        active = active?.let(::remap)
+        closing = closing.map(::remap)
+        visual.remapDockAfterRemoval(removedIndex)
     }
 
     fun startNaming() {
@@ -201,7 +344,9 @@ internal class FolderSession {
     }
 
     fun markClosed(id: Any) {
+        val removed = closing.firstOrNull { it.id === id }
         closing = closing.filterNot { it.id === id }
+        if (removed != null) visual.clearPanel(removed.id, removed.ref.key)
     }
 
     fun syncSnapshot(
@@ -214,16 +359,35 @@ internal class FolderSession {
             return
         }
     }
+
+    private fun appendClosing(nextClosing: OpenFolder) {
+        val combined = closing.filterNot { it.id === nextClosing.id } + nextClosing
+        if (combined.size <= MAX_CLOSING_FOLDERS) {
+            closing = combined
+            return
+        }
+        val dropCount = combined.size - MAX_CLOSING_FOLDERS
+        for (i in 0 until dropCount) {
+            val dropped = combined[i]
+            visual.clearPanel(dropped.id, dropped.ref.key)
+        }
+        closing = combined.subList(dropCount, combined.size)
+    }
 }
+
+internal fun canOpenFolder(state: LauncherState): Boolean =
+    state.folders.hasOpen ||
+        (!state.overlayActive && !state.drawerDragging && !state.drawerShown && state.gridBridge?.pagerScrolling?.invoke() != true)
 
 internal fun folderTapResultWithHaptic(
     session: FolderSession,
     ref: FolderRef,
     anchor: Rect?,
     snapshot: Folder? = null,
+    restAnchor: Rect? = anchor,
     onHaptic: () -> Unit,
 ): FolderTapResult {
-    val result = session.tap(ref, anchor, snapshot)
+    val result = session.tap(ref, anchor, snapshot, restAnchor)
     if (result == FolderTapResult.Opened) onHaptic()
     return result
 }

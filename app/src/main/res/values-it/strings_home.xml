@@ -53,6 +53,7 @@
     <string name="home_app_has_notifications">%1$s, ha notifiche</string>
     <string name="home_folder">cartella</string>
     <string name="home_folder_tap_to_name">tocca per dare un nome</string>
+    <string name="home_folder_page">pagina %1$d di %2$d</string>
 
     <string name="home_refresh">aggiorna</string>
     <string name="home_refreshing">aggiornamento in corso</string>

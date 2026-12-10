@@ -1,5 +1,6 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
@@ -20,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -27,11 +30,13 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.remember
 import kotlin.math.roundToInt
@@ -47,6 +52,7 @@ import dev.omalauncher.apps.spokenLabel
 import dev.omalauncher.widgets.Shortcut
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.frame
@@ -66,11 +72,20 @@ fun ShortcutTile(
     paused: Boolean = false,
     clone: Boolean = false,
     dot: Boolean = false,
+    groupingTarget: Boolean = false,
     labelAlpha: (() -> Float)? = null,
     onLongPressWithBounds: ((android.graphics.Rect?) -> Unit)? = null,
 ) {
     val mono = LauncherStyle.monochromeIcons
     val bare = LauncherStyle.bareAppIcons
+    val ringProgress =
+        animateFloatAsState(
+            targetValue = if (groupingTarget) 1f else 0f,
+            animationSpec = MotionSpecs.FolderHoverSpring,
+            label = "shortcutGroupRing",
+        )
+    val ringFill = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.surfaceContainer else Palette.surface
+    val ringBorder = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.primary else Palette.accent
     val name = spokenLabel(label, shortcut.profile, clone)
     val spoken = if (dot) stringResource(R.string.home_app_has_notifications, name) else name
     val view = LocalView.current
@@ -104,14 +119,16 @@ fun ShortcutTile(
                 onLongPress = onLongPressWithBounds?.let { { it(sourceBounds()) } } ?: onLongPress,
                 hapticOnTap = true,
             )
-            .padding(4.dp),
+            .padding(TILE_CONTENT_PAD),
     ) {
+        val density = LocalDensity.current
         val showLabel = showsLabel()
         val iconSize = tileIconSize(showLabel)
+        val badgeAlpha = LocalFolderIconBadgeAlpha.current
         Column(
             Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(TILE_ICON_LABEL_SPACING, Alignment.CenterVertically),
         ) {
             val bmp = icon
             val tint = LauncherStyle.iconTint
@@ -119,13 +136,26 @@ fun ShortcutTile(
             Box(
                 Modifier
                     .onGloballyPositioned { iconCoordinates[0] = it }
+                    .drawBehind {
+                        val p = ringProgress.value
+                        if (p > 0.01f) {
+                            val r = size.minDimension * (0.48f + 0.14f * p)
+                            drawCircle(ringFill.copy(alpha = 0.72f * p), radius = r)
+                            drawCircle(ringBorder.copy(alpha = 0.85f * p), radius = r, style = Stroke(1.5.dp.toPx()))
+                        }
+                    }
+                    .graphicsLayer {
+                        val s = 1f - 0.12f * ringProgress.value
+                        scaleX = s
+                        scaleY = s
+                    }
                     .notificationDot(dot),
             ) {
                 when {
                     bare && (mono || bmp == null) ->
-                        IconBadge(iconSize) {
+                        IconBadge(iconSize, backdropAlpha = badgeAlpha) {
                             if (bmp != null) {
-                                Image(bmp, spoken, Modifier.size(iconSize * 0.72f), colorFilter = ColorFilter.tint(tint))
+                                Image(bmp, spoken, Modifier.size(iconSize * TILE_MONO_GLYPH_FRACTION), colorFilter = ColorFilter.tint(tint))
                             } else {
                                 BasicText(initials(label), style = Mono.copy(fontFamily = initialsFont, color = tint, fontSize = (iconSize.value * 0.35f).sp))
                             }
@@ -139,13 +169,23 @@ fun ShortcutTile(
                 }
             }
             val resolvedLabelAlpha = labelAlpha ?: LocalFolderLabelAlpha.current
-            if (showLabel) TileLabel(label, resolvedLabelAlpha)
+            if (showLabel) {
+                Box(
+                    Modifier.height(with(density) { tileLabelHeightPx(density).toDp() }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TileLabel(label, resolvedLabelAlpha)
+                }
+            }
         }
     }
 }
 
 @Composable
-internal fun Modifier.notificationDot(show: Boolean): Modifier {
+internal fun Modifier.notificationDot(
+    show: Boolean,
+    alphaProvider: (() -> Float)? = null,
+): Modifier {
     if (!show) return this
     val nothing = LauncherStyle.isNothing
     val scheme = MaterialTheme.colorScheme
@@ -153,19 +193,22 @@ internal fun Modifier.notificationDot(show: Boolean): Modifier {
     val ring = if (nothing) scheme.surface else Palette.background
     return drawWithContent {
         drawContent()
-        val radius = size.width * 0.114f
-        val center = Offset(size.width * 0.85f, size.width * 0.15f)
-        drawCircle(ring, radius * 1.25f, center)
-        drawCircle(fill, radius, center)
+        val a = (alphaProvider?.invoke() ?: 1f).coerceIn(0f, 1f)
+        if (a > 0.01f) {
+            val radius = size.width * 0.114f
+            val center = Offset(size.width * 0.85f, size.width * 0.15f)
+            drawCircle(ring.copy(alpha = ring.alpha * a), radius * 1.25f, center)
+            drawCircle(fill.copy(alpha = fill.alpha * a), radius, center)
+        }
     }
 }
 
-internal fun BoxWithConstraintsScope.showsLabel() = maxHeight > 64.dp
+internal fun BoxWithConstraintsScope.showsLabel() = maxHeight > TILE_LABEL_MIN_INNER_HEIGHT
 
 internal fun BoxWithConstraintsScope.tileIconSize(
     label: Boolean,
     full: Boolean = LauncherStyle.bareAppIcons,
-) = min(maxWidth, maxHeight - if (label) 18.dp else 0.dp) * if (full) 0.95f else 0.85f
+) = min(maxWidth, maxHeight - if (label) TILE_LABEL_RESERVE else 0.dp) * if (full) 0.95f else 0.85f
 
 internal const val PausedAlpha = 0.4f
 
@@ -206,12 +249,28 @@ internal fun TileLabel(
 internal fun IconBadge(
     size: Dp,
     fill: Color = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.surfaceContainer else Palette.surface,
+    backdropAlpha: (() -> Float)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val nothing = LauncherStyle.isNothing
     val shape = if (nothing) LauncherStyle.iconShape.toShape(size) else LauncherStyle.shape(size / 2)
-    val rim = if (nothing) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape) else Modifier
-    Box(Modifier.size(size).clip(shape).background(fill).then(rim), contentAlignment = Alignment.Center, content = content)
+    val rimColor = MaterialTheme.colorScheme.outlineVariant
+    if (backdropAlpha == null) {
+        val rim = if (nothing) Modifier.border(1.dp, rimColor, shape) else Modifier
+        Box(Modifier.size(size).clip(shape).background(fill).then(rim), contentAlignment = Alignment.Center, content = content)
+    } else {
+        Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = backdropAlpha().coerceIn(0f, 1f) }
+                    .clip(shape)
+                    .background(fill)
+                    .then(if (nothing) Modifier.border(1.dp, rimColor, shape) else Modifier),
+            )
+            content()
+        }
+    }
 }
 
 private val NON_ALNUM = Regex("[^A-Za-z0-9]+")

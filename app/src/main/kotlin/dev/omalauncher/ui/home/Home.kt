@@ -171,9 +171,10 @@ fun HomeScreen(
         }
     }
     val terminals = runtime.terminals
-    val editing = state.editing != null || state.folders.hasOpen
-    SideEffect {
-        terminals.editing = editing
+    LaunchedEffect(terminals, state) {
+        snapshotFlow { state.editing != null || state.folders.hasOpen }
+            .distinctUntilChanged()
+            .collect { terminals.editing = it }
     }
     // A BackHandler composed later takes Back first.
     BackHandler(enabled = terminals.locked) { terminals.unlock() }
@@ -218,7 +219,7 @@ fun HomeScreen(
         if (screen == shownScreen) return@LaunchedEffect
         shownScreen = screen
         state.editing = null
-        state.folders.dismiss()
+        state.folders.closeImmediately()
         arrange.drop()
         showPage = lastPage[screen] ?: homePage()
     }
@@ -373,7 +374,7 @@ fun HomeScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .homeSwipe(runtime, state, enabled = !terminals.typing && state.editing == null && !state.folders.hasOpen && !terminals.locked && !state.overlayActive)
+            .homeSwipe(runtime, state, enabled = !terminals.typing && state.editing == null && !terminals.locked && !state.overlayActive)
             .graphicsLayer {
                 val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
                 translationX = overlay.translationX
@@ -553,6 +554,7 @@ fun HomeScreen(
             onGeometry = { if (ime.getBottom(density) == 0) runtime.nativeWidgets.captureGrid() },
             homeFolderBounds = state.homeFolderBounds,
             hiddenFolderKeys = { state.folders.hiddenKeys() },
+            folderVisual = state.folders.visual,
             folderOpen = { state.folders.hasOpen },
             dockTargetAt = { position, item -> state.dockTargetFor(position, item) },
             onDockDrop = { app, source, folderKey -> state.dropIntoDock(app, source, folderKey) },
@@ -581,7 +583,6 @@ fun HomeScreen(
                     !terminals.typing &&
                     !terminals.locked &&
                     state.editing == null &&
-                    !state.folders.hasOpen &&
                     !state.drawerShown &&
                     !state.homeMenuOpen &&
                     state.pulled == null &&
@@ -732,13 +733,15 @@ private fun HomeTile(
                 runtime.open(item, anchorView = view)
             }
             is Folder -> { ->
-                val anchor = state.homeFolderBounds[item.key] ?: state.gridBridge?.folderAnchor?.invoke(item.key)
-                if (
-                    folderTapResultWithHaptic(state.folders, HomeFolderRef(item.key), anchor, item) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    } == FolderTapResult.Opened
-                ) {
-                    state.editing = null
+                if (canOpenFolder(state)) {
+                    val rest = state.homeFolderBounds[item.key] ?: state.gridBridge?.folderAnchor?.invoke(item.key)
+                    if (
+                        folderTapResultWithHaptic(state.folders, HomeFolderRef(item.key), rest, item, rest) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        } == FolderTapResult.Opened
+                    ) {
+                        state.editing = null
+                    }
                 }
             }
         }
@@ -789,6 +792,7 @@ private fun HomeTile(
                 paused = runtime.androidApps.paused(item.profile),
                 clone = runtime.androidApps.cloned(item.profile),
                 dot = runtime.hasDot(item),
+                groupingTarget = arrange.grouping && arrange.swapWith == item.key,
             )
         is Folder -> {
             val mono = LauncherStyle.monochromeIcons
@@ -803,6 +807,21 @@ private fun HomeTile(
                 modifier = tile,
                 onTap = open,
                 dot = item.apps.any(runtime::hasDot),
+                groupingTarget = arrange.grouping && arrange.swapWith == item.key,
+                onTapWithScale = { pressScale ->
+                    if (!canOpenFolder(state)) {
+                        false
+                    } else {
+                        val rest = state.homeFolderBounds[item.key] ?: state.gridBridge?.folderAnchor?.invoke(item.key)
+                        val visual = rest?.let { scaleRectAroundCenter(it, pressScale) }
+                        val res =
+                            folderTapResultWithHaptic(state.folders, HomeFolderRef(item.key), visual, item, rest) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                        if (res == FolderTapResult.Opened) state.editing = null
+                        res == FolderTapResult.Opened
+                    }
+                },
             )
         }
     }

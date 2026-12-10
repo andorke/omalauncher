@@ -68,6 +68,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalDensity
@@ -243,6 +244,7 @@ internal class HomeGridBridge(
     val commitCarry: (Boolean) -> Unit,
     val folderAnchor: (String) -> Rect?,
     val waitingAtEdge: () -> Boolean,
+    val pagerScrolling: () -> Boolean = { false },
 )
 
 @Stable
@@ -311,6 +313,7 @@ internal fun HomeGrid(
     onGeometry: () -> Unit = {},
     homeFolderBounds: MutableMap<String, Rect>? = null,
     hiddenFolderKeys: () -> Set<String> = { emptySet() },
+    folderVisual: FolderVisualDriver? = null,
     folderOpen: () -> Boolean = { false },
     dockTargetAt: (Offset, HomeItem) -> String? = { _, _ -> null },
     onDockDrop: (Shortcut, CarrySource, String) -> Unit = { _, _, _ -> },
@@ -446,6 +449,7 @@ internal fun HomeGrid(
         val current by rememberUpdatedState(Triple(slots, grid to wide, selected))
         val badgeBounds = homeFolderBounds ?: remember { HashMap<String, Rect>() }
         val rootOriginRef = remember { arrayOf(Offset.Zero) }
+        val pagerPivotRef = remember { arrayOfNulls<Offset>(1) }
         val gridWidthRef = remember { intArrayOf(constraints.maxWidth) }
         gridWidthRef[0] = constraints.maxWidth
         // The gesture below outlives recomposition.
@@ -628,11 +632,8 @@ internal fun HomeGrid(
                                 layout.cell(key)?.let { cell ->
                                     val r = sourceGrid.screen(sourceGrid.rect(folder, sourceGrid.fit(cell, folder)), openSide)
                                     val origin = rootOriginRef[0]
-                                    val cx = origin.x + (r.left + r.right) / 2f
-                                    val cy = origin.y + (r.top + r.bottom) / 2f
-                                    val fallback = with(density) { 48.dp.toPx() }
-                                    val sidePx = minOf(r.width.toFloat(), r.height.toFloat(), fallback).coerceAtLeast(24f)
-                                    Rect(cx - sidePx * 0.5f, cy - sidePx * 0.5f, cx + sidePx * 0.5f, cy + sidePx * 0.5f)
+                                    val badge = folderTileBadgeRectInCell(r, density)
+                                    badge.translate(origin)
                                 }
                             } else {
                                 null
@@ -640,6 +641,7 @@ internal fun HomeGrid(
                         }
                     },
                     waitingAtEdge = { atEdgeSinceRef[0] > 0L },
+                    pagerScrolling = { pager.isScrollInProgress || kotlin.math.abs(pager.currentPageOffsetFraction) > 0.002f },
                 )
             }
         DisposableEffect(bridge) {
@@ -673,7 +675,7 @@ internal fun HomeGrid(
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id }
                                 val multiTouch = event.changes.count { it.pressed } > 1
-                                if (change == null || !change.pressed || multiTouch || !overlayAvailableNow) {
+                                if (change == null || !change.pressed || multiTouch || !overlayAvailableNow || folderOpenNow()) {
                                     if (started) change?.consume()
                                     break
                                 }
@@ -852,6 +854,8 @@ internal fun HomeGrid(
             CompositionLocalProvider(
                 LocalLongPressClaim provides claims,
                 LocalFolderBadgeBounds provides badgeBounds,
+                LocalFolderVisualDriver provides folderVisual,
+                LocalFolderLiftPivot provides { pagerPivotRef[0] },
                 LocalHiddenFolderKeys provides hiddenFolderKeys,
             ) {
                 // Composing the page beyond, a face's shaders drawn with it, as a swipe started held up its first frames.
@@ -860,6 +864,9 @@ internal fun HomeGrid(
                     pager,
                     Modifier
                         .fillMaxSize()
+                        .onGloballyPositioned { coords ->
+                            pagerPivotRef[0] = coords.boundsInRoot().center
+                        }
                         .graphicsLayer {
                             val lift = folderLift?.floatValue?.coerceIn(0f, 1f) ?: 0f
                             val s = 1f - 0.025f * lift
@@ -880,7 +887,7 @@ internal fun HomeGrid(
                                 val isDeckHere = deckPage != null && deckSlot != null && deckGrid != null && page == deckPage && !full(page)
                                 Box(Modifier.width(with(density) { g.width.toDp() }).fillMaxHeight()) {
                                     if (!isDeckHere || deckMode != AgentDeckMode.Full) {
-                                        TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen(), selected, tile, actions, onNoRoom, invite, deckHere = isDeckHere)
+                                        TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen, selected, tile, actions, onNoRoom, invite, deckHere = isDeckHere)
                                     }
                                     if (isDeckHere) {
                                         val deckW = (width - pad.left - pad.right).coerceAtLeast(1)
@@ -985,7 +992,7 @@ private fun TiledPage(
     layout: WidgetLayout,
     grid: Grid,
     arrange: Arrange,
-    folderOpen: Boolean,
+    folderOpen: () -> Boolean,
     selected: String?,
     render: @Composable (HomeItem, Modifier, Boolean) -> Unit,
     actions: @Composable (HomeItem) -> Unit,
@@ -1002,7 +1009,7 @@ private fun TiledPage(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val pageWidth = constraints.maxWidth
         val faceSelected = items.any { it.key == selected && it.isFace }
-        if ((selected != null && !faceSelected) || (carried != null && !folderOpen)) {
+        if ((selected != null && !faceSelected) || (carried != null && !folderOpen())) {
             Canvas(Modifier.fillMaxSize()) {
                 for (x in 0 until grid.cols) {
                     for (y in 0 until grid.rows) {

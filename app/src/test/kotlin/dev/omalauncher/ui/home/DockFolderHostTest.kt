@@ -1,6 +1,7 @@
 package dev.omalauncher.ui.home
 
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -50,5 +51,29 @@ class DockFolderHostTest {
         assertNull(session.active)
         assertFalse(session.naming)
         assertTrue(session.hiddenKeys().isEmpty())
+    }
+
+    @Test fun shiftDockBoundsAfterRemovalKeepsRemainingIndicesAligned() {
+        val r0 = Rect(10f, 900f, 58f, 948f)
+        val r1 = Rect(110f, 900f, 158f, 948f)
+        val r2 = Rect(210f, 900f, 258f, 948f)
+        val bounds = linkedMapOf("dock:0" to r0, "dock:1" to r1, "dock:2" to r2)
+
+        shiftDockBoundsAfterRemoval(bounds, removedIndex = 0)
+
+        assertEquals(mapOf("dock:0" to r1, "dock:1" to r2), bounds)
+    }
+
+    @Test fun canOpenFolderBlocksDuringOverlayOrDrawerAndAllowsDismiss() {
+        val state = LauncherState()
+        assertTrue(canOpenFolder(state))
+
+        state.overlayOpen = true
+        assertFalse(canOpenFolder(state))
+
+        state.overlayOpen = false
+        state.folders.tap(HomeFolderRef("folder:a"), null)
+        state.overlayOpen = true
+        assertTrue(canOpenFolder(state))
     }
 }

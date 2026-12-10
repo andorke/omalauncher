@@ -66,6 +66,7 @@
     <string name="home_folder">thư mục</string>
     <!-- An open folder's name while it has none. -->
     <string name="home_folder_tap_to_name">chạm để đặt tên</string>
+    <string name="home_folder_page">trang %1$d / %2$d</string>
 
     <!-- Screen reader labels of a list's refresh button. -->
     <string name="home_refresh">làm mới</string>

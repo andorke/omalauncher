@@ -1,11 +1,14 @@
 package dev.omalauncher.ui.home
 
 import android.content.ComponentName
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,7 +47,8 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
-import dev.omalauncher.ui.tactilePress
+import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.folderPressGesture
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.Shortcut
 import kotlinx.coroutines.CoroutineScope
@@ -368,6 +372,26 @@ internal fun rememberDockFoldersState(filesDir: File): DockFoldersState {
     return state
 }
 
+internal fun shiftDockBoundsAfterRemoval(
+    bounds: MutableMap<String, Rect>,
+    removedIndex: Int,
+) {
+    val entries =
+        bounds.entries
+            .mapNotNull { (k, v) ->
+                val idx = k.removePrefix("dock:").toIntOrNull() ?: return@mapNotNull null
+                idx to v
+            }
+            .sortedBy { it.first }
+    bounds.clear()
+    for ((idx, rect) in entries) {
+        when {
+            idx < removedIndex -> bounds["dock:$idx"] = rect
+            idx > removedIndex -> bounds["dock:${idx - 1}"] = rect
+        }
+    }
+}
+
 internal fun dockSlotCentersPx(
     widthPx: Int,
     edgePx: Int,
@@ -382,18 +406,23 @@ internal fun dockSlotCentersPx(
 internal fun PixelDockStrip(
     runtime: Runtime,
     folders: List<DockFolder>,
-    onOpenFolder: (DockFolder, Rect?) -> Unit,
+    onOpenFolder: (DockFolder, Rect?, Rect?) -> Boolean,
     hiddenFolderKey: () -> String? = { null },
     hiddenFolderKeys: () -> Set<String> = { emptySet() },
+    visualDriver: FolderVisualDriver? = null,
     bounds: MutableMap<String, Rect>? = null,
     dropTarget: () -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val visible = remember(folders) { folders.take(5) }
+    val stripPivotRef = remember { arrayOfNulls<Offset>(1) }
     Column(
         modifier
             .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                stripPivotRef[0] = coords.boundsInRoot().center
+            }
             .onSizeChanged { runtime.widgets.stripMeasured(false, it.height) },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -431,9 +460,11 @@ internal fun PixelDockStrip(
                             folder = folder,
                             hiddenFolderKey = hiddenFolderKey,
                             hiddenFolderKeys = hiddenFolderKeys,
+                            visualDriver = visualDriver,
+                            stripPivot = { stripPivotRef[0] },
                             bounds = bounds,
                             dropTarget = dropTarget,
-                            onOpen = { rect -> onOpenFolder(folder, rect) },
+                            onOpen = { visualRect, restRect -> onOpenFolder(folder, visualRect, restRect) },
                         )
                     }
                 }
@@ -469,9 +500,11 @@ private fun DockFolderCircle(
     folder: DockFolder,
     hiddenFolderKey: () -> String?,
     hiddenFolderKeys: () -> Set<String>,
+    visualDriver: FolderVisualDriver?,
+    stripPivot: () -> Offset?,
     bounds: MutableMap<String, Rect>?,
     dropTarget: () -> String?,
-    onOpen: (Rect?) -> Unit,
+    onOpen: (Rect?, Rect?) -> Boolean,
 ) {
     val homeFolder = remember(folder) { folder.toHomeFolder() }
     val preview = remember(homeFolder) { homeFolder.apps.take(4) }
@@ -485,44 +518,82 @@ private fun DockFolderCircle(
         } else {
             stringResource(R.string.home_folder)
         }
-    val boundsRef = remember { arrayOfNulls<Rect>(1) }
+    val restBoundsRef = remember(folder.key) { arrayOfNulls<Rect>(1) }
+    val pressScale = remember(folder.key) { Animatable(1f) }
+    val hoverScale =
+        animateFloatAsState(
+            targetValue = if (dropTarget() == folder.key) 1.16f else 1f,
+            animationSpec = MotionSpecs.FolderHoverSpring,
+            label = "dockFolderHover",
+        )
+    val dotAlphaProvider =
+        remember(visualDriver, folder.key) {
+            { folderGridLabelAlpha(visualDriver?.progressOf(folder.key) ?: 0f) }
+        }
     DisposableEffect(folder.key, bounds) { onDispose { bounds?.remove(folder.key) } }
-    val badge = 48.dp
+    val badge = DOCK_FOLDER_BADGE_SIZE
     val previewCount = labels.size.coerceAtMost(4)
     Box(
         Modifier
-            .size(54.dp)
-            .onGloballyPositioned { coords ->
-                val rect = coords.boundsInRoot()
-                boundsRef[0] = rect
-                bounds?.put(folder.key, rect)
-            }
-            .graphicsLayer {
-                alpha = if (folder.key in hiddenFolderKeys() || hiddenFolderKey() == folder.key) 0f else 1f
-                val s = if (dropTarget() == folder.key) 1.16f else 1f
-                scaleX = s
-                scaleY = s
-            }
+            .size(DOCK_FOLDER_TOUCH_SIZE)
             .clearAndSetSemantics { contentDescription = spoken }
-            .tactilePress(onTap = { onOpen(boundsRef[0]) }),
+            .folderPressGesture(pressScale) { captured ->
+                val rest = restBoundsRef[0] ?: bounds?.get(folder.key)
+                val visual = rest?.let { scaleRectAroundCenter(it, captured) }
+                onOpen(visual, rest)
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .notificationDot(dot),
+                .size(badge)
+                .onGloballyPositioned { coords ->
+                    val raw = coords.boundsInRoot()
+                    val lift = visualDriver?.maxLift?.floatValue?.coerceIn(0f, 1f) ?: 0f
+                    val pivot = stripPivot()
+                    val rest =
+                        if (lift > 0.001f && pivot != null) {
+                            unscaleRectAroundCenter(raw, pivot, 1f - 0.025f * lift)
+                        } else {
+                            raw
+                        }
+                    if (lift <= 0.001f || restBoundsRef[0] == null) {
+                        restBoundsRef[0] = rest
+                        bounds?.put(folder.key, rest)
+                    }
+                },
+            contentAlignment = Alignment.Center,
         ) {
-            IconBadge(badge) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val hidden =
+                            if (visualDriver != null) {
+                                visualDriver.isBadgeHidden(folder.key) || hiddenFolderKey() == folder.key
+                            } else {
+                                folder.key in hiddenFolderKeys() || hiddenFolderKey() == folder.key
+                            }
+                        alpha = if (hidden) 0f else 1f
+                        val s = pressScale.value * hoverScale.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .notificationDot(dot, dotAlphaProvider),
+                contentAlignment = Alignment.Center,
+            ) {
+                IconBadge(badge) {
                 when (previewCount) {
                     0, 1 -> {
-                        val single = badge * 0.62f
+                        val single = badge * FOLDER_PREVIEW_SINGLE_FRACTION
                         Box(Modifier.size(single), contentAlignment = Alignment.Center) {
                             labels.getOrNull(0)?.let { AppGlyph(it, icons.getOrNull(0), single) }
                         }
                     }
                     2 -> {
-                        val pair = badge * 0.40f
+                        val pair = badge * FOLDER_PREVIEW_PAIR_FRACTION
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(badge * 0.04f),
+                            horizontalArrangement = Arrangement.spacedBy(badge * FOLDER_PREVIEW_PAIR_GAP_FRACTION),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             for (i in 0 until 2) {
@@ -533,8 +604,8 @@ private fun DockFolderCircle(
                         }
                     }
                     3 -> {
-                        val tri = badge * 0.36f
-                        val gap = badge * 0.03f
+                        val tri = badge * FOLDER_PREVIEW_TRI_FRACTION
+                        val gap = badge * FOLDER_PREVIEW_TRI_GAP_FRACTION
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(gap),
@@ -552,8 +623,8 @@ private fun DockFolderCircle(
                         }
                     }
                     else -> {
-                        val inner = badge * 0.75f
-                        val gap = inner * 0.05f
+                        val inner = badge * FOLDER_PREVIEW_MEDALLION_GRID_INNER
+                        val gap = inner * FOLDER_PREVIEW_GRID_GAP_FRACTION
                         val mini = (inner - gap) / 2f
                         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
                             for (row in 0 until 2) {
@@ -569,6 +640,7 @@ private fun DockFolderCircle(
                         }
                     }
                 }
+            }
             }
         }
     }

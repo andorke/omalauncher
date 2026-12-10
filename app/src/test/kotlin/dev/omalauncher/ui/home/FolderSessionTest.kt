@@ -2,6 +2,7 @@ package dev.omalauncher.ui.home
 
 import android.content.ComponentName
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.geometry.Rect
 import dev.omalauncher.linux.LinuxApp
 import dev.omalauncher.apps.ShortcutRef
 import dev.omalauncher.widgets.Folder
@@ -52,8 +53,8 @@ class FolderSessionTest {
         assertEquals(FolderTapResult.Dismissed, r3)
         assertEquals(2, haptics)
         assertNull(session.active)
-        assertEquals(1, session.closing.size)
-        assertEquals("dock:0", session.closing.single().ref.key)
+        assertEquals(2, session.closing.size)
+        assertEquals("dock:0", session.closing.last().ref.key)
     }
 
     @Test
@@ -93,16 +94,85 @@ class FolderSessionTest {
     }
 
     @Test
-    fun closingListIsCappedAtOne() {
+    fun closingListSupportsUpToThreeConcurrentClosesAndClearsOverflow() {
         val session = FolderSession()
-        session.tap(HomeFolderRef("folder:a"), null)
+        val a = HomeFolderRef("folder:a")
+        val b = DockFolderRef(0, "dock:0")
+        val c = HomeFolderRef("folder:c")
+        val d = DockFolderRef(1, "dock:1")
+
+        session.tap(a, null)
+        val idA = checkNotNull(session.active).id
+        session.visual.report(idA, a.key, 0.7f)
         session.dismiss()
-        session.tap(DockFolderRef(0, "dock:0"), null)
+
+        session.tap(b, null)
+        val idB = checkNotNull(session.active).id
+        session.visual.report(idB, b.key, 0.6f)
         session.dismiss()
-        assertEquals(1, session.closing.size)
-        assertEquals("dock:0", session.closing.single().ref.key)
-        session.tap(HomeFolderRef("folder:a"), null)
-        assertNotSame(session.closing.single().id, session.active?.id)
+
+        session.tap(c, null)
+        val idC = checkNotNull(session.active).id
+        session.visual.report(idC, c.key, 0.5f)
+        session.dismiss()
+
+        assertEquals(listOf(a.key, b.key, c.key), session.closing.map { it.ref.key })
+        assertTrue(session.visual.isBadgeHidden(a.key))
+
+        session.tap(d, null)
+        session.dismiss()
+
+        assertEquals(listOf(b.key, c.key, d.key), session.closing.map { it.ref.key })
+        assertFalse(session.visual.isBadgeHidden(a.key))
+        assertEquals(0f, session.visual.progressOf(a.key), 1e-4f)
+
+        session.tap(a, null)
+        assertNotSame(idA, session.active?.id)
+    }
+
+    @Test
+    fun restAnchorPreservedSeparateFromVisualAnchor() {
+        val session = FolderSession()
+        val visual = Rect(102f, 202f, 198f, 298f)
+        val rest = Rect(100f, 200f, 200f, 300f)
+        session.tap(DockFolderRef(0, "dock:0"), anchor = visual, restAnchor = rest)
+        assertEquals(visual, session.active?.anchor)
+        assertEquals(rest, session.active?.restAnchor)
+    }
+
+    @Test
+    fun launcherCloseNowClearsOpenFoldersAndVisualLiftImmediately() {
+        val state = LauncherState()
+        state.folders.tap(HomeFolderRef("folder:x"), Rect(10f, 10f, 60f, 60f))
+        val id = checkNotNull(state.folders.active).id
+        state.folders.visual.report(id, "folder:x", 1f)
+        assertEquals(1f, state.folders.visual.maxLift.floatValue, 1e-4f)
+        assertTrue(state.folders.visual.isBadgeHidden("folder:x"))
+
+        state.closeNow()
+
+        assertFalse(state.folders.hasOpen)
+        assertFalse(state.folders.hasVisible)
+        assertEquals(0f, state.folders.visual.maxLift.floatValue, 1e-4f)
+        assertFalse(state.folders.visual.isBadgeHidden("folder:x"))
+    }
+
+    @Test
+    fun remapDockAfterRemovalUpdatesClosingKeysAndVisualSlots() {
+        val session = FolderSession()
+        session.tap(DockFolderRef(2, "dock:2"), Rect(300f, 900f, 348f, 948f))
+        val id = checkNotNull(session.active).id
+        session.visual.report(id, "dock:2", 0.8f)
+        session.dismiss()
+
+        session.remapDockAfterRemoval(removedIndex = 0)
+
+        val remapped = session.closing.single()
+        assertEquals(DockFolderRef(1, "dock:1"), remapped.ref)
+        assertEquals(0f, session.visual.progressOf("dock:2"), 1e-4f)
+        assertFalse(session.visual.isBadgeHidden("dock:2"))
+        assertEquals(0.8f, session.visual.progressOf("dock:1"), 1e-4f)
+        assertTrue(session.visual.isBadgeHidden("dock:1"))
     }
 
     @Test

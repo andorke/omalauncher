@@ -181,6 +181,10 @@ internal fun Modifier.homeSwipe(
         enabled = enabled && drags,
         state =
             rememberDraggableState { dy ->
+                if (state.folders.hasOpen) {
+                    drag.state = HomeDragState.Ignored
+                    return@rememberDraggableState
+                }
                 if (drag.state == HomeDragState.Undecided && dy != 0f) {
                     drag.state =
                         when {
@@ -213,8 +217,12 @@ internal fun Modifier.homeSwipe(
                 }
             },
         onDragStarted = {
-            drag.state = HomeDragState.Undecided
-            state.startPull()
+            if (state.folders.hasOpen) {
+                drag.state = HomeDragState.Ignored
+            } else {
+                drag.state = HomeDragState.Undecided
+                state.startPull()
+            }
         },
         onDragStopped = { velocity ->
             when (val current = drag.state) {
