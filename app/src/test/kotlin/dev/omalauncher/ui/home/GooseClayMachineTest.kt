@@ -268,12 +268,11 @@ class GooseClayMachineTest {
     }
 
     @Test
-    fun fallbackCanvasDrawsUntilClayFrameIsConfirmedReadyAndVideoAlphaFollowsReadiness() {
-        assertFalse(shouldSuppressFallbackCanvas(modeActive = false, mini = false, clayVideoFailed = false, clayFrameReady = false))
-        assertTrue(shouldSuppressFallbackCanvas(modeActive = false, mini = false, clayVideoFailed = false, clayFrameReady = true))
-        assertFalse(shouldSuppressFallbackCanvas(modeActive = false, mini = false, clayVideoFailed = true, clayFrameReady = true))
-        assertFalse(shouldSuppressFallbackCanvas(modeActive = true, mini = false, clayVideoFailed = false, clayFrameReady = true))
-        assertFalse(shouldSuppressFallbackCanvas(modeActive = false, mini = true, clayVideoFailed = false, clayFrameReady = true))
+    fun threeDimensionalTileUsesClayWithoutLegacyFallbackAndFallsBackTo2dOnlyWhenFailedOrMini() {
+        assertFalse(shouldDraw2dFallbackIn3dMode(mini = false, clayVideoFailed = false))
+        assertTrue(shouldDraw2dFallbackIn3dMode(mini = false, clayVideoFailed = true))
+        assertTrue(shouldDraw2dFallbackIn3dMode(mini = true, clayVideoFailed = false))
+        assertTrue(shouldDraw2dFallbackIn3dMode(mini = true, clayVideoFailed = true))
 
         assertFalse(shouldShowClayVideoLayer(clayFrameReady = false, hideForLedFlight = false, hideForAssembly = false))
         assertTrue(shouldShowClayVideoLayer(clayFrameReady = true, hideForLedFlight = false, hideForAssembly = false))

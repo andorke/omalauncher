@@ -379,3 +379,89 @@ internal object GooseClayCatalog {
         return clipForWorkScene(resolveGoose3DWorkScene(state, activity, timeSec))
     }
 }
+
+internal enum class Goose3DWorkScene {
+    Idle,
+    CodeLaptop,
+    Calendar,
+    SearchLens,
+    WebGlobe,
+    BuildFlask,
+    PlanBoard,
+    WidgetGear,
+    SubtaskMiniGoose,
+    DeleteShred,
+    ThinkOrbit,
+    VoiceEq,
+    ChatBubble,
+    AskQuestion,
+    DoneConfetti,
+    ErrorSmoke,
+    SleepZzz,
+}
+
+internal fun resolveGoose3DWorkScene(
+    state: GooseState,
+    activity: MascotActivityKind?,
+    timeSec: Float = 0f,
+): Goose3DWorkScene {
+    if (state == GooseState.Delete) return Goose3DWorkScene.DeleteShred
+    if (state == GooseState.Subtask || activity == MascotActivityKind.Subagent) return Goose3DWorkScene.SubtaskMiniGoose
+    if (state == GooseState.Off) return Goose3DWorkScene.SleepZzz
+    if (state == GooseState.Ready || state == GooseState.Starting) return Goose3DWorkScene.Idle
+    if (state == GooseState.Failed || state == GooseState.Cancelled || activity == MascotActivityKind.Failed || activity == MascotActivityKind.Stopped) {
+        val burst = if (state == GooseState.Cancelled || activity == MascotActivityKind.Stopped) GooseKingFrames.CANCELLED_BURST_SEC else GooseKingFrames.FAILED_BURST_SEC
+        return if (timeSec >= burst) Goose3DWorkScene.Idle else Goose3DWorkScene.ErrorSmoke
+    }
+    if (state == GooseState.Done || activity == MascotActivityKind.Done) {
+        return if (timeSec >= GooseKingFrames.DONE_BURST_SEC) Goose3DWorkScene.Idle else Goose3DWorkScene.DoneConfetti
+    }
+    if (state == GooseState.Ask || state == GooseState.Question || activity == MascotActivityKind.Approval || activity == MascotActivityKind.Question) {
+        return Goose3DWorkScene.AskQuestion
+    }
+    if (state == GooseState.Listening || state == GooseState.Speaking || activity == MascotActivityKind.Listening || activity == MascotActivityKind.Speaking) {
+        return Goose3DWorkScene.VoiceEq
+    }
+    if (state == GooseState.Thinking || state == GooseState.Retrying || activity == MascotActivityKind.Thinking) {
+        return Goose3DWorkScene.ThinkOrbit
+    }
+    if (state == GooseState.Text) return Goose3DWorkScene.ChatBubble
+    when (activity) {
+        MascotActivityKind.Calendar -> return Goose3DWorkScene.Calendar
+        MascotActivityKind.Widget, MascotActivityKind.Media -> return Goose3DWorkScene.WidgetGear
+        MascotActivityKind.Testing -> return Goose3DWorkScene.BuildFlask
+        MascotActivityKind.Messages -> return Goose3DWorkScene.ChatBubble
+        MascotActivityKind.WebSearch -> return Goose3DWorkScene.WebGlobe
+        MascotActivityKind.Planning -> return Goose3DWorkScene.PlanBoard
+        MascotActivityKind.Coding, MascotActivityKind.Command, MascotActivityKind.Git, MascotActivityKind.Writing -> {
+            return Goose3DWorkScene.CodeLaptop
+        }
+        MascotActivityKind.ReadingCode, MascotActivityKind.Notes, MascotActivityKind.Phone -> {
+            return Goose3DWorkScene.SearchLens
+        }
+        else -> Unit
+    }
+    return when (state) {
+        GooseState.SearchWeb -> Goose3DWorkScene.WebGlobe
+        GooseState.Search, GooseState.Read -> Goose3DWorkScene.SearchLens
+        GooseState.Plan -> Goose3DWorkScene.PlanBoard
+        GooseState.Tool -> Goose3DWorkScene.WidgetGear
+        GooseState.Edit, GooseState.Write, GooseState.Run, GooseState.Working -> Goose3DWorkScene.CodeLaptop
+        GooseState.Off,
+        GooseState.Starting,
+        GooseState.Ready,
+        GooseState.Thinking,
+        GooseState.Delete,
+        GooseState.Subtask,
+        GooseState.Ask,
+        GooseState.Question,
+        GooseState.Text,
+        GooseState.Done,
+        GooseState.Cancelled,
+        GooseState.Retrying,
+        GooseState.Failed,
+        GooseState.Listening,
+        GooseState.Speaking,
+        -> Goose3DWorkScene.Idle
+    }
+}

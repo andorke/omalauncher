@@ -280,10 +280,6 @@ class AgentDeckRoutingTest {
         }
         assertEquals(10, bag.discoveredCount)
 
-        val peak = sampleFootKnock(GooseEasterEgg.FootKnock, 0.45f)
-        assertTrue(peak.thrustZ > 0.7f)
-        assertNotNull(peak.printAgeSec)
-
         val lookLeft = GooseKingFrames.render(GooseState.Ready, timeSec = 0.2f, gazeX = -1f, gazeY = 0f)
         val lookRight = GooseKingFrames.render(GooseState.Ready, timeSec = 0.2f, gazeX = 1f, gazeY = 0f)
         assertFalse(lookLeft.contentEquals(lookRight))
@@ -521,26 +517,6 @@ class AgentDeckRoutingTest {
         assertEquals(Goose3DWorkScene.DoneConfetti, resolveGoose3DWorkScene(GooseState.Done, MascotActivityKind.Done))
         assertEquals(Goose3DWorkScene.ErrorSmoke, resolveGoose3DWorkScene(GooseState.Failed, MascotActivityKind.Failed))
         assertEquals(Goose3DWorkScene.SleepZzz, resolveGoose3DWorkScene(GooseState.Off, null))
-
-        val flying = sampleThanosSnap(0.25f)
-        assertTrue(flying.flyEase in 0.1f..0.95f)
-        assertFalse(flying.snapped)
-
-        val pinching = sampleThanosSnap(0.66f)
-        assertTrue(pinching.pinch > 0.5f)
-        assertFalse(pinching.snapped)
-
-        val snapped = sampleThanosSnap(0.78f)
-        assertTrue(snapped.snapped)
-        assertTrue(snapped.snapWhip > 0f)
-        assertTrue(snapped.flashAlpha > 0f)
-
-        val dissolving = sampleThanosSnap(1.40f)
-        assertTrue(dissolving.dustWave > 0.45f)
-        assertFalse(dissolving.done)
-
-        val finished = sampleThanosSnap(2.70f)
-        assertTrue(finished.done)
 
         val plan = buildThanosAssemblyPlan(GooseKingFrames.render(GooseState.Edit, timeSec = 0.2f))
         assertTrue(plan.size > 40)

@@ -20,12 +20,10 @@ internal enum class ClayWatchdogAction {
     Fail,
 }
 
-internal fun shouldSuppressFallbackCanvas(
-    modeActive: Boolean,
+internal fun shouldDraw2dFallbackIn3dMode(
     mini: Boolean,
     clayVideoFailed: Boolean,
-    clayFrameReady: Boolean,
-): Boolean = !modeActive && !mini && !clayVideoFailed && clayFrameReady
+): Boolean = mini || clayVideoFailed
 
 internal fun shouldShowClayVideoLayer(
     clayFrameReady: Boolean,

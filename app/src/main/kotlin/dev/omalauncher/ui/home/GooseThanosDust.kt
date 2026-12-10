@@ -502,3 +502,49 @@ private fun DrawScope.drawThanosAshFlake(
     path.close()
     drawPath(path = path, color = color.copy(alpha = alpha))
 }
+
+data class ThanosAssemblyPixel(
+    val gx: Int,
+    val gy: Int,
+    val code: Byte,
+    val launchSec: Float,
+    val flightDur: Float,
+) {
+    val landSec: Float get() = launchSec + flightDur
+
+    fun isInFlight(elapsedSec: Float): Boolean = elapsedSec >= launchSec && elapsedSec < landSec
+
+    fun isLanded(elapsedSec: Float): Boolean = elapsedSec >= landSec
+
+    fun flightFraction(elapsedSec: Float): Float = ((elapsedSec - launchSec) / flightDur).coerceIn(0f, 1f)
+
+    fun flashProgress(elapsedSec: Float): Float = ((elapsedSec - landSec) / 0.28f).coerceIn(0f, 1f)
+}
+
+internal fun buildThanosAssemblyPlan(frame: ByteArray): List<ThanosAssemblyPixel> {
+    val n = GooseKingFrames.SIZE
+    if (frame.size < n * n) return emptyList()
+    val out = ArrayList<ThanosAssemblyPixel>(180)
+    for (gy in 0 until n) {
+        val row = gy * n
+        for (gx in 0 until n) {
+            val code = frame[row + gx]
+            if (code == GooseKingFrames.OFF) continue
+            val hash = thanosHash01(gx, gy, code.toInt(), 21)
+            val jitter = thanosHash01(gx, gy, code.toInt(), 22)
+            val wave = ((((n - 1 - gy).toFloat() / (n - 1)) * 0.62f + (gx.toFloat() / (n - 1)) * 0.38f)).coerceIn(0f, 1f)
+            val flightDur = 0.68f + hash * 0.30f
+            val rawLaunch = 0.80f + wave * 0.56f + jitter * 0.22f
+            val launchSec = min(rawLaunch, 2.48f - flightDur).coerceAtLeast(0.82f)
+            out +=
+                ThanosAssemblyPixel(
+                    gx = gx,
+                    gy = gy,
+                    code = code,
+                    launchSec = launchSec,
+                    flightDur = flightDur,
+                )
+        }
+    }
+    return out
+}
