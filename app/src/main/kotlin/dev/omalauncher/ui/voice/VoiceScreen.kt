@@ -446,9 +446,9 @@ fun VoiceScreen(
             } else {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val most = if (typing) 96f else 250f
-                    val orb = (if (wide) min(min((maxHeight - CAPTION).value * 0.8f, maxWidth.value * 0.36f), most) else min(min(maxWidth.value * 0.62f, maxHeight.value * 0.42f), most)).dp
-                    val unit = orb + CAPTION
-                    val list = minDp(maxWidth - if (wide) orb + 32.dp else 0.dp, CONVERSATION)
+                    val orb = (if (wide) min(min((maxHeight - CAPTION).value * 0.8f, maxWidth.value * 0.36f), most) else min(min(maxWidth.value * 0.62f, maxHeight.value * 0.42f), most)).coerceAtLeast(0f).dp
+                    val unit = (orb + CAPTION).coerceAtLeast(0.dp)
+                    val list = minDp((maxWidth - if (wide) orb + 32.dp else 0.dp).coerceAtLeast(0.dp), CONVERSATION)
                     val left = if (wide) maxDp(16.dp, (maxWidth - orb - 16.dp - list) / 2) else 0.dp
                     val orbTop by animateDpAsState(if (talking && !wide) 0.dp else ((maxHeight - unit) / 2).coerceAtLeast(0.dp), spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow), label = "orb")
                     val orbStart by animateDpAsState(if (talking && wide) left else (maxWidth - orb) / 2, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow), label = "orbX")

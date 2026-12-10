@@ -727,11 +727,13 @@ private class ClayTileVideoController(
                         val markReady = {
                             if (!delivered) {
                                 delivered = true
-                                mp.setOnSeekCompleteListener(null)
-                                glHandler.post {
-                                    if (!released && slots[slotIdx].generation == gen && slots[slotIdx].player === mp) {
-                                        slots[slotIdx].standbyReady = true
-                                        scheduleTick(0L)
+                                runCatching { mp.setOnSeekCompleteListener(null) }
+                                if (!released) {
+                                    glHandler.post {
+                                        if (!released && slots[slotIdx].generation == gen && slots[slotIdx].player === mp) {
+                                            slots[slotIdx].standbyReady = true
+                                            scheduleTick(0L)
+                                        }
                                     }
                                 }
                             }
@@ -826,8 +828,12 @@ private class ClayTileVideoController(
                     val finishSeek = {
                         if (!delivered) {
                             delivered = true
-                            created.setOnSeekCompleteListener(null)
-                            deliverPrepared()
+                            runCatching { created.setOnSeekCompleteListener(null) }
+                            if (!released) {
+                                deliverPrepared()
+                            } else {
+                                disposeMediaPlayer(created)
+                            }
                         }
                     }
                     created.setOnSeekCompleteListener { mediaIoHandler.post { finishSeek() } }
@@ -1017,9 +1023,10 @@ private class ClayTileVideoController(
         }
 
         val curClip = cur.clip
-        if (curClip != null && cur.player != null) {
+        val curPlayer = cur.player
+        if (curClip != null && curPlayer != null) {
             val spec = GooseClayCatalog.spec(curClip)
-            val pos = runCatching { cur.player!!.currentPosition }.getOrDefault(0)
+            val pos = runCatching { curPlayer.currentPosition }.getOrDefault(0)
             if (curClip != desiredTarget && !crossfading) {
                 val isDoneOneShot = spec.kind == GooseClayClipKind.OneShot
                 val finishedDoneReturnedToIdle =
@@ -1088,8 +1095,8 @@ private class ClayTileVideoController(
                             } else if ((pos >= wrapMs - CLAY_LOOP_SEEK_FALLBACK_LEAD_MS || cur.completed) && now - cur.lastSeekAtMs >= 160L) {
                                 cur.completed = false
                                 runCatching {
-                                    cur.player!!.seekTo(spec.videoLoopStartMs.toLong(), MediaPlayer.SEEK_CLOSEST_SYNC)
-                                    if (!cur.player!!.isPlaying) cur.player!!.start()
+                                    curPlayer.seekTo(spec.videoLoopStartMs.toLong(), MediaPlayer.SEEK_CLOSEST_SYNC)
+                                    if (!curPlayer.isPlaying) curPlayer.start()
                                 }
                                 cur.lastSeekAtMs = now
                             }

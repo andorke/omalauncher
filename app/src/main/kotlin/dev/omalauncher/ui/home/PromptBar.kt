@@ -894,7 +894,7 @@ private fun ComposerOrb(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
         label = "orbCorner",
     )
-    val orbShape = RoundedCornerShape(orbCorner)
+    val orbShape = RoundedCornerShape(orbCorner.coerceAtLeast(0.dp))
     Box(
         Modifier
             .size(PromptBarHeight)

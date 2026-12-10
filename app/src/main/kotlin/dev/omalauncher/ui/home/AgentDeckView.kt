@@ -453,13 +453,13 @@ internal fun formatStatusLabel(
     }
 }
 
-internal val DECK_CARD_TOP_OVERHANG = 14.dp
-internal val DECK_GOOSE_REST_SIZE = 60.dp
-internal val DECK_GOOSE_SHRUNK_SIZE = 46.dp
-internal val DECK_FEED_TOP_PADDING = 66.dp
-internal val DECK_TOP_FADE_HEIGHT = 74.dp
+internal val DECK_CARD_TOP_OVERHANG = 20.dp
+internal val DECK_GOOSE_REST_SIZE = 84.dp
+internal val DECK_GOOSE_SHRUNK_SIZE = 62.dp
+internal val DECK_FEED_TOP_PADDING = 80.dp
+internal val DECK_TOP_FADE_HEIGHT = 90.dp
 
-internal fun computeDeckHeaderCutoutDp(scrolledUnder: Boolean): Float = if (scrolledUnder) 54f else 68f
+internal fun computeDeckHeaderCutoutDp(scrolledUnder: Boolean): Float = if (scrolledUnder) 70f else 92f
 
 @Composable
 fun AgentDeckView(
@@ -1255,7 +1255,7 @@ fun AgentDeckView(
                     visible = popover == DeckPopover.AgentPicker,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 40.dp, start = 8.dp).zIndex(6f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 42.dp, start = 8.dp).zIndex(6f),
                 ) {
                     AgentPickerPopover(
                         tabs = hub.tabs,
@@ -1283,7 +1283,7 @@ fun AgentDeckView(
                     visible = popover == DeckPopover.LimitsSheet,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 40.dp, start = 8.dp).zIndex(5f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 42.dp, start = 8.dp).zIndex(5f),
                 ) {
                     SessionInspectPopover(
                         active = active,
@@ -1399,7 +1399,7 @@ fun AgentDeckView(
             }
         }
 
-        val sheetTopOffset = if (active != null) DECK_CARD_TOP_OVERHANG + 40.dp else 40.dp
+        val sheetTopOffset = if (active != null) DECK_CARD_TOP_OVERHANG + 42.dp else 42.dp
         val sheetScrimTop = if (active != null) DECK_CARD_TOP_OVERHANG else 0.dp
         androidx.compose.animation.AnimatedVisibility(
             visible = smartspaceOpen,
@@ -1972,7 +1972,7 @@ private fun FloatingDeckOverlay(
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = DECK_CARD_TOP_OVERHANG + 7.dp, start = 8.dp, end = 8.dp),
+                .padding(top = DECK_CARD_TOP_OVERHANG + 8.dp, start = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -2028,7 +2028,7 @@ private fun FloatingDeckOverlay(
                         .background(if (popover == DeckPopover.LimitsSheet) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.26f))
                         .border(1.dp, if (popover == DeckPopover.LimitsSheet) scheme.primary.copy(alpha = 0.6f) else scheme.primary.copy(alpha = 0.24f), CircleShape)
                         .tactilePress(onTap = onToggleLimits, hapticOnTap = true)
-                        .padding(horizontal = 7.dp),
+                        .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -2053,7 +2053,7 @@ private fun FloatingDeckOverlay(
                 }
             }
 
-            Spacer(Modifier.width(cutoutWidth))
+            Spacer(Modifier.width(cutoutWidth.coerceAtLeast(0.dp)))
 
             Row(
                 Modifier.weight(1f),
@@ -2150,8 +2150,8 @@ private fun CenterGooseCluster(
         label = "floatingGooseSize",
     )
     val perchTopPad by animateDpAsState(
-        targetValue = if (scrolledUnder && activeEgg == null && !poked && !snapActive) 4.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        targetValue = if (scrolledUnder && activeEgg == null && !poked && !snapActive) 6.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 380f),
         label = "goosePerchTop",
     )
     val banner = resolveMascotBanner(tab, poked, pokeCombo, activeEgg, snapQuoteVisible)
@@ -2177,8 +2177,9 @@ private fun CenterGooseCluster(
             animationSpec = if (nameHidden) tween(220) else spring(dampingRatio = 0.62f, stiffness = 380f),
             label = "gooseNameLift",
         )
-    val housingShape = RoundedCornerShape((gooseSize.value * 0.22f).dp)
-    val collarShape = RoundedCornerShape(((gooseSize.value + 4f) * 0.22f).dp)
+    val safeGooseSize = gooseSize.coerceAtLeast(1.dp)
+    val housingShape = RoundedCornerShape((safeGooseSize.value * 0.22f).coerceAtLeast(0f).dp)
+    val collarShape = RoundedCornerShape(((safeGooseSize.value + 4f) * 0.22f).coerceAtLeast(0f).dp)
 
     Column(
         modifier,
@@ -2186,22 +2187,22 @@ private fun CenterGooseCluster(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
-            modifier = Modifier.padding(top = perchTopPad, bottom = 5.dp),
+            modifier = Modifier.padding(top = perchTopPad.coerceAtLeast(0.dp), bottom = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier
-                    .size(gooseSize + 3.dp)
+                    .size(safeGooseSize + 4.dp)
                     .graphicsLayer {
-                        val portalFade = 1f - (projection.returnPortal.value?.exitGate?.open ?: 0f)
+                        val portalFade = (1f - (projection.returnPortal.value?.exitGate?.open ?: 0f)).coerceIn(0f, 1f)
                         alpha = if (projection.clayTo3dActive.value || snapActive || activeEgg != null) 0f else portalFade
                     }
-                    .shadow(elevation = 8.dp, shape = housingShape, clip = false)
+                    .shadow(elevation = 12.dp, shape = housingShape, clip = false)
                     .background(deckFill, collarShape),
             )
             GooseKingMatrix(
                 state = tab.gooseState,
-                size = gooseSize,
+                size = safeGooseSize,
                 is3d = is3d,
                 activeEgg = activeEgg,
                 eggSeq = eggSeq,
@@ -2251,18 +2252,18 @@ private fun CenterGooseCluster(
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .offset(y = 5.dp)
+                    .offset(y = 6.dp)
                     .graphicsLayer {
                         alpha = nameAlpha.value
                         scaleX = nameScale.value
                         scaleY = nameScale.value
                         translationY = nameLiftY.value.toPx()
                     }
-                    .widthIn(max = 136.dp)
+                    .widthIn(max = 152.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF0B0C10))
                     .border(1.2.dp, scheme.primary.copy(alpha = 0.62f), CircleShape)
-                    .padding(horizontal = 8.dp, vertical = 1.5.dp),
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicText(
@@ -2270,7 +2271,7 @@ private fun CenterGooseCluster(
                     style =
                         Display.copy(
                             color = Color(0xFFF7F8FC),
-                            fontSize = 8.5.sp,
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
                         ),
                     maxLines = 1,
@@ -2780,10 +2781,12 @@ private fun SessionInspectPopover(
 
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 val ctxPct = active.contextPercent
+                val usedTokens = active.contextUsedTokens
+                val windowTokens = active.contextWindowTokens
                 val ctxDetail =
                     when {
-                        ctxPct != null && active.contextUsedTokens != null && active.contextWindowTokens != null ->
-                            "$ctxPct% · ${AgentUsageTracker.formatTokens(active.contextUsedTokens!!)}/${AgentUsageTracker.formatTokens(active.contextWindowTokens!!)}"
+                        ctxPct != null && usedTokens != null && windowTokens != null ->
+                            "$ctxPct% · ${AgentUsageTracker.formatTokens(usedTokens)}/${AgentUsageTracker.formatTokens(windowTokens)}"
                         ctxPct != null -> "$ctxPct%"
                         else -> "—"
                     }

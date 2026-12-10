@@ -739,7 +739,7 @@ internal fun DeckImagePeekCarousel(
                     Box(
                         Modifier
                             .height(5.dp)
-                            .width(dotWidth)
+                            .width(dotWidth.coerceAtLeast(0.dp))
                             .clip(CircleShape)
                             .background(if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.72f))
                             .clickable { scope.launch { pagerState.animateScrollToPage(i) } },
