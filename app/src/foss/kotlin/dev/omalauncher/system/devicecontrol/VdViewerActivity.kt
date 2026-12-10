@@ -93,6 +93,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.omalauncher.R
 import dev.omalauncher.system.AppLanguage
 import dev.omalauncher.system.devicecontrol.overlay.ActionIndicatorView
+import dev.omalauncher.system.devicecontrol.overlay.DeviceActionFormatter
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeOverlayView
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeShaders
 import dev.omalauncher.system.devicecontrol.overlay.OverlayAppVisuals
@@ -1041,28 +1042,17 @@ private fun VdViewerScreen(
 
 @Composable
 private fun viewerActionLine(uiState: DeviceSessionUiState): String {
+    val context = LocalContext.current
     val action =
-        when (uiState.actionKind) {
-            DeviceActionKind.Starting -> stringResource(R.string.device_control_action_starting)
-            DeviceActionKind.Opening ->
-                if (uiState.actionTarget.isNotBlank()) {
-                    stringResource(R.string.device_control_action_opening, uiState.actionTarget)
-                } else {
-                    stringResource(R.string.device_control_action_starting)
-                }
-            DeviceActionKind.Observing -> stringResource(R.string.device_control_action_observing)
-            DeviceActionKind.Tapping ->
-                if (uiState.actionTarget.isNotBlank()) {
-                    stringResource(R.string.device_control_action_tapping, uiState.actionTarget)
-                } else {
-                    stringResource(R.string.device_control_action_tapping_generic)
-                }
-            DeviceActionKind.Typing -> stringResource(R.string.device_control_action_typing)
-            DeviceActionKind.Swiping -> stringResource(R.string.device_control_action_swiping)
-            DeviceActionKind.KeyPress -> stringResource(R.string.device_control_action_key)
-        }
+        DeviceActionFormatter.formatActionOnly(
+            context = context,
+            kind = uiState.actionKind,
+            target = uiState.actionTarget,
+            screenContext = uiState.screenContext,
+            appLabel = uiState.currentAppLabel,
+        )
     val app = uiState.currentAppLabel.trim()
-    return if (app.isNotEmpty() && uiState.actionKind != DeviceActionKind.Opening) {
+    return if (app.isNotEmpty() && uiState.actionKind != DeviceActionKind.Opening && uiState.actionKind != DeviceActionKind.Observing) {
         stringResource(R.string.device_control_confirm_action_in_app, app, action)
     } else {
         action

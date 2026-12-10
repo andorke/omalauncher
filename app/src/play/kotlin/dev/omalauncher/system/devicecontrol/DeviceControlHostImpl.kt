@@ -19,6 +19,7 @@ class DeviceControlHostImpl(
     @Suppress("UNUSED_PARAMETER") scope: CoroutineScope,
     @Suppress("UNUSED_PARAMETER") onMainSessionStart: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onMainSessionEnd: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onAllVirtualSessionsStoppedByUser: () -> Unit = {},
 ) : DeviceControlHost {
     private val emptyFrameFlow: StateFlow<Bitmap?> = MutableStateFlow<Bitmap?>(null).asStateFlow()
 

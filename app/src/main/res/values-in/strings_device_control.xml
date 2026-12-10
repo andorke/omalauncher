@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 mnt</string>
     <string name="device_control_sched_cancel">batal</string>
     <string name="device_control_sched_badge">terjadwal · %1$s</string>
+    <string name="device_control_action_observing_context">membaca · %1$s</string>
+    <string name="device_control_action_typing_value">mengetik “%1$s”</string>
+    <string name="device_control_action_swiping_down">menggulir ke bawah</string>
+    <string name="device_control_action_swiping_up">menggulir ke atas</string>
+    <string name="device_control_action_swiping_left">menggeser ke kiri</string>
+    <string name="device_control_action_swiping_right">menggeser ke kanan</string>
+    <string name="device_control_action_key_back">kembali</string>
+    <string name="device_control_action_key_home">ke layar utama</string>
+    <string name="device_control_action_key_enter">menekan enter</string>
+    <string name="device_control_action_key_recents">membuka aplikasi terbaru</string>
+    <string name="device_control_action_key_hide_keyboard">menyembunyikan papan ketik</string>
+    <string name="device_control_bubble_subtitles_on">tampilkan teks tindakan</string>
+    <string name="device_control_bubble_subtitles_off">sembunyikan teks tindakan</string>
 </resources>

@@ -1286,6 +1286,104 @@ class DeviceControlSessionTest {
             }
         }
 
+    @Test
+    fun userStopBlocksSameClientRestartReturnsStoppedByUserAndFiresAllVirtualStoppedCallback() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                var clock = 10_000L
+                var allStoppedCalls = 0
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session =
+                    DeviceControlSession(
+                        backend = backend,
+                        settings = newSettings(),
+                        scope = scope,
+                        nowMs = { clock },
+                        timings = SessionTimings(longPollMs = 30L, userStopBlockMs = 15_000L),
+                        onAllVirtualSessionsStoppedByUser = { allStoppedCalls++ },
+                    )
+
+                val sid1 = JSONObject(session.start("pid-1", "Samokat", DisplayMode.Virtual).jsonPayload).getString("session_id")
+                val sid2 = JSONObject(session.start("pid-2", "Ozon", DisplayMode.Virtual).jsonPayload).getString("session_id")
+
+                session.onUserStop(sid1)
+                assertEquals(0, allStoppedCalls)
+
+                val lateObs = session.observe(sid1, forceGrid = false)
+                assertFalse(lateObs.ok)
+                assertEquals("stopped_by_user", JSONObject(lateObs.jsonPayload).getString("status"))
+
+                val blockedRestart = session.start("pid-1", "Samokat retry", DisplayMode.Virtual)
+                assertFalse(blockedRestart.ok)
+                assertEquals("stopped_by_user", JSONObject(blockedRestart.jsonPayload).getString("status"))
+
+                session.onUserStop(sid2)
+                assertEquals(1, allStoppedCalls)
+                awaitUntil { !session.hasActiveSession() && backend.teardowns.size == 2 }
+                assertTrue(session.sessionsState.value.sessions.isEmpty())
+
+                session.clearUserStopGuard()
+                val fresh = session.start("pid-1", "New prompt task", DisplayMode.Virtual)
+                assertTrue(fresh.ok)
+                val sid3 = JSONObject(fresh.jsonPayload).getString("session_id")
+                session.stopAllByUser()
+                assertEquals(2, allStoppedCalls)
+                val lateFinish = session.finish(sid3, "done", "ok", keepAppOnMain = false)
+                assertFalse(lateFinish.ok)
+                assertEquals("stopped_by_user", JSONObject(lateFinish.jsonPayload).getString("status"))
+                awaitUntil { !session.hasActiveSession() && backend.teardowns.size == 3 }
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun actionTargetsCaptureSafeTypedTextSwipeDirectionKeyAndUrlHost() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val searchField = UiNode("f1", "EditText", null, "Поиск", null, ScreenBounds(40, 200, 900, 120), true, true, false, false)
+                val passField = UiNode("f2", "EditText", null, "Пароль", null, ScreenBounds(40, 400, 900, 120), true, true, false, true)
+                backend.nextObservation = sampleObservation(DisplayMode.Virtual, mapOf(1 to searchField, 2 to passField), hash = "h1", lumaByte = 40)
+
+                val session = DeviceControlSession(backend, newSettings(), scope)
+                val sid = startVirtual(session)
+                assertTrue(session.observe(sid, forceGrid = false).ok)
+
+                assertTrue(session.type(sid, "молоко 3.2%", index = 1, submit = false).ok)
+                assertEquals(DeviceActionKind.Typing, session.uiState.value.actionKind)
+                assertEquals("молоко 3.2%", session.uiState.value.actionTarget)
+
+                assertTrue(session.type(sid, "my-secret-pass", index = 2, submit = false).ok)
+                assertEquals(DeviceActionKind.Typing, session.uiState.value.actionKind)
+                assertEquals("", session.uiState.value.actionTarget)
+
+                assertTrue(session.type(sid, "482910", index = 1, submit = false).ok)
+                assertEquals("", session.uiState.value.actionTarget)
+
+                assertTrue(session.swipe(sid, direction = "down", strength = "normal", coords = null).ok)
+                assertEquals(DeviceActionKind.Swiping, session.uiState.value.actionKind)
+                assertEquals("down", session.uiState.value.actionTarget)
+
+                assertTrue(session.swipe(sid, direction = null, strength = null, coords = intArrayOf(500, 400, 500, 1200)).ok)
+                assertEquals("up", session.uiState.value.actionTarget)
+
+                assertTrue(session.key(sid, "back").ok)
+                assertEquals(DeviceActionKind.KeyPress, session.uiState.value.actionKind)
+                assertEquals("back", session.uiState.value.actionTarget)
+
+                assertTrue(session.open(sid, app = null, url = "https://user:pass@shop.example.com/cart?token=secret#top").ok)
+                assertEquals(DeviceActionKind.Opening, session.uiState.value.actionKind)
+                assertEquals("shop.example.com", session.uiState.value.actionTarget)
+
+                session.finish(sid, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
     private suspend fun startVirtual(session: DeviceControlSession): String {
         val reply = session.start("pid-1", "test goal", DisplayMode.Auto)
         assertTrue(reply.ok)

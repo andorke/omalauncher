@@ -694,4 +694,54 @@ class AgentHubTest {
             guestDir.deleteRecursively()
         }
     }
+
+    @Test fun cancelIfDeviceControlOnlyCancelsDeviceOnlyTurnAndPreservesMixedTurn() {
+        val sessions = mutableMapOf<String, FakeSession>()
+        var deviceCancelCalls = 0
+        var promptStartCalls = 0
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+                launcher = { spec, _, onEvents -> FakeSession(spec.bin).also { it.emit = onEvents; sessions[spec.bin] = it } },
+                onCancelDeviceControl = { deviceCancelCalls++ },
+                onUserPromptStarted = { promptStartCalls++ },
+            )
+
+        hub.sendPrompt("купи молоко в самокате", bin = "agy")
+        assertEquals(1, promptStartCalls)
+        val agy = sessions["agy"]!!
+        agy.emit(
+            listOf(
+                LinkEvent.Step(
+                    act = Act(Act.Verb.Run, "omalauncher shell PhoneControlService"),
+                    inputJson = """{"command":"omalauncher shell 'settings get secure enabled_accessibility_services'"}""",
+                ),
+                LinkEvent.Step(
+                    act = Act(Act.Verb.Subtask, "android-operator"),
+                    detail = "Buy milk in Samokat",
+                ),
+                LinkEvent.Step(
+                    act = Act(Act.Verb.Tool, "device_tap"),
+                    sub = true,
+                ),
+            ),
+        )
+        assertTrue(hub.tab("agy")!!.busy)
+        assertTrue(hub.cancelIfDeviceControlOnly())
+        assertEquals(1, agy.cancelled)
+        assertEquals(0, deviceCancelCalls)
+        assertFalse(hub.tab("agy")!!.busy)
+
+        hub.sendPrompt("почини баг и проверь в приложении", bin = "agy")
+        assertEquals(2, promptStartCalls)
+        agy.emit(
+            listOf(
+                LinkEvent.Step(act = Act(Act.Verb.Edit, "MainActivity.kt"), location = "app/src/MainActivity.kt"),
+                LinkEvent.Step(act = Act(Act.Verb.Subtask, "android-operator")),
+            ),
+        )
+        assertFalse(hub.cancelIfDeviceControlOnly())
+        assertEquals(1, agy.cancelled)
+        assertTrue(hub.tab("agy")!!.busy)
+    }
 }

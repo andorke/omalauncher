@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 分钟</string>
     <string name="device_control_sched_cancel">取消</string>
     <string name="device_control_sched_badge">已预约 · %1$s</string>
+    <string name="device_control_action_observing_context">正在读取 · %1$s</string>
+    <string name="device_control_action_typing_value">正在输入“%1$s”</string>
+    <string name="device_control_action_swiping_down">正在向下滚动</string>
+    <string name="device_control_action_swiping_up">正在向上滚动</string>
+    <string name="device_control_action_swiping_left">正在向左滑动</string>
+    <string name="device_control_action_swiping_right">正在向右滑动</string>
+    <string name="device_control_action_key_back">正在返回</string>
+    <string name="device_control_action_key_home">正在返回主屏幕</string>
+    <string name="device_control_action_key_enter">正在按回车</string>
+    <string name="device_control_action_key_recents">正在打开最近任务</string>
+    <string name="device_control_action_key_hide_keyboard">正在隐藏键盘</string>
+    <string name="device_control_bubble_subtitles_on">显示操作字幕</string>
+    <string name="device_control_bubble_subtitles_off">隐藏操作字幕</string>
 </resources>

@@ -54,6 +54,7 @@ internal data class SessionTimings(
     val idleTimeoutMs: Long = DeviceControlSession.IDLE_TIMEOUT_MS,
     val heldIdleTimeoutMs: Long = DeviceControlSession.HELD_IDLE_TIMEOUT_MS,
     val staleReclaimMs: Long = DeviceControlSession.STALE_RECLAIM_MS,
+    val userStopBlockMs: Long = DeviceControlSession.USER_STOP_BLOCK_MS,
     val stuckThreshold: Int = DeviceControlSession.STUCK_THRESHOLD,
     val lumaChangeThreshold: Int = DeviceControlSession.LUMA_CHANGE_THRESHOLD,
 )
@@ -548,6 +549,7 @@ class DeviceControlSession internal constructor(
     private val onMainSessionEnd: () -> Unit = {},
     private val onVirtualSessionStart: () -> Unit = {},
     private val onSessionEnd: () -> Unit = {},
+    private val onAllVirtualSessionsStoppedByUser: () -> Unit = {},
 ) : DeviceMcpDispatcher {
     constructor(
         backend: SessionBackend,
@@ -557,6 +559,7 @@ class DeviceControlSession internal constructor(
         onMainSessionEnd: () -> Unit = {},
         onVirtualSessionStart: () -> Unit = {},
         onSessionEnd: () -> Unit = {},
+        onAllVirtualSessionsStoppedByUser: () -> Unit = {},
     ) : this(
         backend = backend,
         settings = settings,
@@ -567,6 +570,7 @@ class DeviceControlSession internal constructor(
         onMainSessionEnd = onMainSessionEnd,
         onVirtualSessionStart = onVirtualSessionStart,
         onSessionEnd = onSessionEnd,
+        onAllVirtualSessionsStoppedByUser = onAllVirtualSessionsStoppedByUser,
     )
 
     private val stateLock = Any()
@@ -576,6 +580,8 @@ class DeviceControlSession internal constructor(
     private val sessions = LinkedHashMap<String, ActiveSession>()
     private var focusedSessionId: String? = null
     private val terminatedOutcomes = LinkedHashMap<String, TerminatedWaitOutcome>()
+    private val userStoppedSessionIds = LinkedHashSet<String>()
+    private val userStoppedClientPids = LinkedHashMap<String, Long>()
     private val pendingTeardowns = ArrayDeque<Pair<ActiveSession, Boolean>>()
 
     private val _sessionsState = MutableStateFlow(DeviceControlUiState(palette = settings.overlayPalette))
@@ -600,6 +606,12 @@ class DeviceControlSession internal constructor(
 
     fun displayIdForSession(sessionId: String): Int? =
         synchronized(stateLock) { sessions[sessionId]?.displayId }
+
+    fun clearUserStopGuard() {
+        synchronized(stateLock) {
+            userStoppedClientPids.clear()
+        }
+    }
 
     fun hasActiveSession(): Boolean = synchronized(stateLock) { sessions.isNotEmpty() }
 
@@ -626,6 +638,22 @@ class DeviceControlSession internal constructor(
             }
 
             drainPendingTeardownsLocked()
+
+            val blockedByRecentUserStop =
+                synchronized(stateLock) {
+                    val stoppedAt = userStoppedClientPids[clientPid]
+                    if (stoppedAt == null) {
+                        false
+                    } else if (timings.userStopBlockMs > 0L && (nowMs() - stoppedAt).coerceAtLeast(0L) < timings.userStopBlockMs) {
+                        true
+                    } else {
+                        userStoppedClientPids.remove(clientPid)
+                        false
+                    }
+                }
+            if (blockedByRecentUserStop) {
+                return@withLock stoppedByUserReply()
+            }
 
             if (!backend.isAccessibilityReady()) {
                 return@withLock errorReply("accessibility_disabled", "accessibility service is not enabled")
@@ -851,7 +879,12 @@ class DeviceControlSession internal constructor(
         sessionId: String,
         forceGrid: Boolean,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         return runIfNotPaused(session) {
             executeObserve(session, forceGrid)
         }
@@ -865,7 +898,12 @@ class DeviceControlSession internal constructor(
         y: Int?,
         reason: String?,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         if (index == null && text.isNullOrBlank() && (x == null || y == null)) {
             return errorReply("invalid_arguments", "tap requires index, text, or x and y")
         }
@@ -880,7 +918,12 @@ class DeviceControlSession internal constructor(
         index: Int?,
         submit: Boolean,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         return runIfNotPaused(session) {
             prepareType(session, text, index, submit)
         }
@@ -892,7 +935,12 @@ class DeviceControlSession internal constructor(
         strength: String?,
         coords: IntArray?,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         if (coords != null && coords.size != 4) {
             return errorReply("invalid_arguments", "swipe coords must contain 4 integers")
         }
@@ -908,7 +956,12 @@ class DeviceControlSession internal constructor(
         sessionId: String,
         key: String,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         if (key.isBlank()) {
             return errorReply("invalid_arguments", "key is required")
         }
@@ -922,7 +975,12 @@ class DeviceControlSession internal constructor(
         app: String?,
         url: String?,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         if (app.isNullOrBlank() && url.isNullOrBlank()) {
             return errorReply("invalid_arguments", "app or url is required")
         }
@@ -935,7 +993,12 @@ class DeviceControlSession internal constructor(
         sessionId: String,
         question: String,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         if (question.isBlank()) {
             return errorReply("invalid_arguments", "question is required")
         }
@@ -993,7 +1056,12 @@ class DeviceControlSession internal constructor(
             return outcomeFromEnded
         }
 
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         val pending =
             synchronized(stateLock) {
                 session.lastActivityMs = nowMs()
@@ -1013,7 +1081,12 @@ class DeviceControlSession internal constructor(
         reason: String?,
         question: String?,
     ): SessionReply {
-        val session = requireSession(sessionId) ?: return unknownSessionReply()
+        val session =
+            when (val lookup = lookupSession(sessionId)) {
+                is SessionLookup.Live -> lookup.session
+                SessionLookup.StoppedByUser -> return stoppedByUserReply()
+                SessionLookup.Unknown -> return unknownSessionReply()
+            }
         if (session.mode != DisplayMode.Virtual) {
             return errorReply("not_supported_on_main", "device_hold is only supported on virtual display sessions")
         }
@@ -1038,7 +1111,7 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 val current = sessions[sessionId]
                 if (current == null || current.stopping) {
-                    return unknownSessionReply()
+                    return if (sessionId in userStoppedSessionIds) stoppedByUserReply() else unknownSessionReply()
                 }
                 if (status == "needs_user" && !keepAppOnMain && current.mode == DisplayMode.Virtual) {
                     holdSessionForChatLocked(current, summary.trim(), keptAliveFlag = true)
@@ -1054,7 +1127,7 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 val current = sessions[sessionId]
                 if (current == null || current.stopping) {
-                    return unknownSessionReply()
+                    return if (sessionId in userStoppedSessionIds) stoppedByUserReply() else unknownSessionReply()
                 }
                 val shouldEvacuate = current.mode == DisplayMode.Virtual && keepAppOnMain
                 val stepsSnapshot = current.steps
@@ -1160,11 +1233,37 @@ class DeviceControlSession internal constructor(
             synchronized(stateLock) {
                 val all = sessions.values.filter { !it.stopping }
                 if (all.isEmpty()) return
-                all.forEach { detachForStopLocked(it, evacuate = false) }
+                all.forEach {
+                    recordUserStoppedSessionLocked(it.id)
+                    detachForStopLocked(it, evacuate = false)
+                }
                 true
             }
         if (detached) {
             launchDrainPendingTeardowns()
+        }
+    }
+
+    fun stopAllByUser() {
+        val (detached, allVirtualStopped) =
+            synchronized(stateLock) {
+                val all = sessions.values.filter { !it.stopping }
+                if (all.isEmpty()) return
+                val hadVirtual = all.any { it.mode == DisplayMode.Virtual }
+                val stoppedAt = nowMs()
+                all.forEach {
+                    recordUserStoppedSessionLocked(it.id)
+                    recordUserStoppedClientPidLocked(it.clientPid, stoppedAt)
+                    detachForStopLocked(it, evacuate = false)
+                }
+                val noVirtualRemaining = sessions.values.none { !it.stopping && it.mode == DisplayMode.Virtual }
+                true to (hadVirtual && noVirtualRemaining)
+            }
+        if (detached) {
+            launchDrainPendingTeardowns()
+        }
+        if (allVirtualStopped) {
+            runCatching { onAllVirtualSessionsStoppedByUser() }
         }
     }
 
@@ -1217,14 +1316,21 @@ class DeviceControlSession internal constructor(
     }
 
     fun onUserStop(sessionId: String? = null) {
-        val detached =
+        val (detached, allVirtualStopped) =
             synchronized(stateLock) {
                 val current = resolveTargetSessionLocked(sessionId) ?: return
+                val wasVirtual = current.mode == DisplayMode.Virtual
+                recordUserStoppedSessionLocked(current.id)
+                recordUserStoppedClientPidLocked(current.clientPid, nowMs())
                 detachForStopLocked(current, evacuate = false)
-                true
+                val noVirtualRemaining = sessions.values.none { !it.stopping && it.mode == DisplayMode.Virtual }
+                true to (wasVirtual && noVirtualRemaining)
             }
         if (detached) {
             launchDrainPendingTeardowns()
+        }
+        if (allVirtualStopped) {
+            runCatching { onAllVirtualSessionsStoppedByUser() }
         }
     }
 
@@ -1613,13 +1719,18 @@ class DeviceControlSession internal constructor(
                 val targetNode =
                     index?.let { session.lastNodes[it] }
                         ?: text?.takeIf { it.isNotBlank() }?.let { ElementResolver.resolve(it, session.lastNodes.values) }
+                val targetIsPassword = targetNode?.isPassword == true
                 val tapThought =
-                    reason?.takeIf { it.isNotBlank() }
-                        ?: text?.takeIf { it.isNotBlank() }
-                        ?: targetNode?.let { n ->
-                            if (n.isPassword) null else n.text?.takeIf { it.isNotBlank() } ?: n.desc
-                        }
-                        ?: ""
+                    if (targetIsPassword) {
+                        ""
+                    } else {
+                        reason?.takeIf { it.isNotBlank() }
+                            ?: text?.takeIf { it.isNotBlank() }
+                            ?: targetNode?.let { n ->
+                                n.text?.takeIf { it.isNotBlank() } ?: n.desc
+                            }
+                            ?: ""
+                    }
                 tapLabel = tapThought.trim().take(28)
                 preTapPoint =
                     targetNode?.bounds?.takeIf { !it.isEmpty }?.let { it.centerX to it.centerY }
@@ -1726,11 +1837,22 @@ class DeviceControlSession internal constructor(
                     preTypePoint?.let { (px, py) ->
                         TapIndicator(px, py, ++session.indicatorSeq, label = "⌨", isTyping = true)
                     }
+                val targetNode =
+                    index?.let { session.lastNodes[it] }
+                        ?: session.lastNodes.values.firstOrNull { it.editable }
+                val isPasswordInput = targetNode?.isPassword == true || session.lastFocusedInput == "•••"
+                val typeGuard = resolveTypeGuard(session, index)
+                val sanitizedTyped =
+                    DeviceActionSanitizer.sanitizeTypedText(
+                        text = text,
+                        isPassword = isPasswordInput,
+                        isSensitiveField = typeGuard.blocked,
+                    )
                 updateUiLocked(session) {
                     copy(
                         phase = OverlayPhase.Acting,
                         actionKind = DeviceActionKind.Typing,
-                        actionTarget = "",
+                        actionTarget = sanitizedTyped,
                         lastTap = preIndicator ?: lastTap,
                     )
                 }
@@ -1872,11 +1994,12 @@ class DeviceControlSession internal constructor(
                     preSwipePoints?.let { pts ->
                         SwipeIndicator(pts[0], pts[1], pts[2], pts[3], ++session.indicatorSeq)
                     }
+                val swipeDirTarget = DeviceActionSanitizer.normalizeSwipeDirection(direction, preSwipePoints ?: coords)
                 updateUiLocked(session) {
                     copy(
                         phase = OverlayPhase.Acting,
                         actionKind = DeviceActionKind.Swiping,
-                        actionTarget = "",
+                        actionTarget = swipeDirTarget,
                         lastSwipe = preIndicator ?: lastSwipe,
                     )
                 }
@@ -1929,11 +2052,12 @@ class DeviceControlSession internal constructor(
             if (!isLiveLocked(session)) return stoppedByUserReply()
             if (session.steps >= session.maxSteps) return maxStepsReply(session.maxSteps)
             session.lastActivityMs = nowMs()
+            val keyToken = DeviceActionSanitizer.normalizeKeyToken(key)
             updateUiLocked(session) {
                 copy(
                     phase = OverlayPhase.Acting,
                     actionKind = DeviceActionKind.KeyPress,
-                    actionTarget = "",
+                    actionTarget = keyToken,
                 )
             }
         }
@@ -1972,6 +2096,7 @@ class DeviceControlSession internal constructor(
         val openTarget = app?.takeIf { it.isNotBlank() } ?: url?.takeIf { it.isNotBlank() } ?: ""
         val openPackage = app?.trim()?.takeIf { it.contains('.') && !it.contains(' ') }
         val openLabel = app?.takeIf { it.isNotBlank() }?.let { backend.resolveAppLabel(it) } ?: openTarget
+        val safeOpenTarget = DeviceActionSanitizer.sanitizeOpenTarget(openLabel, url)
         var packageConflict = false
         synchronized(stateLock) {
             if (!isLiveLocked(session)) return stoppedByUserReply()
@@ -1994,7 +2119,7 @@ class DeviceControlSession internal constructor(
                     currentAppLabel = openLabel.takeIf { !app.isNullOrBlank() } ?: currentAppLabel,
                     screenContext = "",
                     actionKind = DeviceActionKind.Opening,
-                    actionTarget = openLabel.trim().take(48),
+                    actionTarget = safeOpenTarget,
                 )
             }
         }
@@ -2335,14 +2460,36 @@ class DeviceControlSession internal constructor(
         }
     }
 
-    private fun requireSession(sessionId: String): ActiveSession? =
+    private fun recordUserStoppedSessionLocked(sessionId: String) {
+        userStoppedSessionIds.add(sessionId)
+        while (userStoppedSessionIds.size > MAX_USER_STOPPED_SESSIONS) {
+            val oldest = userStoppedSessionIds.firstOrNull() ?: break
+            userStoppedSessionIds.remove(oldest)
+        }
+    }
+
+    private fun recordUserStoppedClientPidLocked(
+        clientPid: String,
+        stoppedAtMs: Long,
+    ) {
+        if (clientPid.isBlank()) return
+        userStoppedClientPids[clientPid] = stoppedAtMs
+        while (userStoppedClientPids.size > MAX_USER_STOPPED_SESSIONS) {
+            val oldest = userStoppedClientPids.keys.firstOrNull() ?: break
+            userStoppedClientPids.remove(oldest)
+        }
+    }
+
+    private fun lookupSession(sessionId: String): SessionLookup =
         synchronized(stateLock) {
             val current = sessions[sessionId]
-            if (current == null || current.stopping) {
-                null
-            } else {
-                current.lastActivityMs = nowMs()
-                current
+            when {
+                current != null && !current.stopping -> {
+                    current.lastActivityMs = nowMs()
+                    SessionLookup.Live(current)
+                }
+                sessionId in userStoppedSessionIds -> SessionLookup.StoppedByUser
+                else -> SessionLookup.Unknown
             }
         }
 
@@ -2363,7 +2510,7 @@ class DeviceControlSession internal constructor(
                 pendingQuestion = null,
             )
         val wasOnlySession = sessions.size == 1 && sessions[session.id] === session
-        if (wasOnlySession) {
+        if (wasOnlySession && session.mode == DisplayMode.Main) {
             publishExitForLastSessionLocked(session)
         }
         sessions.remove(session.id)
@@ -2386,7 +2533,7 @@ class DeviceControlSession internal constructor(
             }
             completeWaitLocked(pending, waitResolution)
         }
-        if (!wasOnlySession) {
+        if (!wasOnlySession || session.mode != DisplayMode.Main) {
             publishUiLocked()
         }
         enqueueTeardownLocked(session, evacuate)
@@ -2679,6 +2826,16 @@ class DeviceControlSession internal constructor(
             DisplayMode.Auto -> "auto"
         }
 
+    private sealed interface SessionLookup {
+        data class Live(
+            val session: ActiveSession,
+        ) : SessionLookup
+
+        data object StoppedByUser : SessionLookup
+
+        data object Unknown : SessionLookup
+    }
+
     private sealed interface ModeResolution {
         data class Selected(
             val mode: DisplayMode,
@@ -2811,6 +2968,7 @@ class DeviceControlSession internal constructor(
         const val IDLE_TIMEOUT_MS = 180_000L
         const val HELD_IDLE_TIMEOUT_MS = 600_000L
         const val STALE_RECLAIM_MS = 30_000L
+        const val USER_STOP_BLOCK_MS = 15_000L
         const val STUCK_THRESHOLD = 3
         const val MAX_INSTALLED_APPS = 40
         const val LUMA_CHANGE_THRESHOLD = 5
@@ -2820,5 +2978,6 @@ class DeviceControlSession internal constructor(
         const val DEFAULT_SCREEN_HEIGHT = 2400
         const val MAX_VIRTUAL_DISPLAYS = 3
         private const val MAX_TERMINATED_OUTCOMES = 8
+        private const val MAX_USER_STOPPED_SESSIONS = 16
     }
 }

@@ -39,6 +39,69 @@ import java.util.concurrent.TimeUnit
 
 private val gitDiffCommand = Regex("""(?:^|[;&|]\s*)\s*(?:/[^\s]+/)?git\s+(?:(?:--no-pager|-C\s+\S+)\s+)*diff(?:\s|$)""")
 
+internal enum class TurnStepDomain {
+    DeviceControl,
+    Neutral,
+    Other,
+}
+
+private val DEVICE_CONTROL_TOKENS =
+    listOf(
+        "android-operator",
+        "android-device-control",
+        "omalauncher-device",
+        "device_start",
+        "device_observe",
+        "device_tap",
+        "device_type",
+        "device_swipe",
+        "device_key",
+        "device_open",
+        "device_ask_user",
+        "device_wait",
+        "device_hold",
+        "device_finish",
+    )
+
+private val DEVICE_PREFLIGHT_TOKENS =
+    listOf(
+        "phonecontrolservice",
+        "enabled_accessibility_services",
+        "accessibility_enabled",
+        "omalauncher ui",
+        "omalauncher-device",
+        "/phone/shots/",
+    )
+
+internal fun classifyTurnStep(
+    step: LinkEvent.Step,
+    insideDeviceControlSubtask: Boolean,
+): TurnStepDomain {
+    if (step.act.verb == Act.Verb.Plan) return TurnStepDomain.Neutral
+    val combined =
+        buildString {
+            append(step.act.what)
+            append(' ')
+            append(step.detail)
+            append(' ')
+            append(step.location.orEmpty())
+            append(' ')
+            append(step.inputJson.orEmpty())
+        }.lowercase()
+    if (DEVICE_CONTROL_TOKENS.any { it in combined }) {
+        return TurnStepDomain.DeviceControl
+    }
+    if (step.sub && insideDeviceControlSubtask) {
+        return TurnStepDomain.DeviceControl
+    }
+    if ((step.act.verb == Act.Verb.Run || step.act.verb == Act.Verb.Read) &&
+        DEVICE_PREFLIGHT_TOKENS.any { it in combined }
+    ) {
+        return TurnStepDomain.DeviceControl
+    }
+    return TurnStepDomain.Other
+}
+
 internal fun isReadingDiff(step: LinkEvent.Step): Boolean {
     if (step.act.verb == Act.Verb.Read) {
         val path = (step.location ?: step.act.what).lowercase()
@@ -308,8 +371,20 @@ class AgentTab(
     internal var lastQuotaRefreshMs: Long = 0L
     internal var promptHash: String? = null
     internal var textCoalescer: DeckStreamCoalescer? = null
+    internal var turnHasDeviceControlStep: Boolean = false
+    internal var turnHasNonDeviceControlStep: Boolean = false
+    internal var turnHasAnyStep: Boolean = false
 
     val busy get() = turns > 0
+
+    internal fun resetTurnTracking() {
+        turnHasDeviceControlStep = false
+        turnHasNonDeviceControlStep = false
+        turnHasAnyStep = false
+    }
+
+    internal fun isDeviceControlOnlyTurn(): Boolean =
+        busy && !turnHasNonDeviceControlStep
 }
 
 @Stable
@@ -334,6 +409,7 @@ class AgentHub(
     },
     val deviceControlAvailable: Boolean = false,
     private val onCancelDeviceControl: () -> Unit = {},
+    private val onUserPromptStarted: () -> Unit = {},
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -584,9 +660,11 @@ class AgentHub(
         }
         if (t.turns == 0) {
             t.steps.clear()
+            t.resetTurnTracking()
             t.turnStartedAtMs = System.currentTimeMillis()
             t.lastTurnDurationMs = null
         }
+        onUserPromptStarted()
         t.turns++
         t.totalTurns++
         t.usageState = usage.recordTurn(t.bin)
@@ -695,6 +773,7 @@ class AgentHub(
             saveTranscript(t)
         }
         t.chat.onQuestionResolved(id, answer)
+        if (answer != null) onUserPromptStarted()
         t.handle?.sendQuestionAnswer(id, answer)
         settle(t)
         t.approvals.firstOrNull()?.let { next -> listener?.onHubApproval(t.bin, next, t.speakReplies) }
@@ -807,8 +886,38 @@ class AgentHub(
     }
 
     fun cancel(bin: String = activeBin) {
+        cancelInternal(bin, notifyDeviceCancel = true)
+    }
+
+    fun cancelIfDeviceControlOnly(bin: String? = null): Boolean {
+        val explicit = bin?.let { tab(it) }
+        val candidates =
+            if (explicit != null) {
+                listOf(explicit)
+            } else {
+                val busyTabs = tabs.filter { it.busy }
+                val deviceTagged = busyTabs.filter { it.turnHasDeviceControlStep && !it.turnHasNonDeviceControlStep }
+                when {
+                    deviceTagged.isNotEmpty() -> deviceTagged
+                    else -> listOfNotNull(activeTab?.takeIf { it.isDeviceControlOnlyTurn() })
+                }
+            }
+        var cancelledAny = false
+        for (target in candidates) {
+            if (target.isDeviceControlOnlyTurn()) {
+                cancelInternal(target.bin, notifyDeviceCancel = false)
+                cancelledAny = true
+            }
+        }
+        return cancelledAny
+    }
+
+    private fun cancelInternal(
+        bin: String,
+        notifyDeviceCancel: Boolean,
+    ) {
         val t = tab(bin) ?: return
-        if (t.turns > 0 || t.bin == activeBin) onCancelDeviceControl()
+        if (notifyDeviceCancel && (t.turns > 0 || t.bin == activeBin)) onCancelDeviceControl()
         t.proxyWaitJob?.cancel()
         t.proxyWaitJob = null
         for (a in t.approvals.toList()) {
@@ -816,6 +925,7 @@ class AgentHub(
         }
         if (t.turns > 0) t.handle?.sendCancel()
         t.turns = 0
+        t.resetTurnTracking()
         flushReply(t)
         t.chat.onDone(error = null, cancelled = true)
         t.phase = if (t.handle != null) VoiceSession.Phase.Idle else VoiceSession.Phase.Off
@@ -873,6 +983,7 @@ class AgentHub(
         t.contextWindowTokens = null
         t.activeCwd = t.cwd
         t.turns = 0
+        t.resetTurnTracking()
         t.totalTurns = 0
         t.lastAct = null
         t.lastGoosePlan = emptyList()
@@ -992,6 +1103,7 @@ class AgentHub(
         if (notifyDeviceCancel && (hadTurns || (h != null && t.bin == activeBin))) onCancelDeviceControl()
         t.approvals.clear()
         t.turns = 0
+        t.resetTurnTracking()
         flushReply(t)
         t.phase = VoiceSession.Phase.Off
         t.gooseState = GooseState.Off
@@ -1053,6 +1165,12 @@ class AgentHub(
                 is LinkEvent.Step -> {
                     flushPendingText(t)
                     if (t.hasReplyText()) flushReply(t)
+                    t.turnHasAnyStep = true
+                    when (classifyTurnStep(e, t.turnHasDeviceControlStep)) {
+                        TurnStepDomain.DeviceControl -> t.turnHasDeviceControlStep = true
+                        TurnStepDomain.Other -> t.turnHasNonDeviceControlStep = true
+                        TurnStepDomain.Neutral -> Unit
+                    }
                     t.lastAct = e.act
                     if ((e.callId == null || e.callId != t.lastDiffCallId) && isReadingDiff(e)) {
                         t.lastDiffCallId = e.callId
@@ -1164,6 +1282,7 @@ class AgentHub(
                         t.gooseState = GooseState.Done
                     }
                     if (t.turns == 0) {
+                        t.resetTurnTracking()
                         if (t.pendingEffortReconnect) {
                             t.pendingEffortReconnect = false
                             val stale = t.handle
@@ -1624,6 +1743,7 @@ class AgentHub(
             proxyBridge: ProxyBridge? = null,
             deviceControlAvailable: Boolean = false,
             onCancelDeviceControl: () -> Unit = {},
+            onUserPromptStarted: () -> Unit = {},
             mascotNameProvider: () -> String? = { null },
         ): AgentHub {
             val main = Handler(Looper.getMainLooper())
@@ -1669,6 +1789,7 @@ class AgentHub(
                 },
                 deviceControlAvailable = deviceControlAvailable,
                 onCancelDeviceControl = onCancelDeviceControl,
+                onUserPromptStarted = onUserPromptStarted,
             )
         }
 

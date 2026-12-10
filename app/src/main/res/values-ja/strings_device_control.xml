@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15分</string>
     <string name="device_control_sched_cancel">キャンセル</string>
     <string name="device_control_sched_badge">予約 · %1$s</string>
+    <string name="device_control_action_observing_context">読み取り中 · %1$s</string>
+    <string name="device_control_action_typing_value">「%1$s」を入力中</string>
+    <string name="device_control_action_swiping_down">下にスクロール中</string>
+    <string name="device_control_action_swiping_up">上にスクロール中</string>
+    <string name="device_control_action_swiping_left">左にスワイプ中</string>
+    <string name="device_control_action_swiping_right">右にスワイプ中</string>
+    <string name="device_control_action_key_back">戻るを押下</string>
+    <string name="device_control_action_key_home">ホームへ移動</string>
+    <string name="device_control_action_key_enter">決定を押下</string>
+    <string name="device_control_action_key_recents">履歴を表示</string>
+    <string name="device_control_action_key_hide_keyboard">キーボードを閉じる</string>
+    <string name="device_control_bubble_subtitles_on">操作字幕を表示</string>
+    <string name="device_control_bubble_subtitles_off">操作字幕を非表示</string>
 </resources>

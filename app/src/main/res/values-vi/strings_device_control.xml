@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 phút</string>
     <string name="device_control_sched_cancel">hủy</string>
     <string name="device_control_sched_badge">đã hẹn · %1$s</string>
+    <string name="device_control_action_observing_context">đang đọc · %1$s</string>
+    <string name="device_control_action_typing_value">đang nhập “%1$s”</string>
+    <string name="device_control_action_swiping_down">đang cuộn xuống</string>
+    <string name="device_control_action_swiping_up">đang cuộn lên</string>
+    <string name="device_control_action_swiping_left">đang vuốt sang trái</string>
+    <string name="device_control_action_swiping_right">đang vuốt sang phải</string>
+    <string name="device_control_action_key_back">đang quay lại</string>
+    <string name="device_control_action_key_home">đang về màn hình chính</string>
+    <string name="device_control_action_key_enter">đang nhấn enter</string>
+    <string name="device_control_action_key_recents">đang mở ứng dụng gần đây</string>
+    <string name="device_control_action_key_hide_keyboard">đang ẩn bàn phím</string>
+    <string name="device_control_bubble_subtitles_on">hiện phụ đề thao tác</string>
+    <string name="device_control_bubble_subtitles_off">ẩn phụ đề thao tác</string>
 </resources>

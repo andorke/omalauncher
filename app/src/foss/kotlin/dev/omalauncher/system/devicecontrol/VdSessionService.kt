@@ -953,28 +953,12 @@ class VdSessionService : Service() {
     private fun formatActionLine(
         kind: DeviceActionKind,
         target: String,
-    ): String {
-        val cleanTarget = target.trim()
-        return when (kind) {
-            DeviceActionKind.Starting -> getString(R.string.device_control_action_starting)
-            DeviceActionKind.Opening ->
-                if (cleanTarget.isNotEmpty()) {
-                    getString(R.string.device_control_action_opening, cleanTarget)
-                } else {
-                    getString(R.string.device_control_action_starting)
-                }
-            DeviceActionKind.Observing -> getString(R.string.device_control_action_observing)
-            DeviceActionKind.Tapping ->
-                if (cleanTarget.isNotEmpty()) {
-                    getString(R.string.device_control_action_tapping, cleanTarget)
-                } else {
-                    getString(R.string.device_control_action_tapping_generic)
-                }
-            DeviceActionKind.Typing -> getString(R.string.device_control_action_typing)
-            DeviceActionKind.Swiping -> getString(R.string.device_control_action_swiping)
-            DeviceActionKind.KeyPress -> getString(R.string.device_control_action_key)
-        }
-    }
+    ): String =
+        dev.omalauncher.system.devicecontrol.overlay.DeviceActionFormatter.formatActionOnly(
+            context = this,
+            kind = kind,
+            target = target,
+        )
 
     private fun resolveLargeIcon(
         packageName: String,

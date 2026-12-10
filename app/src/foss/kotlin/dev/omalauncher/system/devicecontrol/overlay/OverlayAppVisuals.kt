@@ -129,25 +129,13 @@ internal object OverlayAppVisuals {
         if (state.paused) {
             return context.getString(R.string.device_control_notif_paused)
         }
-        return when (state.actionKind) {
-            DeviceActionKind.Starting -> context.getString(R.string.device_control_action_starting)
-            DeviceActionKind.Opening ->
-                if (state.actionTarget.isNotBlank()) {
-                    context.getString(R.string.device_control_action_opening, state.actionTarget)
-                } else {
-                    context.getString(R.string.device_control_action_starting)
-                }
-            DeviceActionKind.Observing -> context.getString(R.string.device_control_action_observing)
-            DeviceActionKind.Tapping ->
-                if (state.actionTarget.isNotBlank()) {
-                    context.getString(R.string.device_control_action_tapping, state.actionTarget)
-                } else {
-                    context.getString(R.string.device_control_action_tapping_generic)
-                }
-            DeviceActionKind.Typing -> context.getString(R.string.device_control_action_typing)
-            DeviceActionKind.Swiping -> context.getString(R.string.device_control_action_swiping)
-            DeviceActionKind.KeyPress -> context.getString(R.string.device_control_action_key)
-        }
+        return DeviceActionFormatter.formatActionOnly(
+            context = context,
+            kind = state.actionKind,
+            target = state.actionTarget,
+            screenContext = state.screenContext,
+            appLabel = state.currentAppLabel,
+        )
     }
 
     fun formatSubLine(

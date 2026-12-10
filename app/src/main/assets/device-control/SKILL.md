@@ -35,6 +35,7 @@ Invoke subagent `android-operator` with a concise, self-contained task brief con
 ## After `android-operator` returns
 
 - Summarize the final outcome concisely for the user: what succeeded, key observed details, or why the task stopped (`held`, `handed_off_to_user`, `approval_denied`, `secure_black_frame`, `stopped_by_user`, or `needs_user`).
+- **Respect user cancellation**: If `android-operator` or any `device_*` tool returns `stopped_by_user`, NEVER retry or re-invoke `android-operator` to reopen the virtual screen in the same turn — stop immediately and briefly confirm that device control was stopped.
 - When `android-operator` returns with a question or choice for the user (`held`), the virtual screen session stays alive in the background on the exact screen where it paused. Ask the user concisely in chat (using an interactive `openui` card if it saves turns), and as soon as the user replies, delegate back to `android-operator` — its next `device_start` will automatically resume the exact same live virtual screen without restarting the app.
 - Do not repeat raw UI dumps, screenshot paths, or internal tool traces in the final reply.
 - If the user asks a follow-up UI action on the phone, delegate again to `android-operator`.

@@ -1,15 +1,21 @@
 package dev.omalauncher.system.devicecontrol
 
+import dev.omalauncher.system.devicecontrol.overlay.BubbleChoreography
+import dev.omalauncher.system.devicecontrol.overlay.BubbleDragVelocity
 import dev.omalauncher.system.devicecontrol.overlay.BubbleSnap
 import dev.omalauncher.system.devicecontrol.overlay.DismissTarget
 import dev.omalauncher.system.devicecontrol.overlay.DismissTargetZone
 import dev.omalauncher.system.devicecontrol.overlay.GeminiEdgeShaders
 import dev.omalauncher.system.devicecontrol.overlay.OrbCardLayout
+import dev.omalauncher.system.devicecontrol.overlay.OrbSubtitlePolicy
+import dev.omalauncher.system.devicecontrol.overlay.OrbSubtitleTone
 import dev.omalauncher.system.devicecontrol.overlay.OverlayHostPlanner
 import dev.omalauncher.system.devicecontrol.overlay.VirtualScreenLaunchOverlayView
 import dev.omalauncher.system.devicecontrol.overlay.VirtualScreenLaunchTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -506,5 +512,157 @@ class OverlayStateTest {
                 }
             assertEquals("placeholder mismatch in values-$locale", expectedPlaceholders, placeholders)
         }
+    }
+
+    @Test
+    fun bubbleChoreographyVelocityCutoffThrowProjectionAndManualTuck() {
+        val density = 3f
+        val tracker = BubbleDragVelocity()
+        tracker.reset(100f, 500f, 1_000L)
+        tracker.addSample(220f, 510f, 1_020L)
+        val (activeVx, _) = tracker.releaseVelocity(1_040L)
+        assertTrue(activeVx > 1_000f)
+
+        val (idleVx, idleVy) = tracker.releaseVelocity(1_150L)
+        assertEquals(0f, idleVx, 0.001f)
+        assertEquals(0f, idleVy, 0.001f)
+
+        val throwRight =
+            BubbleChoreography.planThrow(
+                currentX = 320f,
+                currentY = 1_000f,
+                vxPxPerSec = 4_000f,
+                vyPxPerSec = -600f,
+                bubbleW = 192,
+                bubbleH = 192,
+                screenW = 1_080,
+                screenH = 2_400,
+                density = density,
+                marginPx = 3,
+                topInsetPx = 100,
+                bottomInsetPx = 80,
+            )
+        assertFalse(throwRight.dockLeft)
+        assertFalse(throwRight.immediateTuck)
+
+        val manualTuckLeft =
+            BubbleChoreography.planThrow(
+                currentX = -70f,
+                currentY = 1_000f,
+                vxPxPerSec = -1_800f,
+                vyPxPerSec = 0f,
+                bubbleW = 192,
+                bubbleH = 192,
+                screenW = 1_080,
+                screenH = 2_400,
+                density = density,
+                marginPx = 3,
+                topInsetPx = 100,
+                bottomInsetPx = 80,
+            )
+        assertTrue(manualTuckLeft.dockLeft)
+        assertTrue(manualTuckLeft.immediateTuck)
+
+        assertEquals(0f, BubbleChoreography.dockPressureFromOvershoot(20f, 3f, dockLeft = true, density = density), 0.001f)
+        assertTrue(BubbleChoreography.dockPressureFromOvershoot(-15f, 3f, dockLeft = true, density = density) in 0.4f..0.6f)
+    }
+
+    @Test
+    fun bubbleIdleDropPoseMeniscusAndWakeMatchChoreography() {
+        val density = 3f
+        val start = BubbleChoreography.idleWithdrawPose(0f)
+        assertEquals(0f, start.outwardDp, 0.001f)
+        assertEquals(1f, start.scaleX, 0.001f)
+        assertEquals(0f, start.meniscus, 0.001f)
+
+        val peak = BubbleChoreography.idleWithdrawPose(620f)
+        assertTrue(peak.outwardDp > BubbleChoreography.IDLE_DEPTH_DP)
+        assertEquals(0.87f, peak.scaleX, 0.02f)
+        assertEquals(2f - peak.scaleX, peak.scaleY, 0.001f)
+        assertTrue(peak.meniscus >= 0.9f)
+
+        val chord =
+            BubbleChoreography.meniscusChord(
+                pose = peak,
+                dockLeft = false,
+                frameWidthPx = BubbleChoreography.ORB_FRAME_DP * density,
+                sphereRadiusPx = BubbleChoreography.ORB_RADIUS_DP * density,
+                edgeMarginPx = BubbleChoreography.EDGE_MARGIN_DP * density,
+                density = density,
+            )
+        assertNotNull(chord)
+        assertTrue(chord!!.halfHeight > 10f)
+
+        val hidden = BubbleChoreography.idleWithdrawPose(BubbleChoreography.IDLE_WITHDRAW_MS.toFloat())
+        assertEquals(BubbleChoreography.IDLE_DEPTH_DP, hidden.outwardDp, 0.001f)
+        assertEquals(1f, hidden.scaleX, 0.001f)
+        assertEquals(0f, hidden.meniscus, 0.001f)
+
+        val peek = BubbleChoreography.idleReminderPose(800f)
+        assertEquals(BubbleChoreography.IDLE_DEPTH_DP - BubbleChoreography.REMINDER_POKE_DP, peek.outwardDp, 0.05f)
+        assertEquals(1f + BubbleChoreography.REMINDER_SWELL, peek.scaleX, 0.005f)
+        assertEquals(0f, peek.meniscus, 0.001f)
+
+        val wakeFlash = BubbleChoreography.idleWakePose(hidden, BubbleChoreography.WAKE_FLASH_PEAK_MS)
+        assertTrue(wakeFlash.meniscus >= BubbleChoreography.WAKE_FLASH - 0.05f)
+
+        val wakeDone = BubbleChoreography.idleWakePose(hidden, BubbleChoreography.IDLE_WAKE_MS.toFloat())
+        assertEquals(BubbleChoreography.IDLE_REST, wakeDone)
+        assertNull(
+            BubbleChoreography.meniscusChord(
+                pose = wakeDone,
+                dockLeft = false,
+                frameWidthPx = BubbleChoreography.ORB_FRAME_DP * density,
+                sphereRadiusPx = BubbleChoreography.ORB_RADIUS_DP * density,
+                edgeMarginPx = BubbleChoreography.EDGE_MARGIN_DP * density,
+                density = density,
+            ),
+        )
+    }
+
+    @Test
+    fun dismissTargetZoneUsesHysteresisEnterAndEscapeRadii() {
+        val density = 3f
+        val (_, stopCenter) = DismissTargetZone.centers(1_080, 2_400, density, 80)
+        val midX = stopCenter.first + 92f * density
+        val midY = stopCenter.second
+
+        val entering = DismissTargetZone.hitTestWithHysteresis(midX, midY, DismissTarget.None, 1_080, 2_400, density, 80)
+        assertEquals(DismissTarget.None, entering.target)
+
+        val held = DismissTargetZone.hitTestWithHysteresis(midX, midY, DismissTarget.Stop, 1_080, 2_400, density, 80)
+        assertEquals(DismissTarget.Stop, held.target)
+
+        val escaped = DismissTargetZone.hitTestWithHysteresis(stopCenter.first + 130f * density, midY, DismissTarget.Stop, 1_080, 2_400, density, 80)
+        assertEquals(DismissTarget.None, escaped.target)
+    }
+
+    @Test
+    fun orbSubtitlePolicyHoldsConcreteActionAndResetsOnUrgentOrExpiry() {
+        val policy = OrbSubtitlePolicy(holdDurationMs = 1_200L)
+        val tapping =
+            DeviceSessionUiState(
+                sessionId = "s-1",
+                active = true,
+                mode = DisplayMode.Virtual,
+                phase = OverlayPhase.Acting,
+                actionKind = DeviceActionKind.Tapping,
+                actionTarget = "В корзину",
+            )
+        val snap1 = policy.resolve(tapping, "нажимаю «В корзину»", nowMs = 1_000L)
+        assertEquals("нажимаю «В корзину»", snap1.text)
+        assertEquals(OrbSubtitleTone.Active, snap1.tone)
+
+        val observing = tapping.copy(phase = OverlayPhase.Processing, actionKind = DeviceActionKind.Observing, actionTarget = "")
+        val heldSnap = policy.resolve(observing, "читаю · Корзина", nowMs = 1_600L)
+        assertEquals("нажимаю «В корзину»", heldSnap.text)
+
+        val expiredSnap = policy.resolve(observing, "читаю · Корзина", nowMs = 2_300L)
+        assertEquals("читаю · Корзина", expiredSnap.text)
+
+        val approval = observing.copy(pendingApproval = PendingApproval("w1", "Оплатить", "ru.samokat.app", isVirtual = true))
+        val urgentSnap = policy.resolve(approval, "действие: Оплатить", nowMs = 2_400L)
+        assertEquals("действие: Оплатить", urgentSnap.text)
+        assertEquals(OrbSubtitleTone.Attention, urgentSnap.tone)
     }
 }

@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 دقیقه</string>
     <string name="device_control_sched_cancel">لغو</string>
     <string name="device_control_sched_badge">زمان‌بندی‌شده · %1$s</string>
+    <string name="device_control_action_observing_context">خواندن · %1$s</string>
+    <string name="device_control_action_typing_value">تایپ «%1$s»</string>
+    <string name="device_control_action_swiping_down">اسکرول به پایین</string>
+    <string name="device_control_action_swiping_up">اسکرول به بالا</string>
+    <string name="device_control_action_swiping_left">کشیدن به چپ</string>
+    <string name="device_control_action_swiping_right">کشیدن به راست</string>
+    <string name="device_control_action_key_back">بازگشت</string>
+    <string name="device_control_action_key_home">رفتن به صفحه اصلی</string>
+    <string name="device_control_action_key_enter">فشردن اینتر</string>
+    <string name="device_control_action_key_recents">باز کردن برنامه‌های اخیر</string>
+    <string name="device_control_action_key_hide_keyboard">پنهان کردن صفحه‌کلید</string>
+    <string name="device_control_bubble_subtitles_on">نمایش زیرنویس عملیات</string>
+    <string name="device_control_bubble_subtitles_off">پنهان کردن زیرنویس عملیات</string>
 </resources>

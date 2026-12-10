@@ -51,6 +51,7 @@ class DeviceControlHostImpl(
     private val scope: CoroutineScope,
     private val onMainSessionStart: () -> Unit = {},
     private val onMainSessionEnd: () -> Unit = {},
+    private val onAllVirtualSessionsStoppedByUser: () -> Unit = {},
 ) : DeviceControlHost {
     private val appContext = context.applicationContext ?: context
     private val settings = DeviceControlSettings(appContext)
@@ -101,6 +102,7 @@ class DeviceControlHostImpl(
             scope = scope,
             onMainSessionStart = onMainSessionStart,
             onMainSessionEnd = onMainSessionEnd,
+            onAllVirtualSessionsStoppedByUser = onAllVirtualSessionsStoppedByUser,
         )
 
     private val mcpHandler = DeviceMcpHandler(session)
@@ -114,7 +116,7 @@ class DeviceControlHostImpl(
                     onPause = { sid -> session.onUserPause(sid) },
                     onResume = { sid -> session.onUserResume(sid) },
                     onStop = { sid -> session.onUserStop(sid) },
-                    onStopAll = session::cancelActiveSession,
+                    onStopAll = session::stopAllByUser,
                     onApproval = { outcome, sid -> session.onUserApproval(outcome, sid) },
                     onAnswer = { answer, sid -> session.onUserAnswer(answer, sid) },
                     onOpenViewer = { sid -> openViewer(sid) },
@@ -161,7 +163,7 @@ class DeviceControlHostImpl(
 
             override fun onStop(sessionId: String?) = session.onUserStop(sessionId)
 
-            override fun onStopAll() = session.cancelActiveSession()
+            override fun onStopAll() = session.stopAllByUser()
 
             override suspend fun handOffToMainAndAwait() = session.handOffToMainAndAwait()
 
@@ -351,6 +353,14 @@ class DeviceControlHostImpl(
 
     override fun cancelActiveSession() {
         session.cancelActiveSession()
+    }
+
+    override fun stopAllSessions() {
+        session.stopAllByUser()
+    }
+
+    override fun clearUserStopGuard() {
+        session.clearUserStopGuard()
     }
 
     override fun openViewer() {

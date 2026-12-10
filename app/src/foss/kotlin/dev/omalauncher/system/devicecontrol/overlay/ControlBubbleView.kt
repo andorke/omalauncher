@@ -1,8 +1,5 @@
 package dev.omalauncher.system.devicecontrol.overlay
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
@@ -10,25 +7,29 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.TypedValue
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.animation.AccelerateInterpolator
 import dev.omalauncher.R
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.system.devicecontrol.OverlayPalette
 import dev.omalauncher.system.devicecontrol.OverlayPhase
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -108,17 +109,24 @@ class ControlBubbleView(
     context: Context,
     private val onTapToggle: () -> Unit,
     private val onLongPressTogglePause: () -> Unit,
-    private val onDragStateChanged: (dragging: Boolean, centerX: Float, centerY: Float) -> DismissTargetHit,
+    private val onDragStateChanged: (dragging: Boolean, centerX: Float, centerY: Float, currentTarget: DismissTarget) -> DismissTargetHit,
     private val onDragReleasedOnTarget: (DismissTarget) -> Unit,
     private val onMoveWindow: (x: Int, y: Int) -> Unit,
     private val onPositionCommitted: (left: Boolean, yFraction: Float) -> Unit,
     private val onMaskRectChanged: (Rect) -> Unit,
     private val screenBoundsProvider: () -> Rect,
     private val verticalInsetsProvider: () -> Pair<Int, Int>,
+    private val onDockGuideChanged: (BubbleDockGuideState) -> Unit = {},
+    private val onOrbVisualChanged: (windowX: Int, windowY: Int, dockLeft: Boolean, subtitleEligible: Boolean) -> Unit = { _, _, _, _ -> },
 ) : View(context) {
     private val density = resources.displayMetrics.density
-    private val orbOuterSizePx = (58f * density).roundToInt()
-    private val marginPx = (8f * density).roundToInt()
+    private val orbOuterSizePx = (BubbleChoreography.ORB_FRAME_DP * density).roundToInt()
+    private val sphereRadiusPx = BubbleChoreography.ORB_RADIUS_DP * density
+    private val edgeMarginPx = BubbleChoreography.EDGE_MARGIN_DP * density
+    private val frameMarginPx =
+        ((BubbleChoreography.EDGE_MARGIN_DP - (BubbleChoreography.ORB_FRAME_DP - BubbleChoreography.ORB_DIAMETER_DP) * 0.5f) * density)
+            .roundToInt()
+            .coerceAtLeast(0)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -130,26 +138,57 @@ class ControlBubbleView(
     private var iconBitmap: Bitmap = OverlayAppVisuals.appSquircleBitmap(context, "", (32f * density).roundToInt())
     private var loadedPackage: String? = null
     private var expanded = false
-    private var idleDimmed = false
+    private var dismissCollapsing = false
 
     private var windowX = 0
     private var windowY = 0
+    private var restWindowX = 0
+    private var restWindowY = 0
     private var dockedLeft = false
     private var initialYFraction = 0.45f
     private var hasDockedInitialLayout = false
+
+    private var fingerDown = false
     private var dragging = false
     private var longPressTriggered = false
+    private var wokeFromHiddenOnDown = false
     private var activeDismissTarget = DismissTarget.None
+    private var activeDismissCenterX = 0f
+    private var activeDismissCenterY = 0f
     private var downRawX = 0f
     private var downRawY = 0f
-    private var startWindowX = 0
-    private var startWindowY = 0
-    private var snapAnimator: ValueAnimator? = null
+    private var lastMoveRawX = 0f
+    private var dragStartWindowX = 0f
+    private var dragStartWindowY = 0f
+    private var fingerWindowX = 0f
+    private var fingerWindowY = 0f
+    private val dragVelocity = BubbleDragVelocity()
+
+    private val dockSpringX = BubbleSpring1D()
+    private val dockSpringY = BubbleSpring1D()
+    private var settling = false
+    private var dockContactFired = false
+    private var dockPressure = 0f
+    private var lastGuideVisible = false
+
+    private val pickupScaleSpring = BubbleSpring1D(value = 1f, target = 1f)
+    private val leanSpring = BubbleSpring1D(value = 0f, target = 0f)
+    private val magnetOffsetX = BubbleSpring1D(value = 0f, target = 0f)
+    private val magnetOffsetY = BubbleSpring1D(value = 0f, target = 0f)
+
+    private var idleMode = IdleMode.Rest
+    private var idlePhaseStartMs = 0L
+    private var idleWakeFrom = BubbleChoreography.IDLE_REST
+    private var idlePose = BubbleChoreography.IDLE_REST
+    private var reminderIndex = 0
+    private var pendingImmediateTuck = false
 
     private var ringAngleDeg = 0f
     private var pulsePhase = 0f
     private var lastFrameNs = 0L
-    private var animating = true
+    private var ringSpinning = true
+    private var loopRunning = false
+    private var lastReportedSubtitleEligible: Boolean? = null
 
     private val bgPaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -182,6 +221,9 @@ class ControlBubbleView(
             isFakeBoldText = true
             textAlign = Paint.Align.CENTER
         }
+    private val meniscusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private var meniscusShader: RadialGradient? = null
+    private var meniscusDirty = true
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val ringRect = RectF()
     private val iconDestRect = RectF()
@@ -192,34 +234,122 @@ class ControlBubbleView(
 
     private val longPressRunnable =
         Runnable {
-            if (!dragging) {
+            if (!dragging && !dismissCollapsing && !isIdleHidden()) {
                 longPressTriggered = true
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 onLongPressTogglePause()
             }
         }
-    private val idleDimRunnable =
+
+    private val idleHideRunnable =
         Runnable {
-            if (!expanded && !dragging && !needsAttention()) {
-                idleDimmed = true
-                animate().alpha(IDLE_ALPHA).setDuration(260L).start()
+            if (canStartIdleHide()) {
+                startIdleWithdraw()
+            }
+        }
+
+    private val idleReminderRunnable =
+        Runnable {
+            if (idleMode == IdleMode.Hidden && !expanded && !dragging && !settling && !needsAttention() && !isAnimatorDisabled()) {
+                idleMode = IdleMode.Reminding
+                idlePhaseStartMs = SystemClock.uptimeMillis()
+                ensureLoopRunning()
             }
         }
 
     private val frameCallback =
         object : Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
-                if (!animating || !isAttachedToWindow) return
+                if (!loopRunning || !isAttachedToWindow) return
                 val dt =
                     if (lastFrameNs == 0L) {
                         1f / 60f
                     } else {
-                        ((frameTimeNanos - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        ((frameTimeNanos - lastFrameNs) / 1_000_000_000f).coerceIn(0.001f, 0.04f)
                     }
                 lastFrameNs = frameTimeNanos
-                ringAngleDeg = (ringAngleDeg + dt * 78f) % 360f
-                pulsePhase = (pulsePhase + dt * 3.4f) % (Math.PI.toFloat() * 2f)
+
+                if (ringSpinning) {
+                    ringAngleDeg = (ringAngleDeg + dt * 78f) % 360f
+                    pulsePhase = (pulsePhase + dt * 3.4f) % (Math.PI.toFloat() * 2f)
+                }
+
+                val pickupSettled =
+                    pickupScaleSpring.step(
+                        dtSec = dt,
+                        dampingRatio = BubbleChoreography.PICKUP_SPRING_DAMPING,
+                        stiffness = BubbleChoreography.PICKUP_SPRING_STIFFNESS,
+                    )
+                val leanSettled =
+                    leanSpring.step(
+                        dtSec = dt,
+                        dampingRatio = BubbleChoreography.DRAG_LEAN_DAMPING,
+                        stiffness = BubbleChoreography.DRAG_LEAN_STIFFNESS,
+                        positionEps = 0.05f,
+                        velocityEps = 0.2f,
+                    )
+
+                if (dragging) {
+                    val targetMagX =
+                        if (activeDismissTarget != DismissTarget.None) {
+                            (activeDismissCenterX - width * 0.5f) - fingerWindowX
+                        } else {
+                            0f
+                        }
+                    val targetMagY =
+                        if (activeDismissTarget != DismissTarget.None) {
+                            (activeDismissCenterY - height * 0.5f) - fingerWindowY
+                        } else {
+                            0f
+                        }
+                    magnetOffsetX.target = targetMagX
+                    magnetOffsetY.target = targetMagY
+                    magnetOffsetX.step(
+                        dtSec = dt,
+                        dampingRatio = BubbleChoreography.DISMISS_PULL_DAMPING,
+                        stiffness = BubbleChoreography.DISMISS_PULL_STIFFNESS,
+                        positionEps = 0.35f,
+                        velocityEps = 1.5f,
+                    )
+                    magnetOffsetY.step(
+                        dtSec = dt,
+                        dampingRatio = BubbleChoreography.DISMISS_PULL_DAMPING,
+                        stiffness = BubbleChoreography.DISMISS_PULL_STIFFNESS,
+                        positionEps = 0.35f,
+                        velocityEps = 1.5f,
+                    )
+                    val visualX = (fingerWindowX + magnetOffsetX.value).roundToInt()
+                    val visualY = (fingerWindowY + magnetOffsetY.value).roundToInt()
+                    if (visualX != windowX || visualY != windowY) {
+                        applyWindowPosition(visualX, visualY, notifyVisual = false)
+                    }
+                    leanSpring.target = leanSpring.target * 0.85f
+                }
+
+                if (settling) {
+                    stepDockSettling(dt)
+                } else if (dockPressure > 0.001f) {
+                    dockPressure = (dockPressure - dt * 5f).coerceAtLeast(0f)
+                }
+
+                stepIdleMotion()
+
                 invalidate()
+
+                val needsMoreFrames =
+                    ringSpinning ||
+                        !pickupSettled ||
+                        !leanSettled ||
+                        dragging ||
+                        settling ||
+                        dockPressure > 0.001f ||
+                        idleMode == IdleMode.Withdrawing ||
+                        idleMode == IdleMode.Reminding ||
+                        idleMode == IdleMode.Waking
+                if (!needsMoreFrames) {
+                    stopLoop()
+                    return
+                }
                 Choreographer.getInstance().postFrameCallback(this)
             }
         }
@@ -239,6 +369,17 @@ class ControlBubbleView(
     val isDockedLeft: Boolean
         get() = dockedLeft
 
+    val isSubtitleEligible: Boolean
+        get() = !expanded && !dragging && !settling && !dismissCollapsing && idleMode == IdleMode.Rest
+
+    fun visibleOrbRect(): RectF {
+        val pad = (orbOuterSizePx - (BubbleChoreography.ORB_DIAMETER_DP + 8f) * density) * 0.5f
+        val left = windowX + pad
+        val top = windowY + pad
+        val size = (BubbleChoreography.ORB_DIAMETER_DP + 8f) * density
+        return RectF(left, top, left + size, top + size)
+    }
+
     fun setWindowPosition(
         x: Int,
         y: Int,
@@ -247,11 +388,15 @@ class ControlBubbleView(
     ) {
         windowX = x
         windowY = y
+        restWindowX = x
+        restWindowY = y
         dockedLeft = dockLeft
         initialYFraction = yFraction
         hasDockedInitialLayout = false
         if (isAttachedToWindow) {
             reportMaskRect()
+            updateSystemGestureExclusion()
+            notifyOrbVisualChanged()
         }
     }
 
@@ -264,13 +409,19 @@ class ControlBubbleView(
         this.themeAccentRgb = themeAccentRgb.copyOf()
         stops = GeminiEdgeShaders.resolvePalette(palette, this.themeAccentRgb)
         shaderDirty = true
+        meniscusDirty = true
         invalidate()
     }
 
     fun setExpanded(isExpanded: Boolean) {
         if (expanded == isExpanded) return
         expanded = isExpanded
-        wakeFromIdle()
+        if (isExpanded) {
+            wakeFromIdle(immediate = true)
+        } else {
+            scheduleIdleHide()
+        }
+        notifyOrbVisualChanged(force = true)
         invalidate()
     }
 
@@ -288,15 +439,15 @@ class ControlBubbleView(
         val shouldSpin = !next.paused && next.phase != OverlayPhase.Manual
         setRingAnimating(shouldSpin || needsAttention())
         if (needsAttention()) {
-            wakeFromIdle()
-        } else if (!expanded && !dragging && !idleDimmed) {
-            scheduleIdleDim()
+            wakeFromIdle(immediate = false)
+        } else if (canStartIdleHide() && idleMode == IdleMode.Rest) {
+            scheduleIdleHideIfUnscheduled()
         }
         invalidate()
     }
 
     fun playMultiAddPulse() {
-        wakeFromIdle()
+        wakeFromIdle(immediate = false)
         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         animate().cancel()
         animate()
@@ -314,14 +465,15 @@ class ControlBubbleView(
     }
 
     fun clampToVisibleBounds() {
-        if (width <= 0 || height <= 0 || dragging || snapAnimator?.isRunning == true) return
+        if (width <= 0 || height <= 0 || dragging || settling) return
         val screen = screenBoundsProvider()
         val (topInset, bottomInset) = verticalInsetsProvider()
-        val minY = topInset.coerceAtLeast(marginPx)
-        val maxY = (screen.height() - height - bottomInset.coerceAtLeast(marginPx)).coerceAtLeast(minY)
-        val clampedY = windowY.coerceIn(minY, maxY)
-        if (clampedY != windowY) {
-            applyWindowPosition(windowX, clampedY)
+        val minY = topInset.coerceAtLeast(frameMarginPx)
+        val maxY = (screen.height() - height - bottomInset.coerceAtLeast(frameMarginPx)).coerceAtLeast(minY)
+        val clampedY = restWindowY.coerceIn(minY, maxY)
+        if (clampedY != restWindowY) {
+            restWindowY = clampedY
+            applyIdleWindowPosition()
         }
     }
 
@@ -342,13 +494,12 @@ class ControlBubbleView(
         super.onLayout(changed, l, t, r, b)
         if (width <= 0 || height <= 0) return
         val shouldDockInitial = !hasDockedInitialLayout
-        val shouldRedock = changed && !dragging && snapAnimator?.isRunning != true
+        val shouldRedock = changed && !dragging && !settling
         if (shouldDockInitial || shouldRedock) {
             hasDockedInitialLayout = true
             val screen = screenBoundsProvider()
             val (topInset, bottomInset) = verticalInsetsProvider()
-            val minY = topInset.coerceAtLeast(marginPx)
-            val maxY = (screen.height() - height - bottomInset.coerceAtLeast(marginPx)).coerceAtLeast(minY)
+            val minY = topInset.coerceAtLeast(frameMarginPx)
             val (nx, ny) =
                 if (shouldDockInitial) {
                     BubbleSnap.positionFor(
@@ -358,25 +509,29 @@ class ControlBubbleView(
                         bubbleH = height,
                         screenW = screen.width(),
                         screenH = screen.height(),
-                        marginPx = marginPx,
+                        marginPx = frameMarginPx,
                         topInsetPx = minY,
-                        bottomInsetPx = bottomInset.coerceAtLeast(marginPx),
+                        bottomInsetPx = bottomInset.coerceAtLeast(frameMarginPx),
                     )
                 } else {
                     val targetX =
                         if (dockedLeft) {
-                            marginPx
+                            frameMarginPx
                         } else {
-                            (screen.width() - width - marginPx).coerceAtLeast(marginPx)
+                            (screen.width() - width - frameMarginPx).coerceAtLeast(frameMarginPx)
                         }
-                    targetX to windowY.coerceIn(minY, maxY)
+                    val maxY = (screen.height() - height - bottomInset.coerceAtLeast(frameMarginPx)).coerceAtLeast(minY)
+                    targetX to restWindowY.coerceIn(minY, maxY)
                 }
-            if (nx != windowX || ny != windowY) {
-                windowX = nx
+            restWindowX = nx
+            restWindowY = ny
+            val targetOutwardX = computeWindowXForIdlePose(nx, idlePose.outwardDp)
+            if (targetOutwardX != windowX || ny != windowY) {
+                windowX = targetOutwardX
                 windowY = ny
                 post {
-                    if (isAttachedToWindow && !dragging && snapAnimator?.isRunning != true) {
-                        applyWindowPosition(nx, ny)
+                    if (isAttachedToWindow && !dragging && !settling) {
+                        applyWindowPosition(targetOutwardX, ny, notifyVisual = true)
                     }
                 }
                 return
@@ -384,24 +539,27 @@ class ControlBubbleView(
         }
         if (isAttachedToWindow) {
             reportMaskRect()
+            updateSystemGestureExclusion()
+            notifyOrbVisualChanged()
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (animating) {
-            lastFrameNs = 0L
-            Choreographer.getInstance().postFrameCallback(frameCallback)
+        if (ringSpinning || loopRunning) {
+            ensureLoopRunning()
         }
-        scheduleIdleDim()
+        updateSystemGestureExclusion()
+        scheduleIdleHide()
+        notifyOrbVisualChanged(force = true)
     }
 
     override fun onDetachedFromWindow() {
         mainHandler.removeCallbacks(longPressRunnable)
-        mainHandler.removeCallbacks(idleDimRunnable)
-        snapAnimator?.cancel()
-        snapAnimator = null
-        runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
+        mainHandler.removeCallbacks(idleHideRunnable)
+        mainHandler.removeCallbacks(idleReminderRunnable)
+        stopLoop()
+        clearDockGuide()
         super.onDetachedFromWindow()
     }
 
@@ -409,12 +567,25 @@ class ControlBubbleView(
         if (width <= 0 || height <= 0) return
         val cx = width * 0.5f
         val cy = height * 0.5f
-        val orbRadius = 25f * density
 
-        canvas.drawCircle(cx, cy, orbRadius, bgPaint)
+        val impactScaleX = 1f - BubbleChoreography.IMPACT_SQUASH_X * dockPressure
+        val impactScaleY = 1f + BubbleChoreography.IMPACT_STRETCH_Y * dockPressure
+        val impactShiftX = (if (dockedLeft) -1f else 1f) * BubbleChoreography.IMPACT_SHIFT_DP * density * dockPressure
+
+        val combinedScaleX = pickupScaleSpring.value * impactScaleX * idlePose.scaleX
+        val combinedScaleY = pickupScaleSpring.value * impactScaleY * idlePose.scaleY
+
+        val save = canvas.save()
+        canvas.translate(impactShiftX, 0f)
+        canvas.scale(combinedScaleX, combinedScaleY, cx, cy)
+        if (abs(leanSpring.value) > 0.05f) {
+            canvas.rotate(leanSpring.value, cx, cy)
+        }
+
+        canvas.drawCircle(cx, cy, sphereRadiusPx, bgPaint)
 
         val ringInset = 2.2f * density
-        val ringR = orbRadius - ringInset
+        val ringR = sphereRadiusPx - ringInset
         ringRect.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
         canvas.drawCircle(cx, cy, ringR, ringTrackPaint)
 
@@ -455,8 +626,8 @@ class ControlBubbleView(
             }
         if (badgeText != null) {
             val badgeR = 9.2f * density
-            val bx = cx + orbRadius * 0.68f
-            val by = cy + orbRadius * 0.68f
+            val bx = cx + sphereRadiusPx * 0.68f
+            val by = cy + sphereRadiusPx * 0.68f
             badgeFillPaint.color =
                 when {
                     isAmber -> Color.rgb(245, 158, 11)
@@ -470,6 +641,33 @@ class ControlBubbleView(
             val baseline = by - (fm.ascent + fm.descent) * 0.5f
             canvas.drawText(badgeText, bx, baseline, badgeTextPaint)
         }
+
+        if (idlePose.meniscus > 0.005f) {
+            drawMeniscus(canvas)
+        }
+
+        canvas.restoreToCount(save)
+    }
+
+    private fun drawMeniscus(canvas: Canvas) {
+        val chord =
+            BubbleChoreography.meniscusChord(
+                pose = idlePose,
+                dockLeft = dockedLeft,
+                frameWidthPx = width.toFloat(),
+                sphereRadiusPx = sphereRadiusPx,
+                edgeMarginPx = edgeMarginPx,
+                density = density,
+            ) ?: return
+        ensureMeniscusShader()
+        val glowHalfWidth = (BubbleChoreography.MENISCUS_GLOW_DP * density) / idlePose.scaleX.coerceAtLeast(0.2f)
+        val save = canvas.save()
+        canvas.translate(chord.edgeX, height * 0.5f)
+        canvas.scale(glowHalfWidth, chord.halfHeight.coerceAtLeast(1f))
+        meniscusPaint.shader = meniscusShader
+        meniscusPaint.alpha = (idlePose.meniscus.coerceIn(0f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+        canvas.drawCircle(0f, 0f, 1f, meniscusPaint)
+        canvas.restoreToCount(save)
     }
 
     override fun performClick(): Boolean {
@@ -479,20 +677,35 @@ class ControlBubbleView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (dismissCollapsing) return true
+        val now = event.eventTime
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                snapAnimator?.cancel()
-                wakeFromIdle()
+                mainHandler.removeCallbacks(idleHideRunnable)
+                mainHandler.removeCallbacks(idleReminderRunnable)
+                pendingImmediateTuck = false
+                interruptDock()
+                wokeFromHiddenOnDown = isIdleHidden()
+                fingerDown = true
                 dragging = false
                 longPressTriggered = false
                 activeDismissTarget = DismissTarget.None
+                magnetOffsetX.snap(0f)
+                magnetOffsetY.snap(0f)
                 downRawX = event.rawX
                 downRawY = event.rawY
-                startWindowX = windowX
-                startWindowY = windowY
-                animate().scaleX(0.90f).scaleY(0.90f).setDuration(90L).start()
+                lastMoveRawX = event.rawX
+                dragStartWindowX = windowX.toFloat()
+                dragStartWindowY = windowY.toFloat()
+                fingerWindowX = dragStartWindowX
+                fingerWindowY = dragStartWindowY
+                dragVelocity.reset(event.rawX, event.rawY, now)
+                pickupScaleSpring.target = 1f - BubbleChoreography.PICKUP_COMPRESSION
+                ensureLoopRunning()
                 mainHandler.removeCallbacks(longPressRunnable)
-                mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
+                if (!wokeFromHiddenOnDown) {
+                    mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS)
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -501,17 +714,29 @@ class ControlBubbleView(
                 if (!dragging && hypot(dx.toDouble(), dy.toDouble()).toFloat() > touchSlop) {
                     dragging = true
                     mainHandler.removeCallbacks(longPressRunnable)
-                    animate().scaleX(1.04f).scaleY(1.04f).setDuration(110L).start()
+                    takeOverIdleForDrag()
+                    notifyOrbVisualChanged(force = true)
                 }
                 if (dragging) {
+                    val stepDx = event.rawX - lastMoveRawX
+                    lastMoveRawX = event.rawX
+                    dragVelocity.addSample(event.rawX, event.rawY, now)
+                    leanSpring.target = BubbleChoreography.dragLeanDegrees(stepDx, density)
+
                     val screen = screenBoundsProvider()
                     val (topInset, _) = verticalInsetsProvider()
-                    val maxX = (screen.width() - width - marginPx).coerceAtLeast(marginPx)
-                    val minY = topInset.coerceAtLeast(marginPx)
-                    val maxY = (screen.height() - height - marginPx).coerceAtLeast(minY)
-                    val rawNx = (startWindowX + dx).roundToInt().coerceIn(marginPx, maxX)
-                    val rawNy = (startWindowY + dy).roundToInt().coerceIn(minY, maxY)
-                    val hit = onDragStateChanged(true, rawNx + width * 0.5f, rawNy + height * 0.5f)
+                    val tuckAllowance = (BubbleChoreography.IDLE_DEPTH_DP * density).roundToInt()
+                    val minX = frameMarginPx - tuckAllowance
+                    val maxX = (screen.width() - width - frameMarginPx + tuckAllowance).coerceAtLeast(frameMarginPx)
+                    val minY = topInset.coerceAtLeast(frameMarginPx)
+                    val maxY = (screen.height() - height - frameMarginPx).coerceAtLeast(minY)
+
+                    fingerWindowX = (dragStartWindowX + dx).coerceIn(minX.toFloat(), maxX.toFloat())
+                    fingerWindowY = (dragStartWindowY + dy).coerceIn(minY.toFloat(), maxY.toFloat())
+
+                    val orbCenterX = fingerWindowX + width * 0.5f
+                    val orbCenterY = fingerWindowY + height * 0.5f
+                    val hit = onDragStateChanged(true, orbCenterX, orbCenterY, activeDismissTarget)
                     if (hit.target != activeDismissTarget) {
                         activeDismissTarget = hit.target
                         if (hit.target != DismissTarget.None) {
@@ -519,69 +744,398 @@ class ControlBubbleView(
                         }
                     }
                     if (hit.target != DismissTarget.None) {
-                        val magX = (hit.centerX - width * 0.5f).roundToInt().coerceIn(marginPx, maxX)
-                        val magY = (hit.centerY - height * 0.5f).roundToInt().coerceIn(minY, maxY)
-                        applyWindowPosition(magX, magY)
+                        activeDismissCenterX = hit.centerX
+                        activeDismissCenterY = hit.centerY
+                        clearDockGuide()
                     } else {
-                        applyWindowPosition(rawNx, rawNy)
+                        val (nearLeft, proximity) = BubbleChoreography.edgeGuideProximity(orbCenterX, screen.width(), density)
+                        if (proximity > 0.01f) {
+                            lastGuideVisible = true
+                            onDockGuideChanged(
+                                BubbleDockGuideState(
+                                    visible = true,
+                                    dockLeft = nearLeft,
+                                    centerY = orbCenterY,
+                                    proximity = proximity,
+                                    impact = 0f,
+                                ),
+                            )
+                        } else {
+                            clearDockGuide()
+                        }
                     }
+                    ensureLoopRunning()
                 }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                fingerDown = false
                 mainHandler.removeCallbacks(longPressRunnable)
-                animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+                pickupScaleSpring.target = 1f
+                leanSpring.target = 0f
                 if (dragging) {
                     dragging = false
                     val finalTarget = activeDismissTarget
                     activeDismissTarget = DismissTarget.None
-                    onDragStateChanged(false, 0f, 0f)
+                    onDragStateChanged(false, 0f, 0f, DismissTarget.None)
                     if (event.actionMasked == MotionEvent.ACTION_UP && finalTarget != DismissTarget.None) {
+                        clearDockGuide()
                         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        onDragReleasedOnTarget(finalTarget)
+                        playDismissCollapse(finalTarget)
                         return true
                     }
-                    snapToNearestEdge()
-                    scheduleIdleDim()
+                    val (vx, vy) =
+                        if (event.actionMasked == MotionEvent.ACTION_UP) {
+                            dragVelocity.releaseVelocity(now)
+                        } else {
+                            0f to 0f
+                        }
+                    startThrowDock(vx, vy)
                 } else if (event.actionMasked == MotionEvent.ACTION_UP && !longPressTriggered) {
-                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    performClick()
+                    if (wokeFromHiddenOnDown) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        wakeFromIdle(immediate = false)
+                        scheduleIdleHide()
+                    } else {
+                        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        performClick()
+                    }
                 } else {
-                    scheduleIdleDim()
+                    scheduleIdleHide()
                 }
+                ensureLoopRunning()
                 return true
             }
         }
         return super.onTouchEvent(event)
     }
 
+    private fun startThrowDock(
+        vx: Float,
+        vy: Float,
+    ) {
+        val screen = screenBoundsProvider()
+        val (topInset, bottomInset) = verticalInsetsProvider()
+        val plan =
+            BubbleChoreography.planThrow(
+                currentX = windowX.toFloat(),
+                currentY = windowY.toFloat(),
+                vxPxPerSec = vx,
+                vyPxPerSec = vy,
+                bubbleW = width,
+                bubbleH = height,
+                screenW = screen.width(),
+                screenH = screen.height(),
+                density = density,
+                marginPx = frameMarginPx,
+                topInsetPx = topInset.coerceAtLeast(frameMarginPx),
+                bottomInsetPx = bottomInset.coerceAtLeast(frameMarginPx),
+            )
+        dockedLeft = plan.dockLeft
+        restWindowX = plan.targetX.roundToInt()
+        restWindowY = plan.targetY.roundToInt()
+        pendingImmediateTuck = plan.immediateTuck && !needsAttention() && !expanded
+        onPositionCommitted(plan.dockLeft, plan.yFraction)
+
+        if (pendingImmediateTuck) {
+            clearDockGuide()
+            settling = false
+            applyWindowPosition(windowX, restWindowY, notifyVisual = false)
+            startIdleWithdraw()
+            return
+        }
+
+        val maxVx = BubbleChoreography.MAX_THROW_SPEED_X_DP * density
+        val maxVy = BubbleChoreography.MAX_THROW_SPEED_Y_DP * density
+        dockSpringX.value = windowX.toFloat()
+        dockSpringX.velocity = vx.coerceIn(-maxVx, maxVx)
+        dockSpringX.target = plan.targetX
+        dockSpringY.value = windowY.toFloat()
+        dockSpringY.velocity = vy.coerceIn(-maxVy, maxVy)
+        dockSpringY.target = plan.targetY
+        settling = true
+        dockContactFired = false
+        dockPressure = 0f
+        notifyOrbVisualChanged(force = true)
+        ensureLoopRunning()
+    }
+
+    private fun stepDockSettling(dt: Float) {
+        val doneX =
+            dockSpringX.step(
+                dtSec = dt,
+                dampingRatio = BubbleChoreography.DOCK_SPRING_DAMPING,
+                stiffness = BubbleChoreography.DOCK_SPRING_STIFFNESS,
+                positionEps = 0.4f,
+                velocityEps = 2.0f,
+            )
+        val doneY =
+            dockSpringY.step(
+                dtSec = dt,
+                dampingRatio = BubbleChoreography.DOCK_SPRING_DAMPING,
+                stiffness = BubbleChoreography.DOCK_SPRING_STIFFNESS,
+                positionEps = 0.4f,
+                velocityEps = 2.0f,
+            )
+
+        val pressure =
+            BubbleChoreography.dockPressureFromOvershoot(
+                currentX = dockSpringX.value,
+                targetX = dockSpringX.target,
+                dockLeft = dockedLeft,
+                density = density,
+            )
+        dockPressure = pressure
+        if (pressure > 0.04f && !dockContactFired) {
+            dockContactFired = true
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+
+        val screen = screenBoundsProvider()
+        val clampedDrawX =
+            if (dockedLeft) {
+                dockSpringX.value.coerceAtLeast(dockSpringX.target - 3f * density)
+            } else {
+                dockSpringX.value.coerceAtMost(dockSpringX.target + 3f * density)
+            }
+        val (nearLeft, proximity) =
+            BubbleChoreography.edgeGuideProximity(
+                orbCenterX = clampedDrawX + width * 0.5f,
+                screenW = screen.width(),
+                density = density,
+            )
+        if (proximity > 0.01f || pressure > 0.01f) {
+            lastGuideVisible = true
+            onDockGuideChanged(
+                BubbleDockGuideState(
+                    visible = true,
+                    dockLeft = if (pressure > 0.01f) dockedLeft else nearLeft,
+                    centerY = dockSpringY.value + height * 0.5f,
+                    proximity = proximity.coerceAtLeast(if (pressure > 0.01f) 1f else 0f),
+                    impact = pressure,
+                ),
+            )
+        }
+
+        applyWindowPosition(clampedDrawX.roundToInt(), dockSpringY.value.roundToInt(), notifyVisual = false)
+
+        if (doneX && doneY) {
+            settling = false
+            dockPressure = 0f
+            restWindowX = dockSpringX.target.roundToInt()
+            restWindowY = dockSpringY.target.roundToInt()
+            applyWindowPosition(restWindowX, restWindowY, notifyVisual = true)
+            clearDockGuide()
+            scheduleIdleHide()
+        }
+    }
+
+    private fun interruptDock() {
+        if (!settling) return
+        settling = false
+        dockPressure = 0f
+        clearDockGuide()
+    }
+
+    private fun playDismissCollapse(target: DismissTarget) {
+        dismissCollapsing = true
+        notifyOrbVisualChanged(force = true)
+        animate().cancel()
+        animate()
+            .scaleX(0.22f)
+            .scaleY(0.22f)
+            .alpha(0f)
+            .setDuration(BubbleChoreography.DISMISS_COLLAPSE_MS)
+            .setInterpolator(AccelerateInterpolator())
+            .withEndAction {
+                onDragReleasedOnTarget(target)
+            }
+            .start()
+    }
+
+    private fun isIdleHidden(): Boolean =
+        idleMode == IdleMode.Withdrawing || idleMode == IdleMode.Hidden || idleMode == IdleMode.Reminding
+
+    private fun canStartIdleHide(): Boolean =
+        isAttachedToWindow &&
+            !expanded &&
+            !dragging &&
+            !settling &&
+            !fingerDown &&
+            !dismissCollapsing &&
+            !needsAttention()
+
+    private fun scheduleIdleHide() {
+        mainHandler.removeCallbacks(idleHideRunnable)
+        mainHandler.removeCallbacks(idleReminderRunnable)
+        if (canStartIdleHide() && idleMode == IdleMode.Rest) {
+            mainHandler.postDelayed(idleHideRunnable, BubbleChoreography.IDLE_AFTER_MS)
+        }
+    }
+
+    private fun scheduleIdleHideIfUnscheduled() {
+        if (!mainHandler.hasCallbacks(idleHideRunnable) && canStartIdleHide() && idleMode == IdleMode.Rest) {
+            mainHandler.postDelayed(idleHideRunnable, BubbleChoreography.IDLE_AFTER_MS)
+        }
+    }
+
+    private fun startIdleWithdraw() {
+        mainHandler.removeCallbacks(idleHideRunnable)
+        mainHandler.removeCallbacks(idleReminderRunnable)
+        reminderIndex = 0
+        if (isAnimatorDisabled()) {
+            idleMode = IdleMode.Hidden
+            idlePose = BubbleChoreography.IDLE_HIDDEN
+            applyIdleWindowPosition()
+            notifyOrbVisualChanged(force = true)
+            invalidate()
+            return
+        }
+        val currentOutwardPx = if (dockedLeft) (restWindowX - windowX) else (windowX - restWindowX)
+        val currentOutwardDp = (currentOutwardPx / density).coerceIn(0f, BubbleChoreography.IDLE_DEPTH_DP)
+        val initialElapsedMs = ((currentOutwardDp / BubbleChoreography.IDLE_DEPTH_DP) * 520f).toLong()
+        idleMode = IdleMode.Withdrawing
+        idlePhaseStartMs = SystemClock.uptimeMillis() - initialElapsedMs
+        idlePose = BubbleChoreography.idleWithdrawPose(initialElapsedMs.toFloat())
+        notifyOrbVisualChanged(force = true)
+        ensureLoopRunning()
+    }
+
+    private fun wakeFromIdle(immediate: Boolean) {
+        mainHandler.removeCallbacks(idleHideRunnable)
+        mainHandler.removeCallbacks(idleReminderRunnable)
+        if (idleMode == IdleMode.Rest) return
+        if (immediate || isAnimatorDisabled()) {
+            idleMode = IdleMode.Rest
+            idlePose = BubbleChoreography.IDLE_REST
+            applyIdleWindowPosition()
+            notifyOrbVisualChanged(force = true)
+            invalidate()
+            return
+        }
+        idleWakeFrom = idlePose
+        idleMode = IdleMode.Waking
+        idlePhaseStartMs = SystemClock.uptimeMillis()
+        ensureLoopRunning()
+    }
+
+    private fun takeOverIdleForDrag() {
+        mainHandler.removeCallbacks(idleHideRunnable)
+        mainHandler.removeCallbacks(idleReminderRunnable)
+        if (idleMode == IdleMode.Rest) return
+        val detachMeniscus =
+            if (idlePose.outwardDp > BubbleChoreography.EDGE_MARGIN_DP) {
+                BubbleChoreography.WAKE_FLASH
+            } else {
+                idlePose.meniscus
+            }
+        idleWakeFrom = idlePose.copy(outwardDp = 0f, meniscus = detachMeniscus)
+        idleMode = IdleMode.Waking
+        idlePhaseStartMs = SystemClock.uptimeMillis()
+        dragStartWindowX = windowX.toFloat()
+        dragStartWindowY = windowY.toFloat()
+        fingerWindowX = dragStartWindowX
+        fingerWindowY = dragStartWindowY
+    }
+
+    private fun stepIdleMotion() {
+        val now = SystemClock.uptimeMillis()
+        when (idleMode) {
+            IdleMode.Rest, IdleMode.Hidden -> Unit
+            IdleMode.Withdrawing -> {
+                val elapsed = (now - idlePhaseStartMs).coerceAtLeast(0L).toFloat()
+                idlePose = BubbleChoreography.idleWithdrawPose(elapsed)
+                applyIdleWindowPosition()
+                if (elapsed >= BubbleChoreography.IDLE_WITHDRAW_MS) {
+                    idleMode = IdleMode.Hidden
+                    idlePose = BubbleChoreography.IDLE_HIDDEN
+                    applyIdleWindowPosition()
+                    scheduleNextReminder()
+                }
+            }
+            IdleMode.Reminding -> {
+                val elapsed = (now - idlePhaseStartMs).coerceAtLeast(0L).toFloat()
+                idlePose = BubbleChoreography.idleReminderPose(elapsed)
+                applyIdleWindowPosition()
+                if (elapsed >= BubbleChoreography.IDLE_REMINDER_MS) {
+                    idleMode = IdleMode.Hidden
+                    idlePose = BubbleChoreography.IDLE_HIDDEN
+                    applyIdleWindowPosition()
+                    scheduleNextReminder()
+                }
+            }
+            IdleMode.Waking -> {
+                val elapsed = (now - idlePhaseStartMs).coerceAtLeast(0L).toFloat()
+                idlePose = BubbleChoreography.idleWakePose(idleWakeFrom, elapsed)
+                if (!dragging && !settling) {
+                    applyIdleWindowPosition()
+                }
+                if (elapsed >= BubbleChoreography.IDLE_WAKE_MS) {
+                    idleMode = IdleMode.Rest
+                    idlePose = BubbleChoreography.IDLE_REST
+                    if (!dragging && !settling) {
+                        applyIdleWindowPosition()
+                        notifyOrbVisualChanged(force = true)
+                        scheduleIdleHide()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun scheduleNextReminder() {
+        mainHandler.removeCallbacks(idleReminderRunnable)
+        if (reminderIndex < BubbleChoreography.IDLE_REMINDER_PAUSES_MS.size) {
+            val pause = BubbleChoreography.IDLE_REMINDER_PAUSES_MS[reminderIndex++]
+            mainHandler.postDelayed(idleReminderRunnable, pause)
+        }
+    }
+
+    private fun computeWindowXForIdlePose(
+        baseX: Int,
+        outwardDp: Float,
+    ): Int {
+        val dir = if (dockedLeft) -1f else 1f
+        return (baseX + dir * outwardDp * density).roundToInt()
+    }
+
+    private fun applyIdleWindowPosition() {
+        val nx = computeWindowXForIdlePose(restWindowX, idlePose.outwardDp)
+        val ny = restWindowY
+        if (nx != windowX || ny != windowY) {
+            applyWindowPosition(nx, ny, notifyVisual = false)
+        }
+    }
+
+    private fun clearDockGuide() {
+        if (!lastGuideVisible) return
+        lastGuideVisible = false
+        onDockGuideChanged(BubbleDockGuideState(visible = false))
+    }
+
     private fun needsAttention(): Boolean =
         state.heldForChat || state.pendingApproval != null || state.pendingQuestion != null
 
-    private fun wakeFromIdle() {
-        mainHandler.removeCallbacks(idleDimRunnable)
-        if (idleDimmed || alpha < 0.99f) {
-            idleDimmed = false
-            animate().alpha(1f).setDuration(150L).start()
-        }
-    }
-
-    private fun scheduleIdleDim() {
-        mainHandler.removeCallbacks(idleDimRunnable)
-        if (!expanded && !dragging && !needsAttention()) {
-            mainHandler.postDelayed(idleDimRunnable, IDLE_DIM_DELAY_MS)
-        }
-    }
-
     private fun setRingAnimating(enabled: Boolean) {
-        if (animating == enabled) return
-        animating = enabled
+        if (ringSpinning == enabled) return
+        ringSpinning = enabled
         if (enabled && isAttachedToWindow) {
-            lastFrameNs = 0L
-            Choreographer.getInstance().postFrameCallback(frameCallback)
-        } else {
-            runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
+            ensureLoopRunning()
         }
+    }
+
+    private fun ensureLoopRunning() {
+        if (loopRunning) return
+        loopRunning = true
+        lastFrameNs = 0L
+        if (isAttachedToWindow) {
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
+    }
+
+    private fun stopLoop() {
+        loopRunning = false
+        runCatching { Choreographer.getInstance().removeFrameCallback(frameCallback) }
     }
 
     private fun ensureAuroraShader(size: Int) {
@@ -596,71 +1150,48 @@ class ControlBubbleView(
         shaderDirty = false
     }
 
-    private fun snapToNearestEdge() {
-        val screen = screenBoundsProvider()
-        val (topInset, bottomInset) = verticalInsetsProvider()
-        val snap =
-            BubbleSnap.compute(
-                currentX = windowX.toFloat(),
-                currentY = windowY.toFloat(),
-                bubbleW = width,
-                bubbleH = height,
-                screenW = screen.width(),
-                screenH = screen.height(),
-                marginPx = marginPx,
-                topInsetPx = topInset.coerceAtLeast(marginPx),
-                bottomInsetPx = bottomInset.coerceAtLeast(marginPx),
+    private fun ensureMeniscusShader() {
+        if (meniscusShader != null && !meniscusDirty) return
+        val halo = GeminiEdgeShaders.rgbToColor(stops.c2)
+        val haloSemi = Color.argb(153, Color.red(halo), Color.green(halo), Color.blue(halo))
+        meniscusShader =
+            RadialGradient(
+                0f,
+                0f,
+                1f,
+                intArrayOf(Color.WHITE, haloSemi, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.45f, 1f),
+                Shader.TileMode.CLAMP,
             )
-        dockedLeft = snap.left
-        onPositionCommitted(snap.left, snap.yFraction)
-
-        val fromX = windowX.toFloat()
-        val fromY = windowY.toFloat()
-        val toX = snap.x
-        val toY = snap.y
-        if (abs(toX - fromX) < 1f && abs(toY - fromY) < 1f) {
-            applyWindowPosition(toX.roundToInt(), toY.roundToInt())
-            return
-        }
-        snapAnimator?.cancel()
-        var cancelled = false
-        snapAnimator =
-            ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = SNAP_DURATION_MS
-                interpolator = DampedSpringInterpolator
-                addUpdateListener { anim ->
-                    if (!cancelled && isAttachedToWindow) {
-                        val f = anim.animatedValue as Float
-                        val nx = (fromX + (toX - fromX) * f).roundToInt()
-                        val ny = (fromY + (toY - fromY) * f).roundToInt()
-                        applyWindowPosition(nx, ny)
-                    }
-                }
-                addListener(
-                    object : AnimatorListenerAdapter() {
-                        override fun onAnimationCancel(animation: Animator) {
-                            cancelled = true
-                        }
-
-                        override fun onAnimationEnd(animation: Animator) {
-                            if (!cancelled && isAttachedToWindow) {
-                                applyWindowPosition(toX.roundToInt(), toY.roundToInt())
-                            }
-                        }
-                    },
-                )
-                start()
-            }
+        meniscusDirty = false
     }
 
     private fun applyWindowPosition(
         x: Int,
         y: Int,
+        notifyVisual: Boolean,
     ) {
         windowX = x
         windowY = y
         onMoveWindow(x, y)
         reportMaskRect()
+        updateSystemGestureExclusion()
+        if (notifyVisual) {
+            notifyOrbVisualChanged(force = true)
+        }
+    }
+
+    private fun updateSystemGestureExclusion() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && width > 0 && height > 0) {
+            systemGestureExclusionRects = listOf(Rect(0, 0, width, height))
+        }
+    }
+
+    private fun notifyOrbVisualChanged(force: Boolean = false) {
+        val eligible = isSubtitleEligible
+        if (!force && lastReportedSubtitleEligible == eligible) return
+        lastReportedSubtitleEligible = eligible
+        onOrbVisualChanged(windowX, windowY, dockedLeft, eligible)
     }
 
     private fun reportMaskRect() {
@@ -668,18 +1199,20 @@ class ControlBubbleView(
         onMaskRectChanged(Rect(windowX, windowY, windowX + width, windowY + height))
     }
 
-    private object DampedSpringInterpolator : android.animation.TimeInterpolator {
-        override fun getInterpolation(input: Float): Float {
-            val t = input.coerceIn(0f, 1f)
-            if (t >= 1f) return 1f
-            return (1.0 - exp(-6.0 * t) * cos(10.0 * t)).toFloat()
-        }
+    private fun isAnimatorDisabled(): Boolean =
+        runCatching {
+            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+        }.getOrDefault(false)
+
+    private enum class IdleMode {
+        Rest,
+        Withdrawing,
+        Hidden,
+        Reminding,
+        Waking,
     }
 
     companion object {
-        private const val SNAP_DURATION_MS = 320L
         private const val LONG_PRESS_MS = 380L
-        private const val IDLE_DIM_DELAY_MS = 4_000L
-        private const val IDLE_ALPHA = 0.80f
     }
 }

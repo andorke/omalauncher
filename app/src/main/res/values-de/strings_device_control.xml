@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 min</string>
     <string name="device_control_sched_cancel">abbrechen</string>
     <string name="device_control_sched_badge">geplant · %1$s</string>
+    <string name="device_control_action_observing_context">lese · %1$s</string>
+    <string name="device_control_action_typing_value">tippe „%1$s“</string>
+    <string name="device_control_action_swiping_down">scrolle nach unten</string>
+    <string name="device_control_action_swiping_up">scrolle nach oben</string>
+    <string name="device_control_action_swiping_left">wische nach links</string>
+    <string name="device_control_action_swiping_right">wische nach rechts</string>
+    <string name="device_control_action_key_back">gehe zurück</string>
+    <string name="device_control_action_key_home">gehe zum startbildschirm</string>
+    <string name="device_control_action_key_enter">drücke enter</string>
+    <string name="device_control_action_key_recents">öffne letzte apps</string>
+    <string name="device_control_action_key_hide_keyboard">blende tastatur aus</string>
+    <string name="device_control_bubble_subtitles_on">aktions-untertitel anzeigen</string>
+    <string name="device_control_bubble_subtitles_off">aktions-untertitel ausblenden</string>
 </resources>

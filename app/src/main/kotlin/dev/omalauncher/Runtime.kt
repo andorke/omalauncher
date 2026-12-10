@@ -203,6 +203,7 @@ class Runtime(
                 proxyBridge = proxyBridge,
                 deviceControlAvailable = deviceControl.available,
                 onCancelDeviceControl = { deviceControl.cancelActiveSession() },
+                onUserPromptStarted = { if (deviceControlLazy.isInitialized()) deviceControl.clearUserStopGuard() },
                 mascotNameProvider = { style.style[Style.MASCOT_NAME] },
             ).also { hub ->
                 hub.onTranscriptSaved = { _, _ ->
@@ -335,6 +336,13 @@ class Runtime(
                     scope.launch(Dispatchers.Main.immediate) {
                         mainDeviceControlActive = false
                         if (voiceSession.isInitialized()) voice.resumeSttAfterDeviceControl()
+                    }
+                },
+                onAllVirtualSessionsStoppedByUser = {
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (agentHubLazy.isInitialized()) {
+                            agentHub.cancelIfDeviceControlOnly()
+                        }
                     }
                 },
             )

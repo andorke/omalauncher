@@ -179,6 +179,8 @@ class OrbPopoverView(
     private val onOpenChat: () -> Unit,
     private val onApprove: (ApprovalOutcome, String) -> Unit,
     private val onHideToShade: () -> Unit,
+    private val onToggleSubtitles: () -> Unit = {},
+    private val initialSubtitlesEnabled: Boolean = true,
     private val onStop: (String) -> Unit,
     private val onStopAll: () -> Unit,
     private val onCollapsed: () -> Unit,
@@ -241,7 +243,10 @@ class OrbPopoverView(
     private val orbAnchorView: MiniOrbAnchorView
     private val locationLineView: TextView
     private val statusLineView: TextView
+    private val subtitlesButton: ImageView
+    private val subtitlesButtonBg: GradientDrawable
     private val hideButton: ImageView
+    private var subtitlesEnabled = initialSubtitlesEnabled
     private val previewView: SmartCropVdPreviewView
     private val actionRow: LinearLayout
     private val primaryButton: LinearLayout
@@ -399,6 +404,30 @@ class OrbPopoverView(
         headerRow.addView(
             textColumn,
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+
+        subtitlesButtonBg =
+            GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+            }
+        subtitlesButton =
+            ImageView(context).apply {
+                scaleType = ImageView.ScaleType.CENTER_INSIDE
+                val p = (7f * density).roundToInt()
+                setPadding(p, p, p, p)
+                background = subtitlesButtonBg
+                attachPressFeel(this)
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    onToggleSubtitles()
+                }
+            }
+        applySubtitlesButtonVisual()
+        headerRow.addView(
+            subtitlesButton,
+            LinearLayout.LayoutParams((32f * density).roundToInt(), (32f * density).roundToInt()).apply {
+                marginStart = (6f * density).roundToInt()
+            },
         )
 
         hideButton =
@@ -717,7 +746,35 @@ class OrbPopoverView(
         invalidate()
     }
 
+    fun updateSubtitlesEnabled(enabled: Boolean) {
+        if (subtitlesEnabled == enabled) return
+        subtitlesEnabled = enabled
+        applySubtitlesButtonVisual()
+    }
+
+    fun dismissSmoothly(onFinished: () -> Unit) {
+        stopLoop()
+        collapseNotified = true
+        if (isAnimatorDisabled()) {
+            onFinished()
+            return
+        }
+        animate().cancel()
+        pivotX = morphRect.centerX()
+        pivotY = morphRect.centerY()
+        animate()
+            .alpha(0f)
+            .scaleX(0.95f)
+            .scaleY(0.95f)
+            .setDuration(140L)
+            .withEndAction {
+                onFinished()
+            }
+            .start()
+    }
+
     fun release() {
+        animate().cancel()
         stopLoop()
         frameJob?.cancel()
         frameJob = null
@@ -1153,33 +1210,22 @@ class OrbPopoverView(
         }
     }
 
-    private fun formatStatusLine(state: DeviceSessionUiState): String {
-        val approval = state.pendingApproval
-        if (approval != null) {
-            return context.getString(R.string.device_control_confirm_action, approval.label)
-        }
-        if (state.pendingQuestion != null) {
-            return state.pendingQuestion.question.ifBlank { context.getString(R.string.device_control_notif_needs_reply) }
-        }
-        if (state.heldForChat) {
-            return state.heldQuestion.trim().ifEmpty { context.getString(R.string.device_control_notif_waiting_chat) }
-        }
-        if (state.paused || state.phase == OverlayPhase.Manual) {
-            return context.getString(R.string.device_control_paused_short)
-        }
-        val target = state.actionTarget.trim()
-        return when (state.actionKind) {
-            DeviceActionKind.Starting -> context.getString(R.string.device_control_action_starting)
-            DeviceActionKind.Opening ->
-                if (target.isNotEmpty()) context.getString(R.string.device_control_action_opening, target)
-                else context.getString(R.string.device_control_action_starting)
-            DeviceActionKind.Observing -> context.getString(R.string.device_control_action_observing)
-            DeviceActionKind.Tapping ->
-                if (target.isNotEmpty()) context.getString(R.string.device_control_action_tapping, target)
-                else context.getString(R.string.device_control_action_tapping_generic)
-            DeviceActionKind.Typing -> context.getString(R.string.device_control_action_typing)
-            DeviceActionKind.Swiping -> context.getString(R.string.device_control_action_swiping)
-            DeviceActionKind.KeyPress -> context.getString(R.string.device_control_action_key)
+    private fun formatStatusLine(state: DeviceSessionUiState): String =
+        DeviceActionFormatter.format(context, state)
+
+    private fun applySubtitlesButtonVisual() {
+        val iconRes = if (subtitlesEnabled) R.drawable.ic_vd_subtitles else R.drawable.ic_vd_subtitles_off
+        subtitlesButton.setImageDrawable(ContextCompat.getDrawable(context, iconRes)?.mutate())
+        if (subtitlesEnabled) {
+            subtitlesButton.setColorFilter(Color.rgb(219, 234, 254))
+            subtitlesButtonBg.setColor(Color.argb(46, 96, 165, 250))
+            subtitlesButtonBg.setStroke((1f * density).roundToInt().coerceAtLeast(1), Color.argb(110, 125, 195, 255))
+            subtitlesButton.contentDescription = context.getString(R.string.device_control_bubble_subtitles_off)
+        } else {
+            subtitlesButton.setColorFilter(Color.rgb(142, 158, 188))
+            subtitlesButtonBg.setColor(Color.argb(20, 255, 255, 255))
+            subtitlesButtonBg.setStroke(0, Color.TRANSPARENT)
+            subtitlesButton.contentDescription = context.getString(R.string.device_control_bubble_subtitles_on)
         }
     }
 

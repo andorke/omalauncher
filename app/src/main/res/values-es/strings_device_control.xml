@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 min</string>
     <string name="device_control_sched_cancel">cancelar</string>
     <string name="device_control_sched_badge">programada · %1$s</string>
+    <string name="device_control_action_observing_context">leyendo · %1$s</string>
+    <string name="device_control_action_typing_value">escribiendo «%1$s»</string>
+    <string name="device_control_action_swiping_down">desplazando hacia abajo</string>
+    <string name="device_control_action_swiping_up">desplazando hacia arriba</string>
+    <string name="device_control_action_swiping_left">deslizando a la izquierda</string>
+    <string name="device_control_action_swiping_right">deslizando a la derecha</string>
+    <string name="device_control_action_key_back">volviendo atrás</string>
+    <string name="device_control_action_key_home">yendo al inicio</string>
+    <string name="device_control_action_key_enter">pulsando intro</string>
+    <string name="device_control_action_key_recents">abriendo recientes</string>
+    <string name="device_control_action_key_hide_keyboard">ocultando teclado</string>
+    <string name="device_control_bubble_subtitles_on">mostrar subtítulos de acciones</string>
+    <string name="device_control_bubble_subtitles_off">ocultar subtítulos de acciones</string>
 </resources>

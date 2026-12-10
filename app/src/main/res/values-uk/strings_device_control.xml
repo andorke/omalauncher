@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 хв</string>
     <string name="device_control_sched_cancel">скасувати</string>
     <string name="device_control_sched_badge">заплановано · %1$s</string>
+    <string name="device_control_action_observing_context">читаю · %1$s</string>
+    <string name="device_control_action_typing_value">вводжу «%1$s»</string>
+    <string name="device_control_action_swiping_down">гортаю вниз</string>
+    <string name="device_control_action_swiping_up">гортаю вгору</string>
+    <string name="device_control_action_swiping_left">свайп вліво</string>
+    <string name="device_control_action_swiping_right">свайп вправо</string>
+    <string name="device_control_action_key_back">тисну «Назад»</string>
+    <string name="device_control_action_key_home">на головний екран</string>
+    <string name="device_control_action_key_enter">тисну «Ввід»</string>
+    <string name="device_control_action_key_recents">відкриваю недавні</string>
+    <string name="device_control_action_key_hide_keyboard">ховаю клавіатуру</string>
+    <string name="device_control_bubble_subtitles_on">показати субтитри дій</string>
+    <string name="device_control_bubble_subtitles_off">сховати субтитри дій</string>
 </resources>

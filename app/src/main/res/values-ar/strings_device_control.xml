@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 د</string>
     <string name="device_control_sched_cancel">إلغاء</string>
     <string name="device_control_sched_badge">مجدول · %1$s</string>
+    <string name="device_control_action_observing_context">قراءة · %1$s</string>
+    <string name="device_control_action_typing_value">كتابة «%1$s»</string>
+    <string name="device_control_action_swiping_down">التمرير لأسفل</string>
+    <string name="device_control_action_swiping_up">التمرير لأعلى</string>
+    <string name="device_control_action_swiping_left">السحب لليسار</string>
+    <string name="device_control_action_swiping_right">السحب لليمين</string>
+    <string name="device_control_action_key_back">الرجوع</string>
+    <string name="device_control_action_key_home">الانتقال للرئيسية</string>
+    <string name="device_control_action_key_enter">ضغط إدخال</string>
+    <string name="device_control_action_key_recents">فتح التطبيقات الأخيرة</string>
+    <string name="device_control_action_key_hide_keyboard">إخفاء لوحة المفاتيح</string>
+    <string name="device_control_bubble_subtitles_on">إظهار وصف الإجراءات</string>
+    <string name="device_control_bubble_subtitles_off">إخفاء وصف الإجراءات</string>
 </resources>

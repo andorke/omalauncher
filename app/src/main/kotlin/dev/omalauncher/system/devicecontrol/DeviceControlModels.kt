@@ -347,6 +347,80 @@ interface DeviceMcpDispatcher {
     suspend fun onClientClosed(clientPid: String)
 }
 
+object DeviceActionSanitizer {
+    private const val MAX_TYPED_PREVIEW_LENGTH = 26
+    private const val MAX_TARGET_LENGTH = 48
+    private val SENSITIVE_DIGIT_SEQUENCE = Regex("""^(?:\+?[\d\s\-().]{4,})$""")
+    private val OTP_OR_PIN_CODE = Regex("""^\d{4,8}$""")
+    private val CARD_NUMBER = Regex("""^(?:\d[\s-]?){13,19}$""")
+    private val SECRET_VALUE = Regex("""^(?:sk-|ghp_|gho_|glpat-|xox[baprs]-|eyJ)[A-Za-z0-9._-]{8,}$""")
+
+    fun sanitizeTypedText(
+        text: String,
+        isPassword: Boolean,
+        isSensitiveField: Boolean,
+    ): String {
+        if (isPassword || isSensitiveField) return ""
+        val clean = text.replace('\n', ' ').replace('\r', ' ').replace(Regex("\\s+"), " ").trim()
+        if (clean.isEmpty()) return ""
+        if (OTP_OR_PIN_CODE.matches(clean) || CARD_NUMBER.matches(clean) || SENSITIVE_DIGIT_SEQUENCE.matches(clean) || SECRET_VALUE.matches(clean)) {
+            return ""
+        }
+        return if (clean.length <= MAX_TYPED_PREVIEW_LENGTH) {
+            clean
+        } else {
+            clean.take(MAX_TYPED_PREVIEW_LENGTH - 1).trimEnd() + "…"
+        }
+    }
+
+    fun normalizeSwipeDirection(
+        direction: String?,
+        coords: IntArray?,
+    ): String {
+        when (direction?.trim()?.lowercase()) {
+            "up", "down", "left", "right" -> return direction.trim().lowercase()
+        }
+        if (coords != null && coords.size == 4) {
+            val dx = coords[2] - coords[0]
+            val dy = coords[3] - coords[1]
+            if (kotlin.math.abs(dy) >= kotlin.math.abs(dx)) {
+                if (dy != 0) return if (dy < 0) "down" else "up"
+            } else if (dx != 0) {
+                return if (dx < 0) "right" else "left"
+            }
+        }
+        return ""
+    }
+
+    fun normalizeKeyToken(key: String): String {
+        val raw = key.trim().lowercase()
+        return when (raw) {
+            "back", "keycode_back" -> "back"
+            "home", "keycode_home" -> "home"
+            "enter", "keycode_enter", "done", "search" -> "enter"
+            "recents", "overview", "app_switch", "keycode_app_switch" -> "recents"
+            "hide_keyboard", "ime_hide", "escape" -> "hide_keyboard"
+            else -> raw.take(24)
+        }
+    }
+
+    fun sanitizeOpenTarget(
+        appLabel: String?,
+        url: String?,
+    ): String {
+        val label = appLabel?.trim().orEmpty()
+        if (label.isNotEmpty() && !label.startsWith("http://", ignoreCase = true) && !label.startsWith("https://", ignoreCase = true)) {
+            return label.take(MAX_TARGET_LENGTH)
+        }
+        val rawUrl = (url?.takeIf { it.isNotBlank() } ?: label).trim()
+        if (rawUrl.isEmpty()) return ""
+        val withoutScheme = rawUrl.substringAfter("://", rawUrl)
+        val withoutAuth = withoutScheme.substringAfterLast('@')
+        val host = withoutAuth.substringBefore('/').substringBefore('?').substringBefore('#').trim()
+        return host.ifEmpty { rawUrl.substringBefore('?').substringBefore('#') }.take(MAX_TARGET_LENGTH)
+    }
+}
+
 @Stable
 interface DeviceControlHost {
     val available: Boolean
@@ -363,6 +437,12 @@ interface DeviceControlHost {
     suspend fun handleMcpClose(clientPid: String)
 
     fun cancelActiveSession()
+
+    fun stopAllSessions() {
+        cancelActiveSession()
+    }
+
+    fun clearUserStopGuard() {}
 
     fun openViewer()
 

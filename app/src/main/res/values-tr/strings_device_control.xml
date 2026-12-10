@@ -91,4 +91,17 @@
     <string name="device_control_sched_snooze_15m">+15 dk</string>
     <string name="device_control_sched_cancel">iptal</string>
     <string name="device_control_sched_badge">planlandı · %1$s</string>
+    <string name="device_control_action_observing_context">okunuyor · %1$s</string>
+    <string name="device_control_action_typing_value">“%1$s” yazılıyor</string>
+    <string name="device_control_action_swiping_down">aşağı kaydırılıyor</string>
+    <string name="device_control_action_swiping_up">yukarı kaydırılıyor</string>
+    <string name="device_control_action_swiping_left">sola kaydırılıyor</string>
+    <string name="device_control_action_swiping_right">sağa kaydırılıyor</string>
+    <string name="device_control_action_key_back">geri gidiliyor</string>
+    <string name="device_control_action_key_home">ana ekrana dönülüyor</string>
+    <string name="device_control_action_key_enter">enter basılıyor</string>
+    <string name="device_control_action_key_recents">son uygulamalar açılıyor</string>
+    <string name="device_control_action_key_hide_keyboard">klavye gizleniyor</string>
+    <string name="device_control_bubble_subtitles_on">işlem altyazılarını göster</string>
+    <string name="device_control_bubble_subtitles_off">işlem altyazılarını gizle</string>
 </resources>
