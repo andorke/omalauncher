@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -452,6 +453,14 @@ internal fun formatStatusLabel(
     }
 }
 
+internal val DECK_CARD_TOP_OVERHANG = 14.dp
+internal val DECK_GOOSE_REST_SIZE = 60.dp
+internal val DECK_GOOSE_SHRUNK_SIZE = 46.dp
+internal val DECK_FEED_TOP_PADDING = 66.dp
+internal val DECK_TOP_FADE_HEIGHT = 74.dp
+
+internal fun computeDeckHeaderCutoutDp(scrolledUnder: Boolean): Float = if (scrolledUnder) 54f else 68f
+
 @Composable
 fun AgentDeckView(
     runtime: Runtime,
@@ -473,62 +482,69 @@ fun AgentDeckView(
     var tasksSheetOpen by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    CompactGlanceRow(
-                        glance = glance,
-                        expanded = smartspaceOpen,
-                        onOpenSmartspace = { smartspaceOpen = !smartspaceOpen },
-                    )
+        if (active == null) {
+            Box(Modifier.fillMaxSize()) {
+                Surface(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val stroke = 1.15.dp.toPx()
+                                val radius = CornerRadius(18.dp.toPx())
+                                val clip = Path()
+                                onDrawWithContent {
+                                    val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
+                                    drawRoundRect(
+                                        color = deckFill,
+                                        topLeft = Offset.Zero,
+                                        size = Size(size.width, bottom),
+                                        cornerRadius = radius,
+                                    )
+                                    clip.reset()
+                                    clip.addRoundRect(RoundRect(0f, 0f, size.width, bottom, radius))
+                                    clipPath(clip) { this@onDrawWithContent.drawContent() }
+                                }
+                            },
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    contentColor = scheme.onSurface,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 10.dp, top = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        ) {
+                            CompactGlanceChip(
+                                glance = glance,
+                                expanded = smartspaceOpen,
+                                onOpenSmartspace = {
+                                    tasksSheetOpen = false
+                                    smartspaceOpen = !smartspaceOpen
+                                },
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            DeckReadyHelpSlot(
+                                runtime = runtime,
+                                onOpen = {
+                                    smartspaceOpen = false
+                                    runtime.syncAssistantSources()
+                                    tasksSheetOpen = true
+                                },
+                            )
+                        }
+                        EmptyDeckNotice(onOpenAgents)
+                    }
                 }
-                DeckReadyHelpSlot(
-                    runtime = runtime,
-                    onOpen = {
-                        runtime.syncAssistantSources()
-                        tasksSheetOpen = true
-                    },
+                DeckSurfaceBorder(
+                    tab = null,
+                    imeOverlapPx = imeOverlapPx,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
-
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            Surface(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .drawWithCache {
-                            val stroke = 1.15.dp.toPx()
-                            val radius = CornerRadius(18.dp.toPx())
-                            val clip = Path()
-                            onDrawWithContent {
-                                val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
-                                drawRoundRect(
-                                    color = deckFill,
-                                    topLeft = Offset.Zero,
-                                    size = Size(size.width, bottom),
-                                    cornerRadius = radius,
-                                )
-                                clip.reset()
-                                clip.addRoundRect(RoundRect(0f, 0f, size.width, bottom, radius))
-                                clipPath(clip) { this@onDrawWithContent.drawContent() }
-                            }
-                        },
-                shape = RoundedCornerShape(18.dp),
-                color = Color.Transparent,
-                contentColor = scheme.onSurface,
-            ) {
-            if (active == null) {
-                EmptyDeckNotice(onOpenAgents)
-                return@Surface
-            }
-
+        } else {
             var popover by remember { mutableStateOf<DeckPopover>(DeckPopover.None) }
             var contextMessage by remember { mutableStateOf<Message?>(null) }
             var lightboxGallery by remember { mutableStateOf<DeckGallerySession?>(null) }
@@ -682,8 +698,7 @@ fun AgentDeckView(
             }
             val startThanosSnap: () -> Unit = {
                 if (!snapActive) {
-                    val compactPx = with(density) { 78.dp.toPx() }
-                    val topPadPx = with(density) { 2.dp.toPx() }
+                    val compactPx = with(density) { DECK_GOOSE_REST_SIZE.toPx() }
                     val gooseBounds = deckAnchor.gooseSquareBounds
                     val sz = deckAnchor.size
                     snapSquareBounds =
@@ -691,11 +706,13 @@ fun AgentDeckView(
                             gooseBounds
                         } else {
                             Rect(
-                                Offset((sz.width.toFloat() - compactPx) * 0.5f, topPadPx),
+                                Offset((sz.width.toFloat() - compactPx) * 0.5f, 0f),
                                 Size(compactPx, compactPx),
                             )
                         }
                     popover = DeckPopover.None
+                    smartspaceOpen = false
+                    tasksSheetOpen = false
                     activeEgg = null
                     poked = false
                     gaze.x.floatValue = 0f
@@ -737,6 +754,8 @@ fun AgentDeckView(
             }
             val toggleFull = {
                 popover = DeckPopover.None
+                smartspaceOpen = false
+                tasksSheetOpen = false
                 onModeChange(if (mode == AgentDeckMode.Full) AgentDeckMode.Split else AgentDeckMode.Full)
             }
 
@@ -798,6 +817,8 @@ fun AgentDeckView(
                 remember(haptics) {
                     { msg: Message ->
                         popover = DeckPopover.None
+                        smartspaceOpen = false
+                        tasksSheetOpen = false
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         contextMessage = msg
                     }
@@ -809,7 +830,9 @@ fun AgentDeckView(
                     }
                 }
 
-            val gooseCenterYPx = with(density) { 41.dp.toPx() }
+            val gooseCenterYPx = with(density) { (DECK_GOOSE_REST_SIZE / 2).toPx() }
+            val cardTopPx = with(density) { DECK_CARD_TOP_OVERHANG.toPx() }
+            val cardCornerPx = with(density) { 18.dp.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -830,55 +853,84 @@ fun AgentDeckView(
                         }
                     },
             ) {
-                AnimatedContent(
-                    targetState = active.bin,
-                    modifier = Modifier.fillMaxSize(),
-                    transitionSpec = {
-                        if (reducedMotion) {
-                            fadeIn(DeckOpenUiMotion.effectsFast(true)) togetherWith fadeOut(DeckOpenUiMotion.effectsFast(true))
-                        } else {
-                            (slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> direction * (w / 5) } + fadeIn(DeckOpenUiMotion.effectsFast(false))) togetherWith
-                                (slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> -direction * (w / 5) } + fadeOut(DeckOpenUiMotion.effectsFast(false)))
+                Surface(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(top = DECK_CARD_TOP_OVERHANG)
+                            .drawWithCache {
+                                val stroke = 1.15.dp.toPx()
+                                val radius = CornerRadius(18.dp.toPx())
+                                val clip = Path()
+                                onDrawWithContent {
+                                    val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
+                                    drawRoundRect(
+                                        color = deckFill,
+                                        topLeft = Offset.Zero,
+                                        size = Size(size.width, bottom),
+                                        cornerRadius = radius,
+                                    )
+                                    clip.reset()
+                                    clip.addRoundRect(RoundRect(0f, 0f, size.width, bottom, radius))
+                                    clipPath(clip) { this@onDrawWithContent.drawContent() }
+                                }
+                            },
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    contentColor = scheme.onSurface,
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        AnimatedContent(
+                            targetState = active.bin,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    fadeIn(DeckOpenUiMotion.effectsFast(true)) togetherWith fadeOut(DeckOpenUiMotion.effectsFast(true))
+                                } else {
+                                    (slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> direction * (w / 5) } + fadeIn(DeckOpenUiMotion.effectsFast(false))) togetherWith
+                                        (slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> -direction * (w / 5) } + fadeOut(DeckOpenUiMotion.effectsFast(false)))
+                                }
+                            },
+                            label = "agentTabFeed",
+                        ) { bin ->
+                            val tab = hub.tab(bin) ?: active
+                            val tabScrollController = remember(bin) { tabScrollControllers.getOrPut(bin) { DeckScrollController() } }
+                            CompositionLocalProvider(
+                                LocalUriHandler provides deckUriHandler,
+                                LocalOpenUiReducedMotion provides reducedMotion,
+                            ) {
+                                AgentTabFeed(
+                                    tab = tab,
+                                    hub = hub,
+                                    scrollController = tabScrollController,
+                                    onOpenAgents = onOpenAgents,
+                                    hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
+                                    onSwipeDownShade = onSwipeDownShade,
+                                    resolveImageFile = resolveImage,
+                                    onExpandGallery = handleExpandGallery,
+                                    onCopyText = handleCopyText,
+                                    onMessageLongPress = handleMessageLongPress,
+                                    onOpenUiRunPhone = handleOpenUiRunPhone,
+                                    imeOverlapPx = imeOverlapPx,
+                                )
+                            }
                         }
-                    },
-                    label = "agentTabFeed",
-                ) { bin ->
-                    val tab = hub.tab(bin) ?: active
-                    val tabScrollController = remember(bin) { tabScrollControllers.getOrPut(bin) { DeckScrollController() } }
-                    CompositionLocalProvider(
-                        LocalUriHandler provides deckUriHandler,
-                        LocalOpenUiReducedMotion provides reducedMotion,
-                    ) {
-                        AgentTabFeed(
-                            tab = tab,
-                            hub = hub,
-                            scrollController = tabScrollController,
-                            onOpenAgents = onOpenAgents,
-                            hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
-                            onSwipeDownShade = onSwipeDownShade,
-                            resolveImageFile = resolveImage,
-                            onExpandGallery = handleExpandGallery,
-                            onCopyText = handleCopyText,
-                            onMessageLongPress = handleMessageLongPress,
-                            onOpenUiRunPhone = handleOpenUiRunPhone,
-                            imeOverlapPx = imeOverlapPx,
+
+                        Box(
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(DECK_TOP_FADE_HEIGHT)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to topGlow.copy(alpha = 0.96f),
+                                        0.52f to deckFill.copy(alpha = 0.80f),
+                                        1f to Color.Transparent,
+                                    ),
+                                ),
                         )
                     }
                 }
-
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(116.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to topGlow.copy(alpha = 0.98f),
-                                0.58f to deckFill.copy(alpha = 0.84f),
-                                1f to Color.Transparent,
-                            ),
-                        ),
-                )
 
                 val eggBackdrop = animateFloatAsState(
                     if (activeEgg != null && deckMotionVisible) .36f else 0f,
@@ -893,7 +945,15 @@ fun AgentDeckView(
                             else -> gooseSnapBackdrop(snapElapsedState.floatValue)
                         }
                         val dim = maxOf(eggBackdrop.value, gooseProjection.stageDim.floatValue, snapDim)
-                        if (dim > 0f) drawRect(Color(0xFF06070B).copy(alpha = dim))
+                        if (dim > 0f) {
+                            val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(cardTopPx)
+                            drawRoundRect(
+                                color = Color(0xFF06070B).copy(alpha = dim),
+                                topLeft = Offset(0f, cardTopPx),
+                                size = Size(size.width, (bottom - cardTopPx).coerceAtLeast(0f)),
+                                cornerRadius = CornerRadius(cardCornerPx),
+                            )
+                        }
                     }
                 }
 
@@ -901,10 +961,20 @@ fun AgentDeckView(
                     if (deckMotionVisible) gooseProjection.returnPortal.value?.let { drawGooseReturnPortals(it, front = false) }
                 }
 
+                DeckSurfaceBorder(
+                    tab = active,
+                    imeOverlapPx = imeOverlapPx,
+                    modifier = Modifier.fillMaxSize().padding(top = DECK_CARD_TOP_OVERHANG).zIndex(1.8f),
+                )
+
                 FloatingDeckOverlay(
+                    runtime = runtime,
+                    glance = glance,
+                    smartspaceOpen = smartspaceOpen,
                     tab = active,
                     mode = mode,
                     popover = popover,
+                    deckFill = deckFill,
                     poked = poked,
                     pokeCombo = pokeCombo,
                     scrolledUnder = mascotShrunk,
@@ -937,6 +1007,8 @@ fun AgentDeckView(
                         if (snapActive || gooseProjection.stageActive.value) return@FloatingDeckOverlay
                         if (is3d) {
                             popover = DeckPopover.None
+                            smartspaceOpen = false
+                            tasksSheetOpen = false
                             poked = false
                             activeEgg = eggBag.next()
                             eggSeq++
@@ -955,9 +1027,13 @@ fun AgentDeckView(
                         setMascot3d(!is3d)
                     },
                     onToggleAgentPicker = {
+                        smartspaceOpen = false
+                        tasksSheetOpen = false
                         popover = if (popover == DeckPopover.AgentPicker) DeckPopover.None else DeckPopover.AgentPicker
                     },
                     onToggleLimits = {
+                        smartspaceOpen = false
+                        tasksSheetOpen = false
                         val opening = popover != DeckPopover.LimitsSheet
                         popover = if (opening) DeckPopover.LimitsSheet else DeckPopover.None
                         if (opening) {
@@ -965,8 +1041,19 @@ fun AgentDeckView(
                             hub.refreshQuota(active.bin, force = true)
                         }
                     },
+                    onToggleSmartspace = {
+                        popover = DeckPopover.None
+                        tasksSheetOpen = false
+                        smartspaceOpen = !smartspaceOpen
+                    },
+                    onOpenTasks = {
+                        popover = DeckPopover.None
+                        smartspaceOpen = false
+                        runtime.syncAssistantSources()
+                        tasksSheetOpen = true
+                    },
                     onToggleFull = toggleFull,
-                    modifier = Modifier.align(Alignment.TopCenter).zIndex(2f),
+                    modifier = Modifier.align(Alignment.TopCenter).zIndex(2.2f),
                 )
 
                 if (deckMotionVisible && gooseProjection.clayTo3dActive.value && !clayStageFailed) {
@@ -1148,7 +1235,18 @@ fun AgentDeckView(
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.24f))
+                            .drawWithCache {
+                                val radius = CornerRadius(cardCornerPx)
+                                onDrawBehind {
+                                    val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(cardTopPx)
+                                    drawRoundRect(
+                                        color = Color.Black.copy(alpha = 0.24f),
+                                        topLeft = Offset(0f, cardTopPx),
+                                        size = Size(size.width, (bottom - cardTopPx).coerceAtLeast(0f)),
+                                        cornerRadius = radius,
+                                    )
+                                }
+                            }
                             .pointerInput(Unit) { detectTapGestures { popover = DeckPopover.None } },
                     )
                 }
@@ -1157,7 +1255,7 @@ fun AgentDeckView(
                     visible = popover == DeckPopover.AgentPicker,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = 42.dp, start = 8.dp).zIndex(6f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 40.dp, start = 8.dp).zIndex(6f),
                 ) {
                     AgentPickerPopover(
                         tabs = hub.tabs,
@@ -1185,7 +1283,7 @@ fun AgentDeckView(
                     visible = popover == DeckPopover.LimitsSheet,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 42.dp, end = 8.dp).zIndex(5f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 40.dp, start = 8.dp).zIndex(5f),
                 ) {
                     SessionInspectPopover(
                         active = active,
@@ -1205,7 +1303,12 @@ fun AgentDeckView(
                     visible = linkMissingToast,
                     enter = scaleIn(spring(dampingRatio = 0.8f, stiffness = 500f), initialScale = 0.86f) + fadeIn(tween(140)),
                     exit = fadeOut(tween(140)),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).zIndex(6f),
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .offset { IntOffset(0, -imeOverlapPx().coerceAtLeast(0)) }
+                            .padding(bottom = 14.dp)
+                            .zIndex(6f),
                 ) {
                     Surface(
                         shape = CircleShape,
@@ -1225,7 +1328,12 @@ fun AgentDeckView(
                     visible = copiedToast,
                     enter = scaleIn(spring(dampingRatio = 0.8f, stiffness = 500f), initialScale = 0.86f) + fadeIn(tween(140)),
                     exit = fadeOut(tween(140)),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).zIndex(6f),
+                    modifier =
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .offset { IntOffset(0, -imeOverlapPx().coerceAtLeast(0)) }
+                            .padding(bottom = 14.dp)
+                            .zIndex(6f),
                 ) {
                     Surface(
                         shape = CircleShape,
@@ -1290,14 +1398,9 @@ fun AgentDeckView(
                 }
             }
         }
-        DeckSurfaceBorder(
-            tab = active,
-            imeOverlapPx = imeOverlapPx,
-            modifier = Modifier.fillMaxSize(),
-        )
-        }
-        }
 
+        val sheetTopOffset = if (active != null) DECK_CARD_TOP_OVERHANG + 40.dp else 40.dp
+        val sheetScrimTop = if (active != null) DECK_CARD_TOP_OVERHANG else 0.dp
         androidx.compose.animation.AnimatedVisibility(
             visible = smartspaceOpen,
             enter = fadeIn(tween(160)),
@@ -1307,7 +1410,19 @@ fun AgentDeckView(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.24f))
+                    .drawWithCache {
+                        val topPx = sheetScrimTop.toPx()
+                        val radius = CornerRadius(18.dp.toPx())
+                        onDrawBehind {
+                            val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(topPx)
+                            drawRoundRect(
+                                color = Color.Black.copy(alpha = 0.24f),
+                                topLeft = Offset(0f, topPx),
+                                size = Size(size.width, (bottom - topPx).coerceAtLeast(0f)),
+                                cornerRadius = radius,
+                            )
+                        }
+                    }
                     .pointerInput(Unit) { detectTapGestures { smartspaceOpen = false } },
             )
         }
@@ -1315,7 +1430,7 @@ fun AgentDeckView(
             visible = smartspaceOpen,
             enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 500f), initialScale = 0.93f) + fadeIn(tween(150)),
             exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp, start = 4.dp, end = 4.dp).zIndex(8f),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = sheetTopOffset, start = 6.dp, end = 6.dp).zIndex(8f),
         ) {
             SmartspaceProSheet(
                 runtime = runtime,
@@ -1334,7 +1449,19 @@ fun AgentDeckView(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f))
+                    .drawWithCache {
+                        val topPx = sheetScrimTop.toPx()
+                        val radius = CornerRadius(18.dp.toPx())
+                        onDrawBehind {
+                            val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(topPx)
+                            drawRoundRect(
+                                color = Color.Black.copy(alpha = 0.28f),
+                                topLeft = Offset(0f, topPx),
+                                size = Size(size.width, (bottom - topPx).coerceAtLeast(0f)),
+                                cornerRadius = radius,
+                            )
+                        }
+                    }
                     .pointerInput(Unit) { detectTapGestures { tasksSheetOpen = false } },
             )
         }
@@ -1348,7 +1475,7 @@ fun AgentDeckView(
                 slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { -it / 16 } +
                     scaleOut(tween(120), targetScale = 0.96f) +
                     fadeOut(tween(110)),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = 28.dp, start = 6.dp, end = 6.dp).zIndex(8.5f),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = sheetTopOffset, start = 6.dp, end = 6.dp).zIndex(8.5f),
         ) {
             AssistantTaskSheet(
                 coordinator = runtime.assistantTasks,
@@ -1400,7 +1527,7 @@ private fun RowScope.DeckReadyHelpSlot(
             totalTasks = visibleTaskCount,
             needsBackgroundOptIn = needsBackgroundOptIn,
             onClick = onOpen,
-            modifier = Modifier.padding(end = 6.dp),
+            modifier = Modifier.height(28.dp),
         )
     }
 }
@@ -1446,102 +1573,156 @@ private fun DeckSurfaceBorder(
 }
 
 @Composable
-private fun CompactGlanceRow(
+private fun CompactGlanceChip(
     glance: GlanceStore,
     expanded: Boolean,
     onOpenSmartspace: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val item = glance.activeItem()
     val count = glance.items.size
+    val minUnit = stringResource(R.string.deck_dur_m)
+    val display = remember(item, minUnit) { GlanceReducer.formatChip(item, minUnit) }
+    val bg by animateColorAsState(
+        targetValue =
+            when {
+                expanded -> scheme.primaryContainer
+                display.urgent -> lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.36f)
+                else -> scheme.primaryContainer.copy(alpha = 0.24f)
+            },
+        animationSpec = tween(180),
+        label = "glanceChipBg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue =
+            when {
+                expanded -> scheme.primary.copy(alpha = 0.62f)
+                display.urgent -> scheme.primary.copy(alpha = 0.52f)
+                else -> scheme.primary.copy(alpha = 0.24f)
+            },
+        animationSpec = tween(180),
+        label = "glanceChipBorder",
+    )
+    val leadColor =
+        when {
+            expanded -> scheme.onPrimaryContainer
+            display.urgent -> scheme.primary
+            else -> scheme.onSurface
+        }
+    val primaryColor = if (expanded) scheme.onPrimaryContainer else scheme.onSurface.copy(alpha = 0.92f)
+
     Row(
-        Modifier
-            .fillMaxWidth()
-            .tactilePress(onTap = { glance.cycle() }, onLongPress = onOpenSmartspace, hapticOnTap = true)
-            .padding(horizontal = 10.dp, vertical = 2.dp),
+        modifier
+            .height(28.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, borderColor, CircleShape)
+            .tactilePress(onTap = onOpenSmartspace, onLongPress = { glance.cycle() }, hapticOnTap = true)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         AnimatedContent(
-            targetState = item.headline to item.meta,
-            modifier = Modifier.weight(1f),
+            targetState = display,
+            modifier = Modifier.weight(1f, fill = false),
             transitionSpec = {
                 (slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(170))) togetherWith
                     (slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(120)))
             },
-            label = "compactGlance",
-        ) { (headline, meta) ->
+            label = "compactGlanceChip",
+        ) { chip ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Box(
-                    Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(if (item.urgent) scheme.primary else scheme.onSurfaceVariant.copy(alpha = 0.6f)),
-                )
-                BasicText(
-                    headline,
-                    Modifier.weight(1f, fill = false),
-                    style = Mono.copy(color = scheme.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!meta.isNullOrBlank()) {
+                when (chip.icon) {
+                    GlanceChipIcon.UrgentDot ->
+                        BlinkingAccentDot(
+                            color = if (expanded) scheme.onPrimaryContainer else scheme.primary,
+                            dotSize = 6.dp,
+                        )
+
+                    GlanceChipIcon.CalmDot ->
+                        Box(
+                            Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (expanded) scheme.onPrimaryContainer else scheme.onSurfaceVariant.copy(alpha = 0.72f)),
+                        )
+
+                    GlanceChipIcon.Weather ->
+                        WxVectorIcon(chip.wx, if (expanded) scheme.onPrimaryContainer else scheme.primary)
+
+                    GlanceChipIcon.Alarm ->
+                        AlarmGlyph(if (expanded) scheme.onPrimaryContainer else scheme.primary)
+                }
+                val lead = chip.lead
+                if (!lead.isNullOrBlank()) {
                     BasicText(
-                        meta,
+                        lead,
                         style =
-                            Mono.copy(
-                                color = if (item.urgent) scheme.primary else scheme.onSurfaceVariant,
-                                fontSize = 11.sp,
-                                fontWeight = if (item.urgent) FontWeight.SemiBold else FontWeight.Normal,
+                            MonoCode.copy(
+                                color = leadColor,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                             ),
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
-            }
-        }
-        item.tempLabel?.let { temp ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                WxVectorIcon(item.wx, scheme.primary)
-                BasicText(
-                    temp,
-                    style = Display.copy(color = scheme.onSurface, fontSize = 11.sp),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-        if (count > 1) {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.5.dp), verticalAlignment = Alignment.CenterVertically) {
-                for (i in 0 until count.coerceAtMost(4)) {
-                    Box(
-                        Modifier
-                            .size(if (i == glance.activeIndex) 4.5.dp else 3.dp)
-                            .clip(CircleShape)
-                            .background(if (i == glance.activeIndex) scheme.primary else scheme.outlineVariant),
+                if (chip.primary.isNotBlank()) {
+                    BasicText(
+                        chip.primary,
+                        Modifier.weight(1f, fill = false),
+                        style =
+                            Mono.copy(
+                                color = primaryColor,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
-        Box(
-            Modifier
-                .clip(CircleShape)
-                .background(if (expanded) scheme.primaryContainer else Color.Transparent)
-                .tactilePress(onTap = onOpenSmartspace, hapticOnTap = true)
-                .padding(horizontal = 4.dp, vertical = 3.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            ChevronDownGlyph(
-                color = if (expanded) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                flipped = expanded,
-            )
+        if (count > 1) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(1.5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                for (i in 0 until count.coerceAtMost(3)) {
+                    val activeDot = i == (glance.activeIndex % count.coerceAtMost(3))
+                    Box(
+                        Modifier
+                            .size(if (activeDot) 3.dp else 2.2.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    expanded && activeDot -> scheme.onPrimaryContainer
+                                    expanded -> scheme.onPrimaryContainer.copy(alpha = 0.40f)
+                                    activeDot -> scheme.primary
+                                    else -> scheme.outlineVariant
+                                },
+                            ),
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun AlarmGlyph(color: Color) {
+    Canvas(Modifier.size(11.dp)) {
+        val u = size.width / 12f
+        val stroke = Stroke(width = 1.45f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color, 3.8f * u, Offset(6f * u, 6.6f * u), style = stroke)
+        drawLine(color, Offset(6f * u, 6.6f * u), Offset(6f * u, 4.4f * u), 1.35f * u, StrokeCap.Round)
+        drawLine(color, Offset(6f * u, 6.6f * u), Offset(7.7f * u, 7.4f * u), 1.35f * u, StrokeCap.Round)
+        drawLine(color, Offset(1.8f * u, 3.1f * u), Offset(3.8f * u, 1.4f * u), 1.45f * u, StrokeCap.Round)
+        drawLine(color, Offset(10.2f * u, 3.1f * u), Offset(8.2f * u, 1.4f * u), 1.45f * u, StrokeCap.Round)
     }
 }
 
@@ -1742,9 +1923,13 @@ private fun SmartspaceProSheet(
 
 @Composable
 private fun FloatingDeckOverlay(
+    runtime: Runtime,
+    glance: GlanceStore,
+    smartspaceOpen: Boolean,
     tab: AgentTab,
     mode: AgentDeckMode,
     popover: DeckPopover,
+    deckFill: Color,
     poked: Boolean,
     pokeCombo: Int,
     scrolledUnder: Boolean,
@@ -1764,6 +1949,8 @@ private fun FloatingDeckOverlay(
     onLongPressMascot: () -> Unit,
     onToggleAgentPicker: () -> Unit,
     onToggleLimits: () -> Unit,
+    onToggleSmartspace: () -> Unit,
+    onOpenTasks: () -> Unit,
     onToggleFull: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1775,44 +1962,134 @@ private fun FloatingDeckOverlay(
             GooseState.Off -> scheme.onSurfaceVariant
             else -> scheme.primary
         }
+    val cutoutWidth by animateDpAsState(
+        targetValue = computeDeckHeaderCutoutDp(scrolledUnder).dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        label = "gooseHeaderCutout",
+    )
 
-    Box(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-    ) {
+    Box(modifier.fillMaxWidth()) {
         Row(
             Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 6.dp)
-                .height(28.dp)
-                .clip(CircleShape)
-                .background(if (popover == DeckPopover.AgentPicker) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.34f))
-                .border(1.dp, if (popover == DeckPopover.AgentPicker) scheme.primary.copy(alpha = 0.6f) else scheme.primary.copy(alpha = 0.28f), CircleShape)
-                .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
-                .padding(horizontal = 8.dp),
+                .fillMaxWidth()
+                .padding(top = DECK_CARD_TOP_OVERHANG + 7.dp, start = 8.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
-            BasicText(
-                tab.label.uppercase(),
-                style =
-                    Display.copy(
-                        color = if (popover == DeckPopover.AgentPicker) scheme.onPrimaryContainer else scheme.onSurface,
-                        fontSize = 11.sp,
-                    ),
-                maxLines = 1,
-                softWrap = false,
-            )
-            ChevronDownGlyph(
-                color = if (popover == DeckPopover.AgentPicker) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                flipped = popover == DeckPopover.AgentPicker,
-            )
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(if (popover == DeckPopover.AgentPicker) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.30f))
+                        .border(1.dp, if (popover == DeckPopover.AgentPicker) scheme.primary.copy(alpha = 0.6f) else scheme.primary.copy(alpha = 0.26f), CircleShape)
+                        .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
+                    BasicText(
+                        tab.label.uppercase(),
+                        Modifier.weight(1f, fill = false),
+                        style =
+                            Display.copy(
+                                color = if (popover == DeckPopover.AgentPicker) scheme.onPrimaryContainer else scheme.onSurface,
+                                fontSize = 11.sp,
+                            ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    ChevronDownGlyph(
+                        color = if (popover == DeckPopover.AgentPicker) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        flipped = popover == DeckPopover.AgentPicker,
+                    )
+                }
+
+                val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
+                val quotaPct = AgentUsageTracker.compactRingPercent(tab.usageState)
+                val isRemaining = AgentUsageTracker.isRemainingQuota(tab.usageState)
+                val ringColor =
+                    when {
+                        popover == DeckPopover.LimitsSheet -> scheme.onPrimaryContainer
+                        isRemaining && quotaPct != null && quotaPct <= 15 -> scheme.error
+                        isRemaining && quotaPct != null && quotaPct <= 35 -> scheme.tertiary
+                        !isRemaining && quotaPct != null && quotaPct >= 85 -> scheme.error
+                        else -> scheme.primary
+                    }
+                Row(
+                    Modifier
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(if (popover == DeckPopover.LimitsSheet) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.26f))
+                        .border(1.dp, if (popover == DeckPopover.LimitsSheet) scheme.primary.copy(alpha = 0.6f) else scheme.primary.copy(alpha = 0.24f), CircleShape)
+                        .tactilePress(onTap = onToggleLimits, hapticOnTap = true)
+                        .padding(horizontal = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    UsageRingGlyph(
+                        percent = quotaPct,
+                        activeColor = ringColor,
+                        trackColor = scheme.outlineVariant,
+                    )
+                    if (badgeText != null) {
+                        BasicText(
+                            badgeText,
+                            style =
+                                MonoCode.copy(
+                                    color = if (popover == DeckPopover.LimitsSheet) scheme.onPrimaryContainer else ringColor,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.width(cutoutWidth))
+
+            Row(
+                Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            ) {
+                CompactGlanceChip(
+                    glance = glance,
+                    expanded = smartspaceOpen,
+                    onOpenSmartspace = onToggleSmartspace,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                DeckReadyHelpSlot(
+                    runtime = runtime,
+                    onOpen = onOpenTasks,
+                )
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(if (mode == AgentDeckMode.Full) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.24f))
+                        .border(1.dp, if (mode == AgentDeckMode.Full) scheme.primary.copy(alpha = 0.55f) else scheme.primary.copy(alpha = 0.22f), CircleShape)
+                        .tactilePress(onTap = onToggleFull, hapticOnTap = true),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ExpandGlyph(
+                        full = mode == AgentDeckMode.Full,
+                        color = if (mode == AgentDeckMode.Full) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
         CenterGooseCluster(
             tab = tab,
+            deckFill = deckFill,
             poked = poked,
             pokeCombo = pokeCombo,
             scrolledUnder = scrolledUnder,
@@ -1832,77 +2109,13 @@ private fun FloatingDeckOverlay(
             onLongPress = onLongPressMascot,
             modifier = Modifier.align(Alignment.TopCenter),
         )
-
-        Row(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
-            val quotaPct = AgentUsageTracker.compactRingPercent(tab.usageState)
-            val isRemaining = AgentUsageTracker.isRemainingQuota(tab.usageState)
-            val ringColor =
-                when {
-                    popover == DeckPopover.LimitsSheet -> scheme.onPrimaryContainer
-                    isRemaining && quotaPct != null && quotaPct <= 15 -> scheme.error
-                    isRemaining && quotaPct != null && quotaPct <= 35 -> scheme.tertiary
-                    !isRemaining && quotaPct != null && quotaPct >= 85 -> scheme.error
-                    else -> scheme.primary
-                }
-            Row(
-                Modifier
-                    .height(28.dp)
-                    .clip(CircleShape)
-                    .background(if (popover == DeckPopover.LimitsSheet) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.32f))
-                    .border(1.dp, if (popover == DeckPopover.LimitsSheet) scheme.primary.copy(alpha = 0.6f) else scheme.primary.copy(alpha = 0.26f), CircleShape)
-                    .tactilePress(onTap = onToggleLimits, hapticOnTap = true)
-                    .padding(horizontal = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                UsageRingGlyph(
-                    percent = quotaPct,
-                    activeColor = ringColor,
-                    trackColor = scheme.outlineVariant,
-                )
-                if (badgeText != null) {
-                    BasicText(
-                        badgeText,
-                        style =
-                            MonoCode.copy(
-                                color = if (popover == DeckPopover.LimitsSheet) scheme.onPrimaryContainer else ringColor,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-
-            Box(
-                Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(if (mode == AgentDeckMode.Full) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.24f))
-                    .border(1.dp, if (mode == AgentDeckMode.Full) scheme.primary.copy(alpha = 0.55f) else scheme.primary.copy(alpha = 0.22f), CircleShape)
-                    .tactilePress(onTap = onToggleFull, hapticOnTap = true),
-                contentAlignment = Alignment.Center,
-            ) {
-                ExpandGlyph(
-                    full = mode == AgentDeckMode.Full,
-                    color = if (mode == AgentDeckMode.Full) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                )
-            }
-        }
     }
 }
 
 @Composable
 private fun CenterGooseCluster(
     tab: AgentTab,
+    deckFill: Color,
     poked: Boolean,
     pokeCombo: Int,
     scrolledUnder: Boolean,
@@ -1927,14 +2140,19 @@ private fun CenterGooseCluster(
     val gooseSize by animateDpAsState(
         targetValue =
             when {
-                snapActive -> 78.dp
+                snapActive -> DECK_GOOSE_REST_SIZE
                 activeEgg != null -> 156.dp
                 poked && !is3d -> 108.dp
-                scrolledUnder -> 60.dp
-                else -> 78.dp
+                scrolledUnder -> DECK_GOOSE_SHRUNK_SIZE
+                else -> DECK_GOOSE_REST_SIZE
             },
         animationSpec = if (snapActive) spring(dampingRatio = 1f, stiffness = 520f) else spring(dampingRatio = 0.72f, stiffness = 360f),
         label = "floatingGooseSize",
+    )
+    val perchTopPad by animateDpAsState(
+        targetValue = if (scrolledUnder && activeEgg == null && !poked && !snapActive) 4.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        label = "goosePerchTop",
     )
     val banner = resolveMascotBanner(tab, poked, pokeCombo, activeEgg, snapQuoteVisible)
     val mascotLabel = LauncherStyle.mascotName
@@ -1959,6 +2177,8 @@ private fun CenterGooseCluster(
             animationSpec = if (nameHidden) tween(220) else spring(dampingRatio = 0.62f, stiffness = 380f),
             label = "gooseNameLift",
         )
+    val housingShape = RoundedCornerShape((gooseSize.value * 0.22f).dp)
+    val collarShape = RoundedCornerShape(((gooseSize.value + 4f) * 0.22f).dp)
 
     Column(
         modifier,
@@ -1966,9 +2186,19 @@ private fun CenterGooseCluster(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
-            modifier = Modifier.padding(top = 2.dp, bottom = 5.dp),
+            modifier = Modifier.padding(top = perchTopPad, bottom = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
+            Box(
+                Modifier
+                    .size(gooseSize + 3.dp)
+                    .graphicsLayer {
+                        val portalFade = 1f - (projection.returnPortal.value?.exitGate?.open ?: 0f)
+                        alpha = if (projection.clayTo3dActive.value || snapActive || activeEgg != null) 0f else portalFade
+                    }
+                    .shadow(elevation = 8.dp, shape = housingShape, clip = false)
+                    .background(deckFill, collarShape),
+            )
             GooseKingMatrix(
                 state = tab.gooseState,
                 size = gooseSize,
@@ -2021,18 +2251,18 @@ private fun CenterGooseCluster(
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .offset(y = 6.dp)
+                    .offset(y = 5.dp)
                     .graphicsLayer {
                         alpha = nameAlpha.value
                         scaleX = nameScale.value
                         scaleY = nameScale.value
                         translationY = nameLiftY.value.toPx()
                     }
-                    .widthIn(max = 152.dp)
+                    .widthIn(max = 136.dp)
                     .clip(CircleShape)
                     .background(Color(0xFF0B0C10))
                     .border(1.2.dp, scheme.primary.copy(alpha = 0.62f), CircleShape)
-                    .padding(horizontal = 9.dp, vertical = 2.dp),
+                    .padding(horizontal = 8.dp, vertical = 1.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicText(
@@ -2040,7 +2270,7 @@ private fun CenterGooseCluster(
                     style =
                         Display.copy(
                             color = Color(0xFFF7F8FC),
-                            fontSize = 9.sp,
+                            fontSize = 8.5.sp,
                             fontWeight = FontWeight.Bold,
                         ),
                     maxLines = 1,
@@ -3012,7 +3242,7 @@ private fun AgentTabFeed(
     Box(Modifier.fillMaxSize().nestedScroll(shadeConnection)) {
         if (surfaceState == DeckSurfaceState.NoAgents) {
             Box(
-                Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 122.dp, bottom = 14.dp),
+                Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = DECK_FEED_TOP_PADDING + 8.dp, bottom = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -3044,14 +3274,14 @@ private fun AgentTabFeed(
                 imeOverlapPx = imeOverlapPx,
                 actions = feedActions,
                 modifier = Modifier.fillMaxSize().clipToBounds(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 112.dp, bottom = 9.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = DECK_FEED_TOP_PADDING, bottom = 9.dp),
             )
             if (surfaceState is DeckSurfaceState.Empty) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 112.dp, bottom = 14.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = DECK_FEED_TOP_PADDING, bottom = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CleanEmptyStage(

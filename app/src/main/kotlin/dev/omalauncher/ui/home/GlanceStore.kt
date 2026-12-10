@@ -89,11 +89,114 @@ data class GlanceItem(
     val kind: GlanceKind = GlanceKind.ClearDay,
 )
 
+enum class GlanceChipIcon {
+    UrgentDot,
+    CalmDot,
+    Weather,
+    Alarm,
+}
+
+data class GlanceChipDisplay(
+    val icon: GlanceChipIcon,
+    val lead: String? = null,
+    val primary: String = "",
+    val wx: WxKind = WxKind.Cloud,
+    val urgent: Boolean = false,
+)
+
 object GlanceReducer {
     private const val SOON_MEETING_MS = 45 * 60_000L
     private const val SOON_ALARM_MS = 12 * 3600_000L
+    private val BATTERY_PCT = Regex("""\d+%""")
 
     fun formatTemp(tempC: Int): String = if (tempC > 0) "+${tempC}°" else "${tempC}°"
+
+    fun formatChip(
+        item: GlanceItem,
+        minUnit: String = "m",
+    ): GlanceChipDisplay =
+        when (val kind = item.kind) {
+            GlanceKind.Torch ->
+                GlanceChipDisplay(
+                    icon = GlanceChipIcon.UrgentDot,
+                    lead = item.tag,
+                    urgent = true,
+                )
+
+            is GlanceKind.MeetingSoon ->
+                GlanceChipDisplay(
+                    icon = if (item.urgent) GlanceChipIcon.UrgentDot else GlanceChipIcon.CalmDot,
+                    lead = if (kind.inMinutes <= 0) item.meta else "${kind.inMinutes}$minUnit",
+                    primary = item.headline,
+                    urgent = item.urgent,
+                )
+
+            is GlanceKind.MeetingLater ->
+                GlanceChipDisplay(
+                    icon = GlanceChipIcon.CalmDot,
+                    lead = kind.timeLabel,
+                    primary = item.headline,
+                    urgent = false,
+                )
+
+            GlanceKind.AirPods -> {
+                val pct = BATTERY_PCT.find(item.headline)?.value
+                if (pct != null) {
+                    GlanceChipDisplay(
+                        icon = GlanceChipIcon.CalmDot,
+                        lead = pct,
+                        primary = if (item.headline.startsWith("ANC")) "ANC" else item.tag,
+                        urgent = false,
+                    )
+                } else {
+                    GlanceChipDisplay(
+                        icon = GlanceChipIcon.CalmDot,
+                        primary = item.headline,
+                        urgent = false,
+                    )
+                }
+            }
+
+            GlanceKind.Alarm ->
+                GlanceChipDisplay(
+                    icon = GlanceChipIcon.Alarm,
+                    lead = item.meta,
+                    primary = if (item.meta.isNullOrBlank()) item.headline else "",
+                    urgent = false,
+                )
+
+            GlanceKind.Weather ->
+                GlanceChipDisplay(
+                    icon = GlanceChipIcon.Weather,
+                    lead = item.tempLabel ?: item.headline,
+                    wx = item.wx,
+                    urgent = false,
+                )
+
+            GlanceKind.ClearDay ->
+                if (item.tempLabel != null) {
+                    GlanceChipDisplay(
+                        icon = GlanceChipIcon.Weather,
+                        lead = item.tempLabel,
+                        primary = item.headline,
+                        wx = item.wx,
+                        urgent = false,
+                    )
+                } else {
+                    GlanceChipDisplay(
+                        icon = GlanceChipIcon.CalmDot,
+                        primary = item.headline,
+                        urgent = false,
+                    )
+                }
+
+            is GlanceKind.LiveActivity ->
+                GlanceChipDisplay(
+                    icon = if (item.urgent) GlanceChipIcon.UrgentDot else GlanceChipIcon.CalmDot,
+                    primary = item.headline,
+                    urgent = item.urgent,
+                )
+        }
 
     fun wmoToKind(code: Int): WxKind =
         when (code) {
@@ -108,7 +211,7 @@ object GlanceReducer {
     fun reduce(
         nowMs: Long,
         events: List<CalEvent>,
-        ongoing: List<OngoingItem>,
+        ongoing: List<OngoingItem> = emptyList(),
         nextAlarmMs: Long?,
         airpods: AirPodsSnap?,
         weather: GlanceWeather?,
@@ -137,23 +240,6 @@ object GlanceReducer {
                     urgent = true,
                     kind = GlanceKind.Torch,
                 )
-        }
-
-        for (item in ongoing.take(2)) {
-            val tag = item.app.ifBlank { "LIVE" }.uppercase(Locale.getDefault()).take(14)
-            val line = listOf(item.title, item.text).filter { it.isNotBlank() }.joinToString(" · ").take(64)
-            if (line.isNotEmpty()) {
-                out +=
-                    GlanceItem(
-                        tag = tag,
-                        headline = line,
-                        tempLabel = temp,
-                        wx = wx,
-                        urgent = true,
-                        meta = item.app.takeIf { it.isNotBlank() && !line.startsWith(it, ignoreCase = true) },
-                        kind = GlanceKind.LiveActivity(tag),
-                    )
-            }
         }
 
         val upcoming = events.filter { !it.allDay && it.startMs >= nowMs - 10 * 60_000L }.sortedBy { it.startMs }
@@ -244,7 +330,6 @@ class GlanceStore(
     private val cacheFile = File(context.filesDir, "glance/weather.json")
 
     private var events: List<CalEvent> = emptyList()
-    private var ongoing: List<OngoingItem> = emptyList()
     private var nextAlarmMs: Long? = null
     private var airpods: AirPodsSnap? = null
     private var weather: GlanceWeather? = readCachedWeather()
@@ -293,12 +378,6 @@ class GlanceStore(
                     }
                 },
                 scope.launch {
-                    services.notifications.ongoingUpdates().collectLatest { list ->
-                        ongoing = list
-                        refresh()
-                    }
-                },
-                scope.launch {
                     services.alarm.updates().collectLatest { v ->
                         val sec = ((v as? Obj)?.fields?.get("time") as? Num)?.v
                         nextAlarmMs = sec?.let { (it * 1000.0).toLong() }
@@ -341,7 +420,7 @@ class GlanceStore(
         GlanceReducer.reduce(
             nowMs = System.currentTimeMillis(),
             events = events,
-            ongoing = ongoing,
+            ongoing = emptyList(),
             nextAlarmMs = nextAlarmMs,
             airpods = airpods,
             weather = weather,

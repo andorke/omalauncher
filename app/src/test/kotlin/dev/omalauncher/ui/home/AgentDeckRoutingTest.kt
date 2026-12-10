@@ -902,4 +902,17 @@ class AgentDeckRoutingTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun perchedGooseHeaderGeometryLeavesCutoutClearanceAndMaximizesFeed() {
+        assertTrue(DECK_CARD_TOP_OVERHANG.value > 0f)
+        assertTrue(DECK_CARD_TOP_OVERHANG < DECK_GOOSE_REST_SIZE)
+        assertTrue(DECK_GOOSE_SHRUNK_SIZE < DECK_GOOSE_REST_SIZE)
+        assertTrue(computeDeckHeaderCutoutDp(scrolledUnder = false) > DECK_GOOSE_REST_SIZE.value)
+        assertTrue(computeDeckHeaderCutoutDp(scrolledUnder = true) > DECK_GOOSE_SHRUNK_SIZE.value)
+        assertTrue(computeDeckHeaderCutoutDp(scrolledUnder = true) < computeDeckHeaderCutoutDp(scrolledUnder = false))
+        val gooseInsideCard = DECK_GOOSE_REST_SIZE.value - DECK_CARD_TOP_OVERHANG.value
+        assertTrue(DECK_FEED_TOP_PADDING.value > gooseInsideCard)
+        assertTrue(DECK_TOP_FADE_HEIGHT.value >= DECK_FEED_TOP_PADDING.value)
+    }
 }
