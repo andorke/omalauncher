@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Trace
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
@@ -283,8 +284,6 @@ internal fun GooseKingMatrix(
         }
         wasVisible = visible
     }
-    val clayPop = remember { Animatable(0f) }
-    var clayPopSeq by remember { mutableIntStateOf(0) }
     val clayVoiceBeat = remember { mutableFloatStateOf(0f) }
     val latestAudioLevel by rememberUpdatedState(audioLevel)
     val wantsVolume = is3d && !mini && !snapActive
@@ -505,21 +504,24 @@ internal fun GooseKingMatrix(
     val changingMode = dimension.value != null || projection.clayTo3dActive.value
     val atVolume = volume.value
     val claySteady = !mini && atVolume && !clayVideoFailed
-    LaunchedEffect(clayPopSeq) {
-        if (clayPopSeq > 0) {
-            clayPop.snapTo(1f)
-            clayPop.animateTo(0f, tween(200))
-        }
-    }
     LaunchedEffect(clayTargetClip, wantsVolume, atVolume, visible, animate, changingMode, snapActive, clayVideoFailed) {
-        clayVoiceBeat.floatValue = 0f
-        if (mini || !wantsVolume || !atVolume || !visible || !animate || changingMode || snapActive || clayVideoFailed) {
+        if (mini || !wantsVolume || !atVolume || !visible || !animate || changingMode || snapActive || clayVideoFailed || clayTargetClip != GooseClayClipId.R04_VOICE) {
+            val from = clayVoiceBeat.floatValue
+            if (from > 0.001f && visible && animate) {
+                val start = withFrameNanos { it }
+                while (true) {
+                    val elapsed = withFrameNanos { (it - start) / 1_000_000f }
+                    val k = 1f - gooseEase(elapsed, 0f, 180f)
+                    clayVoiceBeat.floatValue = from * k
+                    if (elapsed >= 180f) break
+                }
+            }
+            clayVoiceBeat.floatValue = 0f
             return@LaunchedEffect
         }
-        if (clayTargetClip != GooseClayClipId.R04_VOICE) return@LaunchedEffect
         val start = withFrameNanos { it }
         while (true) {
-            val sec = withFrameNanos { (it - start) / 1_000_000_000f }
+            val sec = withFrameNanos { (it - start) / 1_000_000f } / 1_000f
             clayVoiceBeat.floatValue = abs(sin(sec * 7.14f)) * latestAudioLevel.coerceIn(0f, 1f)
         }
     }
@@ -576,10 +578,31 @@ internal fun GooseKingMatrix(
     val resting = !mini && !claySteady && !changingMode && !snapActive && requested.egg == null && requested.cue == null &&
         (requested.state == GooseState.Ready || requested.state == GooseState.Off || settled)
     LaunchedEffect(resting, requested.state, visible, animate, snapActive, policy.reduced) {
-        breath.floatValue = 0f
         idleEvent.value = null
         idleMs.floatValue = 0f
-        if (!resting || !visible || !animate) return@LaunchedEffect
+        if (!resting || !visible || !animate) {
+            val fromBreath = breath.floatValue
+            if (fromBreath > 0.001f && visible && animate) {
+                val startDecay = withFrameNanos { it }
+                while (true) {
+                    val elapsed = withFrameNanos { (it - startDecay) / 1_000_000f }
+                    breath.floatValue = fromBreath * (1f - gooseEase(elapsed, 0f, 220f))
+                    if (elapsed >= 220f) break
+                }
+            }
+            breath.floatValue = 0f
+            return@LaunchedEffect
+        }
+        val fromBreath = breath.floatValue
+        if (fromBreath > 0.001f) {
+            val startDecay = withFrameNanos { it }
+            while (true) {
+                val elapsed = withFrameNanos { (it - startDecay) / 1_000_000f }
+                breath.floatValue = fromBreath * (1f - gooseEase(elapsed, 0f, 220f))
+                if (elapsed >= 220f) break
+            }
+        }
+        breath.floatValue = 0f
         val schedule = GooseIdleSchedule(System.nanoTime().toInt(), breathingOnly = requested.state != GooseState.Ready)
         try {
             while (true) {
@@ -600,7 +623,6 @@ internal fun GooseKingMatrix(
                 idleMs.floatValue = 0f
             }
         } finally {
-            breath.floatValue = 0f
             idleEvent.value = null
             idleMs.floatValue = 0f
         }
@@ -667,13 +689,18 @@ internal fun GooseKingMatrix(
             }
         }
 
-    val rim = when {
+    val targetRim = when {
         snapActive -> Color(0xFFFBBF24).copy(alpha = 0.8f)
         wantsVolume && !mini && clayTargetClip != GooseClayClipId.S00_IDLE ->
             GooseClayCatalog.spec(clayTargetClip).rimColor.copy(alpha = if (activeEgg != null) 0.88f else 0.55f)
         wantsVolume -> signal.copy(alpha = if (activeEgg != null) 0.88f else 0.55f)
         else -> Palette.border
     }
+    val rim by animateColorAsState(
+        targetValue = targetRim,
+        animationSpec = tween(if (animate) 320 else 0),
+        label = "gooseRim",
+    )
 
     Box(
         modifier
@@ -771,7 +798,7 @@ internal fun GooseKingMatrix(
                                 val motionMs = sceneMs.floatValue
                                 val poseMs = mode?.sceneMs ?: (motionMs + billboard.poseOffsetMs)
                                 val blending = billboard.blendMs > 0L && motionMs < billboard.blendMs
-                                val progress = if (blending) motionMs / billboard.blendMs else 1f
+                                val progress = if (blending) gooseEase(motionMs, 0f, billboard.blendMs.toFloat()) else 1f
                                 val flight = mode?.takeIf { it.startMs == 0f }?.let {
                                     gooseFlatFlight(true, elapsed, it.flatFrom, it.flatVelocity, it.viewport != null)
                                 }
@@ -874,7 +901,6 @@ internal fun GooseKingMatrix(
                 animate = animate,
                 active = videoActive,
                 audioLevelProvider = { latestAudioLevel },
-                onPop = { clayPopSeq++ },
                 onFrameReady = { clayFrameReady = it },
                 onFailed = {
                     clayFrameReady = false
@@ -891,12 +917,9 @@ internal fun GooseKingMatrix(
                         val look = gaze.value
                         translationX = look.x.coerceIn(-1f, 1f) * maxShift
                         translationY = look.y.coerceIn(-1f, 1f) * maxShift * 0.65f
-                        val pop = clayPop.value
-                        val bounce = sin((1f - pop) * PI.toFloat() * 2f) * pop
                         val beat = clayVoiceBeat.floatValue
-                        scaleX = (1f - 0.045f * bounce) * (1f - beat * 0.018f)
-                        scaleY = (1f + 0.048f * bounce) * (1f + beat * 0.035f)
-                        rotationZ = sin((1f - pop) * PI.toFloat()) * 1.85f * if (clayTargetClip.ordinal % 2 == 0) 1f else -1f
+                        scaleX = 1f - beat * 0.018f
+                        scaleY = 1f + beat * 0.035f
                     },
             )
         }

@@ -6,6 +6,12 @@ internal const val CLAY_MAX_FRAME_RETRIES = 1
 internal const val CLAY_MAX_VISIBILITY_RECOVERIES = 2
 internal const val KEYGUARD_POLL_INTERVAL_MS = 200L
 internal const val KEYGUARD_POLL_MAX_ATTEMPTS = 20
+internal const val CLAY_LOOP_CROSSFADE_MS = 100L
+internal const val CLAY_LOOP_HANDOFF_LEAD_MS = 110L
+internal const val CLAY_LOOP_PREWARM_LEAD_MS = 450L
+internal const val CLAY_LOOP_SEEK_FALLBACK_LEAD_MS = 55L
+internal const val CLAY_ONESHOT_PREWARM_LEAD_MS = 520L
+internal const val CLAY_ONESHOT_CROSSFADE_LEAD_MS = 300L
 
 internal enum class ClayWatchdogAction {
     None,
@@ -68,3 +74,43 @@ internal fun evaluateClayVideoWatchdog(
     }
     return ClayWatchdogAction.None
 }
+
+internal fun smoothstepCrossfade(
+    elapsedMs: Long,
+    durationMs: Long,
+): Float {
+    if (durationMs <= 0L) return 1f
+    val t = (elapsedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+internal fun clayTransitionCrossfadeMs(
+    from: GooseClayClipId?,
+    to: GooseClayClipId,
+): Long =
+    when {
+        from == to -> CLAY_LOOP_CROSSFADE_MS
+        from == GooseClayClipId.R07_SLEEP || to == GooseClayClipId.R07_SLEEP -> 360L
+        from == GooseClayClipId.S00_IDLE || to == GooseClayClipId.S00_IDLE -> 320L
+        to == GooseClayClipId.R05_DONE || to == GooseClayClipId.R06_ERROR -> 220L
+        else -> 260L
+    }
+
+internal fun shouldDeferTargetChangeDuringCrossfade(
+    crossfading: Boolean,
+    crossfadeStarted: Boolean,
+    incomingClip: GooseClayClipId?,
+    nextTarget: GooseClayClipId,
+): Boolean = crossfading && crossfadeStarted && incomingClip != null && incomingClip != nextTarget
+
+internal fun shouldReuseStandbyLoopSlot(
+    exitingClip: GooseClayClipId?,
+    promotedClip: GooseClayClipId?,
+    desiredTarget: GooseClayClipId,
+    isLoopCrossfade: Boolean,
+): Boolean =
+    isLoopCrossfade &&
+        exitingClip != null &&
+        exitingClip == promotedClip &&
+        promotedClip == desiredTarget &&
+        GooseClayCatalog.spec(promotedClip).pingPong

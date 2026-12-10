@@ -388,4 +388,79 @@ class GooseClayMachineTest {
         assertTrue(shouldStartImmediatelyInsteadOfCrossfade(prevActive = true, activeHasPlayer = true, activeHasFrame = false))
         assertFalse(shouldStartImmediatelyInsteadOfCrossfade(prevActive = true, activeHasPlayer = true, activeHasFrame = true))
     }
+
+    @Test
+    fun clayCrossfadeCurveTransitionDurationsLoopMarginsAndStandbyReuseStaySmooth() {
+        assertEquals(0f, smoothstepCrossfade(0L, 360L), 0.0001f)
+        assertEquals(0.5f, smoothstepCrossfade(180L, 360L), 0.0001f)
+        assertEquals(1f, smoothstepCrossfade(360L, 360L), 0.0001f)
+        assertEquals(1f, smoothstepCrossfade(500L, 360L), 0.0001f)
+        val early = smoothstepCrossfade(36L, 360L)
+        val late = smoothstepCrossfade(324L, 360L)
+        assertTrue(early < 0.1f)
+        assertTrue(late > 0.9f)
+        assertEquals(1f, early + late, 0.001f)
+
+        assertEquals(360L, clayTransitionCrossfadeMs(GooseClayClipId.S00_IDLE, GooseClayClipId.R07_SLEEP))
+        assertEquals(360L, clayTransitionCrossfadeMs(GooseClayClipId.R07_SLEEP, GooseClayClipId.S00_IDLE))
+        assertEquals(320L, clayTransitionCrossfadeMs(GooseClayClipId.S00_IDLE, GooseClayClipId.R01_CODE))
+        assertEquals(260L, clayTransitionCrossfadeMs(GooseClayClipId.R01_CODE, GooseClayClipId.R03_THINK))
+        assertEquals(220L, clayTransitionCrossfadeMs(GooseClayClipId.R01_CODE, GooseClayClipId.R05_DONE))
+        assertEquals(CLAY_LOOP_CROSSFADE_MS, clayTransitionCrossfadeMs(GooseClayClipId.R07_SLEEP, GooseClayClipId.R07_SLEEP))
+
+        assertTrue(
+            shouldDeferTargetChangeDuringCrossfade(
+                crossfading = true,
+                crossfadeStarted = true,
+                incomingClip = GooseClayClipId.R07_SLEEP,
+                nextTarget = GooseClayClipId.R03_THINK,
+            ),
+        )
+        assertFalse(
+            shouldDeferTargetChangeDuringCrossfade(
+                crossfading = true,
+                crossfadeStarted = false,
+                incomingClip = GooseClayClipId.R07_SLEEP,
+                nextTarget = GooseClayClipId.R03_THINK,
+            ),
+        )
+        assertFalse(
+            shouldDeferTargetChangeDuringCrossfade(
+                crossfading = true,
+                crossfadeStarted = true,
+                incomingClip = GooseClayClipId.R07_SLEEP,
+                nextTarget = GooseClayClipId.R07_SLEEP,
+            ),
+        )
+
+        assertTrue(
+            shouldReuseStandbyLoopSlot(
+                exitingClip = GooseClayClipId.R07_SLEEP,
+                promotedClip = GooseClayClipId.R07_SLEEP,
+                desiredTarget = GooseClayClipId.R07_SLEEP,
+                isLoopCrossfade = true,
+            ),
+        )
+        assertFalse(
+            shouldReuseStandbyLoopSlot(
+                exitingClip = GooseClayClipId.S00_IDLE,
+                promotedClip = GooseClayClipId.R07_SLEEP,
+                desiredTarget = GooseClayClipId.R07_SLEEP,
+                isLoopCrossfade = false,
+            ),
+        )
+        assertFalse(
+            shouldReuseStandbyLoopSlot(
+                exitingClip = GooseClayClipId.R07_SLEEP,
+                promotedClip = GooseClayClipId.R07_SLEEP,
+                desiredTarget = GooseClayClipId.S00_IDLE,
+                isLoopCrossfade = true,
+            ),
+        )
+
+        for (spec in GooseClayCatalog.allSpecs().filter { it.pingPong }) {
+            assertTrue("${spec.id} wrap must stay strictly before hard-cut outro", spec.videoLoopWrapMs < spec.videoOutroStartMs)
+            assertTrue("${spec.id} loop window must exceed prewarm lead", spec.videoLoopWrapMs - spec.videoLoopStartMs > CLAY_LOOP_PREWARM_LEAD_MS)
+        }
+    }
 }
