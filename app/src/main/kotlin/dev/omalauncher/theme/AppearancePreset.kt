@@ -16,6 +16,8 @@ data class AppearanceSnapshot(
     val iconLook: String,
     val wallpaperPattern: String,
     val accentSource: String,
+    val themeMode: String = Style.THEME_MODE.default,
+    val nothingSurface: String = Style.NOTHING_SURFACE.default,
 ) {
     fun toJson(): String =
         JSONObject()
@@ -29,6 +31,8 @@ data class AppearanceSnapshot(
             .put("iconLook", iconLook)
             .put("wallpaperPattern", wallpaperPattern)
             .put("accentSource", accentSource)
+            .put("themeMode", themeMode)
+            .put("nothingSurface", nothingSurface)
             .toString()
 
     companion object {
@@ -47,6 +51,8 @@ data class AppearanceSnapshot(
                     iconLook = j.optString("iconLook", Style.ICON_LOOK.default),
                     wallpaperPattern = j.optString("wallpaperPattern", Style.WALLPAPER_PATTERN.default),
                     accentSource = j.optString("accentSource", Style.ACCENT_SOURCE.default),
+                    themeMode = j.optString("themeMode", Style.THEME_MODE.default),
+                    nothingSurface = j.optString("nothingSurface", Style.NOTHING_SURFACE.default),
                 )
             }.getOrNull()
         }
@@ -74,6 +80,8 @@ object AppearancePreset {
                 iconLook = current[Style.ICON_LOOK],
                 wallpaperPattern = current[Style.WALLPAPER_PATTERN],
                 accentSource = current[Style.ACCENT_SOURCE],
+                themeMode = current[Style.THEME_MODE],
+                nothingSurface = current[Style.NOTHING_SURFACE],
             )
         val pickedTheme =
             current[Style.THEME]?.takeIf { it in NOTHING_THEMES }
@@ -82,6 +90,8 @@ object AppearancePreset {
             current
                 .with(Style.APPEARANCE, Appearance.Nothing.id)
                 .with(Style.THEME, pickedTheme)
+                .with(Style.THEME_MODE, Style.THEME_MODE.default)
+                .with(Style.NOTHING_SURFACE, current[Style.NOTHING_SURFACE])
                 .with(Style.BACKGROUND, null)
                 .with(Style.APP_TILES, false)
                 .with(Style.CORNER_SCALE, 1.0)
@@ -111,6 +121,8 @@ object AppearancePreset {
             .with(Style.ICON_LOOK, s.iconLook)
             .with(Style.WALLPAPER_PATTERN, s.wallpaperPattern)
             .with(Style.ACCENT_SOURCE, s.accentSource)
+            .with(Style.THEME_MODE, s.themeMode)
+            .with(Style.NOTHING_SURFACE, s.nothingSurface)
     }
 
     suspend fun switch(
@@ -125,7 +137,7 @@ object AppearancePreset {
         val next =
             when (target) {
                 Appearance.Nothing -> {
-                    val (updated, snap) = toNothing(current, Palette.isLight)
+                    val (updated, snap) = toNothing(current, Palette.effectiveIsLight)
                     prefs.edit().putString(KEY, snap.toJson()).apply()
                     updated
                 }

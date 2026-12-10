@@ -277,4 +277,31 @@ class StyleTest {
         val headers = StyleFile.defaultsText().lines().filter { it.startsWith("[") && it.endsWith("]") }
         assertEquals(headers.distinct(), headers)
     }
+
+    @Test fun themeModeAndNothingSurfaceRoundTripWithUniqueSections() {
+        assertEquals("auto", Style()[Style.THEME_MODE])
+        assertEquals("monet", Style()[Style.NOTHING_SURFACE])
+        val parsed =
+            StyleFile.decode(
+                Toml.parse(
+                    """
+                    [theme]
+                    mode = "light"
+                    [nothing]
+                    surface = "glass"
+                    """.trimIndent(),
+                ),
+            )
+        assertEquals(emptyList<String>(), parsed.problems)
+        assertEquals("light", parsed.style[Style.THEME_MODE])
+        assertEquals("glass", parsed.style[Style.NOTHING_SURFACE])
+
+        val bad = StyleFile.decode(mapOf("theme.mode" to "sepia", "nothing.surface" to "wood"))
+        assertEquals("auto", bad.style[Style.THEME_MODE])
+        assertEquals("monet", bad.style[Style.NOTHING_SURFACE])
+        assertEquals(2, bad.problems.size)
+
+        val headers = StyleFile.defaultsText().lines().filter { it.startsWith("[") && it.endsWith("]") }
+        assertEquals(headers.distinct(), headers)
+    }
 }

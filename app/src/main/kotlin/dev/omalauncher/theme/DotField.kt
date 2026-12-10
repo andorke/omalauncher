@@ -2,15 +2,17 @@ package dev.omalauncher.theme
 
 import android.graphics.Bitmap
 import android.graphics.Paint
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -19,12 +21,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Palette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -167,14 +174,10 @@ object DotFieldGeometry {
     }
 }
 
-private class DotFieldBitmapCache {
-    var width = 0
-    var height = 0
-    var bgArgb = 0
-    var fgArgb = 0
-    var pad = 0
-    var bitmap: ImageBitmap? = null
-}
+private data class DotFieldBitmapEntry(
+    val bitmap: ImageBitmap,
+    val pad: Int,
+)
 
 @Composable
 fun DotFieldCanvas(
@@ -183,16 +186,47 @@ fun DotFieldCanvas(
     modifier: Modifier = Modifier,
     translucent: Boolean = false,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val sig = if (LauncherStyle.isNothing) scheme.primary else LauncherStyle.signalColor
-    val baseBg = if (LauncherStyle.isNothing) lerp(Palette.background, sig, 0.03f) else Palette.background
-    val bg = if (translucent) baseBg.copy(alpha = if (Palette.isLight) 0.72f else 0.78f) else baseBg
-    val fg = if (LauncherStyle.isNothing) lerp(Palette.foreground, sig, 0.16f) else Palette.foreground
-    val cache = remember { DotFieldBitmapCache() }
+    val surfaces = LocalNothingSurfaceColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val sig = if (LauncherStyle.isNothing) surfaces.signal else LauncherStyle.signalColor
+    val bg =
+        if (LauncherStyle.isNothing) {
+            if (translucent) surfaces.dotBg else surfaces.dotBg.copy(alpha = 1f)
+        } else {
+            val base = Palette.background
+            if (translucent) base.copy(alpha = if (Palette.effectiveIsLight) 0.72f else 0.78f) else base
+        }
+    val fg = if (LauncherStyle.isNothing) surfaces.dotTint else Palette.foreground
+    val agsl =
+        remember {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                runCatching { DotFieldAgslRenderer() }.getOrNull()
+            } else {
+                null
+            }
+        }
+    val density = LocalDensity.current
+    var canvasW by remember { mutableIntStateOf(0) }
+    var canvasH by remember { mutableIntStateOf(0) }
+    var cachedBitmap by remember { mutableStateOf<DotFieldBitmapEntry?>(null) }
+    val bgArgb = bg.toArgb()
+    val fgArgb = fg.toArgb()
+    LaunchedEffect(agsl == null, canvasW, canvasH, bgArgb, fgArgb, density) {
+        if (agsl != null || canvasW <= 0 || canvasH <= 0) return@LaunchedEffect
+        val spacing = with(density) { DotFieldGeometry.SPACING_DP.dp.toPx().coerceAtLeast(12f) }
+        val baseRadius = with(density) { DotFieldGeometry.RADIUS_DP.dp.toPx().coerceAtLeast(1f) }
+        val pad = ceil(spacing).toInt().coerceAtLeast(1)
+        val bmp =
+            withContext(Dispatchers.Default) {
+                DotFieldGeometry.buildCachedBitmap(canvasW, canvasH, spacing, baseRadius, bgArgb, fgArgb)
+            }
+        cachedBitmap = DotFieldBitmapEntry(bmp, pad)
+    }
+
     val frameNanos = remember { mutableLongStateOf(0L) }
-    val animating = controller.activeRipples.isNotEmpty()
+    val animating = !reduceMotion && controller.activeRipples.isNotEmpty()
     LaunchedEffect(animating) {
-        while (controller.activeRipples.isNotEmpty()) {
+        while (animating && controller.activeRipples.isNotEmpty()) {
             withFrameNanos {
                 val now = System.nanoTime()
                 controller.prune(now)
@@ -200,30 +234,35 @@ fun DotFieldCanvas(
             }
         }
     }
-    Canvas(modifier.fillMaxSize()) {
+    Canvas(
+        modifier
+            .fillMaxSize()
+            .onSizeChanged {
+                canvasW = it.width
+                canvasH = it.height
+            },
+    ) {
         val w = size.width.roundToInt()
         val h = size.height.roundToInt()
         if (w <= 0 || h <= 0) return@Canvas
         val spacing = DotFieldGeometry.SPACING_DP.dp.toPx().coerceAtLeast(12f)
         val baseRadius = DotFieldGeometry.RADIUS_DP.dp.toPx().coerceAtLeast(1f)
-        val bgArgb = bg.toArgb()
-        val fgArgb = fg.toArgb()
-        val pad = ceil(spacing).toInt().coerceAtLeast(1)
-        if (cache.bitmap == null || cache.width != w || cache.height != h || cache.bgArgb != bgArgb || cache.fgArgb != fgArgb) {
-            cache.width = w
-            cache.height = h
-            cache.bgArgb = bgArgb
-            cache.fgArgb = fgArgb
-            cache.pad = pad
-            cache.bitmap = DotFieldGeometry.buildCachedBitmap(w, h, spacing, baseRadius, bgArgb, fgArgb)
-        }
         val shift = (xOffset() - 0.5f) * spacing * 1.5f
         val modShift = ((shift % spacing) + spacing) % spacing
-        cache.bitmap?.let { bmp ->
-            drawImage(bmp, dstOffset = IntOffset((-cache.pad + modShift).roundToInt(), 0))
-        }
         val now = if (animating) frameNanos.longValue else 0L
         val ripples = if (animating) controller.activeRipples else emptyList()
+
+        if (agsl != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            agsl.draw(this, spacing, baseRadius, modShift, bg, fg, sig, ripples, now)
+            return@Canvas
+        }
+
+        val entry = cachedBitmap
+        if (entry != null) {
+            drawImage(entry.bitmap, dstOffset = IntOffset((-entry.pad + modShift).roundToInt(), 0))
+        } else {
+            drawRect(bg)
+        }
         if (ripples.isEmpty()) return@Canvas
         val startX = spacing * 0.5f - spacing + modShift
         val maxDim = max(size.width, size.height)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,9 +29,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -39,6 +43,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -47,6 +52,7 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.folderPressGesture
 import dev.omalauncher.widgets.Folder
@@ -59,6 +65,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Immutable
@@ -402,6 +409,14 @@ internal fun dockSlotCentersPx(
     return (0 until slots).map { i -> (edgePx + i * (cell + gapPx) + cell / 2f).roundToInt() }
 }
 
+internal fun pageIndicatorDotWidthDp(
+    index: Int,
+    position: Float,
+): Float {
+    val active = (1f - abs(position - index)).coerceIn(0f, 1f)
+    return 4f + 10f * active
+}
+
 @Composable
 internal fun PixelDockStrip(
     runtime: Runtime,
@@ -412,9 +427,11 @@ internal fun PixelDockStrip(
     visualDriver: FolderVisualDriver? = null,
     bounds: MutableMap<String, Rect>? = null,
     dropTarget: () -> String? = { null },
+    pageCount: Int = 1,
+    pagePosition: () -> Float = { 0f },
     modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val visible = remember(folders) { folders.take(5) }
     val stripPivotRef = remember { arrayOfNulls<Offset>(1) }
     Column(
@@ -427,21 +444,41 @@ internal fun PixelDockStrip(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (LauncherStyle.isNothing) {
-            val dotColor = scheme.outlineVariant.copy(alpha = 0.72f)
-            Canvas(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EdgeGap + 12.dp)
-                    .height(6.dp),
-            ) {
-                val step = 7.dp.toPx()
-                val radius = 1.dp.toPx()
-                val cy = size.height * 0.5f
-                var x = step * 0.5f
-                while (x < size.width) {
-                    drawCircle(dotColor, radius, Offset(x, cy))
-                    x += step
+            if (pageCount > 1) {
+                val activeColor = surfaces.signal
+                val inactiveColor = surfaces.borderStrong
+                val activeIndex = pagePosition().roundToInt().coerceIn(0, pageCount - 1) + 1
+                val desc = stringResource(R.string.home_page_indicator_desc, activeIndex, pageCount)
+                Canvas(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .semantics { contentDescription = desc },
+                ) {
+                    val pos = pagePosition().coerceIn(0f, (pageCount - 1).toFloat())
+                    val dotH = 4.dp.toPx()
+                    val gap = 5.dp.toPx()
+                    val radius = CornerRadius(dotH * 0.5f, dotH * 0.5f)
+                    val widths = FloatArray(pageCount) { i -> pageIndicatorDotWidthDp(i, pos).dp.toPx() }
+                    var totalW = (pageCount - 1) * gap
+                    for (w in widths) totalW += w
+                    var x = (size.width - totalW) * 0.5f
+                    val y = (size.height - dotH) * 0.5f
+                    for (i in 0 until pageCount) {
+                        val w = widths[i]
+                        val weight = (1f - abs(pos - i)).coerceIn(0f, 1f)
+                        val color = lerp(inactiveColor, activeColor, weight)
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(x, y),
+                            size = Size(w, dotH),
+                            cornerRadius = radius,
+                        )
+                        x += w + gap
+                    }
                 }
+            } else {
+                Spacer(Modifier.height(4.dp))
             }
         }
         val density = LocalDensity.current

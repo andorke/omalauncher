@@ -153,6 +153,8 @@ class Style(
         val THEME = Setting.Name("theme", "The Omarchy theme, by its directory name in ~/.local/share/omarchy/themes or ~/.config/omarchy/themes (yours win).")
         val BACKGROUND = Setting.Name("background", "A file name from the theme's backgrounds/ or ~/.config/omarchy/backgrounds/<theme>/. Unset: the theme's first.")
         val APPEARANCE = Setting.Choice("appearance", "omarchy", listOf("omarchy", "nothing"), "Visual skin of the launcher: \"omarchy\" or \"nothing\".")
+        val THEME_MODE = Setting.Choice("theme.mode", "auto", listOf("auto", "dark", "light"), "Color polarity: \"auto\" (follows Android dark/light in Nothing mode), \"dark\", or \"light\".")
+        val NOTHING_SURFACE = Setting.Choice("nothing.surface", "monet", listOf("monet", "oled", "glass"), "Surface material in Nothing mode: \"monet\" (Pixel dynamic tonal surfaces), \"oled\" (pure black with accent), or \"glass\" (translucent over wallpaper).")
         val ACCENT_SOURCE = Setting.Choice("accent.source", "system", SystemAccent.CHOICES, "Accent color of the launcher: \"system\" (Material You), \"aqua\", \"violet\", \"sage\", \"sand\", \"red\", \"blue\", \"rose\", or \"theme\".")
         val WALLPAPER_PATTERN = Setting.Choice("wallpaper.pattern", "auto", listOf("auto", "none", "dots"), "Procedural dot-field wallpaper pattern: \"auto\" (on in Nothing mode), \"dots\", or \"none\".")
 
@@ -329,7 +331,7 @@ object StyleFile {
 
     val ALL: List<Setting<*>> =
         with(Style) {
-            listOf(THEME, BACKGROUND, FONT, APPEARANCE, ACCENT_SOURCE, WALLPAPER_PATTERN, APP_TILES, RECENT_APPS, EMPTY_PAGE_LEFT, EMPTY_PAGE_RIGHT, LEFT_FEED, HOME_PAGE, COLUMNS, FORCE_SINGLE_PAGE, COVER_SCREEN, UNFOLDED_LAYOUT, UNFOLDED_COLUMNS, GAPS_IN, GAPS_OUT, TILE_OPACITY, TILE_FROST, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
+            listOf(THEME, BACKGROUND, FONT, APPEARANCE, THEME_MODE, NOTHING_SURFACE, ACCENT_SOURCE, WALLPAPER_PATTERN, APP_TILES, RECENT_APPS, EMPTY_PAGE_LEFT, EMPTY_PAGE_RIGHT, LEFT_FEED, HOME_PAGE, COLUMNS, FORCE_SINGLE_PAGE, COVER_SCREEN, UNFOLDED_LAYOUT, UNFOLDED_COLUMNS, GAPS_IN, GAPS_OUT, TILE_OPACITY, TILE_FROST, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
                 listOf(SCREEN_GAPS_OUT, SCREEN_BORDER_WIDTH, KEYBAR_GAPS_OUT, KEYBAR_BORDER_WIDTH, MONOCHROME_ICONS, ICON_LOOK, ICON_SHAPE, ICON_PACK, CORNER_SCALE) +
                 listOf(STATUS_BAR_SHOWN) + STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_BUILT_IN, TERMINAL_FONT, TERMINAL_TEXT, TERMINAL_SUGGESTIONS, KEYBOARD_BUTTON, SWIPE_UP, SWIPE_DOWN, AGENT_DECK, AGENT_DECK_MODE, AGENT_DECK_STATUS_POS, MASCOT_NAME, MASCOT_3D)
         }

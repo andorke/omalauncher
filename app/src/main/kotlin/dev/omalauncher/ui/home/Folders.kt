@@ -106,8 +106,10 @@ import dev.omalauncher.R
 import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.ExpressiveIconShape
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.folderPressGesture
@@ -352,7 +354,14 @@ internal fun AppGlyph(
 ) {
     val tint = LauncherStyle.iconTint
     if (icon != null) {
-        Image(icon, label, Modifier.size(size), colorFilter = if (LauncherStyle.monochromeIcons) ColorFilter.tint(tint) else null)
+        val glyphModifier =
+            if (LauncherStyle.isNothing) {
+                val mask = LauncherStyle.iconShape.toShape(size)
+                Modifier.size(size).padding(1.dp).clip(mask)
+            } else {
+                Modifier.size(size)
+            }
+        Image(icon, label, glyphModifier, colorFilter = if (LauncherStyle.monochromeIcons) ColorFilter.tint(tint) else null)
     } else {
         val initialsFont = if (LauncherStyle.isNothing) LauncherStyle.displayFont else LauncherStyle.bodyFont
         BasicText(initials(label), style = Mono.copy(fontFamily = initialsFont, color = tint, fontSize = (size.value * 0.45f).sp))
@@ -453,22 +462,23 @@ internal fun FolderPanel(
     val mono = LauncherStyle.monochromeIcons
     val medallion = isDock || (nothing && bareIcons)
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val borderW = if (nothing) 1.dp else 2.dp
-    val panelFill = if (nothing) lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.10f) else Palette.background
-    val panelBorder = if (nothing) lerp(scheme.outlineVariant, scheme.primary, 0.34f) else Palette.accent
+    val panelFill = if (nothing) surfaces.folderFill else Palette.background
+    val panelBorder = if (nothing) surfaces.borderStrong else Palette.accent
     val badgeFill =
         when {
-            medallion -> if (nothing) scheme.surfaceContainer else Palette.surface
+            medallion -> if (nothing) surfaces.cardFill else Palette.surface
             bareIcons -> panelFill.copy(alpha = 0f)
             else -> Palette.surface
         }
     val badgeBorder =
         when {
-            medallion -> if (nothing) scheme.outlineVariant else Palette.accent
+            medallion -> if (nothing) surfaces.border else Palette.accent
             bareIcons -> panelBorder.copy(alpha = 0f)
             else -> Palette.border
         }
-    val panelRadPx = with(density) { (if (nothing) 28.dp else 20.dp).toPx() }
+    val panelRadPx = with(density) { (if (nothing) NothingTokens.CardRadius else 20.dp).toPx() }
     val shadowMaxPx = with(density) { (if (nothing) 18.dp else 14.dp).toPx() }
     val defaultBadgePx = with(density) { DOCK_FOLDER_BADGE_SIZE.toPx() }
 

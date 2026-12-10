@@ -2,6 +2,7 @@ package dev.omalauncher.ui.home
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.CompositionLocalProvider
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.widgets.render.LocalHomeCovered
 import dev.omalauncher.widgets.render.LocalLongPressClaim
@@ -404,12 +405,28 @@ internal fun HomeGrid(
                     Grid(width, height, gap, deckGridPad, cols, false, null, if (deckMode == AgentDeckMode.Split) splitFolderRows else 0, per)
                 }
             }
+        val splitDeckHeight = (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)
+        val fullDeckHeight = (height - pad.bottom - pad.top).coerceAtLeast(minDeckPx)
         val baseDeckHeight =
             when (deckMode) {
-                AgentDeckMode.Split -> (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)
-                AgentDeckMode.Full -> (height - pad.bottom - pad.top).coerceAtLeast(minDeckPx)
+                AgentDeckMode.Split -> splitDeckHeight
+                AgentDeckMode.Full -> fullDeckHeight
             }
-        val animatedBaseDeckHeight = animateFloatAsState(baseDeckHeight.toFloat(), MotionSpecs.DeckSheetSpring, label = "deckHeight")
+        val reduceMotion = LocalReduceMotion.current
+        val deckExpandProgress =
+            animateFloatAsState(
+                targetValue = if (deckMode == AgentDeckMode.Full) 1f else 0f,
+                animationSpec = MotionSpecs.floatSpec(MotionSpecs.DeckSheetSpring, reduceMotion),
+                label = "deckExpand",
+            )
+        val keepFullDeckBox by remember(deckMode) {
+            derivedStateOf { deckMode == AgentDeckMode.Full || deckExpandProgress.value > 0.001f }
+        }
+        val measuredDeckHeight = if (keepFullDeckBox) fullDeckHeight else splitDeckHeight
+        fun animatedDeckHeightPx(): Int =
+            (splitDeckHeight + (fullDeckHeight - splitDeckHeight) * deckExpandProgress.value)
+                .roundToInt()
+                .coerceAtLeast(minDeckPx)
         val navBottomPx = (keepClear.bottom - promptBarPx).coerceAtLeast(0)
         fun deckHeightForIme(ime: Int): Int {
             val maxAboveKeyboardPx =
@@ -418,11 +435,11 @@ internal fun HomeGrid(
                 } else {
                     null
                 }
-            return computeDeckHeightPx(animatedBaseDeckHeight.value.roundToInt(), maxAboveKeyboardPx, minDeckPx)
+            return computeDeckHeightPx(animatedDeckHeightPx(), maxAboveKeyboardPx, minDeckPx)
         }
         val deckHeightProvider = { deckHeightForIme(imeBottomPx()) }
         val deckImeOverlapProvider: () -> Int = {
-            computeDeckImeOverlapPx(animatedBaseDeckHeight.value.roundToInt(), deckHeightProvider())
+            computeDeckImeOverlapPx(measuredDeckHeight, deckHeightProvider())
         }
         val deckRectProvider: (() -> IntRect)? =
             if (deckPage != null && deckSlot != null && deckGrid != null) {
@@ -432,15 +449,20 @@ internal fun HomeGrid(
             }
         val latestDeck by rememberUpdatedState(Triple(deckPage, deckGrid, deckRectProvider))
         if (!turned) SideEffect { layout.setPortraitRows(windowSize, grid.rows) }
+        LaunchedEffect(deckPage, deckSlot != null, deckGrid != null, baseDeckHeight, grid.cellH, grid.rows, grid.cols, grid.pad.top, pad.top) {
+            layout.nativeReserved =
+                if (deckPage != null && deckSlot != null && deckGrid != null) {
+                    val bottom = pad.top + baseDeckHeight
+                    val rows = kotlin.math.ceil((bottom - grid.pad.top) / grid.cellH).toInt().coerceIn(0, grid.rows)
+                    mapOf(deckPage to listOf(Cell(0, 0, grid.cols, rows)))
+                } else {
+                    emptyMap()
+                }
+        }
         SideEffect {
             layout.geometry = Triple(grid.cellW, grid.cellH, gap)
             layout.pageSize = wide.width to wide.height
             layout.turned = turned
-            layout.nativeReserved = if (deckPage != null && deckRectProvider != null) {
-                val bottom = deckRectProvider().bottom
-                val rows = kotlin.math.ceil((bottom - grid.pad.top) / grid.cellH).toInt().coerceIn(0, grid.rows)
-                mapOf(deckPage to listOf(Cell(0, 0, grid.cols, rows)))
-            } else emptyMap()
             onGeometry()
         }
         val grab = with(density) { 20.dp.roundToPx() }
@@ -873,7 +895,7 @@ internal fun HomeGrid(
                             scaleX = s
                             scaleY = s
                         },
-                    beyondViewportPageCount = 2,
+                    beyondViewportPageCount = 1,
                     key = { slots.getOrNull(it)?.first() ?: -it },
                     userScrollEnabled = !locked && !overlayActive,
                 ) { slot ->
@@ -886,17 +908,33 @@ internal fun HomeGrid(
                             for (page in shown) {
                                 val isDeckHere = deckPage != null && deckSlot != null && deckGrid != null && page == deckPage && !full(page)
                                 Box(Modifier.width(with(density) { g.width.toDp() }).fillMaxHeight()) {
-                                    if (!isDeckHere || deckMode != AgentDeckMode.Full) {
-                                        TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen, selected, tile, actions, onNoRoom, invite, deckHere = isDeckHere)
+                                    val showFolderGrid by remember(isDeckHere, deckMode) {
+                                        derivedStateOf { !isDeckHere || deckMode != AgentDeckMode.Full || deckExpandProgress.value < 0.995f }
+                                    }
+                                    if (showFolderGrid) {
+                                        Box(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer {
+                                                    if (isDeckHere) {
+                                                        val p = deckExpandProgress.value.coerceIn(0f, 1f)
+                                                        alpha = (1f - p * 1.45f).coerceIn(0f, 1f)
+                                                        val s = 1f - 0.055f * p
+                                                        scaleX = s
+                                                        scaleY = s
+                                                        translationY = p * 22f
+                                                    }
+                                                },
+                                        ) {
+                                            TiledPage(page, itemsOn(page), layout, g, arrange, folderOpen, selected, tile, actions, onNoRoom, invite, deckHere = isDeckHere)
+                                        }
                                     }
                                     if (isDeckHere) {
                                         val deckW = (width - pad.left - pad.right).coerceAtLeast(1)
                                         Box(
-                                            Modifier.layout { measurable, _ ->
-                                                val h = animatedBaseDeckHeight.value.roundToInt().coerceAtLeast(1)
-                                                val placeable = measurable.measure(Constraints.fixed(deckW, h))
-                                                layout(deckW, h) { placeable.place(pad.left, pad.top) }
-                                            },
+                                            Modifier
+                                                .offset { IntOffset(pad.left, pad.top) }
+                                                .size(with(density) { deckW.toDp() }, with(density) { measuredDeckHeight.toDp() }),
                                         ) {
                                             deckSlot(Modifier.fillMaxSize(), deckImeOverlapProvider)
                                         }

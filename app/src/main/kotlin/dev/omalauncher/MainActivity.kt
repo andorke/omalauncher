@@ -7,8 +7,11 @@ import android.content.Intent
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.graphics.toArgb
 import android.util.Log
@@ -37,8 +40,10 @@ import dev.omalauncher.ui.keysStartAgain
 import dev.omalauncher.ui.movesFocus
 import dev.omalauncher.ui.home.panelOf
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.SystemBarsEffect
 import dev.omalauncher.ui.applySystemBars
+import dev.omalauncher.ui.isAnimatorScaleZero
 import dev.omalauncher.ui.showStatusBar
 import dev.omalauncher.ui.home.LauncherRoot
 import dev.omalauncher.ui.home.LauncherState
@@ -55,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private val imagePicker = ImagePicker(this) { runtime }
     private val asks = WidgetAsks(this)
     private var overlayClient: OverlayClient? = null
+    private var reduceMotion by mutableStateOf(false)
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(newBase)
@@ -68,7 +74,9 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
-        applySystemBars(this, Palette.isLight)
+        Palette.refreshSystemConfig(this)
+        reduceMotion = isAnimatorScaleZero(this)
+        applySystemBars(this, Palette.effectiveIsLight)
         runtime.start()
         runtime.nativeWidgets.recover(savedInstanceState != null)
         val client =
@@ -87,11 +95,18 @@ class MainActivity : ComponentActivity() {
             runtime.openSettings(page, homePage)
         }
         setContent {
-            KeyIndicated { LauncherDirection { LauncherRoot(runtime, state) } }
+            CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                KeyIndicated { LauncherDirection { LauncherRoot(runtime, state) } }
+            }
             val leftFeed = LauncherStyle.leftFeed
             LaunchedEffect(leftFeed) { overlayClient?.configure(leftFeed) }
-            val overlayTheme = OverlayThemeHints(Palette.background.toArgb(), Palette.surface.toArgb(), !Palette.isLight)
-            LaunchedEffect(overlayTheme) { overlayClient?.updateTheme(overlayTheme) }
+            val effectiveLight = Palette.effectiveIsLight
+            val isNothing = LauncherStyle.isNothing
+            LaunchedEffect(isNothing, effectiveLight, runtime.themes.loaded) {
+                if (isNothing && runtime.themes.loaded) runtime.themes.syncNothingPolarity(effectiveLight)
+            }
+            val overlayTheme = OverlayThemeHints(Palette.background.toArgb(), Palette.surface.toArgb(), !effectiveLight)
+            LaunchedEffect(overlayTheme, Palette.systemPaletteEpoch) { overlayClient?.updateTheme(overlayTheme) }
             val nativeAttempt = runtime.widgets.nativeStore.pending
             val nativeCatalog = runtime.nativeWidgets.catalog
             LaunchedEffect(runtime.androidApps.apps.toList(), runtime.androidApps.pausedProfiles) { nativeCatalog.refresh() }
@@ -166,13 +181,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        Palette.refreshSystemConfig(this)
+        reduceMotion = isAnimatorScaleZero(this)
         overlayClient?.closeOverlay(animate = false)
         overlayClient?.onWindowAttributesChanged(window?.attributes)
     }
 
     override fun onResume() {
         super.onResume()
+        val returningFromAway = away
         away = false
+        Palette.refreshSystemConfig(this)
+        reduceMotion = isAnimatorScaleZero(this)
+        if (returningFromAway) state.triggerHomeReturn()
         overlayClient?.onResume()
         runtime.wm.focus(null)
         runtime.keyboard.imagePicker = imagePicker

@@ -2,7 +2,16 @@ package dev.omalauncher.widgets.render
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.HardwareRenderer
 import android.graphics.ImageDecoder
+import android.graphics.PixelFormat
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.hardware.HardwareBuffer
+import android.media.ImageReader
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -92,11 +101,59 @@ internal object FrostCache {
             }
         val w = bmp.width
         val h = bmp.height
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            blurHardware(bmp, radius.toFloat())?.let { return it.asImageBitmap() }
+        }
         val px = IntArray(w * h)
         bmp.getPixels(px, 0, w, 0, 0, w, h)
         if (!PixelsNative.frostBlur(px, w, h, radius)) blur(px, w, h, radius)
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).asImageBitmap()
     }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun blurHardware(
+        source: Bitmap,
+        radiusPx: Float,
+    ): Bitmap? =
+        runCatching {
+            val w = source.width
+            val h = source.height
+            val reader =
+                ImageReader.newInstance(
+                    w,
+                    h,
+                    PixelFormat.RGBA_8888,
+                    1,
+                    HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
+                )
+            val renderer = HardwareRenderer()
+            try {
+                val node = RenderNode("FrostBlur").apply {
+                    setPosition(0, 0, w, h)
+                    setRenderEffect(RenderEffect.createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP))
+                }
+                val canvas = node.beginRecording()
+                canvas.drawBitmap(source, 0f, 0f, null)
+                node.endRecording()
+                renderer.setSurface(reader.surface)
+                renderer.setContentRoot(node)
+                renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
+                val image = reader.acquireNextImage() ?: return null
+                try {
+                    val hb = image.hardwareBuffer ?: return null
+                    try {
+                        Bitmap.wrapHardwareBuffer(hb, null)?.copy(Bitmap.Config.ARGB_8888, false)
+                    } finally {
+                        hb.close()
+                    }
+                } finally {
+                    image.close()
+                }
+            } finally {
+                renderer.destroy()
+                reader.close()
+            }
+        }.getOrNull()
 
     /** Three box blurs come close to a gaussian. cpp/pixels.c does the same. */
     fun blur(

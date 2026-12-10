@@ -17,4 +17,11 @@ class DotFieldTest {
         assertTrue(mid > 0f)
         assertEquals(0f, expired, 0.0001f)
     }
+
+    @Test fun agslShaderDefinesRequiredUniformsAndMainEntry() {
+        val src = DotFieldAgslRenderer.AGSL_SOURCE
+        for (token in listOf("uSize", "uSpacing", "uRadius", "uShift", "uBg", "uFg", "uSig", "uRippleCount", "uRipple0", "uRipple3", "half4 main(float2 fragCoord)")) {
+            assertTrue("missing $token", token in src)
+        }
+    }
 }

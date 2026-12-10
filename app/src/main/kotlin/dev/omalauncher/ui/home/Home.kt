@@ -270,6 +270,8 @@ fun HomeScreen(
         state.faceShowing = faceShowing
         state.agentDeckActive = deckActive
         state.statusBarAway = statusBarAway
+        state.homePageCount = pager.pageCount
+        state.homePagePosition = { pager.currentPage + pager.currentPageOffsetFraction }
         state.barShift = { barShift(fullSlots, pager.currentPage + pager.currentPageOffsetFraction) }
     }
     // Android passes the wallpaper offsets on to our live wallpaper.
@@ -280,17 +282,29 @@ fun HomeScreen(
     }
     LaunchedEffect(pager, view) {
         val wallpapers = WallpaperManager.getInstance(view.context)
+        var lastSentOffset = Float.NaN
+        var lastSentMs = 0L
+        var lastSteps = -1
         snapshotFlow {
             val last = pager.pageCount - 1
             val offset = if (last <= 0) 0.5f else ((pager.currentPage + pager.currentPageOffsetFraction) / last).coerceIn(0f, 1f)
             // A live wallpaper just picked starts out centered.
-            offset to runtime.themes.liveWallpaperActive
-        }.collect { (offset, live) ->
+            Triple(offset, runtime.themes.liveWallpaperActive, pager.isScrollInProgress)
+        }.collect { (offset, live, scrolling) ->
             state.wallpaperOffset = offset
             if (live) {
-                view.windowToken?.let {
-                    wallpapers.setWallpaperOffsetSteps(if (pager.pageCount > 1) 1f / (pager.pageCount - 1) else 1f, 1f)
-                    wallpapers.setWallpaperOffsets(it, offset, 0.5f)
+                val nowMs = android.os.SystemClock.uptimeMillis()
+                if (shouldSendWallpaperOffset(offset, lastSentOffset, nowMs, lastSentMs, scrolling)) {
+                    view.windowToken?.let {
+                        val pages = pager.pageCount
+                        if (pages != lastSteps) {
+                            wallpapers.setWallpaperOffsetSteps(if (pages > 1) 1f / (pages - 1) else 1f, 1f)
+                            lastSteps = pages
+                        }
+                        wallpapers.setWallpaperOffsets(it, offset, 0.5f)
+                        lastSentOffset = offset
+                        lastSentMs = nowMs
+                    }
                 }
             }
         }
@@ -856,3 +870,16 @@ private fun linuxPhase(state: LinuxState) =
         LinuxState.Installed -> LinuxPhase.Installed
         LinuxState.NotInstalled, is LinuxState.Failed, LinuxState.Removing -> LinuxPhase.Absent
     }
+
+internal fun shouldSendWallpaperOffset(
+    offset: Float,
+    lastSentOffset: Float,
+    nowMs: Long,
+    lastSentMs: Long,
+    scrolling: Boolean,
+): Boolean {
+    if (lastSentOffset.isNaN()) return true
+    val delta = kotlin.math.abs(offset - lastSentOffset)
+    if (!scrolling) return delta >= 0.0005f
+    return delta >= 0.002f && (nowMs - lastSentMs) >= 16L
+}

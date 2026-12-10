@@ -215,4 +215,13 @@
     <string name="agents_gigachat_test_ok">bağlandı · %1$d model (%2$s)</string>
     <string name="agents_gigachat_test_failed">başarısız: %1$s</string>
     <string name="agents_gigachat_save_failed">kaydedilemedi: %1$s</string>
+    <string name="style_surface">yüzey</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">cam</string>
+    <string name="style_theme_mode">tema modu</string>
+    <string name="style_theme_mode_auto">otomatik</string>
+    <string name="style_theme_mode_dark">koyu</string>
+    <string name="style_theme_mode_light">açık</string>
+    <string name="home_page_indicator_desc">sayfa %1$d / %2$d</string>
 </resources>

@@ -15,7 +15,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         MeshKernels.kernel = NativeMeshKernel
-        Palette.refreshSystemAccent(baseContext)
+        Palette.refreshSystemConfig(baseContext)
     }
 
     override fun attachBaseContext(base: Context) {
@@ -33,7 +33,7 @@ class App : Application() {
         // Android has set the default Locale back to the phone's.
         AppLanguage.clearCache()
         AppLanguage.applyDefault()
-        Palette.refreshSystemAccent(baseContext)
+        Palette.refreshSystemConfig(baseContext)
         super.onConfigurationChanged(newConfig)
     }
 }

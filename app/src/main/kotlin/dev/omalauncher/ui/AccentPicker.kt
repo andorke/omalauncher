@@ -65,7 +65,7 @@ fun AccentSwatchRow(
     onPicked: (() -> Unit)? = null,
 ) {
     val current = styleStore.style[Style.ACCENT_SOURCE]
-    val isLight = Palette.isLight
+    val isLight = Palette.effectiveIsLight
     val dotField = LocalDotField.current
     val scheme = MaterialTheme.colorScheme
     val nothing = LauncherStyle.isNothing

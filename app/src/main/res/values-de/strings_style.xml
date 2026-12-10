@@ -215,4 +215,13 @@
     <string name="agents_gigachat_test_ok">verbunden · %1$d modelle (%2$s)</string>
     <string name="agents_gigachat_test_failed">fehlgeschlagen: %1$s</string>
     <string name="agents_gigachat_save_failed">konnte nicht speichern: %1$s</string>
+    <string name="style_surface">oberfläche</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">glas</string>
+    <string name="style_theme_mode">farbmodus</string>
+    <string name="style_theme_mode_auto">auto</string>
+    <string name="style_theme_mode_dark">dunkel</string>
+    <string name="style_theme_mode_light">hell</string>
+    <string name="home_page_indicator_desc">seite %1$d von %2$d</string>
 </resources>

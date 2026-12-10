@@ -371,6 +371,15 @@ class ThemeStore(
         show(theme, theme.backgrounds().firstOrNull())
     }
 
+    suspend fun syncNothingPolarity(isLight: Boolean) {
+        val active = current?.name ?: picked
+        if (active != "nothing-dark" && active != "nothing-light") return
+        val target = if (isLight) "nothing-light" else "nothing-dark"
+        if (current?.name == target && Palette.isLight == isLight) return
+        val theme = themes.firstOrNull { it.name == target } ?: return
+        show(theme, background)
+    }
+
     private suspend fun show(
         theme: OmarchyTheme,
         bg: File?,

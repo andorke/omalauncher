@@ -252,4 +252,13 @@
     <string name="agents_gigachat_test_ok">متصل شد · %1$d مدل (%2$s)</string>
     <string name="agents_gigachat_test_failed">خطا: %1$s</string>
     <string name="agents_gigachat_save_failed">ذخیره نشد: %1$s</string>
+    <string name="style_surface">سطح</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">شیشه‌ای</string>
+    <string name="style_theme_mode">حالت پوسته</string>
+    <string name="style_theme_mode_auto">خودکار</string>
+    <string name="style_theme_mode_dark">تیره</string>
+    <string name="style_theme_mode_light">روشن</string>
+    <string name="home_page_indicator_desc">صفحه %1$d از %2$d</string>
 </resources>

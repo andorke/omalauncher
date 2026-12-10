@@ -213,4 +213,13 @@
     <string name="agents_gigachat_test_ok">terhubung · %1$d model (%2$s)</string>
     <string name="agents_gigachat_test_failed">gagal: %1$s</string>
     <string name="agents_gigachat_save_failed">gagal menyimpan: %1$s</string>
+    <string name="style_surface">permukaan</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">kaca</string>
+    <string name="style_theme_mode">mode tema</string>
+    <string name="style_theme_mode_auto">otomatis</string>
+    <string name="style_theme_mode_dark">gelap</string>
+    <string name="style_theme_mode_light">terang</string>
+    <string name="home_page_indicator_desc">halaman %1$d dari %2$d</string>
 </resources>

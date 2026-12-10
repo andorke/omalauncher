@@ -1,6 +1,7 @@
 package dev.omalauncher.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -11,6 +12,7 @@ import dev.omalauncher.widgets.render.frost
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -115,15 +117,71 @@ object Palette {
     var systemAccentLight by mutableStateOf<SignalColors?>(null)
         private set
 
+    var systemPaletteEpoch by mutableIntStateOf(0)
+        private set
+
+    var systemDark by mutableStateOf(true)
+        private set
+
     var liveWallpaperActive by mutableStateOf(false)
 
-    fun refreshSystemAccent(baseContext: Context) {
+    val effectiveIsLight: Boolean
+        get() =
+            resolveEffectiveLight(
+                appearance = LauncherStyle.appearance,
+                themeMode = LauncherStyle.themeMode,
+                paletteIsLight = current.isLight,
+                systemDark = systemDark,
+            )
+
+    fun refreshSystemConfig(baseContext: Context) {
+        val uiMode = baseContext.resources?.configuration?.uiMode ?: 0
+        systemDark = (uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO
         val pair = SystemAccent.read(baseContext)
         systemAccentDark = pair?.first
         systemAccentLight = pair?.second
+        systemPaletteEpoch++
+    }
+
+    fun refreshSystemAccent(baseContext: Context) {
+        refreshSystemConfig(baseContext)
     }
 
     val glass get() = (if (LauncherStyle.isNothing) surface else background).copy(alpha = LauncherStyle.style[Style.TILE_OPACITY].toFloat())
+}
+
+fun resolveEffectiveLight(
+    appearance: Appearance,
+    themeMode: ThemeMode,
+    paletteIsLight: Boolean,
+    systemDark: Boolean,
+): Boolean =
+    when (themeMode) {
+        ThemeMode.Dark -> false
+        ThemeMode.Light -> true
+        ThemeMode.Auto -> if (appearance == Appearance.Nothing) !systemDark else paletteIsLight
+    }
+
+enum class ThemeMode(val id: String) {
+    Auto("auto"),
+    Dark("dark"),
+    Light("light"),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Auto
+    }
+}
+
+enum class NothingSurface(val id: String) {
+    Monet("monet"),
+    Oled("oled"),
+    Glass("glass"),
+    ;
+
+    companion object {
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: Monet
+    }
 }
 
 enum class Appearance(val id: String) {
@@ -172,6 +230,10 @@ object LauncherStyle {
 
     val isNothing get() = appearance == Appearance.Nothing
 
+    val themeMode get() = ThemeMode.of(style[Style.THEME_MODE])
+
+    val nothingSurface get() = NothingSurface.of(style[Style.NOTHING_SURFACE])
+
     val iconLook get() = IconLook.of(style[Style.ICON_LOOK])
 
     val iconShape get() = ExpressiveIconShape.of(style[Style.ICON_SHAPE])
@@ -197,7 +259,7 @@ object LauncherStyle {
         get() =
             SystemAccent.resolve(
                 isNothing = isNothing,
-                isLight = Palette.isLight,
+                isLight = Palette.effectiveIsLight,
                 source = style[Style.ACCENT_SOURCE],
                 liveWallpaperActive = Palette.liveWallpaperActive,
                 systemDark = Palette.systemAccentDark,
@@ -397,8 +459,9 @@ object TextSize {
 object NothingTokens {
     val CardRadius = 24.dp
     val InnerRadius = 16.dp
-    val BubbleRadius = 18.dp
-    val ComposerRadius = 26.dp
+    val BubbleRadius = 16.dp
+    val ComposerRadius = 999.dp
+    val PillRadius = 999.dp
     val MinTouch = 48.dp
 }
 
@@ -444,7 +507,9 @@ fun applySystemBars(
 @Composable
 fun SystemBarsEffect(activity: androidx.activity.ComponentActivity) {
     val configuration = LocalConfiguration.current
-    LaunchedEffect(Palette.isLight, configuration) { applySystemBars(activity, Palette.isLight) }
+    LaunchedEffect(Palette.effectiveIsLight, Palette.systemPaletteEpoch, configuration) {
+        applySystemBars(activity, Palette.effectiveIsLight)
+    }
 }
 
 /** A swipe down from the top edge still brings a hidden status bar back for a moment, and the shade. */

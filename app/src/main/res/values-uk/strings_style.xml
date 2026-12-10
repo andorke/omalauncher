@@ -219,4 +219,13 @@
     <string name="agents_gigachat_test_ok">підключено · моделей: %1$d (%2$s)</string>
     <string name="agents_gigachat_test_failed">помилка: %1$s</string>
     <string name="agents_gigachat_save_failed">не вдалося зберегти: %1$s</string>
+    <string name="style_surface">поверхня</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">скло</string>
+    <string name="style_theme_mode">режим теми</string>
+    <string name="style_theme_mode_auto">авто</string>
+    <string name="style_theme_mode_dark">темна</string>
+    <string name="style_theme_mode_light">світла</string>
+    <string name="home_page_indicator_desc">сторінка %1$d з %2$d</string>
 </resources>

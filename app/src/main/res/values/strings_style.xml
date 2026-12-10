@@ -255,4 +255,13 @@
     <string name="agents_gigachat_test_ok">connected · %1$d models (%2$s)</string>
     <string name="agents_gigachat_test_failed">failed: %1$s</string>
     <string name="agents_gigachat_save_failed">couldn\'t save: %1$s</string>
+    <string name="style_surface">surface</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">glass</string>
+    <string name="style_theme_mode">theme mode</string>
+    <string name="style_theme_mode_auto">auto</string>
+    <string name="style_theme_mode_dark">dark</string>
+    <string name="style_theme_mode_light">light</string>
+    <string name="home_page_indicator_desc">page %1$d of %2$d</string>
 </resources>

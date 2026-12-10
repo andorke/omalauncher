@@ -30,4 +30,18 @@ class AppearancePresetTest {
         assertEquals(0.5, restored[Style.CORNER_SCALE], 0.001)
         assertEquals(false, restored[Style.MONOCHROME_ICONS])
     }
+
+    @Test fun legacySnapshotWithoutThemeModeAndSurfaceDecodesWithDefaults() {
+        val legacy =
+            """{"theme":"nord","background":null,"appTiles":true,"cornerScale":0.0,"tileBorderWidth":2.0,"screenBorderWidth":2.0,"monochromeIcons":false,"iconLook":"auto","wallpaperPattern":"auto","accentSource":"theme"}"""
+        val snap = AppearanceSnapshot.fromJson(legacy)!!
+        assertEquals("auto", snap.themeMode)
+        assertEquals("monet", snap.nothingSurface)
+
+        val current = Style().with(Style.THEME_MODE, "dark").with(Style.NOTHING_SURFACE, "oled")
+        val (_, captured) = AppearancePreset.toNothing(current, isLight = false)
+        val roundTripped = AppearanceSnapshot.fromJson(captured.toJson())!!
+        assertEquals("dark", roundTripped.themeMode)
+        assertEquals("oled", roundTripped.nothingSurface)
+    }
 }

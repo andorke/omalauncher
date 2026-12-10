@@ -14,9 +14,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -75,6 +78,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
@@ -123,6 +127,8 @@ import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.Glyph
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.NothingTokens
@@ -614,16 +620,25 @@ internal fun PromptBar(
         Box(Modifier.onSizeChanged { frame = it.height }) {
             if (nothing) {
                 val scheme = MaterialTheme.colorScheme
+                val surfaces = LocalNothingSurfaceColors.current
+                val reduceMotion = LocalReduceMotion.current
                 val pillShape = RoundedCornerShape(NothingTokens.ComposerRadius)
                 val pillBorder =
                     animateColorAsState(
-                        targetValue = if (listening || focused) scheme.primary else lerp(scheme.outlineVariant, scheme.primary, 0.32f),
-                        animationSpec = tween(180),
+                        targetValue = if (listening || focused) surfaces.signal else surfaces.border,
+                        animationSpec = MotionSpecs.colorSpec(reduceMotion),
                         label = "composerBorder",
                     )
-                val pillFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.11f).copy(alpha = 0.98f)
+                val pillFill = surfaces.promptBarFill
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            val p = state.drawerProgress.coerceIn(0f, 1f)
+                            val lift = if (reduceMotion) 1f else 1f - 0.012f * kotlin.math.sin(p * kotlin.math.PI).toFloat()
+                            scaleX = lift
+                            scaleY = lift
+                        },
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -635,9 +650,9 @@ internal fun PromptBar(
                             .background(pillFill)
                             .drawWithContent {
                                 drawContent()
-                                val stroke = 1.15.dp.toPx()
+                                val stroke = 1.dp.toPx()
                                 val half = stroke * 0.5f
-                                val r = NothingTokens.ComposerRadius.toPx()
+                                val r = minOf(NothingTokens.ComposerRadius.toPx(), size.height * 0.5f)
                                 drawRoundRect(
                                     color = pillBorder.value,
                                     topLeft = Offset(half, half),
@@ -650,7 +665,7 @@ internal fun PromptBar(
                                 if (listening) {
                                     Modifier.drawBehind {
                                         val h = 3.dp.toPx()
-                                        drawRect(scheme.primary, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
+                                        drawRect(surfaces.signal, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
                                     }
                                 } else {
                                     Modifier
@@ -663,11 +678,16 @@ internal fun PromptBar(
                                 Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(lerp(scheme.surfaceContainerHighest, scheme.primaryContainer, 0.22f))
+                                    .background(surfaces.headerPillFill)
+                                    .border(1.dp, surfaces.border, CircleShape)
+                                    .graphicsLayer {
+                                        val p = state.drawerProgress.coerceIn(0f, 1f)
+                                        alpha = (1f - p * 0.35f).coerceIn(0.65f, 1f)
+                                    }
                                     .tactilePress(onTap = { state.open() }, hapticOnTap = true),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AppsGridGlyph(scheme.primary.copy(alpha = 0.88f))
+                                AppsGridGlyph(surfaces.signal)
                             }
                         } else {
                             AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
@@ -876,28 +896,46 @@ private fun ComposerOrb(
     onCancelMic: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
+    val reduceMotion = LocalReduceMotion.current
+    val voicePulse = remember { Animatable(0f) }
+    LaunchedEffect(listening, reduceMotion) {
+        if (!listening || reduceMotion) {
+            voicePulse.snapTo(0f)
+            return@LaunchedEffect
+        }
+        while (true) {
+            voicePulse.animateTo(1f, tween(520, easing = FastOutSlowInEasing))
+            voicePulse.animateTo(0f, tween(520, easing = FastOutSlowInEasing))
+        }
+    }
     val orbBg =
         animateColorAsState(
             targetValue =
                 when {
                     listening -> scheme.error
-                    orbMode == ComposerOrbMode.Stop -> scheme.primary
-                    orbMode == ComposerOrbMode.Send -> scheme.primary
-                    orbMode == ComposerOrbMode.Queue -> scheme.primary
-                    else -> scheme.primaryContainer
+                    orbMode == ComposerOrbMode.Stop -> surfaces.signal
+                    orbMode == ComposerOrbMode.Send -> surfaces.signal
+                    orbMode == ComposerOrbMode.Queue -> surfaces.signal
+                    else -> surfaces.userBubbleFill
                 },
-            animationSpec = tween(180),
+            animationSpec = MotionSpecs.colorSpec(reduceMotion),
             label = "orbBg",
         )
     val orbCorner by animateDpAsState(
         targetValue = if (orbMode != ComposerOrbMode.Voice || listening) 16.dp else 26.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 560f),
         label = "orbCorner",
     )
     val orbShape = RoundedCornerShape(orbCorner.coerceAtLeast(0.dp))
     Box(
         Modifier
             .size(PromptBarHeight)
+            .graphicsLayer {
+                val s = 1f + 0.055f * voicePulse.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(orbShape)
             .drawBehind { drawRect(orbBg.value) },
         contentAlignment = Alignment.Center,
@@ -1116,14 +1154,34 @@ private fun AgentName(
 ) {
     val agent = runtime.agents.default
     val label = if (deckActive) runtime.agentHub.activeTab?.bin ?: agent?.bin else agent?.bin
-    val agentColor = if (LauncherStyle.isNothing) LauncherStyle.signalColor else Palette.accent
+    val nothing = LauncherStyle.isNothing
+    if (nothing) {
+        val scheme = MaterialTheme.colorScheme
+        val surfaces = LocalNothingSurfaceColors.current
+        Row(
+            Modifier
+                .padding(start = 2.dp, end = 4.dp)
+                .height(34.dp)
+                .clip(CircleShape)
+                .background(if (open) surfaces.userBubbleFill else surfaces.headerPillFill)
+                .border(1.dp, if (open) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
+                .tactilePress(onTap = { if (agent == null && label == null) onManage() else onToggle() }, hapticOnTap = true)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val fg = if (open) surfaces.userBubbleFg else scheme.onSurface
+            BasicText(label ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = fg, fontSize = TextSize.Small))
+            Symbol(if (open) Glyph.ChevronUp else Glyph.ChevronDown, fg, Modifier.padding(start = 4.dp), fontSize = 12.sp)
+        }
+        return
+    }
     Row(
         Modifier
             .clickable { if (agent == null && label == null) onManage() else onToggle() }
             .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(label ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = if (label == null) Palette.muted else agentColor))
+        BasicText(label ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = if (label == null) Palette.muted else Palette.accent))
         Symbol(if (open) Glyph.ChevronUp else Glyph.ChevronDown, Palette.muted, Modifier.padding(start = 4.dp))
     }
 }

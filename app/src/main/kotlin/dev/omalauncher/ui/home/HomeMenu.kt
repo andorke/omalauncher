@@ -1,5 +1,9 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -14,11 +18,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -35,13 +45,19 @@ import dev.omalauncher.ui.AccentSwatchRow
 import dev.omalauncher.ui.BracketAction
 import dev.omalauncher.ui.IconShapePickerRow
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.NothingLookPicker
+import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.frame
 import dev.omalauncher.ui.holdsKeys
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.settings.ThemeStrip
+import dev.omalauncher.ui.tactilePress
 
 @Composable
 internal fun EditBar(content: @Composable () -> Unit) {
@@ -81,7 +97,27 @@ fun HomeMenu(
     runtime: Runtime,
     state: LauncherState,
 ) {
-    if (!state.homeMenuOpen) return
+    val reduceMotion = LocalReduceMotion.current
+    var mounted by remember { mutableStateOf(state.homeMenuOpen) }
+    val progress = remember { Animatable(if (state.homeMenuOpen) 1f else 0f) }
+    LaunchedEffect(state.homeMenuOpen, reduceMotion) {
+        if (state.homeMenuOpen) {
+            mounted = true
+            if (reduceMotion) {
+                progress.snapTo(1f)
+            } else {
+                progress.animateTo(1f, MotionSpecs.MenuRevealSpring)
+            }
+        } else if (mounted) {
+            if (reduceMotion) {
+                progress.snapTo(0f)
+            } else {
+                progress.animateTo(0f, tween(MotionSpecs.MenuScrimExitMs, easing = FastOutSlowInEasing))
+            }
+            mounted = false
+        }
+    }
+    if (!mounted) return
     val engine = runtime.widgets
     val agent = runtime.agents.default
     val linux = linuxPhase(runtime) == LinuxPhase.Installed
@@ -91,7 +127,7 @@ fun HomeMenu(
         runtime.themes.pick(theme)
         scope.launch { if (runtime.themes.complete) runtime.themes.applyPicked() else runtime.themes.fetchPicked() }
     }
-    Menu(onDismiss = { state.homeMenuOpen = false }) {
+    Menu(progress = { progress.value }, onDismiss = { state.homeMenuOpen = false }) {
         Row(Modifier.fillMaxWidth()) {
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 4.dp, top = 10.dp)) {
                 BasicText(createWithLabel(agent?.name), style = Mono.copy(fontSize = TextSize.Item))
@@ -122,7 +158,13 @@ fun HomeMenu(
             state.show(SettingsPage.Store)
         }
         val context = LocalContext.current
-        Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            NothingLookPicker(
+                styleStore = runtime.style,
+                compact = true,
+            )
+        }
+        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             AccentSwatchRow(
                 styleStore = runtime.style,
                 compact = true,
@@ -157,15 +199,23 @@ fun HomeMenu(
 
 @Composable
 private fun Menu(
+    progress: () -> Float,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val nothing = LauncherStyle.isNothing
-    val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
+    val scrimColor =
+        if (nothing) {
+            Color.Black.copy(alpha = if (surfaces.isLight) 0.28f else 0.44f)
+        } else {
+            Palette.overlay
+        }
     Box(
         Modifier
             .fillMaxSize()
-            .background(Palette.overlay)
+            .graphicsLayer { alpha = progress().coerceIn(0f, 1f) }
+            .background(scrimColor)
             .focusProperties { canFocus = false }
             .clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center,
@@ -173,11 +223,18 @@ private fun Menu(
         Column(
             Modifier
                 .widthIn(min = 240.dp, max = 360.dp)
+                .graphicsLayer {
+                    val p = progress().coerceIn(0f, 1.05f)
+                    val s = 0.92f + 0.08f * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = p.coerceIn(0f, 1f)
+                }
                 .frame(
                     if (nothing) 1.dp else 2.dp,
-                    if (nothing) scheme.primary.copy(alpha = 0.55f) else Palette.accent,
-                    if (nothing) scheme.surfaceContainerHigh else Palette.background,
-                    radius = if (nothing) 24.dp else 20.dp,
+                    if (nothing) surfaces.borderStrong else Palette.accent,
+                    if (nothing) surfaces.menuFill else Palette.background,
+                    radius = if (nothing) NothingTokens.CardRadius else 20.dp,
                 )
                 .clickable(enabled = false) {}
                 .holdsKeys()
@@ -194,7 +251,7 @@ private fun MenuItem(
     Box(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .tactilePress(onTap = onClick, hapticOnTap = true)
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) { BasicText(label, style = Mono.copy(fontSize = TextSize.Item)) }
 }

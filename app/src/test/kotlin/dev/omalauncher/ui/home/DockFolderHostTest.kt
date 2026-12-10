@@ -76,4 +76,16 @@ class DockFolderHostTest {
         state.overlayOpen = true
         assertTrue(canOpenFolder(state))
     }
+
+    @Test fun dockSlotCentersMatchFiveColumnGridAndPageIndicatorInterpolates() {
+        val centers = dockSlotCentersPx(widthPx = 1080, edgePx = 24, gapPx = 16, slots = 5)
+        assertEquals(5, centers.size)
+        assertEquals(121, centers[0])
+        assertEquals(540, centers[2])
+        assertEquals(959, centers[4])
+        assertEquals(14f, pageIndicatorDotWidthDp(index = 1, position = 1f), 0.001f)
+        assertEquals(4f, pageIndicatorDotWidthDp(index = 0, position = 1f), 0.001f)
+        assertEquals(9f, pageIndicatorDotWidthDp(index = 0, position = 0.5f), 0.001f)
+        assertEquals(9f, pageIndicatorDotWidthDp(index = 1, position = 0.5f), 0.001f)
+    }
 }

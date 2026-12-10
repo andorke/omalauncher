@@ -1,5 +1,6 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -104,7 +105,11 @@ import dev.omalauncher.ui.EdgeGap
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LeftToRight
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.NothingSurface
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.PanelGap
 import dev.omalauncher.ui.ReadingWidth
@@ -124,14 +129,17 @@ fun LauncherRoot(
 ) {
     state.bindScope()
     val ready = runtime.launcherReady
+    val surfaces = LocalNothingSurfaceColors.current
+    val nothingGlass = LauncherStyle.isNothing && LauncherStyle.nothingSurface == NothingSurface.Glass
     // With our live wallpaper active the window is transparent and Android draws the wallpaper behind it.
-    val nothingSmoked = LauncherStyle.isNothing && LauncherStyle.dotFieldActive && !runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null
+    val nothingSmoked = LauncherStyle.isNothing && (nothingGlass || (LauncherStyle.dotFieldActive && !runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null))
     val showOwnBackground = !ready || (!runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null && !nothingSmoked)
+    val rootBg = if (LauncherStyle.isNothing) surfaces.backdrop else Palette.background
     Box(
         Modifier
             .fillMaxSize()
             .onSizeChanged { state.drawerHeightPx = it.height.toFloat() }
-            .then(if (showOwnBackground) Modifier.background(Palette.background) else Modifier)
+            .then(if (showOwnBackground && rootBg.alpha > 0f) Modifier.background(rootBg) else Modifier)
             .keysRoot(),
     ) {
         if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
@@ -217,10 +225,25 @@ private fun DesktopScreen(
     }
 
     val dotController = remember { DotFieldController() }
+    val reduceMotion = LocalReduceMotion.current
+    val returnScale = remember { Animatable(1f) }
+    val returnAlpha = remember { Animatable(1f) }
+    LaunchedEffect(state.homeReturnEpoch, reduceMotion) {
+        if (state.homeReturnEpoch == 0) return@LaunchedEffect
+        if (reduceMotion) {
+            returnScale.snapTo(1f)
+            returnAlpha.snapTo(1f)
+        } else {
+            returnScale.snapTo(MotionSpecs.HomeReturnStartScale)
+            returnAlpha.snapTo(MotionSpecs.HomeReturnStartAlpha)
+            launch { returnAlpha.animateTo(1f, MotionSpecs.HomeReturnSpring) }
+            returnScale.animateTo(1f, MotionSpecs.HomeReturnSpring)
+        }
+    }
     val forceDotField = LauncherStyle.style[Style.WALLPAPER_PATTERN] == "dots"
     val showDotField = !runtime.themes.liveWallpaperActive && (forceDotField || (LauncherStyle.dotFieldActive && runtime.themes.wallpaper == null))
     if (showDotField) {
-        val smokedGlass = LauncherStyle.isNothing && !runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null
+        val smokedGlass = LauncherStyle.isNothing && LauncherStyle.nothingSurface == NothingSurface.Glass && !runtime.themes.liveWallpaperActive && runtime.themes.wallpaper == null
         DotFieldCanvas({ state.wallpaperOffset }, dotController, Modifier.fillMaxSize(), translucent = smokedGlass)
     } else if (!runtime.themes.liveWallpaperActive) {
         runtime.themes.wallpaper?.let { bmp ->
@@ -255,6 +278,12 @@ private fun DesktopScreen(
             state,
             Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val s = returnScale.value
+                    scaleX = s
+                    scaleY = s
+                    alpha = returnAlpha.value
+                }
                 .semantics { if (state.folders.hasOpen) hideFromAccessibility() },
             folderLift = folderLift,
         )
@@ -357,6 +386,8 @@ private fun DesktopScreen(
                             visualDriver = state.folders.visual,
                             bounds = state.dockFolderBounds,
                             dropTarget = { state.arrange.dockTarget },
+                            pageCount = state.homePageCount,
+                            pagePosition = state.homePagePosition,
                             modifier = stripMod,
                         )
                     } else {
@@ -599,7 +630,9 @@ private fun DrawerScrim(
     state: LauncherState,
     drawer: String?,
 ) {
+    val surfaces = LocalNothingSurfaceColors.current
     val opacity = drawer?.let { runtime.widgets.panelInstance(it)?.second?.panelOpacity() } ?: 0.97f
+    val scrimBg = if (LauncherStyle.isNothing) surfaces.drawerBg else Palette.background.copy(alpha = opacity)
     Box(
         Modifier
             .fillMaxSize()
@@ -608,7 +641,7 @@ private fun DrawerScrim(
                 // A full-screen offscreen buffer each frame of the slide was most of a slow tablet's GPU time.
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
-            .background(Palette.background.copy(alpha = opacity))
+            .background(scrimBg)
             .focusProperties { canFocus = false },
     )
     DrawerScrimInput(state)

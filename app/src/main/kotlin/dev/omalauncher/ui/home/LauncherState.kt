@@ -30,7 +30,7 @@ class LauncherState {
     var drawerProgress by mutableFloatStateOf(0f)
         private set
     val drawerShown by derivedStateOf(structuralEqualityPolicy()) { drawerProgress > .01f }
-    val drawerBarActive by derivedStateOf(structuralEqualityPolicy()) { drawerInputActive || drawerProgress > .35f }
+    val drawerBarActive by derivedStateOf(structuralEqualityPolicy()) { drawerInputActive || drawerFullyOpen }
     val drawerFullyOpen by derivedStateOf(structuralEqualityPolicy()) { drawerProgress == 1f && !drawerDragging }
     var drawerDragging by mutableStateOf(false)
         private set
@@ -54,6 +54,12 @@ class LauncherState {
 
     var homeMenuOpen by mutableStateOf(false)
     var nativeWidgetPicker by mutableStateOf<NativeWidgetPickerRequest?>(null)
+    var homeReturnEpoch by mutableIntStateOf(0)
+        private set
+
+    fun triggerHomeReturn() {
+        homeReturnEpoch++
+    }
 
     var overlayProgress by mutableFloatStateOf(0f)
     var overlayOpen by mutableStateOf(false)
@@ -93,6 +99,10 @@ class LauncherState {
     var faceShowing by mutableStateOf(false)
 
     var barShift by mutableStateOf<() -> Float>({ 0f })
+
+    var homePageCount by mutableIntStateOf(1)
+
+    var homePagePosition by mutableStateOf<() -> Float>({ 0f })
 
     var statusBarAway by mutableStateOf(false)
 

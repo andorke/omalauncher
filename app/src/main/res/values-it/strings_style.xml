@@ -217,4 +217,13 @@
     <string name="agents_gigachat_test_ok">connesso · %1$d modelli (%2$s)</string>
     <string name="agents_gigachat_test_failed">errore: %1$s</string>
     <string name="agents_gigachat_save_failed">salvataggio non riuscito: %1$s</string>
+    <string name="style_surface">superficie</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">vetro</string>
+    <string name="style_theme_mode">modalità tema</string>
+    <string name="style_theme_mode_auto">auto</string>
+    <string name="style_theme_mode_dark">scuro</string>
+    <string name="style_theme_mode_light">chiaro</string>
+    <string name="home_page_indicator_desc">pagina %1$d di %2$d</string>
 </resources>

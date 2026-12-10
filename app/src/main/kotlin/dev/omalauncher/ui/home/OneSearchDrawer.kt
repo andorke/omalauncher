@@ -2,6 +2,7 @@ package dev.omalauncher.ui.home
 
 import android.view.View
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,13 +44,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -60,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.R
@@ -67,8 +74,12 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.apps.OfferedShortcut
 import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
+import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.tactilePress
@@ -76,6 +87,7 @@ import dev.omalauncher.widgets.lang.Bool
 import dev.omalauncher.widgets.lang.Obj
 import dev.omalauncher.widgets.lang.Str
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
@@ -337,6 +349,9 @@ internal fun OneSearchDrawer(
             else -> false
         }
 
+    val surfaces = LocalNothingSurfaceColors.current
+    val fadeBg = surfaces.drawerBg
+    val staggerKey = query.trim().lowercase(Locale.ROOT)
     Column(
         modifier
             .fillMaxSize()
@@ -388,17 +403,35 @@ internal fun OneSearchDrawer(
         }
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 14.dp),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        drawContent()
+                        val fadeH = 32.dp.toPx().coerceAtMost(size.height * 0.25f)
+                        drawRect(
+                            brush =
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    1f to fadeBg,
+                                    startY = size.height - fadeH,
+                                    endY = size.height,
+                                ),
+                            topLeft = Offset(0f, size.height - fadeH),
+                            size = Size(size.width, fadeH),
+                        )
+                    },
+            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (!searching) {
                 if (predicted.isNotEmpty()) {
                     item(key = "predicted") {
                         Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.14f),
-                            border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.30f)),
+                            shape = RoundedCornerShape(NothingTokens.CardRadius),
+                            color = surfaces.cardFill,
+                            border = BorderStroke(1.dp, surfaces.border),
                         ) {
                             Row(
                                 Modifier
@@ -488,9 +521,9 @@ internal fun OneSearchDrawer(
                                         },
                                         hapticOnTap = true,
                                     ),
-                            shape = RoundedCornerShape(18.dp),
-                            color = lerp(scheme.primaryContainer, scheme.primary, 0.16f),
-                            border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(NothingTokens.InnerRadius),
+                            color = surfaces.userBubbleFill,
+                            border = null,
                         ) {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -564,14 +597,16 @@ internal fun OneSearchDrawer(
                 }
 
                 if (filtered.isNotEmpty()) {
-                    items(filtered.take(8), key = { "hit-${it.key}" }) { hit ->
-                        OneSearchAppRow(
-                            runtime = runtime,
-                            hit = hit,
-                            view = view,
-                            onTap = { bounds -> launchHit(hit, bounds) },
-                            onLongPress = { menuHit = hit },
-                        )
+                    itemsIndexed(filtered.take(8), key = { _, hit -> "hit-${hit.key}" }) { idx, hit ->
+                        OneSearchStagger(index = idx, staggerKey = staggerKey) {
+                            OneSearchAppRow(
+                                runtime = runtime,
+                                hit = hit,
+                                view = view,
+                                onTap = { bounds -> launchHit(hit, bounds) },
+                                onLongPress = { menuHit = hit },
+                            )
+                        }
                     }
                 }
 
@@ -617,9 +652,9 @@ internal fun OneSearchDrawer(
                                     },
                                     hapticOnTap = true,
                                 ),
-                        shape = RoundedCornerShape(18.dp),
-                        color = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.22f),
-                        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(NothingTokens.InnerRadius),
+                        color = surfaces.cardFill,
+                        border = BorderStroke(1.dp, surfaces.borderStrong),
                     ) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -767,6 +802,61 @@ private fun QsPillButton(
     }
 }
 
+internal fun computeLaunchRect(
+    rootLeft: Float,
+    rootTop: Float,
+    rootRight: Float,
+    rootBottom: Float,
+    windowOffsetX: Int,
+    windowOffsetY: Int,
+): IntRect =
+    IntRect(
+        windowOffsetX + rootLeft.roundToInt(),
+        windowOffsetY + rootTop.roundToInt(),
+        windowOffsetX + rootRight.roundToInt(),
+        windowOffsetY + rootBottom.roundToInt(),
+    )
+
+private fun resolveLaunchBounds(
+    coords: LayoutCoordinates?,
+    view: View,
+): android.graphics.Rect? {
+    val active = coords?.takeIf { it.isAttached } ?: return null
+    val b = active.boundsInRoot()
+    val loc = IntArray(2)
+    view.getLocationOnScreen(loc)
+    val r = computeLaunchRect(b.left, b.top, b.right, b.bottom, loc[0], loc[1])
+    return android.graphics.Rect(r.left, r.top, r.right, r.bottom)
+}
+
+@Composable
+private fun OneSearchStagger(
+    index: Int,
+    staggerKey: String,
+    content: @Composable () -> Unit,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val progress = remember(staggerKey) { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(staggerKey, reduceMotion) {
+        if (reduceMotion) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val wait = MotionSpecs.staggerDelayMs(index, reduceMotion = false)
+        if (wait > 0) delay(wait.toLong())
+        progress.animateTo(1f, MotionSpecs.CascadeSpring)
+    }
+    Box(
+        Modifier.graphicsLayer {
+            val p = progress.value.coerceIn(0f, 1.05f)
+            alpha = p.coerceIn(0f, 1f)
+            translationY = (1f - p) * 10.dp.toPx()
+        },
+    ) {
+        content()
+    }
+}
+
 @Composable
 private fun OneSearchAppCell(
     runtime: Runtime,
@@ -780,28 +870,17 @@ private fun OneSearchAppCell(
     val scheme = MaterialTheme.colorScheme
     val mono = LauncherStyle.monochromeIcons
     val icon = appIconOf(runtime, hit.key, mono)
-    val boundsRef = remember { arrayOfNulls<android.graphics.Rect>(1) }
+    val coordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Column(
         modifier
-            .tactilePress(onTap = { onTap(boundsRef[0]) }, onLongPress = onLongPress, hapticOnTap = true)
+            .tactilePress(onTap = { onTap(resolveLaunchBounds(coordsRef[0], view)) }, onLongPress = onLongPress, hapticOnTap = true)
             .padding(vertical = 4.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
             Modifier
-                .onGloballyPositioned { coords ->
-                    val b = coords.boundsInRoot()
-                    val loc = IntArray(2)
-                    view.getLocationOnScreen(loc)
-                    boundsRef[0] =
-                        android.graphics.Rect(
-                            loc[0] + b.left.roundToInt(),
-                            loc[1] + b.top.roundToInt(),
-                            loc[0] + b.right.roundToInt(),
-                            loc[1] + b.bottom.roundToInt(),
-                        )
-                }
+                .onGloballyPositioned { coords -> coordsRef[0] = coords }
                 .notificationDot(hit.hasDot),
         ) {
             OneSearchIconGlyph(
@@ -831,29 +910,19 @@ private fun OneSearchAppRow(
     onLongPress: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val mono = LauncherStyle.monochromeIcons
     val icon = appIconOf(runtime, hit.key, mono)
-    val boundsRef = remember { arrayOfNulls<android.graphics.Rect>(1) }
+    val coordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
     Surface(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { coords ->
-                    val b = coords.boundsInRoot()
-                    val loc = IntArray(2)
-                    view.getLocationOnScreen(loc)
-                    boundsRef[0] =
-                        android.graphics.Rect(
-                            loc[0] + b.left.roundToInt(),
-                            loc[1] + b.top.roundToInt(),
-                            loc[0] + b.right.roundToInt(),
-                            loc[1] + b.bottom.roundToInt(),
-                        )
-                }
-                .tactilePress(onTap = { onTap(boundsRef[0]) }, onLongPress = onLongPress, hapticOnTap = true),
-        shape = RoundedCornerShape(16.dp),
-        color = scheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.72f)),
+                .onGloballyPositioned { coords -> coordsRef[0] = coords }
+                .tactilePress(onTap = { onTap(resolveLaunchBounds(coordsRef[0], view)) }, onLongPress = onLongPress, hapticOnTap = true),
+        shape = RoundedCornerShape(NothingTokens.InnerRadius),
+        color = surfaces.cardFill,
+        border = BorderStroke(1.dp, surfaces.border),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 9.dp),
@@ -892,22 +961,22 @@ private fun OneSearchIconGlyph(
     halo: Boolean,
     haloColor: Color,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val shape = LauncherStyle.iconShape.toShape(size)
     val tint = LauncherStyle.iconTint
     Box(
         Modifier
             .size(size)
             .clip(shape)
-            .background(scheme.surfaceContainerHighest)
-            .border(if (halo) 1.5.dp else 1.dp, if (halo) haloColor else scheme.outlineVariant, shape),
+            .background(surfaces.headerPillFill)
+            .then(if (halo) Modifier.border(1.2.dp, haloColor.copy(alpha = 0.72f), shape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         if (icon != null) {
             Image(
                 icon,
                 label,
-                Modifier.size(size * 0.72f),
+                Modifier.size(size * 0.72f).clip(shape),
                 colorFilter = if (mono) ColorFilter.tint(tint) else null,
             )
         } else {

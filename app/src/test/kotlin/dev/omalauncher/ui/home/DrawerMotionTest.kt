@@ -46,4 +46,12 @@ class DrawerMotionTest {
             previous = now
         }
     }
+
+    @Test fun drawerBarActiveDoesNotFlipMidSwipe() {
+        val state = LauncherState()
+        state.drawerHeightPx = 1000f
+        state.dragDrawerBy(-500f)
+        assertTrue(state.drawerProgress > 0.35f)
+        assertFalse(state.drawerBarActive)
+    }
 }

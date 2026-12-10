@@ -167,8 +167,12 @@ import dev.omalauncher.ui.AccentSwatchRow
 import dev.omalauncher.ui.Display
 import dev.omalauncher.ui.Glyph
 import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
+import dev.omalauncher.ui.MotionSpecs
+import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
@@ -475,8 +479,8 @@ fun AgentDeckView(
 ) {
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
-    val deckFill = lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.09f).copy(alpha = 0.97f)
-    val topGlow = lerp(scheme.surfaceContainerLow, scheme.primaryContainer, 0.24f)
+    val surfaces = LocalNothingSurfaceColors.current
+    val deckFill = surfaces.deckFill
 
     var smartspaceOpen by remember { mutableStateOf(false) }
     var tasksSheetOpen by remember { mutableStateOf(false) }
@@ -490,7 +494,7 @@ fun AgentDeckView(
                             .fillMaxSize()
                             .drawWithCache {
                                 val stroke = 1.15.dp.toPx()
-                                val radius = CornerRadius(18.dp.toPx())
+                                val radius = CornerRadius(NothingTokens.CardRadius.toPx())
                                 val clip = Path()
                                 onDrawWithContent {
                                     val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
@@ -505,7 +509,7 @@ fun AgentDeckView(
                                     clipPath(clip) { this@onDrawWithContent.drawContent() }
                                 }
                             },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(NothingTokens.CardRadius),
                     color = Color.Transparent,
                     contentColor = scheme.onSurface,
                 ) {
@@ -832,7 +836,7 @@ fun AgentDeckView(
 
             val gooseCenterYPx = with(density) { (DECK_GOOSE_REST_SIZE / 2).toPx() }
             val cardTopPx = with(density) { DECK_CARD_TOP_OVERHANG.toPx() }
-            val cardCornerPx = with(density) { 18.dp.toPx() }
+            val cardCornerPx = with(density) { NothingTokens.CardRadius.toPx() }
             Box(
                 Modifier
                     .fillMaxSize()
@@ -860,7 +864,7 @@ fun AgentDeckView(
                             .padding(top = DECK_CARD_TOP_OVERHANG)
                             .drawWithCache {
                                 val stroke = 1.15.dp.toPx()
-                                val radius = CornerRadius(18.dp.toPx())
+                                val radius = CornerRadius(NothingTokens.CardRadius.toPx())
                                 val clip = Path()
                                 onDrawWithContent {
                                     val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
@@ -875,7 +879,7 @@ fun AgentDeckView(
                                     clipPath(clip) { this@onDrawWithContent.drawContent() }
                                 }
                             },
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(NothingTokens.CardRadius),
                     color = Color.Transparent,
                     contentColor = scheme.onSurface,
                 ) {
@@ -923,8 +927,8 @@ fun AgentDeckView(
                                 .height(DECK_TOP_FADE_HEIGHT)
                                 .background(
                                     Brush.verticalGradient(
-                                        0f to topGlow.copy(alpha = 0.96f),
-                                        0.52f to deckFill.copy(alpha = 0.80f),
+                                        0f to deckFill,
+                                        0.50f to deckFill.copy(alpha = 0.88f),
                                         1f to Color.Transparent,
                                     ),
                                 ),
@@ -1412,7 +1416,7 @@ fun AgentDeckView(
                     .fillMaxSize()
                     .drawWithCache {
                         val topPx = sheetScrimTop.toPx()
-                        val radius = CornerRadius(18.dp.toPx())
+                        val radius = CornerRadius(NothingTokens.CardRadius.toPx())
                         onDrawBehind {
                             val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(topPx)
                             drawRoundRect(
@@ -1451,7 +1455,7 @@ fun AgentDeckView(
                     .fillMaxSize()
                     .drawWithCache {
                         val topPx = sheetScrimTop.toPx()
-                        val radius = CornerRadius(18.dp.toPx())
+                        val radius = CornerRadius(NothingTokens.CardRadius.toPx())
                         onDrawBehind {
                             val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(topPx)
                             drawRoundRect(
@@ -1538,25 +1542,25 @@ private fun DeckSurfaceBorder(
     imeOverlapPx: () -> Int,
     modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val alert = tab?.approvals?.isNotEmpty() == true
     val busy = tab?.busy == true
     val borderColor =
         animateColorAsState(
             targetValue =
                 when {
-                    alert -> scheme.primary
-                    busy -> lerp(scheme.outlineVariant, scheme.primary, 0.56f)
-                    else -> lerp(scheme.outlineVariant, scheme.primary, 0.36f)
+                    alert -> surfaces.signal
+                    busy -> surfaces.borderStrong
+                    else -> surfaces.border
                 },
-            animationSpec = tween(220),
+            animationSpec = MotionSpecs.colorSpec(LocalReduceMotion.current),
             label = "deckBorder",
         )
     Spacer(
         modifier.drawWithCache {
-            val stroke = 1.15.dp.toPx()
+            val stroke = 1.dp.toPx()
             val half = stroke * 0.5f
-            val radius = CornerRadius(18.dp.toPx())
+            val radius = CornerRadius(NothingTokens.CardRadius.toPx())
             val border = Stroke(stroke)
             onDrawBehind {
                 val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
@@ -1580,28 +1584,24 @@ private fun CompactGlanceChip(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val item = glance.activeItem()
     val count = glance.items.size
     val minUnit = stringResource(R.string.deck_dur_m)
     val display = remember(item, minUnit) { GlanceReducer.formatChip(item, minUnit) }
     val bg by animateColorAsState(
-        targetValue =
-            when {
-                expanded -> scheme.primaryContainer
-                display.urgent -> lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.36f)
-                else -> scheme.primaryContainer.copy(alpha = 0.24f)
-            },
-        animationSpec = tween(180),
+        targetValue = if (expanded) surfaces.userBubbleFill else surfaces.headerPillFill,
+        animationSpec = MotionSpecs.colorSpec(LocalReduceMotion.current),
         label = "glanceChipBg",
     )
     val borderColor by animateColorAsState(
         targetValue =
             when {
-                expanded -> scheme.primary.copy(alpha = 0.62f)
-                display.urgent -> scheme.primary.copy(alpha = 0.52f)
-                else -> scheme.primary.copy(alpha = 0.24f)
+                expanded -> surfaces.signal.copy(alpha = 0.55f)
+                display.urgent -> surfaces.signal.copy(alpha = 0.52f)
+                else -> surfaces.border
             },
-        animationSpec = tween(180),
+        animationSpec = MotionSpecs.colorSpec(LocalReduceMotion.current),
         label = "glanceChipBorder",
     )
     val leadColor =
@@ -1652,7 +1652,7 @@ private fun CompactGlanceChip(
                         )
 
                     GlanceChipIcon.Weather ->
-                        WxVectorIcon(chip.wx, if (expanded) scheme.onPrimaryContainer else scheme.primary)
+                        WxVectorIcon(chip.wx, if (expanded) scheme.onPrimaryContainer else scheme.onSurface)
 
                     GlanceChipIcon.Alarm ->
                         AlarmGlyph(if (expanded) scheme.onPrimaryContainer else scheme.primary)
@@ -1751,11 +1751,12 @@ private fun SmartspaceProSheet(
             delay(1_000L)
         }
     }
+    val surfaces = LocalNothingSurfaceColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.12f),
-        border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.42f)),
+        shape = RoundedCornerShape(NothingTokens.CardRadius),
+        color = surfaces.menuFill,
+        border = BorderStroke(1.dp, surfaces.borderStrong),
         shadowElevation = 14.dp,
     ) {
         Column(
@@ -1962,9 +1963,11 @@ private fun FloatingDeckOverlay(
             GooseState.Off -> scheme.onSurfaceVariant
             else -> scheme.primary
         }
+    val surfaces = LocalNothingSurfaceColors.current
+    val reduceMotion = LocalReduceMotion.current
     val cutoutWidth by animateDpAsState(
         targetValue = computeDeckHeaderCutoutDp(scrolledUnder).dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 380f),
+        animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "gooseHeaderCutout",
     )
 
@@ -1985,8 +1988,8 @@ private fun FloatingDeckOverlay(
                         .weight(1f, fill = false)
                         .height(28.dp)
                         .clip(CircleShape)
-                        .background(if (popover == DeckPopover.AgentPicker) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.30f))
-                        .border(1.dp, if (popover == DeckPopover.AgentPicker) scheme.primary.copy(alpha = 0.6f) else scheme.primary.copy(alpha = 0.26f), CircleShape)
+                        .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
+                        .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
                         .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1998,14 +2001,14 @@ private fun FloatingDeckOverlay(
                         Modifier.weight(1f, fill = false),
                         style =
                             Display.copy(
-                                color = if (popover == DeckPopover.AgentPicker) scheme.onPrimaryContainer else scheme.onSurface,
+                                color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
                                 fontSize = 11.sp,
                             ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     ChevronDownGlyph(
-                        color = if (popover == DeckPopover.AgentPicker) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
                         flipped = popover == DeckPopover.AgentPicker,
                     )
                 }
@@ -2015,18 +2018,18 @@ private fun FloatingDeckOverlay(
                 val isRemaining = AgentUsageTracker.isRemainingQuota(tab.usageState)
                 val ringColor =
                     when {
-                        popover == DeckPopover.LimitsSheet -> scheme.onPrimaryContainer
+                        popover == DeckPopover.LimitsSheet -> surfaces.userBubbleFg
                         isRemaining && quotaPct != null && quotaPct <= 15 -> scheme.error
                         isRemaining && quotaPct != null && quotaPct <= 35 -> scheme.tertiary
                         !isRemaining && quotaPct != null && quotaPct >= 85 -> scheme.error
-                        else -> scheme.primary
+                        else -> surfaces.signal
                     }
                 Row(
                     Modifier
                         .height(28.dp)
                         .clip(CircleShape)
-                        .background(if (popover == DeckPopover.LimitsSheet) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.26f))
-                        .border(1.dp, if (popover == DeckPopover.LimitsSheet) scheme.primary.copy(alpha = 0.6f) else scheme.primary.copy(alpha = 0.24f), CircleShape)
+                        .background(if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFill else surfaces.headerPillFill)
+                        .border(1.dp, if (popover == DeckPopover.LimitsSheet) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
                         .tactilePress(onTap = onToggleLimits, hapticOnTap = true)
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2042,7 +2045,7 @@ private fun FloatingDeckOverlay(
                             badgeText,
                             style =
                                 MonoCode.copy(
-                                    color = if (popover == DeckPopover.LimitsSheet) scheme.onPrimaryContainer else ringColor,
+                                    color = if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFg else ringColor,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -2074,14 +2077,14 @@ private fun FloatingDeckOverlay(
                     Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(if (mode == AgentDeckMode.Full) scheme.primaryContainer else scheme.primaryContainer.copy(alpha = 0.24f))
-                        .border(1.dp, if (mode == AgentDeckMode.Full) scheme.primary.copy(alpha = 0.55f) else scheme.primary.copy(alpha = 0.22f), CircleShape)
+                        .background(if (mode == AgentDeckMode.Full) surfaces.userBubbleFill else surfaces.headerPillFill)
+                        .border(1.dp, if (mode == AgentDeckMode.Full) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
                         .tactilePress(onTap = onToggleFull, hapticOnTap = true),
                     contentAlignment = Alignment.Center,
                 ) {
                     ExpandGlyph(
                         full = mode == AgentDeckMode.Full,
-                        color = if (mode == AgentDeckMode.Full) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                        color = if (mode == AgentDeckMode.Full) surfaces.userBubbleFg else scheme.onSurface,
                     )
                 }
             }
@@ -2373,11 +2376,12 @@ private fun AgentPickerPopover(
     onOpenTerminal: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     Surface(
         modifier = Modifier.width(276.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = scheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, lerp(scheme.outlineVariant, scheme.primary, 0.34f)),
+        shape = RoundedCornerShape(NothingTokens.InnerRadius),
+        color = surfaces.menuFill,
+        border = BorderStroke(1.dp, surfaces.borderStrong),
         shadowElevation = 10.dp,
     ) {
         Column(
@@ -3459,6 +3463,13 @@ private fun CleanConversation(
     val feedItems = feedSnapshot.items
     val feedLastIndex = feedItems.lastIndex
     val reverseLayout = scrollController.reverseLayout
+    val seenFeedKeys = remember(tabBin) { HashSet<String>() }
+    val feedSeeded = remember(tabBin) { BooleanArray(1) }
+    val reducedMotion = LocalReduceMotion.current || LocalOpenUiReducedMotion.current
+    if (!feedSeeded[0]) {
+        for (it in feedItems) seenFeedKeys += it.key
+        feedSeeded[0] = true
+    }
 
     Box(modifier) {
         CompositionLocalProvider(
@@ -3494,13 +3505,14 @@ private fun CleanConversation(
                 val item = feedItems[if (reverseLayout) feedLastIndex - idx else idx]
                 when (item) {
                     is DeckFeedItem.UserTurn -> {
+                        val isNew = seenFeedKeys.add(item.key)
                         val turnGap = if (item.topGap) Modifier.padding(top = 9.dp) else Modifier
                         DeckUserBubble(
                             item = item,
                             resolveImageFile = actions.resolveImageFile,
                             onExpandGallery = actions.onExpandGallery,
                             onMessageLongPress = actions.onMessageLongPress,
-                            modifier = turnGap,
+                            modifier = turnGap.deckMessageEntry(item.key, animate = isNew && !reducedMotion && imeOverlapPx() == 0),
                         )
                     }
                     is DeckFeedItem.SystemNote -> {
@@ -3598,23 +3610,25 @@ private fun CleanConversation(
                         )
                     }
                     is DeckFeedItem.AssistantBubble -> {
+                        val isNew = seenFeedKeys.add(item.key)
                         val turnGap = if (item.topGap) Modifier.padding(top = 7.dp) else Modifier
                         DeckAssistantBubble(
                             item = item,
                             chatProjection = chatProjection,
                             approvalMode = approvalMode,
                             actions = actions,
-                            modifier = turnGap,
+                            modifier = turnGap.deckMessageEntry(item.key, animate = isNew && !item.isStreaming && !reducedMotion && imeOverlapPx() == 0),
                         )
                     }
                     is DeckFeedItem.OpenUiCard -> {
+                        val isNew = seenFeedKeys.add(item.key)
                         val turnGap = if (item.topGap) Modifier.padding(top = 7.dp) else Modifier
                         DeckOpenUiFeedCard(
                             item = item,
                             chatProjection = chatProjection,
                             approvalMode = approvalMode,
                             actions = actions,
-                            modifier = turnGap,
+                            modifier = turnGap.deckMessageEntry(item.key, animate = isNew && !item.isStreaming && !reducedMotion && imeOverlapPx() == 0),
                         )
                     }
                     DeckFeedItem.TrailingThinking -> {
@@ -3632,7 +3646,7 @@ private fun CleanConversation(
                     }
                     is DeckFeedItem.ErrorBanner -> {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(NothingTokens.InnerRadius),
                             color = scheme.errorContainer,
                             contentColor = scheme.onErrorContainer,
                         ) {
@@ -3751,6 +3765,7 @@ private fun JumpToBottomButton(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val desc = stringResource(R.string.deck_jump_to_bottom)
     val interactionSource = remember { MutableInteractionSource() }
     Box(
@@ -3760,12 +3775,12 @@ private fun JumpToBottomButton(
                 .openUiPressable(interactionSource, pressedScale = 0.92f)
                 .semantics { contentDescription = desc }
                 .clip(CircleShape)
-                .background(lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, if (hasActivity) 0.34f else 0.14f))
-                .border(1.dp, if (hasActivity) scheme.primary.copy(alpha = 0.72f) else scheme.outlineVariant, CircleShape)
+                .background(if (hasActivity) surfaces.userBubbleFill else surfaces.headerPillFill)
+                .border(1.dp, if (hasActivity) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
                 .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        ChevronDownGlyph(color = if (hasActivity) scheme.primary else scheme.onSurface, flipped = false)
+        ChevronDownGlyph(color = if (hasActivity) surfaces.userBubbleFg else scheme.onSurface, flipped = false)
         if (hasActivity) {
             Box(
                 Modifier
@@ -3833,13 +3848,14 @@ private fun TelegramMessageMenu(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (preview.isNotEmpty()) {
-                        val userFill = lerp(scheme.primaryContainer, scheme.primary, 0.22f)
-                        val userFg = if (userFill.luminance() > 0.45f) Color(0xFF111216) else Color(0xFFF6F7FA)
-                        val assistantFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
+                        val surfaces = LocalNothingSurfaceColors.current
+                        val userFill = surfaces.userBubbleFill
+                        val userFg = surfaces.userBubbleFg
+                        val assistantFill = surfaces.cardFill
                         Surface(
                             shape = DeckBubbleShape.shape(isUser = isUser, connectTop = false, connectBottom = false),
                             color = if (isUser) userFill else assistantFill,
-                            border = BorderStroke(1.dp, if (isUser) scheme.primary.copy(alpha = 0.48f) else lerp(scheme.outlineVariant, scheme.primary, 0.36f)),
+                            border = if (isUser) null else BorderStroke(1.dp, surfaces.border),
                             shadowElevation = 14.dp,
                         ) {
                             if (isUser) {
@@ -4084,6 +4100,31 @@ private fun Modifier.bubbleLongPress(
 }
 
 @Composable
+private fun Modifier.deckMessageEntry(
+    key: String,
+    animate: Boolean,
+): Modifier {
+    val progress = remember(key) { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(key, animate) {
+        if (animate && progress.value < 1f) {
+            progress.animateTo(1f, MotionSpecs.MessagePopSpring)
+        } else if (progress.value < 1f) {
+            progress.snapTo(1f)
+        }
+    }
+    return graphicsLayer {
+        val p = progress.value.coerceIn(0f, 1.04f)
+        if (p < 0.999f) {
+            alpha = p.coerceIn(0f, 1f)
+            val s = 0.97f + 0.03f * p
+            scaleX = s
+            scaleY = s
+            translationY = (1f - p) * 12.dp.toPx()
+        }
+    }
+}
+
+@Composable
 private fun DeckUserBubble(
     item: DeckFeedItem.UserTurn,
     resolveImageFile: (String) -> File?,
@@ -4091,10 +4132,10 @@ private fun DeckUserBubble(
     onMessageLongPress: (Message) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val fill = lerp(scheme.primaryContainer, scheme.primary, 0.22f)
-    val contentColor = if (fill.luminance() > 0.45f) Color(0xFF111216) else Color(0xFFF6F7FA)
-    val borderColor = scheme.primary.copy(alpha = 0.45f)
+    val surfaces = LocalNothingSurfaceColors.current
+    val fill = surfaces.userBubbleFill
+    val contentColor = surfaces.userBubbleFg
+    val borderColor = surfaces.border
     val imageItems = item.imageItems
     val docFiles = item.docFiles
     val text = item.trimmedText
@@ -4159,7 +4200,7 @@ private fun DeckUserBubble(
                     shape = shape,
                     color = fill,
                     contentColor = contentColor,
-                    border = BorderStroke(1.dp, borderColor),
+                    border = null,
                 ) {
                     BasicText(
                         text = text,
@@ -4180,9 +4221,9 @@ private fun DeckOpenUiFeedCard(
     actions: DeckFeedActions,
     modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val bubbleFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
-    val bubbleBorder = lerp(scheme.outlineVariant, scheme.primary, 0.34f)
+    val surfaces = LocalNothingSurfaceColors.current
+    val bubbleFill = surfaces.cardFill
+    val bubbleBorder = surfaces.border
     val bubbleShape =
         remember(item.connectTop, item.connectBottom) {
             DeckBubbleShape.shape(
@@ -4228,9 +4269,10 @@ private fun DeckAssistantBubble(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val message = item.message
-    val bubbleFill = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.16f)
-    val bubbleBorder = lerp(scheme.outlineVariant, scheme.primary, 0.34f)
+    val bubbleFill = surfaces.cardFill
+    val bubbleBorder = surfaces.border
     val renderBlocks = item.renderBlocks
     val isStreamingAny = item.isStreaming
     val onLongPress: () -> Unit = {
@@ -4392,15 +4434,16 @@ private fun DeckTurnHeaderPill(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val surfaces = LocalNothingSurfaceColors.current
     val reduced = LocalOpenUiReducedMotion.current
     val isActive = mode is DeckTurnHeaderMode.Thinking || mode is DeckTurnHeaderMode.WorkingTools
     val bg by animateColorAsState(
-        targetValue = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, if (isActive) 0.22f else 0.10f),
+        targetValue = if (isActive) surfaces.headerPillFill else surfaces.cardFill,
         animationSpec = DeckOpenUiMotion.effectsStandard(reduced),
         label = "turnHeaderBg",
     )
     val borderCol by animateColorAsState(
-        targetValue = lerp(scheme.outlineVariant, scheme.primary, if (isActive) 0.50f else 0.28f),
+        targetValue = if (isActive) surfaces.signal.copy(alpha = 0.48f) else surfaces.border,
         animationSpec = DeckOpenUiMotion.effectsStandard(reduced),
         label = "turnHeaderBorder",
     )

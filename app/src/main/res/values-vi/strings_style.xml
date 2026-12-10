@@ -250,4 +250,13 @@
     <string name="agents_gigachat_test_ok">đã kết nối · %1$d mô hình (%2$s)</string>
     <string name="agents_gigachat_test_failed">lỗi: %1$s</string>
     <string name="agents_gigachat_save_failed">không thể lưu: %1$s</string>
+    <string name="style_surface">bề mặt</string>
+    <string name="style_surface_monet">monet</string>
+    <string name="style_surface_oled">oled</string>
+    <string name="style_surface_glass">kính</string>
+    <string name="style_theme_mode">chế độ giao diện</string>
+    <string name="style_theme_mode_auto">tự động</string>
+    <string name="style_theme_mode_dark">tối</string>
+    <string name="style_theme_mode_light">sáng</string>
+    <string name="home_page_indicator_desc">trang %1$d trên %2$d</string>
 </resources>

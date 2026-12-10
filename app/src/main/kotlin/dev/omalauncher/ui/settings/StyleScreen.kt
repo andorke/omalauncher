@@ -130,6 +130,7 @@ import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LeftToRight
 import dev.omalauncher.ui.TextAlignEnd
 import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.NothingLookPicker
 import dev.omalauncher.ui.OverlayPanel
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.PanelPadding
@@ -178,9 +179,13 @@ fun StyleScreen(
                 val target = if (i == 1) Appearance.Nothing else Appearance.Omarchy
                 scope.launch { AppearancePreset.switch(context, style, store, target) }
             }
-            AccentSwatchRow(
+            NothingLookPicker(
                 styleStore = style,
                 modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+            )
+            AccentSwatchRow(
+                styleStore = style,
+                modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
             )
             IconShapePickerRow(
                 styleStore = style,
