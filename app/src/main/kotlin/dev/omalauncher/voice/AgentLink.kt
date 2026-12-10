@@ -3,6 +3,7 @@ package dev.omalauncher.voice
 import android.os.Handler
 import androidx.compose.runtime.Immutable
 import dev.omalauncher.linux.DeviceGuestAssets
+import dev.omalauncher.linux.PhoneMcpHandler
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.widgets.WidgetEngine
@@ -169,7 +170,8 @@ const val VOICE_PROMPT =
         "без простыней и тяжёлых таблиц. Инструменты вызывай молча, без «сейчас проверю». Учитывай ослышки голоса " +
         "(«ома лаунчер»/«дома лаунчер» → `omalauncher`, «шизуку»/«звук» → `Shizuku`, названия агентов) — молча " +
         "понимай смысл и действуй. При отказе не обходи его. Для многошаговых задач (от 3 шагов) веди встроенный план " +
-        "через инструмент шагов/плана (update_steps, TaskCreate/TaskUpdate, update_plan) и отмечай прогресс по мере выполнения.\n\n" +
+        "через инструмент шагов/плана (update_steps, TaskCreate/TaskUpdate, update_plan) и отмечай прогресс по мере выполнения. " +
+        "Приоритет инструментов: для почты, календаря, мессенджеров, заметок, контактов, уведомлений, SMS, звонков, файлов и любых сервисов сначала проверяй и используй доступные нативные MCP-серверы (включая почтовые, сторонние и встроенный omalauncher-phone) и прямые API/CLI (`omalauncher`); используй `device_control` (`android-operator`) только как fallback, когда нативного инструмента нет, он вернул ошибку или пользователь прямо попросил открыть приложение на экране.\n\n" +
         dev.omalauncher.ui.home.openui.OPENUI_DECK_PROMPT
 
 fun composeVoicePrompt(
@@ -284,8 +286,8 @@ class ClaudeLink(
         effort: String?,
     ): String {
         val cleanEffort = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
-        val prefix = if (deviceControl) "MCP_TOOL_TIMEOUT=120000 " else ""
-        val mcpFlag = if (deviceControl) " --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}" else ""
+        val prefix = "MCP_TOOL_TIMEOUT=${if (deviceControl) 120000 else 30000} "
+        val mcpFlag = " --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}"
         return "${prefix}exec claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages " +
             "--append-system-prompt ${shellQuote(voicePrompt)} --allowedTools Read,Glob,Grep,WebSearch,WebFetch,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet " +
             "--permission-prompt-tool stdio" +
@@ -711,6 +713,7 @@ class AcpLink(
     private val cwd: String = Proot.GUEST_HOME,
     private val voicePrompt: String = VOICE_PROMPT,
     private val deviceControl: Boolean = false,
+    private val phoneMcp: Boolean = true,
 ) : RpcLink(write, jsonrpc = true) {
     private var session: String? = null
     private var loading = false
@@ -752,6 +755,16 @@ class AcpLink(
 
     private fun acpMcpServers(): JSONArray {
         val servers = JSONArray()
+        if (phoneMcp) {
+            servers.put(
+                json(
+                    "name" to DeviceGuestAssets.PHONE_MCP_SERVER_NAME,
+                    "command" to DeviceGuestAssets.PHONE_MCP_COMMAND,
+                    "args" to JSONArray(),
+                    "env" to JSONArray(),
+                ),
+            )
+        }
         if (deviceControl) {
             servers.put(
                 json(
@@ -1310,7 +1323,7 @@ class CodexLink(
                         val server = params.firstString("server", "serverName", "server_name", "mcpServer")
                         val tool = params.firstString("tool", "toolName", "tool_name", "name")
                         val label = listOf(server, tool).filter { s -> s.isNotEmpty() }.joinToString(":").ifEmpty { "tool" }
-                        val act = acts[params.optString("itemId")] ?: Act(Act.Verb.Tool, label.take(60))
+                        val act = acts[params.optString("itemId")] ?: phoneMcpReadOnlyAct(label) ?: Act(Act.Verb.Tool, label.take(60))
                         LinkEvent.Ask(it, act, label, "codex:tool:$label")
                     }
                 }
@@ -1356,8 +1369,10 @@ class CodexLink(
             "webSearch" -> Act(Act.Verb.SearchWeb, item.optString("query").take(50))
             "imageView" -> Act(Act.Verb.Read, fileName(item.optString("path")))
             "mcpToolCall", "dynamicToolCall" -> {
+                val server = item.firstString("server", "serverName", "server_name", "mcpServer")
                 val tool = item.optString("tool").ifEmpty { item.optString("name") }
-                if (isPlanToolName(tool)) Act(Act.Verb.Plan) else Act(Act.Verb.Tool, tool.take(60))
+                val qualified = if (server.isNotEmpty() && tool.isNotEmpty()) "$server:$tool" else tool
+                if (isPlanToolName(tool)) Act(Act.Verb.Plan) else phoneMcpReadOnlyAct(qualified) ?: Act(Act.Verb.Tool, tool.take(60))
             }
             else -> null
         }
@@ -1601,7 +1616,7 @@ object Steps {
             "WebFetch" -> Act(Act.Verb.Read, input.optString("url").substringAfter("://").substringBefore('/'))
             "Task" -> Act(Act.Verb.Subtask, input.optString("description").take(50))
             "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "update_steps", "update_plan" -> Act(Act.Verb.Plan)
-            else -> if (isPlanToolName(name)) Act(Act.Verb.Plan) else Act(Act.Verb.Tool, name.lowercase())
+            else -> if (isPlanToolName(name)) Act(Act.Verb.Plan) else phoneMcpReadOnlyAct(name) ?: Act(Act.Verb.Tool, name.lowercase())
         }
 
     /** Hermes names an edit only in its diffs. */
@@ -1618,8 +1633,10 @@ object Steps {
         val title = u.optString("title").trim()
         val raw = u.optJSONObject("rawInput") ?: JSONObject()
         val path = acpPaths(u).firstOrNull()
+        val phoneRead = phoneMcpReadOnlyAct(name) ?: phoneMcpReadOnlyAct(title)
         return when {
             kind == "plan" || isPlanToolName(name, title) -> Act(Act.Verb.Plan)
+            phoneRead != null -> phoneRead
             // omp's title is the command as typed: "$ ls".
             kind == "execute" -> Act(Act.Verb.Run, raw.optString("description").ifEmpty { title.removePrefix("$ ").ifEmpty { raw.optString("command") } }.take(60))
             kind in setOf("read", "edit", "delete") && path != null ->
@@ -2190,6 +2207,31 @@ private val DEVICE_MCP_SERVER_NAMES =
         DeviceGuestAssets.MCP_SERVER_NAME,
         "${DeviceGuestAssets.MCP_SERVER_NAME}_${DeviceGuestAssets.MCP_SERVER_NAME}",
     )
+private val PHONE_MCP_SERVER_NAMES =
+    setOf(
+        DeviceGuestAssets.PHONE_MCP_SERVER_NAME,
+        "${DeviceGuestAssets.PHONE_MCP_SERVER_NAME}_${DeviceGuestAssets.PHONE_MCP_SERVER_NAME}",
+    )
+
+internal fun phoneMcpReadOnlyAct(raw: String): Act? {
+    val value = raw.trim()
+    for (server in PHONE_MCP_SERVER_NAMES) {
+        val tool =
+            when {
+                value.startsWith("mcp__${server}__") -> value.removePrefix("mcp__${server}__")
+                value.startsWith("$server:") -> value.removePrefix("$server:")
+                value.startsWith("$server/") -> value.removePrefix("$server/")
+                value.startsWith("$server.") -> value.removePrefix("$server.")
+                else -> continue
+            }
+        if (tool in PhoneMcpHandler.READ_ONLY_TOOLS) {
+            val verb = if (tool == PhoneMcpHandler.TOOL_CONTACTS_SEARCH) Act.Verb.Search else Act.Verb.Read
+            return Act(verb, tool)
+        }
+        return null
+    }
+    return null
+}
 
 internal fun isAllowedDeviceShotPath(rawPath: String?): Boolean {
     if (rawPath.isNullOrBlank()) return false

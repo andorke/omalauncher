@@ -260,6 +260,8 @@ class DeviceMcpHandlerTest {
             assertTrue(initResult.getJSONObject("capabilities").has("tools"))
             assertEquals("omalauncher-device", initResult.getJSONObject("serverInfo").getString("name"))
             assertEquals("1.0.0", initResult.getJSONObject("serverInfo").getString("version"))
+            assertTrue(initResult.getString("instructions").contains("omalauncher-phone"))
+            assertTrue(initResult.getString("instructions").contains("fallback"))
 
             val initSupported =
                 JSONObject(
@@ -1033,4 +1035,121 @@ class DeviceMcpHandlerTest {
             inbox.deleteRecursively()
         }
     }
+
+    @Test
+    fun deviceOpenGuardrailSuggestsNativeToolsFirstUnlessFallbackReasonIsProvided() =
+        runBlocking {
+            val dispatcher = FakeDispatcher()
+            val handler = DeviceMcpHandler(dispatcher)
+
+            val startNoReason =
+                JSONObject(
+                    handler.handleLine(
+                        "77",
+                        """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"device_start","arguments":{"goal":"check inbox"}}}""",
+                        readOnly = false,
+                    )!!,
+                )
+            assertFalse(startNoReason.getJSONObject("result").getBoolean("isError"))
+
+            val nativeApps =
+                listOf(
+                    "com.google.android.gm" to "mail",
+                    "Яндекс Почта" to "mail",
+                    "org.telegram.messenger" to "telegram",
+                    "com.google.android.calendar" to "calendar",
+                    "com.google.android.apps.messaging" to "sms",
+                    "com.google.android.contacts" to "contacts",
+                    "com.google.android.dialer" to "calls",
+                )
+            for ((index, pair) in nativeApps.withIndex()) {
+                val (app, expectedCategory) = pair
+                val resp =
+                    JSONObject(
+                        handler.handleLine(
+                            "77",
+                            """{"jsonrpc":"2.0","id":${10 + index},"method":"tools/call","params":{"name":"device_open","arguments":{"session_id":"s1","app":"$app"}}}""",
+                            readOnly = false,
+                        )!!,
+                    ).getJSONObject("result")
+                assertFalse(resp.getBoolean("isError"))
+                val payload = JSONObject(resp.getJSONArray("content").getJSONObject(0).getString("text"))
+                assertEquals("use_native_tool_first", payload.getString("status"))
+                assertEquals(expectedCategory, payload.getString("category"))
+                assertTrue(payload.getJSONArray("suggested_native_tools").length() >= 1)
+                assertEquals(null, dispatcher.lastOpen)
+            }
+
+            val nonNativeOpen =
+                JSONObject(
+                    handler.handleLine(
+                        "77",
+                        """{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"device_open","arguments":{"session_id":"s1","app":"ru.yandex.lavka"}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertFalse(nonNativeOpen.getBoolean("isError"))
+            assertEquals("ru.yandex.lavka", dispatcher.lastOpen?.second)
+
+            val badReason =
+                JSONObject(
+                    handler.handleLine(
+                        "77",
+                        """{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"device_open","arguments":{"session_id":"s1","app":"com.google.android.gm","fallback_reason":"lazy"}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertTrue(badReason.getBoolean("isError"))
+            assertTrue(badReason.getJSONArray("content").getJSONObject(0).getString("text").contains("invalid_arguments"))
+
+            val withOpenReason =
+                JSONObject(
+                    handler.handleLine(
+                        "77",
+                        """{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"device_open","arguments":{"session_id":"s1","app":"com.google.android.gm","fallback_reason":"native_tool_failed","fallback_detail":"gmail mcp auth expired"}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertFalse(withOpenReason.getBoolean("isError"))
+            assertEquals("com.google.android.gm", dispatcher.lastOpen?.second)
+
+            handler.handleLine(
+                "77",
+                """{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"device_finish","arguments":{"session_id":"s1","status":"done","summary":"ok"}}}""",
+                readOnly = false,
+            )
+
+            dispatcher.lastOpen = null
+            val startWithReason =
+                JSONObject(
+                    handler.handleLine(
+                        "78",
+                        """{"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"device_start","arguments":{"goal":"show gmail on screen","fallback_reason":"user_requested_ui"}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertFalse(startWithReason.getBoolean("isError"))
+
+            val openAfterStartReason =
+                JSONObject(
+                    handler.handleLine(
+                        "78",
+                        """{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"device_open","arguments":{"session_id":"s1","app":"com.google.android.gm"}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertFalse(openAfterStartReason.getBoolean("isError"))
+            assertEquals("com.google.android.gm", dispatcher.lastOpen?.second)
+
+            val badStartReason =
+                JSONObject(
+                    handler.handleLine(
+                        "79",
+                        """{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"device_start","arguments":{"goal":"open mail","fallback_reason":"invalid"}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertTrue(badStartReason.getBoolean("isError"))
+            assertTrue(badStartReason.getJSONArray("content").getJSONObject(0).getString("text").contains("invalid_arguments"))
+        }
 }

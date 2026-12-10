@@ -39,8 +39,11 @@ class AgentsTest {
     @Test fun aPromptStartingWithADashIsNoOption() {
         val script = """
             set -- ${agentInvocation("claude", "--settings={}")}
-            test "${'$'}#" -eq 2 &&
-            test "${'$'}2" = " --settings={}"
+            test "${'$'}#" -eq 5 &&
+            test "${'$'}2" = claude &&
+            test "${'$'}3" = --mcp-config &&
+            test "${'$'}4" = /etc/omalauncher/mcp.json &&
+            test "${'$'}5" = " --settings={}"
         """.trimIndent()
         val process = ProcessBuilder("sh", "-c", script).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().use { it.readText() }

@@ -1060,7 +1060,7 @@ class Runtime(
                 ?: return
         val prompt =
             if (task.requiresDevice) {
-                "Scheduled task triggered now. Execute this on the virtual screen via android-operator: ${task.goal}"
+                "Scheduled task triggered now. Prefer native MCP servers (mail, messaging, omalauncher-phone) and direct CLI first; if no native tool covers this task or it fails, execute on the virtual screen via android-operator (with fallback_reason): ${task.goal}"
             } else {
                 "Scheduled task triggered now: ${task.goal}"
             }

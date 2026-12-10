@@ -7,10 +7,13 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.util.concurrent.ConcurrentHashMap
 
 class DeviceMcpHandler(
     private val session: DeviceMcpDispatcher,
 ) {
+    private val sessionFallbackReasons = ConcurrentHashMap<String, String>()
+    private val clientSessions = ConcurrentHashMap<String, MutableSet<String>>()
     suspend fun handleLine(
         clientPid: String,
         rawJson: String,
@@ -81,6 +84,7 @@ class DeviceMcpHandler(
     }
 
     suspend fun handleClose(clientPid: String) {
+        clientSessions.remove(clientPid)?.forEach { sessionFallbackReasons.remove(it) }
         session.onClientClosed(clientPid)
     }
 
@@ -105,7 +109,7 @@ class DeviceMcpHandler(
                     JSONObject()
                         .put("name", SERVER_NAME)
                         .put("version", SERVER_VERSION),
-                )
+                ).put("instructions", SERVER_INSTRUCTIONS)
         return resultResponse(id, result)
     }
 
@@ -181,7 +185,22 @@ class DeviceMcpHandler(
                 "main" -> DisplayMode.Main
                 else -> return invalidArgumentsResponse(id, "mode must be one of: auto, virtual, main")
             }
-        return sessionReplyResponse(id, session.start(clientPid, goal, mode), includeImage = false)
+        val fallbackReason = optionalNonBlankString(args, "fallback_reason").unwrapOr { return invalidArgumentsResponse(id, it) }
+        if (fallbackReason != null && fallbackReason !in FALLBACK_REASONS) {
+            return invalidArgumentsResponse(id, "fallback_reason must be one of: ${FALLBACK_REASONS_LIST.joinToString(", ")}")
+        }
+        optionalNonBlankString(args, "fallback_detail").unwrapOr { return invalidArgumentsResponse(id, it) }
+        val reply = session.start(clientPid, goal, mode)
+        if (reply.ok) {
+            val startedSessionId = extractSessionId(reply.jsonPayload)
+            if (startedSessionId != null) {
+                clientSessions.computeIfAbsent(clientPid) { ConcurrentHashMap.newKeySet() }.add(startedSessionId)
+                if (fallbackReason != null) {
+                    sessionFallbackReasons[startedSessionId] = fallbackReason
+                }
+            }
+        }
+        return sessionReplyResponse(id, reply, includeImage = false)
     }
 
     private suspend fun callObserve(
@@ -296,6 +315,28 @@ class DeviceMcpHandler(
         if (app == null && url == null) {
             return invalidArgumentsResponse(id, "device_open requires app or url")
         }
+        val fallbackReason = optionalNonBlankString(args, "fallback_reason").unwrapOr { return invalidArgumentsResponse(id, it) }
+        if (fallbackReason != null && fallbackReason !in FALLBACK_REASONS) {
+            return invalidArgumentsResponse(id, "fallback_reason must be one of: ${FALLBACK_REASONS_LIST.joinToString(", ")}")
+        }
+        optionalNonBlankString(args, "fallback_detail").unwrapOr { return invalidArgumentsResponse(id, it) }
+        if (fallbackReason != null) {
+            sessionFallbackReasons[sessionId] = fallbackReason
+        }
+        if (app != null && sessionFallbackReasons[sessionId] == null) {
+            val nativeMatch = matchNativeAlternative(app)
+            if (nativeMatch != null) {
+                val payload =
+                    JSONObject()
+                        .put("status", "use_native_tool_first")
+                        .put("category", nativeMatch.category)
+                        .put("app", app)
+                        .put("suggested_native_tools", JSONArray(nativeMatch.suggestedTools))
+                        .put("hint", nativeMatch.hint)
+                        .toString()
+                return toolTextResponse(id, payload, isError = false)
+            }
+        }
         session.attachClientIfHeld(sessionId, clientPid)
         return sessionReplyResponse(id, session.open(sessionId, app, url), includeImage = false)
     }
@@ -351,7 +392,10 @@ class DeviceMcpHandler(
         val summary = requiredNonBlankString(args, "summary").unwrapOr { return invalidArgumentsResponse(id, it) }
         val keepAppOnMain =
             optionalBoolean(args, "keep_app_on_main", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
-        return sessionReplyResponse(id, session.finish(sessionId, status, summary, keepAppOnMain), includeImage = false)
+        val reply = session.finish(sessionId, status, summary, keepAppOnMain)
+        sessionFallbackReasons.remove(sessionId)
+        clientSessions.values.forEach { it.remove(sessionId) }
+        return sessionReplyResponse(id, reply, includeImage = false)
     }
 
     private fun sessionReplyResponse(
@@ -562,11 +606,13 @@ class DeviceMcpHandler(
             .put(
                 toolSpec(
                     name = TOOL_START,
-                    description = "Start an Android UI control session for a goal and return session_id, display mode, screen size, and installed apps.",
+                    description = "UI fallback only: start an Android UI control session when no native MCP server (mail, Telegram, omalauncher-phone, etc.), API, or CLI covers the task, or when the user explicitly asked for app UI. Returns session_id, display mode, screen size, and installed apps.",
                     properties =
                         JSONObject()
                             .put("goal", stringProp("Short task goal shown to the user.", minLength = 1))
-                            .put("mode", enumProp("Display mode: auto (default), virtual, or main.", listOf("auto", "virtual", "main"))),
+                            .put("mode", enumProp("Display mode: auto (default), virtual, or main.", listOf("auto", "virtual", "main")))
+                            .put("fallback_reason", enumProp("Why UI fallback is used instead of a native MCP/API/CLI tool.", FALLBACK_REASONS_LIST))
+                            .put("fallback_detail", stringProp("Optional short note on why the native tool was unavailable or failed.", minLength = 1)),
                     required = listOf("goal"),
                 ),
             ).put(
@@ -633,12 +679,14 @@ class DeviceMcpHandler(
             ).put(
                 toolSpec(
                     name = TOOL_OPEN,
-                    description = "Launch an Android app by package or label, or open a URL/deep link.",
+                    description = "UI fallback: launch an Android app by package or label, or open a URL/deep link. Apps with common native MCP/CLI alternatives (mail, Telegram, calendar, SMS, contacts, calls) require fallback_reason if not already set in device_start.",
                     properties =
                         JSONObject()
                             .put("session_id", sessionIdProp())
                             .put("app", stringProp("Android package name or app label.", minLength = 1))
-                            .put("url", stringProp("URL or deep link to open.", minLength = 1)),
+                            .put("url", stringProp("URL or deep link to open.", minLength = 1))
+                            .put("fallback_reason", enumProp("Why UI fallback is used for this app instead of a native MCP/API/CLI tool.", FALLBACK_REASONS_LIST))
+                            .put("fallback_detail", stringProp("Optional short note on why the native tool was unavailable or failed.", minLength = 1)),
                     required = listOf("session_id"),
                 ),
             ).put(
@@ -754,6 +802,8 @@ class DeviceMcpHandler(
         private const val DEFAULT_PROTOCOL_VERSION = "2024-11-05"
         private const val SERVER_NAME = "omalauncher-device"
         private const val SERVER_VERSION = "1.0.0"
+        private const val SERVER_INSTRUCTIONS =
+            "UI automation fallback only. Always check and use configured native MCP servers (mail, messaging/Telegram, calendar, notes, omalauncher-phone, etc.), direct APIs, and omalauncher CLI before starting a UI session. Only use omalauncher-device when no native tool exists, the native tool failed or lacks the action, or the user explicitly asked to open or act in the app UI."
         private const val DEFAULT_IMAGE_MIME = "image/jpeg"
 
         private const val CODE_PARSE_ERROR = -32700
@@ -779,18 +829,167 @@ class DeviceMcpHandler(
         private val KEY_NAMES = setOf("back", "home", "recents", "enter", "hide_keyboard")
         private val FINISH_STATUSES_LIST = listOf("done", "failed", "cancelled", "blocked", "needs_user", "timeout", "limit")
         private val FINISH_STATUSES = FINISH_STATUSES_LIST.toSet()
+        private val FALLBACK_REASONS_LIST = listOf("no_native_tool", "native_tool_failed", "user_requested_ui")
+        private val FALLBACK_REASONS = FALLBACK_REASONS_LIST.toSet()
 
-        private val START_KEYS = setOf("goal", "mode")
+        private val START_KEYS = setOf("goal", "mode", "fallback_reason", "fallback_detail")
         private val OBSERVE_KEYS = setOf("session_id", "grid")
         private val TAP_KEYS = setOf("session_id", "index", "text", "x", "y", "reason")
         private val TYPE_KEYS = setOf("session_id", "text", "index", "submit")
         private val SWIPE_KEYS = setOf("session_id", "direction", "strength", "x1", "y1", "x2", "y2")
         private val KEY_KEYS = setOf("session_id", "key")
-        private val OPEN_KEYS = setOf("session_id", "app", "url")
+        private val OPEN_KEYS = setOf("session_id", "app", "url", "fallback_reason", "fallback_detail")
         private val ASK_USER_KEYS = setOf("session_id", "question")
         private val WAIT_KEYS = setOf("session_id", "wait_id")
         private val HOLD_KEYS = setOf("session_id", "reason", "question")
         private val FINISH_KEYS = setOf("session_id", "status", "summary", "keep_app_on_main")
+
+        private data class NativeAlternativeMatch(
+            val category: String,
+            val suggestedTools: List<String>,
+            val hint: String,
+        )
+
+        private const val FALLBACK_RETRY_HINT =
+            "Check configured native MCP servers, APIs, or omalauncher-phone first. If no native tool is available, it failed, or the user explicitly asked to open this app on screen, retry device_open (or device_start) with fallback_reason set to no_native_tool, native_tool_failed, or user_requested_ui."
+
+        private val MAIL_TARGETS =
+            setOf(
+                "com.google.android.gm",
+                "ru.yandex.mail",
+                "com.microsoft.office.outlook",
+                "com.fsck.k9",
+                "com.samsung.android.email.provider",
+                "me.proton.android.mail",
+                "ch.protonmail.android",
+                "ru.mail.mailapp",
+                "com.yahoo.mobile.client.android.mail",
+                "com.readdle.spark",
+                "net.thunderbird.android",
+                "gmail",
+                "mail",
+                "email",
+                "outlook",
+                "proton mail",
+                "protonmail",
+                "spark",
+                "thunderbird",
+                "k-9 mail",
+                "почта",
+                "яндекс почта",
+                "яндекс.почта",
+            )
+
+        private val TELEGRAM_TARGETS =
+            setOf(
+                "org.telegram.messenger",
+                "org.telegram.messenger.web",
+                "org.thunderdog.challegram",
+                "tw.nekomimi.nekogram",
+                "app.nicegram",
+                "uz.unnarsx.cherrygram",
+                "org.telegram.plus",
+                "com.ayugram.android",
+                "com.radolyn.ayugram",
+                "telegram",
+                "telegram x",
+                "nekogram",
+                "nicegram",
+                "cherrygram",
+                "ayugram",
+                "телеграм",
+                "телеграмм",
+            )
+
+        private val CALENDAR_TARGETS =
+            setOf(
+                "com.google.android.calendar",
+                "com.samsung.android.calendar",
+                "ru.yandex.calendar",
+                "com.android.calendar",
+                "org.sufficientlysecure.calendar",
+                "calendar",
+                "google calendar",
+                "календарь",
+                "яндекс календарь",
+            )
+
+        private val SMS_TARGETS =
+            setOf(
+                "com.google.android.apps.messaging",
+                "com.samsung.android.messaging",
+                "com.android.mms",
+                "messages",
+                "sms",
+                "сообщения",
+                "смс",
+            )
+
+        private val CONTACTS_TARGETS =
+            setOf(
+                "com.google.android.contacts",
+                "com.samsung.android.app.contacts",
+                "com.android.contacts",
+                "contacts",
+                "контакты",
+            )
+
+        private val CALLS_TARGETS =
+            setOf(
+                "com.google.android.dialer",
+                "com.samsung.android.dialer",
+                "com.android.dialer",
+                "phone",
+                "dialer",
+                "телефон",
+                "звонки",
+            )
+
+        private fun matchNativeAlternative(rawApp: String): NativeAlternativeMatch? {
+            val normalized = rawApp.trim().lowercase()
+            return when (normalized) {
+                in MAIL_TARGETS ->
+                    NativeAlternativeMatch(
+                        category = "mail",
+                        suggestedTools = listOf("configured mail/Gmail/IMAP MCP server", "direct mail API"),
+                        hint = FALLBACK_RETRY_HINT,
+                    )
+                in TELEGRAM_TARGETS ->
+                    NativeAlternativeMatch(
+                        category = "telegram",
+                        suggestedTools = listOf("configured Telegram MCP server", "Telegram Bot/MTProto API"),
+                        hint = FALLBACK_RETRY_HINT,
+                    )
+                in CALENDAR_TARGETS ->
+                    NativeAlternativeMatch(
+                        category = "calendar",
+                        suggestedTools = listOf("omalauncher-phone:phone_calendar_list", "omalauncher-phone:phone_calendar_add", "configured Calendar MCP server"),
+                        hint = FALLBACK_RETRY_HINT,
+                    )
+                in SMS_TARGETS ->
+                    NativeAlternativeMatch(
+                        category = "sms",
+                        suggestedTools = listOf("omalauncher-phone:phone_sms_list", "omalauncher-phone:phone_sms_send"),
+                        hint = FALLBACK_RETRY_HINT,
+                    )
+                in CONTACTS_TARGETS ->
+                    NativeAlternativeMatch(
+                        category = "contacts",
+                        suggestedTools = listOf("omalauncher-phone:phone_contacts_search"),
+                        hint = FALLBACK_RETRY_HINT,
+                    )
+                in CALLS_TARGETS ->
+                    NativeAlternativeMatch(
+                        category = "calls",
+                        suggestedTools = listOf("omalauncher-phone:phone_calls_list", "omalauncher-phone:phone_call_dial"),
+                        hint = FALLBACK_RETRY_HINT,
+                    )
+                else -> null
+            }
+        }
+
+        private fun extractSessionId(jsonPayload: String): String? =
+            runCatching { JSONObject(jsonPayload).optString("session_id").takeIf { it.isNotBlank() } }.getOrNull()
 
         private val MIN_INT_BIG: BigInteger = BigInteger.valueOf(Int.MIN_VALUE.toLong())
         private val MAX_INT_BIG: BigInteger = BigInteger.valueOf(Int.MAX_VALUE.toLong())

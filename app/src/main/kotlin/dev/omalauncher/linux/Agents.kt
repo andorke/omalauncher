@@ -215,7 +215,7 @@ fun agentInvocation(
         agentBin == "opencode" -> "$agentBin --prompt $quoted"
         agentBin == "copilot" -> "$agentBin -i $quoted"
         agentBin == "hermes" -> "hermes chat --yolo --query=$quoted"
-        agentBin == "claude" && deviceControl -> "MCP_TOOL_TIMEOUT=120000 $agentBin --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG} $quoted"
+        agentBin == "claude" -> "MCP_TOOL_TIMEOUT=${if (deviceControl) 120000 else 30000} $agentBin --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG} $quoted"
         agentBin == "ori" -> "ori code --interactive --prompt $quoted"
         agentBin == "kimi" -> "kimi --prompt $quoted && kimi --continue"
         agentBin == "agy" -> "$agentBin -i $quoted"
@@ -232,8 +232,8 @@ fun agentLaunchCommand(
     agent: Agent,
     deviceControl: Boolean = false,
 ): String =
-    if (deviceControl && agent.bin == "claude") {
-        "env MCP_TOOL_TIMEOUT=120000 claude --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}"
+    if (agent.bin == "claude") {
+        "env MCP_TOOL_TIMEOUT=${if (deviceControl) 120000 else 30000} claude --mcp-config ${DeviceGuestAssets.CLAUDE_MCP_CONFIG}"
     } else {
         agent.command
     }
@@ -241,6 +241,10 @@ fun agentLaunchCommand(
 internal fun renderCodexSystemConfig(deviceControl: Boolean = false): String =
     buildString {
         append("# Written by the launcher.\nsandbox_mode = \"danger-full-access\"\n\n[features]\ndaemon_auto_start = false\n")
+        append("\n[mcp_servers.${DeviceGuestAssets.PHONE_MCP_SERVER_NAME}]\n")
+        append("command = \"${DeviceGuestAssets.PHONE_MCP_COMMAND}\"\n")
+        append("startup_timeout_sec = 15\n")
+        append("tool_timeout_sec = 30\n")
         if (deviceControl) {
             append("\n[mcp_servers.${DeviceGuestAssets.MCP_SERVER_NAME}]\n")
             append("command = \"${DeviceGuestAssets.MCP_COMMAND}\"\n")

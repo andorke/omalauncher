@@ -1193,6 +1193,10 @@ class WidgetEngine(
 
             ## Телефон
 
+            Нативные данные и действия телефона доступны через встроенный MCP-сервер `omalauncher-phone` (`phone_calendar_*`,
+            `phone_notifications_*`, `phone_sms_*`, `phone_calls_*`, `phone_contacts_*`, `phone_clipboard_*`,
+            `phone_device_status`, `phone_apps_list`, `phone_files_*`, `phone_control`, `phone_open_url`, `phone_notify`) —
+            используй его и подключённые пользовательские MCP-серверы (почта, мессенджеры, заметки и др.) в первую очередь.
             Команды доступа к телефону (выводят JSON; подробнее `omalauncher --help`): `omalauncher location`,
             `omalauncher calendar [days | add <title> <start> <end> [location]]`, `omalauncher airpods`, `omalauncher battery`,
             `omalauncher apps`, `omalauncher launch <package>`, `omalauncher url <uri>`,
@@ -1235,12 +1239,13 @@ class WidgetEngine(
 
         private val DEVICE_CONTROL_GUIDE =
             "\n## Управление Android-приложениями\n\n" +
-                "Чтобы взаимодействовать с экраном и Android-приложениями (открывать приложения, искать, заполнять формы, нажимать кнопки), " +
-                "всегда используй скилл `android-device-control` и делегируй задачу субагенту `android-operator` (он имеет приоритет над `omalauncher ui` и старыми CLI-агентами). " +
-                "Запускай его в `mode=\"auto\"` (виртуальный экран по умолчанию — телефон пользователя остаётся свободным; поддерживается до 3 параллельных виртуальных экранов одновременно; если готовый экран приложения нужно оставить у пользователя перед глазами, завершай через `device_finish(..., keep_app_on_main=true)` вместо старта в `mode=\"main\"`). " +
+                "Приоритет инструментов: 1) сначала нативные MCP-серверы и прямые API (почта Gmail/Яндекс/IMAP, Telegram API/MCP, мессенджеры, календарь, заметки, трекеры и встроенный `omalauncher-phone` MCP), " +
+                "2) затем прямые CLI-команды `omalauncher`, " +
+                "3) и только как fallback — управление экраном через скилл `android-device-control` и субагента `android-operator` (когда нативного инструмента нет, он вернул ошибку/не умеет действие или пользователь прямо попросил открыть приложение на экране; он имеет приоритет над `omalauncher ui` и старыми CLI-агентами). " +
+                "При переходе в fallback для почты, Telegram, календаря, SMS, контактов или заметок явно передавай `fallback_reason` (`no_native_tool`, `native_tool_failed`, `user_requested_ui`). " +
+                "Запускай `android-operator` в `mode=\"auto\"` (виртуальный экран по умолчанию — телефон пользователя остаётся свободным; поддерживается до 3 параллельных виртуальных экранов одновременно; если готовый экран приложения нужно оставить у пользователя перед глазами, завершай через `device_finish(..., keep_app_on_main=true)` вместо старта в `mode=\"main\"`). " +
                 "Если `android-operator` или `omalauncher ui` вернул `accessibility_disabled`, сначала включи `dev.omalauncher/.system.PhoneControlService` через `omalauncher shell` (Shizuku), сохранив остальные сервисы в `enabled_accessibility_services` (точная команда — в скилле `android-device-control`), подожди 1 секунду и повтори вызов. " +
-                "Если субагент вернул вопрос/уточнение и удержал виртуальный экран (`held`), спроси пользователя в чате и после ответа снова вызови `android-operator` — он автоматически продолжит ту же живую сессию без перезапуска приложения. " +
-                "Для любых задач с Telegram (чтение/поиск сообщений, отправка текста или медиа, каналы) в первую очередь используй Telegram API (Bot API, MTProto/Telethon, локальные CLI/MCP-инструменты), а НЕ приложение Telegram через UI — открывать приложение Telegram через `android-operator` допустимо только если через API сделать это невозможно или нет других вариантов.\n\n" +
+                "Если субагент вернул вопрос/уточнение и удержал виртуальный экран (`held`), спроси пользователя в чате и после ответа снова вызови `android-operator` — он автоматически продолжит ту же живую сессию без перезапуска приложения.\n\n" +
                 "Сноска для низкоуровневых скриптов и виджетов: CLI `omalauncher ui <tree|tap|click|text|swipe|key|wait>` оставлен для " +
                 "обратной совместимости скриптов (при активной сессии `android-operator` мутирующие команды `omalauncher ui` возвращают `busy`).\n"
 

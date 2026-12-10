@@ -1,5 +1,6 @@
 package dev.omalauncher.linux
 
+import dev.omalauncher.voice.VOICE_PROMPT
 import dev.omalauncher.widgets.BuildLimits
 import dev.omalauncher.widgets.WidgetEngine
 import org.json.JSONObject
@@ -11,11 +12,30 @@ import java.io.File
 
 class DeviceGuestAssetsTest {
     @Test
-    fun playBuildEmitsZeroGuestDeviceFilesAndNoClaudeMcpFlag() {
-        assertTrue(DeviceGuestAssets.paths(available = false).isEmpty())
-        assertFalse("--mcp-config" in agentInvocation("claude", "hi", readOnly = false, deviceControl = false))
-        assertFalse("MCP_TOOL_TIMEOUT" in agentInvocation("claude", "hi", readOnly = false, deviceControl = false))
-        assertFalse("omalauncher-device" in renderCodexSystemConfig(deviceControl = false))
+    fun playBuildEmitsOnlyPhoneMcpAndOmitsDeviceControlFiles() {
+        val playPaths = DeviceGuestAssets.paths(available = false)
+        assertEquals(
+            setOf(
+                ".gemini/config/plugins/omalauncher-phone/plugin.json",
+                ".gemini/config/plugins/omalauncher-phone/mcp_config.json",
+                "/etc/omalauncher/mcp.json",
+            ),
+            playPaths,
+        )
+        assertFalse(playPaths.any { "omalauncher-device" in it || "android-operator" in it || "android-device-control" in it })
+
+        val claudePlay = agentInvocation("claude", "hi", readOnly = false, deviceControl = false)
+        assertTrue("--mcp-config /etc/omalauncher/mcp.json" in claudePlay)
+        assertTrue("MCP_TOOL_TIMEOUT=30000" in claudePlay)
+        assertFalse("--strict-mcp-config" in claudePlay)
+
+        val claudePlayConfig = JSONObject(DeviceGuestAssets.renderClaudeMcpConfigJson(deviceControl = false)).getJSONObject("mcpServers")
+        assertTrue(claudePlayConfig.has("omalauncher-phone"))
+        assertFalse(claudePlayConfig.has("omalauncher-device"))
+
+        val codexPlay = renderCodexSystemConfig(deviceControl = false)
+        assertTrue("[mcp_servers.omalauncher-phone]" in codexPlay)
+        assertFalse("omalauncher-device" in codexPlay)
     }
 
     @Test
@@ -37,33 +57,39 @@ class DeviceGuestAssetsTest {
     fun fossClaudeInvocationPassesMcpConfigAndTimeoutWhenWritable() {
         val cmd = agentInvocation("claude", "--check", readOnly = false, deviceControl = true)
         assertTrue("MCP_TOOL_TIMEOUT=120000" in cmd)
-        assertTrue("--mcp-config /etc/omalauncher/device-mcp.json" in cmd)
+        assertTrue("--mcp-config /etc/omalauncher/mcp.json" in cmd)
+        assertFalse("--strict-mcp-config" in cmd)
         assertFalse("OMALAUNCHER_DEVICE_READONLY=1" in cmd)
         assertTrue("' --check'" in cmd)
 
         val claude = AGENTS.first { it.bin == "claude" }
         val agy = AGENTS.first { it.bin == "agy" }
         assertEquals(
-            "env MCP_TOOL_TIMEOUT=120000 claude --mcp-config /etc/omalauncher/device-mcp.json",
+            "env MCP_TOOL_TIMEOUT=120000 claude --mcp-config /etc/omalauncher/mcp.json",
             agentLaunchCommand(claude, deviceControl = true),
         )
-        assertEquals("claude", agentLaunchCommand(claude, deviceControl = false))
+        assertEquals(
+            "env MCP_TOOL_TIMEOUT=30000 claude --mcp-config /etc/omalauncher/mcp.json",
+            agentLaunchCommand(claude, deviceControl = false),
+        )
         assertEquals("agy", agentLaunchCommand(agy, deviceControl = true))
     }
 
     @Test
     fun fossBuildEmitsAllThreeHarnessConfigsWithoutTouchingUserConfigs() {
         val paths = DeviceGuestAssets.paths(available = true)
+        assertTrue(".gemini/config/plugins/omalauncher-phone/plugin.json" in paths)
+        assertTrue(".gemini/config/plugins/omalauncher-phone/mcp_config.json" in paths)
         assertTrue(".gemini/config/plugins/omalauncher-device/plugin.json" in paths)
         assertTrue(".gemini/config/plugins/omalauncher-device/mcp_config.json" in paths)
         assertTrue(".gemini/config/plugins/omalauncher-device/skills/android-device-control/SKILL.md" in paths)
         assertTrue(".gemini/config/agents/android-operator.md" in paths)
         assertTrue(".codex/skills/android-device-control/SKILL.md" in paths)
         assertTrue(".codex/agents/android-operator.toml" in paths)
-        assertTrue("/etc/omalauncher/device-mcp.json" in paths)
+        assertTrue("/etc/omalauncher/mcp.json" in paths)
         assertTrue(".claude/skills/android-device-control/SKILL.md" in paths)
         assertTrue(".claude/agents/android-operator.md" in paths)
-        assertEquals(9, paths.size)
+        assertEquals(11, paths.size)
 
         assertFalse(".gemini/config/mcp_config.json" in paths)
         assertFalse(".codex/config.toml" in paths)
@@ -71,13 +97,16 @@ class DeviceGuestAssetsTest {
     }
 
     @Test
-    fun codexSystemConfigIncludesDeviceMcpOnlyWhenEnabled() {
+    fun codexSystemConfigIncludesPhoneAlwaysAndDeviceOnlyWhenEnabled() {
         val disabled = renderCodexSystemConfig(deviceControl = false)
         assertTrue("sandbox_mode = \"danger-full-access\"" in disabled)
         assertTrue("daemon_auto_start = false" in disabled)
+        assertTrue("[mcp_servers.omalauncher-phone]" in disabled)
+        assertTrue("command = \"/usr/local/bin/omalauncher-phone-mcp\"" in disabled)
         assertFalse("[mcp_servers.omalauncher-device]" in disabled)
 
         val enabled = renderCodexSystemConfig(deviceControl = true)
+        assertTrue("[mcp_servers.omalauncher-phone]" in enabled)
         assertTrue("[mcp_servers.omalauncher-device]" in enabled)
         assertTrue("command = \"/usr/local/bin/omalauncher-device-mcp\"" in enabled)
         assertTrue("startup_timeout_sec = 15" in enabled)
@@ -93,10 +122,16 @@ class DeviceGuestAssetsTest {
         assertTrue("dev.omalauncher/.system.PhoneControlService" in skill)
         assertTrue("enabled_accessibility_services" in skill)
         assertTrue("Telegram API" in skill)
+        assertTrue("omalauncher-phone" in skill)
+        assertTrue("fallback_reason" in skill)
+        assertTrue("Gmail" in skill)
         assertTrue(skill.lines().size in 15..55)
 
         val operator = File("src/main/assets/device-control/android-operator.md").readText()
         assertTrue("Telegram API" in operator)
+        assertTrue("omalauncher-phone" in operator)
+        assertTrue("use_native_mcp_first" in operator)
+        assertTrue("fallback_reason" in operator)
         assertTrue("device_start" in operator)
         assertTrue("accessibility_disabled" in operator)
         assertTrue("device_observe" in operator)
@@ -114,6 +149,17 @@ class DeviceGuestAssetsTest {
         assertTrue("stopped_by_user" in operator)
         assertTrue("device_finish" in operator)
         assertTrue("<device_state>" in operator)
+
+        val phonePluginJson = JSONObject(DeviceGuestAssets.renderPhonePluginJson())
+        assertEquals("omalauncher-phone", phonePluginJson.getString("name"))
+
+        val phoneMcpJson = JSONObject(DeviceGuestAssets.renderPhoneMcpConfigJson())
+        val phoneServer = phoneMcpJson.getJSONObject("mcpServers").getJSONObject("omalauncher-phone")
+        assertEquals("/usr/local/bin/omalauncher-phone-mcp", phoneServer.getString("command"))
+
+        val claudeFossServers = JSONObject(DeviceGuestAssets.renderClaudeMcpConfigJson(deviceControl = true)).getJSONObject("mcpServers")
+        assertEquals("/usr/local/bin/omalauncher-phone-mcp", claudeFossServers.getJSONObject("omalauncher-phone").getString("command"))
+        assertEquals("/usr/local/bin/omalauncher-device-mcp", claudeFossServers.getJSONObject("omalauncher-device").getString("command"))
 
         val pluginJson = JSONObject(DeviceGuestAssets.renderPluginJson())
         assertEquals("omalauncher-device", pluginJson.getString("name"))
@@ -162,15 +208,22 @@ class DeviceGuestAssetsTest {
     }
 
     @Test
-    fun widgetEngineGuidePointsToSkillWhenDeviceControlAvailable() {
+    fun widgetEngineGuideAndVoicePromptPrioritizeNativeMcpBeforeDeviceControl() {
         val fossLimits = BuildLimits(readsTexts = true, readsCallLog = true)
         val withDc = WidgetEngine.agentGuide(fossLimits, deviceControlAvailable = true)
         val withoutDc = WidgetEngine.agentGuide(fossLimits, deviceControlAvailable = false)
 
+        assertTrue("omalauncher-phone" in withDc)
+        assertTrue("omalauncher-phone" in withoutDc)
         assertTrue("android-device-control" in withDc)
         assertTrue("android-operator" in withDc)
+        assertTrue("fallback_reason" in withDc)
         assertTrue("omalauncher ui" in withDc)
         assertFalse("android-device-control" in withoutDc)
         assertFalse("android-operator" in withoutDc)
+
+        assertTrue("omalauncher-phone" in VOICE_PROMPT)
+        assertTrue("device_control" in VOICE_PROMPT)
+        assertTrue("MCP" in VOICE_PROMPT)
     }
 }

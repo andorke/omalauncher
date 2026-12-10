@@ -95,6 +95,7 @@ class PhoneBridge(
     private val inbox = File(proot.runtimeDir, "phone")
     private val phoneControl = PhoneControlHost(context)
     private val shizuku = ShizukuHost(context)
+    private val phoneMcp = PhoneMcpHandler { executeCommand(it) }
     private var observer: FileObserver? = null
 
     fun managed(): List<Managed> {
@@ -106,6 +107,7 @@ class PhoneBridge(
                 Managed.text(File(bin, OLD_COMMAND), Policy.Owned, executable = true) {
                     "#!/bin/sh\n# omalauncher: phone was the name of omalauncher until 0.20\nexec $COMMAND \"$@\"\n"
                 },
+                Managed.asset(context, PHONE_MCP_SCRIPT, File(bin, PHONE_MCP_COMMAND), Policy.Owned, executable = true),
             )
         if (shouldInstallDeviceMcp(deviceControl)) {
             files += Managed.asset(context, DEVICE_MCP_SCRIPT, File(bin, DEVICE_MCP_COMMAND), Policy.Owned, executable = true)
@@ -157,41 +159,10 @@ class PhoneBridge(
         val reply =
             try {
                 when (args[0]) {
-                    "location" -> location()
-                    "calendar" -> calendar(args.drop(1))
-                    "battery" -> battery()
-                    "apps" -> apps()
-                    "launch" -> launchApp(args.getOrNull(1).orEmpty())
-                    "url" -> openUrl(args.getOrNull(1).orEmpty())
-                    "notifications" -> notifications(args.drop(1))
-                    "sms" -> sms(args.drop(1))
-                    "calls" -> calls(args.drop(1))
-                    "contacts" -> withContext(Dispatchers.IO) { contacts(args.drop(1).joinToString(" ").trim()) }
-                    "clipboard" -> clipboard(args.drop(1))
-                    "media" -> media(args.getOrNull(1))
-                    "volume" -> volume(args.drop(1))
-                    "modes" -> modes(args.drop(1))
-                    "mascot" -> mascot(args.drop(1))
-                    "alarm" -> alarm()
-                    "system" -> systemInfo()
-                    "ui" -> phoneControl.handle(args.drop(1))
-                    "shell" -> shizuku.exec(args.drop(1).joinToString(" "))
-                    "proxy" -> proxy(args.getOrNull(1))
-                    "share" -> share(args.drop(1).filter { it.isNotEmpty() })
-                    "version" -> Answer.Ok(Obj(mapOf("version" to Str(BuildConfig.VERSION_NAME), "versionCode" to Num(BuildConfig.VERSION_CODE.toDouble()), "commands" to Lst(COMMANDS.map(::Str)))))
-                    "notify" -> notify(args.getOrNull(1).orEmpty(), args.getOrNull(2)?.takeIf { it.isNotEmpty() })
-                    "airpods" -> airpods(args.getOrNull(1)?.takeIf { it.isNotEmpty() }, args.getOrNull(2))
-                    "folders" -> withContext(Dispatchers.IO) { folders() }
-                    "ls" -> withContext(Dispatchers.IO) { ls(args.getOrNull(1).orEmpty()) }
-                    "get" -> withContext(Dispatchers.IO) { get(args.drop(1)) }
-                    "put" -> withContext(Dispatchers.IO) { put(args.drop(1)) }
-                    "pick" -> pick(args.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: Proot.GUEST_DOWNLOADS)
-                    "link" -> link().handle(args.drop(1), deviceSync())
-                    "devices" -> link().devices(args.drop(1), deviceSync())
-                    "tasks" -> assistantTasks()?.handle(args.drop(1)) ?: Answer.Error("tasks bridge unavailable")
+                    "phone-mcp" -> withContext(Dispatchers.IO) { handlePhoneMcp(phoneMcp, args.drop(1)) }
                     "device-mcp" -> withContext(Dispatchers.IO) { handleDeviceMcp(deviceControl, args.drop(1)) }
                     "device-mcp-close" -> withContext(Dispatchers.IO) { handleDeviceMcpClose(deviceControl, args.drop(1)) }
-                    else -> Answer.Usage("unknown command '${args[0]}'")
+                    else -> executeCommand(args)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "phone ${args[0]} failed", e)
@@ -202,6 +173,43 @@ class PhoneBridge(
             if (File(inbox, "$id.ack").exists()) runCatching { writeAtomically(File(inbox, "$id.done"), (text + "\n").toByteArray()) }
         }
     }
+
+    internal suspend fun executeCommand(args: List<String>): Answer =
+        when (args[0]) {
+            "location" -> location()
+            "calendar" -> calendar(args.drop(1))
+            "battery" -> battery()
+            "apps" -> apps()
+            "launch" -> launchApp(args.getOrNull(1).orEmpty())
+            "url" -> openUrl(args.getOrNull(1).orEmpty())
+            "notifications" -> notifications(args.drop(1))
+            "sms" -> sms(args.drop(1))
+            "calls" -> calls(args.drop(1))
+            "contacts" -> withContext(Dispatchers.IO) { contacts(args.drop(1).joinToString(" ").trim()) }
+            "clipboard" -> clipboard(args.drop(1))
+            "media" -> media(args.getOrNull(1))
+            "volume" -> volume(args.drop(1))
+            "modes" -> modes(args.drop(1))
+            "mascot" -> mascot(args.drop(1))
+            "alarm" -> alarm()
+            "system" -> systemInfo()
+            "ui" -> phoneControl.handle(args.drop(1))
+            "shell" -> shizuku.exec(args.drop(1).joinToString(" "))
+            "proxy" -> proxy(args.getOrNull(1))
+            "share" -> share(args.drop(1).filter { it.isNotEmpty() })
+            "version" -> Answer.Ok(Obj(mapOf("version" to Str(BuildConfig.VERSION_NAME), "versionCode" to Num(BuildConfig.VERSION_CODE.toDouble()), "commands" to Lst(COMMANDS.map(::Str)))))
+            "notify" -> notify(args.getOrNull(1).orEmpty(), args.getOrNull(2)?.takeIf { it.isNotEmpty() })
+            "airpods" -> airpods(args.getOrNull(1)?.takeIf { it.isNotEmpty() }, args.getOrNull(2))
+            "folders" -> withContext(Dispatchers.IO) { folders() }
+            "ls" -> withContext(Dispatchers.IO) { ls(args.getOrNull(1).orEmpty()) }
+            "get" -> withContext(Dispatchers.IO) { get(args.drop(1)) }
+            "put" -> withContext(Dispatchers.IO) { put(args.drop(1)) }
+            "pick" -> pick(args.getOrNull(1)?.takeIf { it.isNotEmpty() } ?: Proot.GUEST_DOWNLOADS)
+            "link" -> link().handle(args.drop(1), deviceSync())
+            "devices" -> link().devices(args.drop(1), deviceSync())
+            "tasks" -> assistantTasks()?.handle(args.drop(1)) ?: Answer.Error("tasks bridge unavailable")
+            else -> Answer.Usage("unknown command '${args[0]}'")
+        }
 
     private suspend fun location(): Answer {
         location.recheck()
@@ -692,6 +700,8 @@ class PhoneBridge(
         const val COMMAND = "omalauncher"
         const val OLD_COMMAND = "phone"
         const val SCRIPT = "$COMMAND.sh"
+        const val PHONE_MCP_COMMAND = "omalauncher-phone-mcp"
+        const val PHONE_MCP_SCRIPT = "$PHONE_MCP_COMMAND.sh"
         const val DEVICE_MCP_COMMAND = "omalauncher-device-mcp"
         const val DEVICE_MCP_SCRIPT = "$DEVICE_MCP_COMMAND.sh"
         val COMMANDS =
@@ -751,6 +761,17 @@ class PhoneBridge(
                 "1", "true", "yes", "on" -> true
                 else -> false
             }
+
+        suspend fun handlePhoneMcp(
+            handler: PhoneMcpHandler,
+            args: List<String>,
+        ): Answer {
+            if (args.size != 3 || args[0].isBlank()) {
+                return Answer.Usage("phone-mcp <pid> <readonly> <json>")
+            }
+            val reply = handler.handleLine(args[0], args[2], parseReadOnlyFlag(args[1]))
+            return if (reply.isNullOrEmpty()) Answer.Ok(null) else Answer.Raw(reply)
+        }
 
         suspend fun handleDeviceMcp(
             host: DeviceControlHost?,

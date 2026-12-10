@@ -13,7 +13,7 @@ class AgentLinkDeviceControlTest {
         val link = ClaudeLink(sent::add, deviceControl = true)
         val cmd = link.command(null)
         assertFalse(",Agent" in cmd)
-        assertTrue("--mcp-config /etc/omalauncher/device-mcp.json" in cmd)
+        assertTrue("--mcp-config /etc/omalauncher/mcp.json" in cmd)
         assertTrue("MCP_TOOL_TIMEOUT=120000" in cmd)
 
         val ev1 =
@@ -103,11 +103,11 @@ class AgentLinkDeviceControlTest {
     }
 
     @Test
-    fun claudeLinkWhenDisabledOmitsMcpConfigAndAsksForDeviceMcp() {
+    fun claudeLinkWhenDeviceControlDisabledKeepsPhoneMcpAndAsksForDeviceMcp() {
         val sent = mutableListOf<String>()
         val link = ClaudeLink(sent::add, deviceControl = false)
-        assertFalse("--mcp-config" in link.command(null))
-        assertFalse("MCP_TOOL_TIMEOUT" in link.command(null))
+        assertTrue("--mcp-config /etc/omalauncher/mcp.json" in link.command(null))
+        assertTrue("MCP_TOOL_TIMEOUT=30000" in link.command(null))
         val ev =
             link.read(
                 """{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__omalauncher-device__device_start","input":{"goal":"test"}}}""",
@@ -118,30 +118,41 @@ class AgentLinkDeviceControlTest {
     }
 
     @Test
-    fun acpLinkPassesDeviceMcpServerInSessionNewAndLoadOnlyWhenEnabled() {
+    fun acpLinkPassesPhoneMcpAlwaysAndDeviceMcpOnlyWhenEnabled() {
         val enabledSent = mutableListOf<JSONObject>()
         val enabled = AcpLink({ enabledSent += JSONObject(it) }, "agy acp", deviceControl = true)
         enabled.open(null)
         enabled.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
         val newParams = enabledSent.last().getJSONObject("params")
         val servers = newParams.getJSONArray("mcpServers")
-        assertEquals(1, servers.length())
-        assertEquals("omalauncher-device", servers.getJSONObject(0).getString("name"))
-        assertEquals("/usr/local/bin/omalauncher-device-mcp", servers.getJSONObject(0).getString("command"))
+        assertEquals(2, servers.length())
+        assertEquals("omalauncher-phone", servers.getJSONObject(0).getString("name"))
+        assertEquals("/usr/local/bin/omalauncher-phone-mcp", servers.getJSONObject(0).getString("command"))
+        assertEquals("omalauncher-device", servers.getJSONObject(1).getString("name"))
+        assertEquals("/usr/local/bin/omalauncher-device-mcp", servers.getJSONObject(1).getString("command"))
 
         val resumeSent = mutableListOf<JSONObject>()
         val resuming = AcpLink({ resumeSent += JSONObject(it) }, "agy acp", deviceControl = true)
         resuming.open("s-prev")
         resuming.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
         val loadServers = resumeSent.last().getJSONObject("params").getJSONArray("mcpServers")
-        assertEquals(1, loadServers.length())
-        assertEquals("omalauncher-device", loadServers.getJSONObject(0).getString("name"))
+        assertEquals(2, loadServers.length())
+        assertEquals("omalauncher-phone", loadServers.getJSONObject(0).getString("name"))
+        assertEquals("omalauncher-device", loadServers.getJSONObject(1).getString("name"))
 
-        val disabledSent = mutableListOf<JSONObject>()
-        val disabled = AcpLink({ disabledSent += JSONObject(it) }, "agy acp", deviceControl = false)
-        disabled.open(null)
-        disabled.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
-        assertEquals(0, disabledSent.last().getJSONObject("params").getJSONArray("mcpServers").length())
+        val playSent = mutableListOf<JSONObject>()
+        val play = AcpLink({ playSent += JSONObject(it) }, "agy acp", deviceControl = false)
+        play.open(null)
+        play.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        val playServers = playSent.last().getJSONObject("params").getJSONArray("mcpServers")
+        assertEquals(1, playServers.length())
+        assertEquals("omalauncher-phone", playServers.getJSONObject(0).getString("name"))
+
+        val noneSent = mutableListOf<JSONObject>()
+        val none = AcpLink({ noneSent += JSONObject(it) }, "agy acp", deviceControl = false, phoneMcp = false)
+        none.open(null)
+        none.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        assertEquals(0, noneSent.last().getJSONObject("params").getJSONArray("mcpServers").length())
     }
 
     @Test
@@ -476,16 +487,18 @@ class AgentLinkDeviceControlTest {
     @Test
     fun voiceLinkPassesDeviceControlFlagToSupportedHarnesses() {
         val claude = voiceLink("claude", {}, deviceControl = true) as ClaudeLink
-        assertTrue("--mcp-config /etc/omalauncher/device-mcp.json" in claude.command(null))
+        assertTrue("--mcp-config /etc/omalauncher/mcp.json" in claude.command(null))
+        assertTrue("MCP_TOOL_TIMEOUT=120000" in claude.command(null))
 
         val claudeOff = voiceLink("claude", {}, deviceControl = false) as ClaudeLink
-        assertFalse("--mcp-config" in claudeOff.command(null))
+        assertTrue("--mcp-config /etc/omalauncher/mcp.json" in claudeOff.command(null))
+        assertTrue("MCP_TOOL_TIMEOUT=30000" in claudeOff.command(null))
 
         val agyOut = mutableListOf<JSONObject>()
         val agy = voiceLink("agy", { agyOut += JSONObject(it) }, deviceControl = true) as AcpLink
         agy.open(null)
         agy.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
-        assertEquals(1, agyOut.last().getJSONObject("params").getJSONArray("mcpServers").length())
+        assertEquals(2, agyOut.last().getJSONObject("params").getJSONArray("mcpServers").length())
 
         val codexOut = mutableListOf<JSONObject>()
         val codex = voiceLink("codex", { codexOut += JSONObject(it) }, deviceControl = true) as CodexLink
@@ -495,5 +508,49 @@ class AgentLinkDeviceControlTest {
             ).isEmpty(),
         )
         assertEquals("accept", codexOut.last().getJSONObject("result").getString("action"))
+    }
+
+    @Test
+    fun phoneMcpToolsSplitReadOnlySafeApprovalFromMutatingAndStayOutsideDeviceControlDomain() {
+        val claudeRead = Steps.label("mcp__omalauncher-phone__phone_calendar_list", JSONObject())
+        val claudeSearch = Steps.label("mcp__omalauncher-phone__phone_contacts_search", JSONObject())
+        val claudeWrite = Steps.label("mcp__omalauncher-phone__phone_sms_send", JSONObject())
+        assertEquals(Act.Verb.Read, claudeRead.verb)
+        assertEquals(Act.Verb.Search, claudeSearch.verb)
+        assertEquals(Act.Verb.Tool, claudeWrite.verb)
+
+        assertTrue(ApprovalMode.Safe.allowsAutomatically(claudeRead))
+        assertTrue(ApprovalMode.Safe.allowsAutomatically(claudeSearch))
+        assertFalse(ApprovalMode.Safe.allowsAutomatically(claudeWrite))
+        assertFalse(ApprovalMode.Ask.allowsAutomatically(claudeRead))
+        assertTrue(ApprovalMode.Auto.allowsAutomatically(claudeWrite))
+
+        val acpRead = Steps.acpLabel(JSONObject("""{"name":"omalauncher-phone:phone_notifications_list","kind":"other","title":"phone_notifications_list"}"""))
+        val acpWrite = Steps.acpLabel(JSONObject("""{"name":"omalauncher-phone:phone_call_dial","kind":"other","title":"phone_call_dial"}"""))
+        assertEquals(Act.Verb.Read, acpRead.verb)
+        assertEquals(Act.Verb.Tool, acpWrite.verb)
+
+        val codex = CodexLink({}, deviceControl = true)
+        val codexReadAsk =
+            codex.read(
+                """{"id":5,"method":"item/mcpToolCall/requestApproval","params":{"server":"omalauncher-phone","tool":"phone_sms_list"}}""",
+            ).single() as LinkEvent.Ask
+        assertEquals(Act.Verb.Read, codexReadAsk.act.verb)
+        val codexWriteAsk =
+            codex.read(
+                """{"id":6,"method":"item/mcpToolCall/requestApproval","params":{"server":"omalauncher-phone","tool":"phone_sms_send"}}""",
+            ).single() as LinkEvent.Ask
+        assertEquals(Act.Verb.Tool, codexWriteAsk.act.verb)
+
+        val claude = ClaudeLink({}, deviceControl = true)
+        val claudePhoneWriteEv =
+            claude.read(
+                """{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","tool_name":"mcp__omalauncher-phone__phone_sms_send","input":{"to":"123","text":"hi"}}}""",
+            )
+        assertEquals(1, claudePhoneWriteEv.size)
+        assertTrue(claudePhoneWriteEv[0] is LinkEvent.Ask)
+
+        val phoneStep = LinkEvent.Step(claudeRead, detail = "mcp__omalauncher-phone__phone_calendar_list")
+        assertEquals(TurnStepDomain.Other, classifyTurnStep(phoneStep, insideDeviceControlSubtask = false))
     }
 }
