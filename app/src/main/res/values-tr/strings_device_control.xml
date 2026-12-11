@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">klavye gizleniyor</string>
     <string name="device_control_bubble_subtitles_on">işlem altyazılarını göster</string>
     <string name="device_control_bubble_subtitles_off">işlem altyazılarını gizle</string>
+    <string name="device_control_allow_locked">ekran kilitliyken çalış</string>
+    <string name="device_control_allow_locked_desc">sanal ekran görevlerini sürdür ve ekran kapalıyken planlanan görevleri başlat</string>
 </resources>

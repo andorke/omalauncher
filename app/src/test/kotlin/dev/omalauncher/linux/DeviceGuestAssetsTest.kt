@@ -139,6 +139,8 @@ class DeviceGuestAssetsTest {
         assertTrue("blind_tree" in operator)
         assertTrue("device_type" in operator)
         assertTrue("device_swipe" in operator)
+        assertTrue("observe=true" in operator)
+        assertTrue("count=2" in operator)
         assertTrue("device_open" in operator)
         assertTrue("device_wait" in operator)
         assertTrue("device_hold" in operator)

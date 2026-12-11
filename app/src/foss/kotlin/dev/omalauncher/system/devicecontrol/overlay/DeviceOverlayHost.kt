@@ -31,6 +31,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -69,6 +70,7 @@ class OverlayHostPlanner {
         viewerVisible: Boolean = false,
         bubbleDismissed: Boolean = false,
         launchAnimating: Boolean = false,
+        screenLocked: Boolean = false,
     ): OverlayHostPlan {
         val ui =
             if (state.active) {
@@ -86,7 +88,7 @@ class OverlayHostPlanner {
                     paletteVersion = state.paletteVersion,
                 )
             }
-        return plan(ui, viewerVisible, bubbleDismissed, launchAnimating)
+        return plan(ui, viewerVisible, bubbleDismissed, launchAnimating, screenLocked)
     }
 
     fun plan(
@@ -94,6 +96,7 @@ class OverlayHostPlanner {
         viewerVisible: Boolean = false,
         bubbleDismissed: Boolean = false,
         launchAnimating: Boolean = false,
+        screenLocked: Boolean = false,
     ): OverlayHostPlan {
         val virtuals = ui.virtualSessions
         val virtualCount = virtuals.size
@@ -101,6 +104,25 @@ class OverlayHostPlanner {
         val main = ui.mainSession
         val isMainRunning = main != null
         val focused = ui.focused
+
+        if (screenLocked) {
+            val cancelLaunch = launchAnimating || (virtualSessionActive && !isVirtualRunning)
+            val fadeMain = mainEdgeActive
+            virtualSessionActive = isVirtualRunning
+            previousVirtualCount = virtualCount
+            mainEdgeActive = false
+            previousPhase = focused.phase
+            return OverlayHostPlan(
+                mountMainEdge = false,
+                fadeOutMainEdge = fadeMain,
+                mountBubble = false,
+                mountConfirm = false,
+                confirmFocusable = false,
+                triggerVirtualLaunch = false,
+                cancelVirtualLaunch = cancelLaunch,
+                pulseMultiVirtualAdded = false,
+            )
+        }
 
         val triggerVirtualLaunch =
             isVirtualRunning &&
@@ -220,6 +242,7 @@ class DeviceOverlayHost(
     private var lastSwipeSeq = -1
     private var imeShownForQuestion = false
     private var viewerVisible = false
+    private var screenLocked = false
     private var bubbleDismissedForSession = false
     private var launchAnimating = false
     private var latestUi = DeviceControlUiState()
@@ -269,15 +292,32 @@ class DeviceOverlayHost(
     fun bindSessions(
         scope: CoroutineScope,
         sessionsFlow: StateFlow<DeviceControlUiState>,
+        screenLockedFlow: StateFlow<Boolean>? = null,
     ) {
         bindJob?.cancel()
         activeScope = scope
         destroyed = false
         bindJob =
             scope.launch(Dispatchers.Main.immediate) {
-                sessionsFlow.collect { ui ->
-                    if (!destroyed) {
-                        applyStateOnMain(ui)
+                if (screenLockedFlow != null) {
+                    combine(sessionsFlow, screenLockedFlow) { ui, locked -> ui to locked }
+                        .collect { (ui, locked) ->
+                            if (!destroyed) {
+                                val becameLocked = locked && !screenLocked
+                                screenLocked = locked
+                                if (becameLocked) {
+                                    removePopoverWindow(restoreBubble = false, animate = false)
+                                    removeDismissWindow()
+                                    removeSubtitleWindow()
+                                }
+                                applyStateOnMain(ui)
+                            }
+                        }
+                } else {
+                    sessionsFlow.collect { ui ->
+                        if (!destroyed) {
+                            applyStateOnMain(ui)
+                        }
                     }
                 }
             }
@@ -331,6 +371,7 @@ class DeviceOverlayHost(
             subtitlePolicy.reset()
             planner.reset()
             viewerVisible = false
+            screenLocked = false
             bubbleDismissedForSession = false
             _bubbleHiddenInShade.value = false
             launchAnimating = false
@@ -361,6 +402,7 @@ class DeviceOverlayHost(
                 viewerVisible = viewerVisible,
                 bubbleDismissed = bubbleDismissedForSession,
                 launchAnimating = launchAnimating,
+                screenLocked = screenLocked,
             )
         val accentRgb = runCatching { themeAccentProvider() }.getOrElse { defaultThemeAccentRgb() }
 

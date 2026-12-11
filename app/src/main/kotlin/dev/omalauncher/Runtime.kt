@@ -1,5 +1,7 @@
 package dev.omalauncher
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.app.NotificationManager
@@ -13,6 +15,8 @@ import androidx.core.content.ContextCompat
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.PowerManager
+import android.os.UserManager
 import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.MainThread
@@ -56,6 +60,7 @@ import dev.omalauncher.linux.rootFlags
 import dev.omalauncher.linux.matches
 import dev.omalauncher.linux.run
 import dev.omalauncher.linux.shellQuote
+import dev.omalauncher.system.declares
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
 import dev.omalauncher.theme.ThemeStore
@@ -996,16 +1001,36 @@ class Runtime(
         }
     }
 
+    private var scheduledDispatchWakeLock: PowerManager.WakeLock? = null
+
+    fun onScheduledAlarmFired(
+        taskId: String?,
+        onDone: () -> Unit,
+    ) {
+        scope.launch {
+            try {
+                evaluateScheduledTasks(triggerTaskId = taskId)
+            } finally {
+                onDone()
+            }
+        }
+    }
+
     suspend fun evaluateScheduledTasks(triggerTaskId: String? = null) {
         val locked = isDeviceLocked()
+        val canRunLockedDevice = locked && isUserUnlocked() && deviceControl.canRunLockedVirtualScreen()
         val actions =
             withContext(Dispatchers.IO) {
                 assistantTasks.claimDueScheduledTasks(
                     isDeviceLocked = locked,
                     targetTaskId = triggerTaskId,
+                    canRunDeviceWhileLocked = canRunLockedDevice,
                 )
             }
         if (actions.isEmpty()) return
+        if (locked && actions.any { it is ScheduledDispatchAction.DispatchNow }) {
+            acquireScheduledDispatchWakeLock()
+        }
         withContext(Dispatchers.Main.immediate) {
             for (action in actions) {
                 when (action) {
@@ -1090,6 +1115,26 @@ class Runtime(
             val km = context.getSystemService(KeyguardManager::class.java)
             km?.isKeyguardLocked == true
         }.getOrDefault(false)
+
+    private fun isUserUnlocked(): Boolean =
+        runCatching {
+            val um = context.getSystemService(UserManager::class.java)
+            um == null || um.isUserUnlocked
+        }.getOrDefault(false)
+
+    @SuppressLint("MissingPermission")
+    private fun acquireScheduledDispatchWakeLock() {
+        if (!context.declares(Manifest.permission.WAKE_LOCK)) return
+        runCatching {
+            val wl =
+                scheduledDispatchWakeLock
+                    ?: context.getSystemService(PowerManager::class.java)
+                        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, SCHEDULED_DISPATCH_WAKE_TAG)
+                        ?.apply { setReferenceCounted(false) }
+                        ?.also { scheduledDispatchWakeLock = it }
+            wl?.acquire(SCHEDULED_DISPATCH_WAKE_MS)
+        }
+    }
 
     fun continueAssistantTask(taskId: String) {
         if (!linux) return
@@ -1229,5 +1274,7 @@ class Runtime(
         private const val TAG = "runtime"
         private const val SETUP_DONE = "setup_done"
         private const val LINUX_STOPPED = "linux_stopped"
+        private const val SCHEDULED_DISPATCH_WAKE_TAG = "omalauncher:scheduled-dispatch"
+        private const val SCHEDULED_DISPATCH_WAKE_MS = 60_000L
     }
 }

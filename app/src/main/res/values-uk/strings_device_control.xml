@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">ховаю клавіатуру</string>
     <string name="device_control_bubble_subtitles_on">показати субтитри дій</string>
     <string name="device_control_bubble_subtitles_off">сховати субтитри дій</string>
+    <string name="device_control_allow_locked">робота за заблокованого екрана</string>
+    <string name="device_control_allow_locked_desc">продовжувати завдання на віртуальному екрані та запускати відкладені при вимкненому екрані</string>
 </resources>

@@ -1,6 +1,7 @@
 package dev.omalauncher.system.devicecontrol
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -11,6 +12,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 class DeviceMcpHandler(
     private val session: DeviceMcpDispatcher,
+    private val actionObserveSettleMs: Long = ACTION_OBSERVE_SETTLE_MS,
+    private val openObserveSettleMs: Long = OPEN_OBSERVE_SETTLE_MS,
 ) {
     private val sessionFallbackReasons = ConcurrentHashMap<String, String>()
     private val clientSessions = ConcurrentHashMap<String, MutableSet<String>>()
@@ -227,6 +230,7 @@ class DeviceMcpHandler(
         val x = optionalInt(args, "x", min = 0).unwrapOr { return invalidArgumentsResponse(id, it) }
         val y = optionalInt(args, "y", min = 0).unwrapOr { return invalidArgumentsResponse(id, it) }
         val reason = optionalString(args, "reason").unwrapOr { return invalidArgumentsResponse(id, it) }
+        val observe = optionalBoolean(args, "observe", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
         if ((x == null) != (y == null)) {
             return invalidArgumentsResponse(id, "x and y must be provided together")
         }
@@ -234,7 +238,8 @@ class DeviceMcpHandler(
             return invalidArgumentsResponse(id, "device_tap requires index, text, or x and y")
         }
         session.attachClientIfHeld(sessionId, clientPid)
-        return sessionReplyResponse(id, session.tap(sessionId, index, text, x, y, reason), includeImage = false)
+        val reply = session.tap(sessionId, index, text, x, y, reason)
+        return finalizeActionReply(id, sessionId, reply, observe, actionObserveSettleMs)
     }
 
     private suspend fun callType(
@@ -247,8 +252,10 @@ class DeviceMcpHandler(
         val text = requiredString(args, "text").unwrapOr { return invalidArgumentsResponse(id, it) }
         val index = optionalInt(args, "index", min = 1).unwrapOr { return invalidArgumentsResponse(id, it) }
         val submit = optionalBoolean(args, "submit", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
+        val observe = optionalBoolean(args, "observe", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
         session.attachClientIfHeld(sessionId, clientPid)
-        return sessionReplyResponse(id, session.type(sessionId, text, index, submit), includeImage = false)
+        val reply = session.type(sessionId, text, index, submit)
+        return finalizeActionReply(id, sessionId, reply, observe, actionObserveSettleMs)
     }
 
     private suspend fun callSwipe(
@@ -264,7 +271,12 @@ class DeviceMcpHandler(
         val y1 = optionalInt(args, "y1", min = 0).unwrapOr { return invalidArgumentsResponse(id, it) }
         val x2 = optionalInt(args, "x2", min = 0).unwrapOr { return invalidArgumentsResponse(id, it) }
         val y2 = optionalInt(args, "y2", min = 0).unwrapOr { return invalidArgumentsResponse(id, it) }
+        val count = optionalInt(args, "count", min = 1).unwrapOr { return invalidArgumentsResponse(id, it) } ?: 1
+        val observe = optionalBoolean(args, "observe", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
 
+        if (count > MAX_SWIPE_COUNT) {
+            return invalidArgumentsResponse(id, "'count' must be <= $MAX_SWIPE_COUNT")
+        }
         if (direction != null && direction !in SWIPE_DIRECTIONS) {
             return invalidArgumentsResponse(id, "direction must be one of: up, down, left, right")
         }
@@ -285,7 +297,13 @@ class DeviceMcpHandler(
         }
         val coords = if (coordCount == 4) intArrayOf(x1!!, y1!!, x2!!, y2!!) else null
         session.attachClientIfHeld(sessionId, clientPid)
-        return sessionReplyResponse(id, session.swipe(sessionId, direction, strength, coords), includeImage = false)
+        val reply =
+            if (count == 1) {
+                session.swipe(sessionId, direction, strength, coords)
+            } else {
+                session.swipe(sessionId, direction, strength, coords, count)
+            }
+        return finalizeActionReply(id, sessionId, reply, observe, actionObserveSettleMs)
     }
 
     private suspend fun callKey(
@@ -296,11 +314,13 @@ class DeviceMcpHandler(
         rejectUnexpectedKeys(args, KEY_KEYS)?.let { return invalidArgumentsResponse(id, it) }
         val sessionId = requiredNonBlankString(args, "session_id").unwrapOr { return invalidArgumentsResponse(id, it) }
         val key = requiredNonBlankString(args, "key").unwrapOr { return invalidArgumentsResponse(id, it) }
+        val observe = optionalBoolean(args, "observe", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
         if (key !in KEY_NAMES) {
             return invalidArgumentsResponse(id, "key must be one of: back, home, recents, enter, hide_keyboard")
         }
         session.attachClientIfHeld(sessionId, clientPid)
-        return sessionReplyResponse(id, session.key(sessionId, key), includeImage = false)
+        val reply = session.key(sessionId, key)
+        return finalizeActionReply(id, sessionId, reply, observe, actionObserveSettleMs)
     }
 
     private suspend fun callOpen(
@@ -312,6 +332,7 @@ class DeviceMcpHandler(
         val sessionId = requiredNonBlankString(args, "session_id").unwrapOr { return invalidArgumentsResponse(id, it) }
         val app = optionalNonBlankString(args, "app").unwrapOr { return invalidArgumentsResponse(id, it) }
         val url = optionalNonBlankString(args, "url").unwrapOr { return invalidArgumentsResponse(id, it) }
+        val observe = optionalBoolean(args, "observe", default = false).unwrapOr { return invalidArgumentsResponse(id, it) }
         if (app == null && url == null) {
             return invalidArgumentsResponse(id, "device_open requires app or url")
         }
@@ -338,7 +359,42 @@ class DeviceMcpHandler(
             }
         }
         session.attachClientIfHeld(sessionId, clientPid)
-        return sessionReplyResponse(id, session.open(sessionId, app, url), includeImage = false)
+        val reply = session.open(sessionId, app, url)
+        return finalizeActionReply(id, sessionId, reply, observe, openObserveSettleMs)
+    }
+
+    private suspend fun finalizeActionReply(
+        id: Any,
+        sessionId: String,
+        actionReply: SessionReply,
+        observe: Boolean,
+        settleMs: Long,
+    ): String {
+        if (!observe || !actionReply.ok) {
+            return sessionReplyResponse(id, actionReply, includeImage = false)
+        }
+        val actionJson = runCatching { JSONObject(actionReply.jsonPayload) }.getOrNull()
+        if (actionJson == null || actionJson.optString("status") != "ok") {
+            return sessionReplyResponse(id, actionReply, includeImage = false)
+        }
+        if (settleMs > 0L) {
+            delay(settleMs)
+        }
+        val obsReply = session.observe(sessionId, forceGrid = false)
+        if (!obsReply.ok) {
+            return sessionReplyResponse(id, obsReply, includeImage = true)
+        }
+        val obsJson = runCatching { JSONObject(obsReply.jsonPayload) }.getOrNull()
+            ?: return sessionReplyResponse(id, obsReply, includeImage = true)
+        actionJson.optString("summary").takeIf { it.isNotBlank() }?.let { obsJson.put("action_summary", it) }
+        if (actionJson.has("swipes_performed")) {
+            obsJson.put("swipes_performed", actionJson.optInt("swipes_performed"))
+        }
+        if (actionJson.has("escalated_scroll")) {
+            obsJson.put("escalated_scroll", actionJson.optBoolean("escalated_scroll"))
+        }
+        val merged = obsReply.copy(jsonPayload = obsJson.toString())
+        return sessionReplyResponse(id, merged, includeImage = true)
     }
 
     private suspend fun callAskUser(
@@ -628,7 +684,7 @@ class DeviceMcpHandler(
             ).put(
                 toolSpec(
                     name = TOOL_TAP,
-                    description = "Tap an element by 1-based index, visible text, or model-space coordinates (x, y).",
+                    description = "Tap an element by 1-based index, visible text, or model-space coordinates (x, y). Pass observe=true to return the updated screenshot and UI tree in the same call.",
                     properties =
                         JSONObject()
                             .put("session_id", sessionIdProp())
@@ -636,25 +692,27 @@ class DeviceMcpHandler(
                             .put("text", stringProp("Visible text or content description to tap.", minLength = 1))
                             .put("x", intProp("Model-space X coordinate (requires y).", minimum = 0))
                             .put("y", intProp("Model-space Y coordinate (requires x).", minimum = 0))
-                            .put("reason", stringProp("Short reason describing the tap target.")),
+                            .put("reason", stringProp("Short reason describing the tap target."))
+                            .put("observe", boolProp("Capture and return the updated screenshot and UI tree right after tapping.")),
                     required = listOf("session_id"),
                 ),
             ).put(
                 toolSpec(
                     name = TOOL_TYPE,
-                    description = "Enter text into the focused or indexed input field, optionally submitting.",
+                    description = "Enter text into the focused or indexed input field, optionally submitting. Pass observe=true to return the updated screenshot and UI tree in the same call.",
                     properties =
                         JSONObject()
                             .put("session_id", sessionIdProp())
                             .put("text", stringProp("Text to enter into the input field."))
                             .put("index", intProp("Optional 1-based element index of the input field.", minimum = 1))
-                            .put("submit", boolProp("Submit the input after typing.")),
+                            .put("submit", boolProp("Submit the input after typing."))
+                            .put("observe", boolProp("Capture and return the updated screenshot and UI tree right after typing.")),
                     required = listOf("session_id", "text"),
                 ),
             ).put(
                 toolSpec(
                     name = TOOL_SWIPE,
-                    description = "Swipe by direction and strength, or by explicit model-space coordinates (x1, y1, x2, y2).",
+                    description = "Swipe by direction and strength, or by explicit model-space coordinates (x1, y1, x2, y2). Supports repeating up to 5 swipes via count and returning the updated screenshot/tree via observe=true.",
                     properties =
                         JSONObject()
                             .put("session_id", sessionIdProp())
@@ -663,30 +721,34 @@ class DeviceMcpHandler(
                             .put("x1", intProp("Start X in model coordinates.", minimum = 0))
                             .put("y1", intProp("Start Y in model coordinates.", minimum = 0))
                             .put("x2", intProp("End X in model coordinates.", minimum = 0))
-                            .put("y2", intProp("End Y in model coordinates.", minimum = 0)),
+                            .put("y2", intProp("End Y in model coordinates.", minimum = 0))
+                            .put("count", intProp("Repeat this swipe N times (1..5) in one step.", minimum = 1, maximum = MAX_SWIPE_COUNT))
+                            .put("observe", boolProp("Capture and return the updated screenshot and UI tree after swiping.")),
                     required = listOf("session_id"),
                 ),
             ).put(
                 toolSpec(
                     name = TOOL_KEY,
-                    description = "Send a system navigation or keyboard key action.",
+                    description = "Send a system navigation or keyboard key action. Pass observe=true to return the updated screenshot and UI tree in the same call.",
                     properties =
                         JSONObject()
                             .put("session_id", sessionIdProp())
-                            .put("key", enumProp("Key action to perform.", listOf("back", "home", "recents", "enter", "hide_keyboard"))),
+                            .put("key", enumProp("Key action to perform.", listOf("back", "home", "recents", "enter", "hide_keyboard")))
+                            .put("observe", boolProp("Capture and return the updated screenshot and UI tree right after the key press.")),
                     required = listOf("session_id", "key"),
                 ),
             ).put(
                 toolSpec(
                     name = TOOL_OPEN,
-                    description = "UI fallback: launch an Android app by package or label, or open a URL/deep link. Apps with common native MCP/CLI alternatives (mail, Telegram, calendar, SMS, contacts, calls) require fallback_reason if not already set in device_start.",
+                    description = "UI fallback: launch an Android app by package or label, or open a URL/deep link. Pass observe=true to return the initial screenshot and UI tree right after launch. Apps with common native MCP/CLI alternatives (mail, Telegram, calendar, SMS, contacts, calls) require fallback_reason if not already set in device_start.",
                     properties =
                         JSONObject()
                             .put("session_id", sessionIdProp())
                             .put("app", stringProp("Android package name or app label.", minLength = 1))
                             .put("url", stringProp("URL or deep link to open.", minLength = 1))
                             .put("fallback_reason", enumProp("Why UI fallback is used for this app instead of a native MCP/API/CLI tool.", FALLBACK_REASONS_LIST))
-                            .put("fallback_detail", stringProp("Optional short note on why the native tool was unavailable or failed.", minLength = 1)),
+                            .put("fallback_detail", stringProp("Optional short note on why the native tool was unavailable or failed.", minLength = 1))
+                            .put("observe", boolProp("Capture and return the screenshot and UI tree right after opening.")),
                     required = listOf("session_id"),
                 ),
             ).put(
@@ -780,11 +842,15 @@ class DeviceMcpHandler(
     private fun intProp(
         description: String,
         minimum: Int? = null,
+        maximum: Int? = null,
     ): JSONObject =
         JSONObject()
             .put("type", "integer")
             .put("description", description)
-            .apply { if (minimum != null) put("minimum", minimum) }
+            .apply {
+                if (minimum != null) put("minimum", minimum)
+                if (maximum != null) put("maximum", maximum)
+            }
 
     internal companion object {
         internal fun normalizeId(rawId: Any?): Any? =
@@ -832,13 +898,17 @@ class DeviceMcpHandler(
         private val FALLBACK_REASONS_LIST = listOf("no_native_tool", "native_tool_failed", "user_requested_ui")
         private val FALLBACK_REASONS = FALLBACK_REASONS_LIST.toSet()
 
+        private const val ACTION_OBSERVE_SETTLE_MS = 350L
+        private const val OPEN_OBSERVE_SETTLE_MS = 800L
+        private const val MAX_SWIPE_COUNT = 5
+
         private val START_KEYS = setOf("goal", "mode", "fallback_reason", "fallback_detail")
         private val OBSERVE_KEYS = setOf("session_id", "grid")
-        private val TAP_KEYS = setOf("session_id", "index", "text", "x", "y", "reason")
-        private val TYPE_KEYS = setOf("session_id", "text", "index", "submit")
-        private val SWIPE_KEYS = setOf("session_id", "direction", "strength", "x1", "y1", "x2", "y2")
-        private val KEY_KEYS = setOf("session_id", "key")
-        private val OPEN_KEYS = setOf("session_id", "app", "url", "fallback_reason", "fallback_detail")
+        private val TAP_KEYS = setOf("session_id", "index", "text", "x", "y", "reason", "observe")
+        private val TYPE_KEYS = setOf("session_id", "text", "index", "submit", "observe")
+        private val SWIPE_KEYS = setOf("session_id", "direction", "strength", "x1", "y1", "x2", "y2", "count", "observe")
+        private val KEY_KEYS = setOf("session_id", "key", "observe")
+        private val OPEN_KEYS = setOf("session_id", "app", "url", "fallback_reason", "fallback_detail", "observe")
         private val ASK_USER_KEYS = setOf("session_id", "question")
         private val WAIT_KEYS = setOf("session_id", "wait_id")
         private val HOLD_KEYS = setOf("session_id", "reason", "question")

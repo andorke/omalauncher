@@ -11,5 +11,8 @@ interface IVirtualScreenService {
     boolean pasteText(int displayId, String text) = 5;
     boolean setClipboard(String text) = 6;
     void releaseAll(boolean evacuate) = 7;
+    boolean ensureDisplayAwake(int displayId) = 8;
+    void setDisplayKeepAwake(int displayId, boolean awake) = 9;
+    boolean grantTempDozeWhitelist(String packageName, long durationMs) = 10;
     void destroy() = 16777114;
 }

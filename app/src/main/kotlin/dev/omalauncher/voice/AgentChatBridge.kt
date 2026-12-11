@@ -309,6 +309,18 @@ class AgentChatProjection(
         ensureActiveAssistant(now)
         closeReasoning(now)
         closeText(now)
+        val existingToolId = callId?.takeIf { it.isNotBlank() }?.let { toolIdsByCallId[it] }
+        if (existingToolId != null) {
+            val richTitle = detail.trim().takeIf { it.isNotEmpty() && it.length > label.length } ?: label
+            onStepUpdate(
+                callId = callId,
+                title = richTitle,
+                detail = detail.trim().takeIf { it.isNotEmpty() },
+                inputJson = inputJson,
+                now = now,
+            )
+            return
+        }
         archiveActiveTextIntoChronology()
         completeRunningTool(now)
         val id = nextId("tool")
@@ -395,15 +407,18 @@ class AgentChatProjection(
         act: Act,
         label: String,
         detail: String,
+        callId: String? = null,
         now: Long = clock(),
     ) {
         val trimmed = detail.trim()
-        val existingId = activeToolId
-        if (existingId != null && trimmed.isNotEmpty()) {
-            onStepUpdate(callId = null, detail = trimmed, now = now)
+        val existingId = callId?.takeIf { it.isNotBlank() }?.let { toolIdsByCallId[it] } ?: activeToolId
+        if (existingId != null) {
+            if (trimmed.isNotEmpty()) {
+                onStepUpdate(callId = callId, detail = trimmed, now = now)
+            }
             return
         }
-        onStep(act = act, label = label, sub = false, detail = trimmed, now = now)
+        onStep(act = act, label = label, sub = false, callId = callId, detail = trimmed, now = now)
     }
 
     fun onAsk(

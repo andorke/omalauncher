@@ -127,6 +127,8 @@ data class CapturedObservation(
     val secureBlackFrame: Boolean = false,
     val consecutiveBlackFrames: Int = 0,
     val screenContext: String = "",
+    val authPromptVisible: Boolean = false,
+    val a11yEmptyWhileLocked: Boolean = false,
     val error: String? = null,
 ) {
     override fun equals(other: Any?): Boolean {
@@ -153,6 +155,8 @@ data class CapturedObservation(
             secureBlackFrame == other.secureBlackFrame &&
             consecutiveBlackFrames == other.consecutiveBlackFrames &&
             screenContext == other.screenContext &&
+            authPromptVisible == other.authPromptVisible &&
+            a11yEmptyWhileLocked == other.a11yEmptyWhileLocked &&
             error == other.error
     }
 
@@ -178,6 +182,8 @@ data class CapturedObservation(
         result = 31 * result + secureBlackFrame.hashCode()
         result = 31 * result + consecutiveBlackFrames
         result = 31 * result + screenContext.hashCode()
+        result = 31 * result + authPromptVisible.hashCode()
+        result = 31 * result + a11yEmptyWhileLocked.hashCode()
         result = 31 * result + (error?.hashCode() ?: 0)
         return result
     }
@@ -244,6 +250,7 @@ class ScreenPerception(
         forceGrid: Boolean,
         shotFile: File,
         displayId: Int? = null,
+        screenLocked: Boolean = false,
     ): CapturedObservation {
         val controller =
             controllerProvider()
@@ -252,25 +259,48 @@ class ScreenPerception(
             displayId ?: controller.displayId
                 ?: return emptyObservation(DisplayMode.Virtual, "virtual display not active", displayId)
         val pool = framePumpPoolProvider()
-        val rawBitmap =
+        val readLatest: () -> Bitmap? =
             if (pool != null) {
-                awaitVirtualFrame { pool.latest(resolvedId) }
+                { pool.latest(resolvedId) }
             } else {
                 val pump =
                     framePumpProvider()
                         ?: return emptyObservation(DisplayMode.Virtual, "virtual screen frame pump unavailable", resolvedId)
-                awaitVirtualFrame { pump.latest() }
+                val reader: () -> Bitmap? = { pump.latest() }
+                reader
             }
+        var rawBitmap =
+            awaitVirtualFrame(
+                retries = VIRTUAL_FRAME_RETRIES,
+                delayMs = VIRTUAL_FRAME_RETRY_DELAY_MS,
+                onMiss = { attempt ->
+                    if (attempt == VIRTUAL_FRAME_WAKE_ATTEMPT) {
+                        controller.ensureDisplayAwake(resolvedId)
+                    }
+                },
+                readLatest = readLatest,
+            )
         val spec = controller.displaySpec(resolvedId) ?: controller.displaySpec
-        val screenW = rawBitmap?.width ?: spec?.width ?: FALLBACK_WIDTH
-        val screenH = rawBitmap?.height ?: spec?.height ?: FALLBACK_HEIGHT
+        val initialW = rawBitmap?.width ?: spec?.width ?: FALLBACK_WIDTH
+        val initialH = rawBitmap?.height ?: spec?.height ?: FALLBACK_HEIGHT
         val service = serviceProvider()
         val tree =
             if (service != null) {
-                VdWindowTree.captureVirtual(service, resolvedId, screenW, screenH)
+                VdWindowTree.captureVirtual(service, resolvedId, initialW, initialH)
             } else {
-                VdWindowTree.build(emptyList(), screenW, screenH, keyboardVisible = false, focusedNode = null)
+                VdWindowTree.build(emptyList(), initialW, initialH, keyboardVisible = false, focusedNode = null)
             }
+        if (rawBitmap == null && (tree.nodes.isNotEmpty() || tree.packageName.isNotEmpty())) {
+            controller.ensureDisplayAwake(resolvedId)
+            rawBitmap =
+                awaitVirtualFrame(
+                    retries = REDRAW_FRAME_RETRIES,
+                    delayMs = REDRAW_FRAME_RETRY_DELAY_MS,
+                    readLatest = readLatest,
+                )
+        }
+        val screenW = rawBitmap?.width ?: spec?.width ?: FALLBACK_WIDTH
+        val screenH = rawBitmap?.height ?: spec?.height ?: FALLBACK_HEIGHT
         return buildObservation(
             mode = DisplayMode.Virtual,
             rawBitmap = rawBitmap,
@@ -283,16 +313,23 @@ class ScreenPerception(
             shotFile = shotFile,
             checkBlack = true,
             displayId = resolvedId,
+            screenLocked = screenLocked,
             missingBitmapError = "virtual display frame unavailable",
         )
     }
 
-    private suspend fun awaitVirtualFrame(readLatest: () -> Bitmap?): Bitmap? {
-        repeat(VIRTUAL_FRAME_RETRIES) { attempt ->
+    private suspend fun awaitVirtualFrame(
+        retries: Int = VIRTUAL_FRAME_RETRIES,
+        delayMs: Long = VIRTUAL_FRAME_RETRY_DELAY_MS,
+        onMiss: (suspend (Int) -> Unit)? = null,
+        readLatest: () -> Bitmap?,
+    ): Bitmap? {
+        repeat(retries) { attempt ->
             val frame = readLatest()
             if (frame != null && !frame.isRecycled) return frame
-            if (attempt + 1 < VIRTUAL_FRAME_RETRIES) {
-                delay(VIRTUAL_FRAME_RETRY_DELAY_MS)
+            onMiss?.invoke(attempt)
+            if (attempt + 1 < retries) {
+                delay(delayMs)
             }
         }
         return null
@@ -311,6 +348,7 @@ class ScreenPerception(
         checkBlack: Boolean,
         missingBitmapError: String,
         displayId: Int? = null,
+        screenLocked: Boolean = false,
     ): CapturedObservation =
         withContext(Dispatchers.Default) {
             val scale = ScreenScale.factor(screenW, screenH)
@@ -321,6 +359,7 @@ class ScreenPerception(
             val screenContext = ScreenContextExtractor.extract(tree.nodes.values, screenH)
             val drawGrid = forceGrid || tree.blindTree
             val tracker = blackFrameTracker(displayId)
+            val a11yEmptyLocked = screenLocked && tree.nodes.isEmpty()
 
             if (rawBitmap == null || rawBitmap.isRecycled) {
                 return@withContext CapturedObservation(
@@ -345,6 +384,8 @@ class ScreenPerception(
                     secureBlackFrame = false,
                     consecutiveBlackFrames = if (checkBlack) tracker.consecutiveCount else 0,
                     screenContext = screenContext,
+                    authPromptVisible = tree.authPromptVisible,
+                    a11yEmptyWhileLocked = a11yEmptyLocked,
                     error = missingBitmapError,
                 )
             }
@@ -426,6 +467,8 @@ class ScreenPerception(
                     secureBlackFrame = secureBlack,
                     consecutiveBlackFrames = if (checkBlack) tracker.consecutiveCount else 0,
                     screenContext = screenContext,
+                    authPromptVisible = tree.authPromptVisible,
+                    a11yEmptyWhileLocked = a11yEmptyLocked,
                     error = null,
                 )
             } finally {
@@ -595,7 +638,10 @@ class ScreenPerception(
         const val BLACK_FRAME_THRESHOLD = 2
         private const val LUMA_SAMPLE_DIM = 64
         private const val VIRTUAL_FRAME_RETRIES = 8
+        private const val VIRTUAL_FRAME_WAKE_ATTEMPT = 2
         private const val VIRTUAL_FRAME_RETRY_DELAY_MS = 50L
+        private const val REDRAW_FRAME_RETRIES = 6
+        private const val REDRAW_FRAME_RETRY_DELAY_MS = 80L
         private const val FALLBACK_WIDTH = 1080
         private const val FALLBACK_HEIGHT = 2400
     }

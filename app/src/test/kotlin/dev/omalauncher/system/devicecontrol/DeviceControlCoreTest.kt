@@ -138,6 +138,7 @@ class DeviceControlCoreTest {
 
         assertEquals(DisplayMode.Auto, settings.displayMode)
         assertTrue(settings.confirmSensitive)
+        assertTrue(settings.allowLockedVirtualScreen)
         assertEquals(OverlayPalette.Aurora, settings.overlayPalette)
         assertEquals(20, settings.maxSteps)
         assertFalse(settings.bubbleLeft)
@@ -145,6 +146,7 @@ class DeviceControlCoreTest {
 
         settings.displayMode = DisplayMode.Main
         settings.confirmSensitive = false
+        settings.allowLockedVirtualScreen = false
         settings.overlayPalette = OverlayPalette.Theme
         settings.maxSteps = 5
         assertEquals(10, settings.maxSteps)
@@ -157,6 +159,7 @@ class DeviceControlCoreTest {
         val reloaded = DeviceControlSettings(prefs)
         assertEquals(DisplayMode.Main, reloaded.displayMode)
         assertFalse(reloaded.confirmSensitive)
+        assertFalse(reloaded.allowLockedVirtualScreen)
         assertEquals(OverlayPalette.Theme, reloaded.overlayPalette)
         assertEquals(40, reloaded.maxSteps)
         assertTrue(reloaded.bubbleLeft)

@@ -36,6 +36,70 @@ class PerceptionAndLockTest {
     }
 
     @Test
+    fun vdWindowTreeDetectsSystemUiBiometricAndSettingsCredentialPrompts() {
+        val biometricRoot =
+            RawA11yNode(
+                packageName = "com.android.systemui",
+                className = "android.widget.FrameLayout",
+                text = null,
+                desc = null,
+                viewId = "com.android.systemui:id/biometric_prompt_dialog",
+                bounds = ScreenBounds(0, 0, 1000, 2000),
+                clickable = false,
+                editable = false,
+                scrollable = false,
+                checkable = false,
+                checked = null,
+                isPassword = false,
+                visibleToUser = true,
+            )
+        val biometricTree =
+            VdWindowTree.build(
+                windows =
+                    listOf(
+                        RawA11yWindow(
+                            layer = 10,
+                            root = biometricRoot,
+                            type = AccessibilityWindowInfo.TYPE_SYSTEM,
+                            isActive = true,
+                            isFocused = true,
+                        ),
+                    ),
+                screenWidth = 1000,
+                screenHeight = 2000,
+                keyboardVisible = false,
+                focusedNode = null,
+            )
+        assertTrue(biometricTree.authPromptVisible)
+
+        val settingsPinRoot =
+            RawA11yNode(
+                packageName = "com.android.settings",
+                className = "com.android.settings.password.ConfirmLockPassword",
+                text = "Confirm your PIN",
+                desc = null,
+                viewId = "com.android.settings:id/password_entry",
+                bounds = ScreenBounds(0, 0, 1000, 2000),
+                clickable = false,
+                editable = true,
+                scrollable = false,
+                checkable = false,
+                checked = null,
+                isPassword = true,
+                visibleToUser = true,
+            )
+        val pinTree =
+            VdWindowTree.build(
+                windows = listOf(RawA11yWindow(layer = 5, root = settingsPinRoot)),
+                screenWidth = 1000,
+                screenHeight = 2000,
+                keyboardVisible = true,
+                focusedNode = null,
+            )
+        assertTrue(pinTree.authPromptVisible)
+    }
+
+    @Test
     fun phoneControlHostRejectsNonTreeActionsWhileSessionLockHeld() =
         runBlocking {
             val host = PhoneControlHost(ContextWrapper(null))

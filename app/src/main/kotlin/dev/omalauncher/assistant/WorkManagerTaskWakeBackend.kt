@@ -1,6 +1,14 @@
 package dev.omalauncher.assistant
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -10,6 +18,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dev.omalauncher.App
+import dev.omalauncher.system.declares
 import java.util.concurrent.TimeUnit
 
 class WorkManagerTaskWakeBackend(
@@ -55,10 +64,24 @@ class WorkManagerTaskWakeBackend(
             ExistingWorkPolicy.REPLACE,
             request,
         )
+        runCatching {
+            val am = context.getSystemService(AlarmManager::class.java) ?: return@runCatching
+            am.setAndAllowWhileIdle(
+                AlarmManager.RTC_WAKEUP,
+                triggerAtMs.coerceAtLeast(System.currentTimeMillis()),
+                alarmPendingIntent(context, taskId),
+            )
+        }
     }
 
     override fun cancelOneShot(taskId: String) {
         WorkManager.getInstance(context).cancelUniqueWork(oneShotWorkName(taskId))
+        runCatching {
+            val am = context.getSystemService(AlarmManager::class.java)
+            val pi = alarmPendingIntent(context, taskId)
+            am?.cancel(pi)
+            pi.cancel()
+        }
     }
 
     override fun cancelAll() {
@@ -71,10 +94,69 @@ class WorkManagerTaskWakeBackend(
         const val PERIODIC_WORK_NAME = "omalauncher_assistant_tasks_periodic"
         const val COALESCED_WORK_NAME = "omalauncher_assistant_tasks_coalesced"
         const val KEY_TASK_ID = "task_id"
+        const val ACTION_SCHEDULED_ALARM = "dev.omalauncher.action.SCHEDULED_TASK_ALARM"
         private const val SCHEDULED_WORK_PREFIX = "omalauncher_assistant_scheduled_"
         private const val COALESCE_DELAY_SECONDS = 10L
+        private const val ALARM_REQUEST_BASE = 41_000
 
         fun oneShotWorkName(taskId: String): String = "$SCHEDULED_WORK_PREFIX$taskId"
+
+        internal fun alarmRequestCode(taskId: String): Int = ALARM_REQUEST_BASE + (taskId.hashCode() and 0x7FFF)
+
+        internal fun alarmPendingIntent(
+            context: Context,
+            taskId: String,
+        ): PendingIntent {
+            val intent =
+                Intent(context, ScheduledAlarmReceiver::class.java).apply {
+                    action = ACTION_SCHEDULED_ALARM
+                    data = Uri.parse("omalauncher://scheduled-alarm/$taskId")
+                    putExtra(KEY_TASK_ID, taskId)
+                }
+            return PendingIntent.getBroadcast(
+                context,
+                alarmRequestCode(taskId),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+    }
+}
+
+class ScheduledAlarmReceiver : BroadcastReceiver() {
+    @SuppressLint("MissingPermission", "WakelockTimeout")
+    override fun onReceive(
+        context: Context,
+        intent: Intent?,
+    ) {
+        if (intent?.action != WorkManagerTaskWakeBackend.ACTION_SCHEDULED_ALARM) return
+        val taskId = intent.getStringExtra(WorkManagerTaskWakeBackend.KEY_TASK_ID)
+        val runtime = (context.applicationContext as? App)?.runtime ?: return
+        val pending = goAsync()
+        val wakeLock =
+            if (context.declares(Manifest.permission.WAKE_LOCK)) {
+                runCatching {
+                    context.getSystemService(PowerManager::class.java)
+                        ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_TAG)
+                        ?.apply {
+                            setReferenceCounted(false)
+                            acquire(ALARM_WAKE_TIMEOUT_MS)
+                        }
+                }.getOrNull()
+            } else {
+                null
+            }
+        runtime.onScheduledAlarmFired(taskId) {
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
+            pending.finish()
+        }
+    }
+
+    companion object {
+        private const val WAKE_TAG = "omalauncher:scheduled-alarm"
+        private const val ALARM_WAKE_TIMEOUT_MS = 30_000L
     }
 }
 

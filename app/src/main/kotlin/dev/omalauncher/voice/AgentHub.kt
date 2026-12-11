@@ -1229,7 +1229,7 @@ class AgentHub(
                     val a = VoiceSession.Approval(e.id, e.act, label, label, e.detail.take(400), e.key)
                     if (approvalMode.allowsAutomatically(e.act) || Steps.covered(e.key, t.always)) {
                         t.handle?.sendAnswer(e.id, true, false, null)
-                        t.chat.onAutoApproved(e.act, label, e.detail)
+                        t.chat.onAutoApproved(e.act, label, e.detail, callId = e.callId)
                     } else {
                         t.approvals += a
                         t.chat.onAsk(a)

@@ -305,6 +305,14 @@ interface DeviceMcpDispatcher {
         coords: IntArray?,
     ): SessionReply
 
+    suspend fun swipe(
+        sessionId: String,
+        direction: String?,
+        strength: String?,
+        coords: IntArray?,
+        count: Int,
+    ): SessionReply = swipe(sessionId, direction, strength, coords)
+
     suspend fun key(
         sessionId: String,
         key: String,
@@ -463,6 +471,8 @@ interface DeviceControlHost {
     fun showBubble() {}
 
     fun framesFlow(sessionId: String): StateFlow<Bitmap?> = MutableStateFlow<Bitmap?>(null).asStateFlow()
+
+    fun canRunLockedVirtualScreen(): Boolean = false
 
     suspend fun runDiagnostic(): DiagnosticResult
 }

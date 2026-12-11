@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">hiding keyboard</string>
     <string name="device_control_bubble_subtitles_on">show action subtitles</string>
     <string name="device_control_bubble_subtitles_off">hide action subtitles</string>
+    <string name="device_control_allow_locked">work while screen is locked</string>
+    <string name="device_control_allow_locked_desc">keep virtual screen tasks running and start scheduled ones with the screen off</string>
 </resources>

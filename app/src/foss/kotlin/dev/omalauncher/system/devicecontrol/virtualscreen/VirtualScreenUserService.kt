@@ -9,6 +9,7 @@ import android.hardware.display.VirtualDisplayConfig
 import android.hardware.input.InputManager
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
@@ -71,6 +72,23 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
     private val clipboardLock = Any()
     private val displays = LinkedHashMap<Int, VirtualDisplay>()
     private val displaySeq = AtomicInteger(0)
+    private val powerCoordinator = VirtualDisplayPowerCoordinator(AndroidVirtualDisplayPowerOps())
+    private var displayManagerRef: DisplayManager? = null
+    private var displayListenerThread: HandlerThread? = null
+    private var displayListenerRegistered = false
+
+    private val displayListener =
+        object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+
+            override fun onDisplayRemoved(displayId: Int) {}
+
+            override fun onDisplayChanged(displayId: Int) {
+                if (hasDisplay(displayId)) {
+                    powerCoordinator.onDisplayChanged(displayId)
+                }
+            }
+        }
 
     @Volatile
     private var cachedClipboardManager: ClipboardManager? = null
@@ -140,7 +158,9 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
             synchronized(displayLock) {
                 displays[id] = created
             }
-            configureDisplayPowerAndIme(id)
+            ensureDisplayListenerRegistered(dm)
+            powerCoordinator.onDisplayCreated(id)
+            configureDisplayIme(id)
             id
         }
     }
@@ -166,9 +186,33 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                 if (id > Display.DEFAULT_DISPLAY) {
                     handleTasksOnDisplay(id, evacuate)
                 }
+                powerCoordinator.onDisplayReleased(id)
                 runCatching { vd.release() }
             }
+            powerCoordinator.releaseAll()
         }
+    }
+
+    override fun ensureDisplayAwake(displayId: Int): Boolean {
+        if (!hasDisplay(displayId)) return false
+        return powerCoordinator.ensureDisplayAwake(displayId, forceWake = true)
+    }
+
+    override fun setDisplayKeepAwake(
+        displayId: Int,
+        awake: Boolean,
+    ) {
+        if (!hasDisplay(displayId)) return
+        powerCoordinator.setKeepAwake(displayId, awake)
+    }
+
+    override fun grantTempDozeWhitelist(
+        packageName: String?,
+        durationMs: Long,
+    ): Boolean {
+        val pkg = packageName?.trim().orEmpty()
+        if (pkg.isEmpty() || durationMs <= 0L) return false
+        return powerCoordinator.grantTempDozeWhitelist(pkg, durationMs)
     }
 
     override fun tap(
@@ -177,6 +221,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         y: Int,
     ): Boolean {
         if (!hasDisplay(displayId)) return false
+        powerCoordinator.noteUserActivity(displayId)
         val downTime = SystemClock.uptimeMillis()
         if (!injectMotion(displayId, downTime, downTime, MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat())) {
             return false
@@ -194,6 +239,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         durationMs: Long,
     ): Boolean {
         if (!hasDisplay(displayId)) return false
+        powerCoordinator.noteUserActivity(displayId)
         val clampedDuration = durationMs.coerceAtLeast(MIN_SWIPE_DURATION_MS)
         val steps = (clampedDuration / MOVE_STEP_MS).toInt().coerceIn(MIN_MOVE_STEPS, MAX_MOVE_STEPS)
         val stepSleepMs = (clampedDuration / steps).coerceAtLeast(1L)
@@ -220,6 +266,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         keyCode: Int,
     ): Boolean {
         if (!hasDisplay(displayId)) return false
+        powerCoordinator.noteUserActivity(displayId)
         val downTime = SystemClock.uptimeMillis()
         val down =
             KeyEvent(
@@ -257,6 +304,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         text: String?,
     ): Boolean {
         if (!hasDisplay(displayId) || text == null) return false
+        powerCoordinator.noteUserActivity(displayId)
         return synchronized(clipboardLock) {
             if (!setClipboardLocked(text)) return@synchronized false
             SystemClock.sleep(HOLD_MS)
@@ -283,7 +331,9 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         }.getOrDefault(false)
 
     override fun destroy() {
+        unregisterDisplayListener()
         releaseAll(false)
+        powerCoordinator.releaseAll()
         exitProcess(0)
     }
 
@@ -295,6 +345,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         if (id > Display.DEFAULT_DISPLAY) {
             handleTasksOnDisplay(id, evacuate)
         }
+        powerCoordinator.onDisplayReleased(id)
         runCatching { vd.release() }
     }
 
@@ -320,28 +371,33 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
             runCatching { ctx.getSystemService(DisplayManager::class.java) }.getOrNull()
         }
 
-    private fun configureDisplayPowerAndIme(id: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+    private fun ensureDisplayListenerRegistered(dm: DisplayManager) {
+        if (displayListenerRegistered) return
+        val thread = HandlerThread("vscreen-display").apply { isDaemon = true; start() }
+        val registered =
             runCatching {
-                val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
-                val dmg = dmgClass.getMethod("getInstance").apply { isAccessible = true }.invoke(null)
-                val boolMethod =
-                    runCatching {
-                        dmgClass.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
-                    }.getOrNull()
-                if (boolMethod != null) {
-                    boolMethod.isAccessible = true
-                    boolMethod.invoke(dmg, id, true)
-                } else {
-                    val intMethod =
-                        dmgClass.getMethod("requestDisplayPower", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                    intMethod.isAccessible = true
-                    intMethod.invoke(dmg, id, Display.STATE_ON)
-                }
-            }.onFailure { error ->
-                Log.w(TAG, "requestDisplayPower failed", error)
-            }
+                dm.registerDisplayListener(displayListener, Handler(thread.looper))
+                true
+            }.getOrDefault(false)
+        if (registered) {
+            displayManagerRef = dm
+            displayListenerThread = thread
+            displayListenerRegistered = true
+        } else {
+            runCatching { thread.quitSafely() }
         }
+    }
+
+    private fun unregisterDisplayListener() {
+        if (!displayListenerRegistered) return
+        displayListenerRegistered = false
+        runCatching { displayManagerRef?.unregisterDisplayListener(displayListener) }
+        displayManagerRef = null
+        runCatching { displayListenerThread?.quitSafely() }
+        displayListenerThread = null
+    }
+
+    private fun configureDisplayIme(id: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 val wms = resolveWindowManagerService() ?: error("IWindowManager unavailable")

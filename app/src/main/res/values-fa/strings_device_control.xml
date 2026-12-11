@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">پنهان کردن صفحه‌کلید</string>
     <string name="device_control_bubble_subtitles_on">نمایش زیرنویس عملیات</string>
     <string name="device_control_bubble_subtitles_off">پنهان کردن زیرنویس عملیات</string>
+    <string name="device_control_allow_locked">کار هنگام قفل بودن صفحه</string>
+    <string name="device_control_allow_locked_desc">ادامه کارهای صفحه مجازی و اجرای کارهای زمان‌بندی‌شده وقتی صفحه خاموش است</string>
 </resources>

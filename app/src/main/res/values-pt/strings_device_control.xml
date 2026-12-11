@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">ocultando teclado</string>
     <string name="device_control_bubble_subtitles_on">mostrar legendas de ações</string>
     <string name="device_control_bubble_subtitles_off">ocultar legendas de ações</string>
+    <string name="device_control_allow_locked">trabalhar com a tela bloqueada</string>
+    <string name="device_control_allow_locked_desc">manter tarefas na tela virtual e iniciar as agendadas com a tela desligada</string>
 </resources>

@@ -614,6 +614,7 @@ class TaskCoordinator(
     fun claimDueScheduledTasks(
         isDeviceLocked: Boolean,
         targetTaskId: String? = null,
+        canRunDeviceWhileLocked: Boolean = false,
     ): List<ScheduledDispatchAction> {
         val now = clock()
         val res =
@@ -631,7 +632,7 @@ class TaskCoordinator(
                         }
                         .sortedBy { it.scheduledAtMs ?: Long.MAX_VALUE }
                 for (task in candidates) {
-                    if (task.requiresDevice && isDeviceLocked) {
+                    if (task.requiresDevice && isDeviceLocked && !canRunDeviceWhileLocked) {
                         if (!task.waitingForUnlock) {
                             val waiting =
                                 task.copy(

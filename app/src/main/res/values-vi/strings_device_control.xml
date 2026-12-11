@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">đang ẩn bàn phím</string>
     <string name="device_control_bubble_subtitles_on">hiện phụ đề thao tác</string>
     <string name="device_control_bubble_subtitles_off">ẩn phụ đề thao tác</string>
+    <string name="device_control_allow_locked">hoạt động khi khóa màn hình</string>
+    <string name="device_control_allow_locked_desc">tiếp tục tác vụ màn hình ảo và chạy tác vụ hẹn giờ khi tắt màn hình</string>
 </resources>

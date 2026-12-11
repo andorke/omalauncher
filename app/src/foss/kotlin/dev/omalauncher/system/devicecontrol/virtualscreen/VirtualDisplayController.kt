@@ -287,6 +287,33 @@ class VirtualDisplayController(
 
     suspend fun setClipboard(text: String): Boolean = invokeServiceCall { it.setClipboard(text) }
 
+    suspend fun ensureDisplayAwake(displayId: Int): Boolean = invokeInput(displayId) { it.ensureDisplayAwake(displayId) }
+
+    suspend fun ensureAllDisplaysAwake() {
+        for (id in activeDisplayIds()) {
+            ensureDisplayAwake(id)
+        }
+    }
+
+    suspend fun setDisplayKeepAwake(
+        displayId: Int,
+        awake: Boolean,
+    ) {
+        invokeInput(displayId) {
+            it.setDisplayKeepAwake(displayId, awake)
+            true
+        }
+    }
+
+    suspend fun grantTempDozeWhitelist(
+        packageName: String,
+        durationMs: Long = VirtualDisplayPowerCoordinator.DEFAULT_TEMP_WHITELIST_MS,
+    ): Boolean {
+        val pkg = packageName.trim()
+        if (pkg.isEmpty() || durationMs <= 0L) return false
+        return invokeServiceCall { it.grantTempDozeWhitelist(pkg, durationMs) }
+    }
+
     fun destroy() {
         destroyGeneration.incrementAndGet()
         val (svc, readers, pending) =

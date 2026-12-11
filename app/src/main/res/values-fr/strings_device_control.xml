@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">masquage du clavier</string>
     <string name="device_control_bubble_subtitles_on">afficher les sous-titres d’action</string>
     <string name="device_control_bubble_subtitles_off">masquer les sous-titres d’action</string>
+    <string name="device_control_allow_locked">travailler écran verrouillé</string>
+    <string name="device_control_allow_locked_desc">poursuivre les tâches sur écran virtuel et lancer celles planifiées écran éteint</string>
 </resources>

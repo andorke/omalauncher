@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">blende tastatur aus</string>
     <string name="device_control_bubble_subtitles_on">aktions-untertitel anzeigen</string>
     <string name="device_control_bubble_subtitles_off">aktions-untertitel ausblenden</string>
+    <string name="device_control_allow_locked">bei gesperrtem bildschirm weiterarbeiten</string>
+    <string name="device_control_allow_locked_desc">virtuellen bildschirm weiterlaufen lassen und geplante aufgaben bei ausgeschaltetem bildschirm starten</string>
 </resources>

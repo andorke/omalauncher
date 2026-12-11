@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">キーボードを閉じる</string>
     <string name="device_control_bubble_subtitles_on">操作字幕を表示</string>
     <string name="device_control_bubble_subtitles_off">操作字幕を非表示</string>
+    <string name="device_control_allow_locked">画面ロック中も動作</string>
+    <string name="device_control_allow_locked_desc">画面オフ時も仮想画面の作業を続け、予約タスクを開始する</string>
 </resources>

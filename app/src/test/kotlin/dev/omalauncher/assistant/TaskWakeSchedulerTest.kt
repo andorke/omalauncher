@@ -306,4 +306,83 @@ class TaskWakeSchedulerTest {
         assertEquals(TaskStatus.Cancelled, cancelled.status)
         assertTrue(snoozeTask.taskId in backend.cancelledOneShots)
     }
+
+    @Test
+    fun scheduledDeviceTasksDispatchWhenLockedVirtualScreenAllowedAndWaitOnBfuOrDisabled() {
+        val backend = FakeWakeBackend()
+        val scheduler = TaskWakeScheduler(backend, clock = { nowMs })
+        val store = AssistantTaskStore(tempDir)
+        val index = SourceIndexStore(tempDir)
+        val artifacts = TaskArtifactStore(tempDir)
+        val reader = TaskSourceReader(index, { emptyList() }, { _, _ -> Result.success("") })
+        val discovery = TaskDiscovery { DiscoveryModelResponse("{\"proposals\":[]}") }
+        val runner =
+            TaskRunner(
+                artifactStore = artifacts,
+                transport = { _, _, _, _ -> TaskTransportResult("""{"summary":"ok","claimedComplete":true}""") },
+                clock = { nowMs },
+            )
+        val coordinator =
+            TaskCoordinator(
+                store = store,
+                sourceIndexStore = index,
+                artifactStore = artifacts,
+                sourceReader = reader,
+                discovery = discovery,
+                runner = runner,
+                wakeScheduler = scheduler,
+                sandboxBaseDir = tempDir,
+                clock = { nowMs },
+            )
+
+        val bfuBlocked =
+            coordinator.scheduleTask(
+                goal = "Открыть почту на виртуальном экране",
+                scheduledAtMs = nowMs + 10_000L,
+                requiresDevice = true,
+            )!!
+        nowMs += 15_000L
+
+        val waiting =
+            coordinator.claimDueScheduledTasks(
+                isDeviceLocked = true,
+                canRunDeviceWhileLocked = false,
+            )
+        assertEquals(1, waiting.size)
+        assertTrue(waiting.single() is ScheduledDispatchAction.NotifyWaitingUnlock)
+        assertTrue(coordinator.hasTasksWaitingForUnlock())
+
+        val afuTask =
+            coordinator.scheduleTask(
+                goal = "Проверить статус доставки",
+                scheduledAtMs = nowMs + 5_000L,
+                requiresDevice = true,
+            )!!
+        nowMs += 6_000L
+
+        val dispatched =
+            coordinator.claimDueScheduledTasks(
+                isDeviceLocked = true,
+                canRunDeviceWhileLocked = true,
+            )
+        assertEquals(2, dispatched.size)
+        assertTrue(dispatched.all { it is ScheduledDispatchAction.DispatchNow })
+        val ids = dispatched.map { (it as ScheduledDispatchAction.DispatchNow).task.taskId }.toSet()
+        assertEquals(setOf(bfuBlocked.taskId, afuTask.taskId), ids)
+        assertFalse(coordinator.hasTasksWaitingForUnlock())
+        assertTrue(bfuBlocked.taskId in backend.cancelledOneShots)
+        assertTrue(afuTask.taskId in backend.cancelledOneShots)
+
+        val duplicate =
+            coordinator.claimDueScheduledTasks(
+                isDeviceLocked = true,
+                canRunDeviceWhileLocked = true,
+            )
+        assertTrue(duplicate.isEmpty())
+
+        val reqA = WorkManagerTaskWakeBackend.alarmRequestCode(bfuBlocked.taskId)
+        val reqB = WorkManagerTaskWakeBackend.alarmRequestCode(bfuBlocked.taskId)
+        assertEquals(reqA, reqB)
+        assertTrue(reqA >= 41_000)
+    }
 }

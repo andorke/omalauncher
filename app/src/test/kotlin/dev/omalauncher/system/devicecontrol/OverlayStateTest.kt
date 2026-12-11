@@ -665,4 +665,44 @@ class OverlayStateTest {
         assertEquals("действие: Оплатить", urgentSnap.text)
         assertEquals(OrbSubtitleTone.Attention, urgentSnap.tone)
     }
+
+    @Test
+    fun overlayHostPlannerHidesOverlaysWhileLockedAndRestoresWithoutReplayingLaunchOnUnlock() {
+        val planner = OverlayHostPlanner()
+        val s1 =
+            DeviceSessionUiState(
+                sessionId = "s-1",
+                displayId = 10,
+                active = true,
+                mode = DisplayMode.Virtual,
+                phase = OverlayPhase.Invocation,
+            )
+        val uiStart = DeviceControlUiState(sessions = listOf(s1), focusedSessionId = "s-1")
+        val launched = planner.plan(uiStart, screenLocked = false)
+        assertTrue(launched.triggerVirtualLaunch)
+
+        val uiRun = DeviceControlUiState(sessions = listOf(s1.copy(phase = OverlayPhase.Processing)), focusedSessionId = "s-1")
+        val unlockedRun = planner.plan(uiRun, screenLocked = false)
+        assertTrue(unlockedRun.mountBubble)
+        assertFalse(unlockedRun.triggerVirtualLaunch)
+
+        val lockedRun = planner.plan(uiRun, screenLocked = true)
+        assertFalse(lockedRun.mountBubble)
+        assertFalse(lockedRun.mountMainEdge)
+        assertFalse(lockedRun.mountConfirm)
+        assertFalse(lockedRun.triggerVirtualLaunch)
+
+        val unlockedAgain = planner.plan(uiRun, screenLocked = false)
+        assertTrue(unlockedAgain.mountBubble)
+        assertFalse(unlockedAgain.triggerVirtualLaunch)
+
+        val coldPlanner = OverlayHostPlanner()
+        val coldLocked = coldPlanner.plan(uiStart, screenLocked = true)
+        assertFalse(coldLocked.triggerVirtualLaunch)
+        assertFalse(coldLocked.mountBubble)
+
+        val coldUnlocked = coldPlanner.plan(uiRun, screenLocked = false)
+        assertTrue(coldUnlocked.mountBubble)
+        assertFalse(coldUnlocked.triggerVirtualLaunch)
+    }
 }

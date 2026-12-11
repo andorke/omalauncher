@@ -1,5 +1,6 @@
 package dev.omalauncher.system.devicecontrol
 
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -213,8 +215,10 @@ class VdViewerActivity : ComponentActivity() {
             finish()
             return
         }
-        intent?.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }?.let { sid ->
-            bridge.focusSession(sid)
+        val sid = intent?.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }
+        sid?.let { bridge.focusSession(it) }
+        if (intent?.getBooleanExtra(EXTRA_HANDOFF_AFTER_UNLOCK, false) == true) {
+            handleHandoffAfterUnlock(bridge, sid)
         }
         setContent {
             LauncherDirection {
@@ -229,25 +233,62 @@ class VdViewerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }?.let { sid ->
-            VdSessionBridgeHolder.current?.focusSession(sid)
+        val sid = intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }
+        val bridge = VdSessionBridgeHolder.current
+        sid?.let { bridge?.focusSession(it) }
+        if (bridge != null && intent.getBooleanExtra(EXTRA_HANDOFF_AFTER_UNLOCK, false)) {
+            handleHandoffAfterUnlock(bridge, sid)
+        }
+    }
+
+    private fun handleHandoffAfterUnlock(
+        bridge: VdSessionBridge,
+        sessionId: String?,
+    ) {
+        val km = getSystemService(KeyguardManager::class.java)
+        if (km != null && km.isKeyguardLocked) {
+            km.requestDismissKeyguard(
+                this,
+                object : KeyguardManager.KeyguardDismissCallback() {
+                    override fun onDismissSucceeded() {
+                        lifecycleScope.launch {
+                            runCatching { bridge.handOffToMainAndAwait(sessionId) }
+                            finish()
+                        }
+                    }
+
+                    override fun onDismissCancelled() {
+                        finish()
+                    }
+                },
+            )
+        } else {
+            lifecycleScope.launch {
+                runCatching { bridge.handOffToMainAndAwait(sessionId) }
+                finish()
+            }
         }
     }
 
     companion object {
         private const val REQUEST_CODE = 1004
         private const val EXTRA_SESSION_ID = "dev.omalauncher.extra.VD_SESSION_ID"
+        private const val EXTRA_HANDOFF_AFTER_UNLOCK = "dev.omalauncher.extra.VD_HANDOFF_AFTER_UNLOCK"
         internal const val EXIT_FINISH_DELAY_MS = (GeminiEdgeShaders.EXIT_DURATION_SEC * 1000f).toLong()
 
         fun open(
             context: Context,
             sessionId: String? = null,
+            handoffAfterUnlock: Boolean = false,
         ) {
             val intent =
                 Intent(context, VdViewerActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     if (!sessionId.isNullOrBlank()) {
                         putExtra(EXTRA_SESSION_ID, sessionId)
+                    }
+                    if (handoffAfterUnlock) {
+                        putExtra(EXTRA_HANDOFF_AFTER_UNLOCK, true)
                     }
                 }
             runCatching { context.startActivity(intent) }

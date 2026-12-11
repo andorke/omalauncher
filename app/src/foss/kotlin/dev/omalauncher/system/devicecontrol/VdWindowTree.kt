@@ -62,6 +62,7 @@ data class CapturedTree(
     val focusedInput: String?,
     val keyboardVisible: Boolean,
     val treeHash: String,
+    val authPromptVisible: Boolean = false,
 ) {
     val blindTree: Boolean
         get() = hasWebView || nodes.size < BLIND_TREE_MIN_INTERACTIVE || interactiveCount < BLIND_TREE_MIN_INTERACTIVE
@@ -235,8 +236,70 @@ object VdWindowTree {
             focusedInput = formattedFocus,
             keyboardVisible = keyboardVisible,
             treeHash = hash,
+            authPromptVisible = isAuthOrBiometricPrompt(sorted),
         )
     }
+
+    fun isAuthOrBiometricPrompt(windows: List<RawA11yWindow>): Boolean {
+        for (window in windows) {
+            if (nodeIndicatesAuthPrompt(window.root, depth = 0)) return true
+        }
+        return false
+    }
+
+    private fun nodeIndicatesAuthPrompt(
+        node: RawA11yNode,
+        depth: Int,
+    ): Boolean {
+        if (depth > 8 || !node.visibleToUser) return false
+        val pkg = node.packageName?.lowercase().orEmpty()
+        val cls = node.className?.lowercase().orEmpty()
+        val viewId = node.viewId?.lowercase().orEmpty()
+        if (AUTH_VIEW_ID_MARKERS.any { it in viewId }) return true
+        if (pkg == "com.android.systemui" &&
+            (AUTH_SYSTEMUI_MARKERS.any { it in viewId || it in cls })
+        ) {
+            return true
+        }
+        if ((pkg == "com.android.settings" || pkg == "com.android.vpndialogs") &&
+            AUTH_SETTINGS_MARKERS.any { it in viewId || it in cls }
+        ) {
+            return true
+        }
+        for (child in node.children) {
+            if (nodeIndicatesAuthPrompt(child, depth + 1)) return true
+        }
+        return false
+    }
+
+    private val AUTH_VIEW_ID_MARKERS =
+        listOf(
+            "biometric_prompt",
+            "biometric_icon",
+            "auth_credential",
+            "confirm_device_credential",
+            "keyguard_bouncer",
+            "lockPattern",
+        )
+
+    private val AUTH_SYSTEMUI_MARKERS =
+        listOf(
+            "biometric",
+            "authcontainer",
+            "auth_container",
+            "authcredential",
+            "auth_credential",
+            "bouncer",
+            "credential",
+        )
+
+    private val AUTH_SETTINGS_MARKERS =
+        listOf(
+            "confirmlock",
+            "confirmdevicecredential",
+            "confirm_device_credential",
+            "password_entry",
+        )
 
     fun isLargeContainer(
         bounds: ScreenBounds,

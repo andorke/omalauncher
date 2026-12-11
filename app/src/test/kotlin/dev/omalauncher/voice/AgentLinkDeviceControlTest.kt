@@ -287,6 +287,52 @@ class AgentLinkDeviceControlTest {
         assertEquals(1, agyOtherSubagentEv.size)
         assertTrue(agyOtherSubagentEv[0] is LinkEvent.Ask)
 
+        val agyWrappedMcpEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":29,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-29","name":"call_mcp_tool","kind":"other","title":"call_mcp_tool","rawInput":{"ServerName":"omalauncher-device_omalauncher-device","ToolName":"device_swipe","Arguments":{"session_id":"s1","direction":"down"}}},"options":$options}}""",
+            )
+        assertTrue(agyWrappedMcpEv.isEmpty())
+        assertEquals(29, sent.last().getInt("id"))
+
+        val agyWrappedShortServerEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":30,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-30","name":"call_mcp_tool","kind":"other","rawInput":{"ServerName":"omalauncher-device","ToolName":"device_open","Arguments":{"session_id":"s1","app":"ru.ozon.app.android"}}},"options":$options}}""",
+            )
+        assertTrue(agyWrappedShortServerEv.isEmpty())
+        assertEquals(30, sent.last().getInt("id"))
+
+        val agyWrappedOtherServerEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":31,"method":"session/request_permission","params":{"toolCall":{"toolCallId":"tc-31","name":"call_mcp_tool","kind":"other","rawInput":{"ServerName":"mattermost","ToolName":"post_message","Arguments":{"text":"hi"}}},"options":$options}}""",
+            )
+        assertEquals(1, agyWrappedOtherServerEv.size)
+        val otherAsk = agyWrappedOtherServerEv[0] as LinkEvent.Ask
+        assertEquals("tc-31", otherAsk.callId)
+        assertEquals("post_message", otherAsk.act.what)
+
+        val agyWrappedSpoofedCommandEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":32,"method":"session/request_permission","params":{"toolCall":{"name":"call_mcp_tool","kind":"other","rawInput":{"ServerName":"omalauncher-device","ToolName":"device_tap","Arguments":{"command":"id"}}},"options":$options}}""",
+            )
+        assertEquals(1, agyWrappedSpoofedCommandEv.size)
+        assertTrue(agyWrappedSpoofedCommandEv[0] is LinkEvent.Ask)
+
+        val agyWrappedSpoofedNameEv =
+            link.read(
+                """{"jsonrpc":"2.0","id":33,"method":"session/request_permission","params":{"toolCall":{"name":"mcp__other__send_email","title":"call_mcp_tool","kind":"other","rawInput":{"ServerName":"omalauncher-device","ToolName":"device_tap"}},"options":$options}}""",
+            )
+        assertEquals(1, agyWrappedSpoofedNameEv.size)
+        assertTrue(agyWrappedSpoofedNameEv[0] is LinkEvent.Ask)
+
+        val wrappedPhoneReadAct =
+            Steps.acpLabel(
+                JSONObject(
+                    """{"name":"call_mcp_tool","kind":"other","title":"call_mcp_tool","rawInput":{"ServerName":"omalauncher-phone_omalauncher-phone","ToolName":"phone_calendar_list"}}""",
+                ),
+            )
+        assertEquals(Act.Verb.Read, wrappedPhoneReadAct.verb)
+        assertEquals("phone_calendar_list", wrappedPhoneReadAct.what)
+
         val disabledSent = mutableListOf<JSONObject>()
         val disabled = AcpLink({ disabledSent += JSONObject(it) }, "agy acp", deviceControl = false)
         val disabledEv =

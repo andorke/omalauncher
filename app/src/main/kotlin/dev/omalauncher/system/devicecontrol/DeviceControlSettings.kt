@@ -61,6 +61,12 @@ class DeviceControlSettings(
             prefs.edit().putBoolean(KEY_BUBBLE_SUBTITLES, value).apply()
         }
 
+    var allowLockedVirtualScreen: Boolean
+        get() = prefs.getBoolean(KEY_ALLOW_LOCKED_VD, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ALLOW_LOCKED_VD, value).apply()
+        }
+
     fun saveBubblePosition(
         left: Boolean,
         yFraction: Float,
@@ -88,6 +94,7 @@ class DeviceControlSettings(
         const val KEY_BUBBLE_LEFT = "device_control_bubble_left"
         const val KEY_BUBBLE_Y_FRACTION = "device_control_bubble_y_fraction"
         const val KEY_BUBBLE_SUBTITLES = "device_control_bubble_subtitles"
+        const val KEY_ALLOW_LOCKED_VD = "device_control_allow_locked_vd"
         const val MIN_STEPS = 10
         const val DEFAULT_MAX_STEPS = 20
         const val MAX_STEPS = 40

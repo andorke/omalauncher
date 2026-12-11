@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">menyembunyikan papan ketik</string>
     <string name="device_control_bubble_subtitles_on">tampilkan teks tindakan</string>
     <string name="device_control_bubble_subtitles_off">sembunyikan teks tindakan</string>
+    <string name="device_control_allow_locked">bekerja saat layar terkunci</string>
+    <string name="device_control_allow_locked_desc">lanjutkan tugas layar virtual dan mulai tugas terjadwal saat layar mati</string>
 </resources>

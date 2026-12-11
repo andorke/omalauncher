@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">скрываю клавиатуру</string>
     <string name="device_control_bubble_subtitles_on">показать субтитры действий</string>
     <string name="device_control_bubble_subtitles_off">скрыть субтитры действий</string>
+    <string name="device_control_allow_locked">работа при заблокированном экране</string>
+    <string name="device_control_allow_locked_desc">продолжать задачи на виртуальном экране и запускать отложенные при выключенном экране</string>
 </resources>

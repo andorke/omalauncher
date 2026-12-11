@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">正在隐藏键盘</string>
     <string name="device_control_bubble_subtitles_on">显示操作字幕</string>
     <string name="device_control_bubble_subtitles_off">隐藏操作字幕</string>
+    <string name="device_control_allow_locked">锁屏时继续运行</string>
+    <string name="device_control_allow_locked_desc">熄屏时保持虚拟屏幕任务运行并启动定时任务</string>
 </resources>

@@ -344,4 +344,56 @@ class AgentChatBridgeTest {
         assertEquals("Готово.", assistant.text)
         assertEquals(steps, proj.messagePlans[assistant.id])
     }
+
+    @Test
+    fun autoApprovedAndDuplicateCallIdsDoNotInflateParallelSubagentStepCount() {
+        val proj = AgentChatProjection { 9000L }
+        proj.onUserPrompt("Открой Ozon и Лавку", now = 9000L)
+        val assistantId = proj.state.messages.last().id
+
+        proj.onStep(
+            act = Act(Act.Verb.Tool, "device_open"),
+            label = "device_open",
+            sub = false,
+            callId = "tc-1",
+            detail = "",
+            now = 9100L,
+        )
+        proj.onAutoApproved(
+            act = Act(Act.Verb.Tool, "device_open"),
+            label = "device_open",
+            detail = "",
+            callId = "tc-1",
+            now = 9110L,
+        )
+        proj.onStep(
+            act = Act(Act.Verb.Tool, "device_swipe"),
+            label = "device_swipe",
+            sub = false,
+            callId = "tc-2",
+            detail = "",
+            now = 9200L,
+        )
+        proj.onStepUpdate(callId = "tc-2", done = true, now = 9250L)
+        proj.onAutoApproved(
+            act = Act(Act.Verb.Tool, "device_open"),
+            label = "device_open",
+            detail = "",
+            callId = "tc-1",
+            now = 9260L,
+        )
+        proj.onStep(
+            act = Act(Act.Verb.Tool, "device_open"),
+            label = "device_open",
+            sub = false,
+            callId = "tc-1",
+            detail = "ru.ozon.app.android",
+            now = 9270L,
+        )
+
+        val assistant = proj.state.messages.last()
+        val toolParts = assistant.parts.filterIsInstance<ToolPart>()
+        assertEquals(2, toolParts.size)
+        assertEquals(2, proj.messageChronology[assistantId]?.size)
+    }
 }

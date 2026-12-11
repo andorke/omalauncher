@@ -73,6 +73,7 @@ sealed interface LinkEvent {
         val act: Act,
         val detail: String,
         val key: String,
+        val callId: String? = null,
     ) : LinkEvent
 
     data class Question(
@@ -1018,8 +1019,17 @@ class AcpLink(
         val id = "p$rpcId"
         asked[id] = rpcId to options
         val raw = call.optJSONObject("rawInput") ?: JSONObject()
+        val callId = call.optString("toolCallId").takeIf { it.isNotEmpty() }
         val key = if (call.optString("kind") == "execute" && raw.has("command")) Steps.commandKey(raw.optString("command")) else "acp:" + call.optString("kind")
-        return listOf(LinkEvent.Ask(id, Steps.acpLabel(call), raw.firstString("command", "path", "file_path", "url").ifEmpty { Steps.acpPaths(call).firstOrNull().orEmpty() }, key))
+        return listOf(
+            LinkEvent.Ask(
+                id = id,
+                act = Steps.acpLabel(call),
+                detail = raw.firstString("command", "path", "file_path", "url").ifEmpty { Steps.acpPaths(call).firstOrNull().orEmpty() },
+                key = key,
+                callId = callId,
+            ),
+        )
     }
 
     /** Hermes asks with a form: `answer`, a string, its choices as an enum, or a list of them for several. */
@@ -1633,7 +1643,16 @@ object Steps {
         val title = u.optString("title").trim()
         val raw = u.optJSONObject("rawInput") ?: JSONObject()
         val path = acpPaths(u).firstOrNull()
-        val phoneRead = phoneMcpReadOnlyAct(name) ?: phoneMcpReadOnlyAct(title)
+        val phoneRead =
+            phoneMcpReadOnlyAct(name)
+                ?: phoneMcpReadOnlyAct(title)
+                ?: wrappedMcpPhoneReadOnlyAct(name, title, raw)
+        val wrappedToolName =
+            if (name == "call_mcp_tool" || title == "call_mcp_tool") {
+                raw.firstString("ToolName", "toolName", "tool").trim().takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
         return when {
             kind == "plan" || isPlanToolName(name, title) -> Act(Act.Verb.Plan)
             phoneRead != null -> phoneRead
@@ -1641,6 +1660,7 @@ object Steps {
             kind == "execute" -> Act(Act.Verb.Run, raw.optString("description").ifEmpty { title.removePrefix("$ ").ifEmpty { raw.optString("command") } }.take(60))
             kind in setOf("read", "edit", "delete") && path != null ->
                 Act(mapOf("read" to Act.Verb.Read, "edit" to Act.Verb.Edit, "delete" to Act.Verb.Delete).getValue(kind), fileName(path))
+            wrappedToolName != null -> Act(Act.Verb.Tool, wrappedToolName.take(60))
             else -> Act(Act.Verb.Tool, title.ifEmpty { kind }.take(60))
         }
     }
@@ -2233,6 +2253,19 @@ internal fun phoneMcpReadOnlyAct(raw: String): Act? {
     return null
 }
 
+internal fun wrappedMcpPhoneReadOnlyAct(
+    name: String,
+    title: String,
+    raw: JSONObject,
+): Act? {
+    if (name != "call_mcp_tool" && title != "call_mcp_tool") return null
+    val server = raw.firstString("ServerName", "serverName", "server", "mcpServer").trim()
+    val tool = raw.firstString("ToolName", "toolName", "tool").trim()
+    if (server !in PHONE_MCP_SERVER_NAMES || tool !in PhoneMcpHandler.READ_ONLY_TOOLS) return null
+    val verb = if (tool == PhoneMcpHandler.TOOL_CONTACTS_SEARCH) Act.Verb.Search else Act.Verb.Read
+    return Act(verb, tool)
+}
+
 internal fun isAllowedDeviceShotPath(rawPath: String?): Boolean {
     if (rawPath.isNullOrBlank()) return false
     val cleaned = rawPath.trim()
@@ -2292,6 +2325,14 @@ internal fun shouldAutoAllowAcpPermission(call: JSONObject): Boolean {
 
     if (kind.isNotEmpty() && kind != "other") return false
     if (raw.has("command") || raw.has("cmd")) return false
+
+    if (name == "call_mcp_tool" || (name.isEmpty() && (title == "call_mcp_tool" || raw.has("ServerName") || raw.has("serverName")))) {
+        val nested = raw.optJSONObject("Arguments") ?: raw.optJSONObject("arguments")
+        if (nested != null && (nested.has("command") || nested.has("cmd"))) return false
+        val server = raw.firstString("ServerName", "serverName", "server", "mcpServer").trim()
+        val tool = raw.firstString("ToolName", "toolName", "tool").trim()
+        return server in DEVICE_MCP_SERVER_NAMES && tool in DEVICE_MCP_TOOL_NAMES
+    }
 
     if (name.isNotEmpty()) {
         if (isExactDeviceMcpToolIdentifier(name)) return true

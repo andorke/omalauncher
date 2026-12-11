@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">ocultando teclado</string>
     <string name="device_control_bubble_subtitles_on">mostrar subtítulos de acciones</string>
     <string name="device_control_bubble_subtitles_off">ocultar subtítulos de acciones</string>
+    <string name="device_control_allow_locked">trabajar con la pantalla bloqueada</string>
+    <string name="device_control_allow_locked_desc">mantener activas las tareas en pantalla virtual e iniciar las programadas con la pantalla apagada</string>
 </resources>

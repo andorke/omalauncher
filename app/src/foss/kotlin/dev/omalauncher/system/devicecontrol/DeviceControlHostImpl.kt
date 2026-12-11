@@ -9,6 +9,7 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
+import android.os.UserManager
 import androidx.core.content.ContextCompat
 import dev.omalauncher.MainActivity
 import dev.omalauncher.apps.AndroidAppCatalog
@@ -93,6 +94,7 @@ class DeviceControlHostImpl(
             perception = perception,
             actuator = actuator,
             maskRectProvider = { overlayHostRef?.maskRect },
+            screenLockedProvider = { screenLockedFlow.value || isDeviceLocked() },
         )
 
     private val session =
@@ -139,6 +141,9 @@ class DeviceControlHostImpl(
 
             override val bubbleHiddenInShade: StateFlow<Boolean>
                 get() = overlayHost.bubbleHiddenInShade
+
+            override val screenLocked: StateFlow<Boolean>
+                get() = screenLockedFlow.asStateFlow()
 
             override val frames: StateFlow<Bitmap?>
                 get() = framesFlow(session.uiState.value.sessionId)
@@ -258,6 +263,26 @@ class DeviceControlHostImpl(
             override fun openChat() = openMainChat()
 
             override fun themeAccentRgb(): FloatArray = DeviceOverlayHost.defaultThemeAccentRgb()
+
+            override fun onLockedSafetyPause(reason: String) {
+                session.onLockedSafetyPause(reason)
+            }
+
+            override fun refreshLockedBackgroundPower(activePackages: List<String>) {
+                scope.launch(Dispatchers.IO) {
+                    virtualDisplayController.grantTempDozeWhitelist(appContext.packageName)
+                    for (pkg in activePackages) {
+                        virtualDisplayController.grantTempDozeWhitelist(pkg)
+                    }
+                }
+            }
+
+            override fun requestHandoffAfterUnlock(sessionId: String?) {
+                if (!sessionId.isNullOrBlank()) {
+                    session.focusSession(sessionId)
+                }
+                VdViewerActivity.open(appContext, sessionId = sessionId, handoffAfterUnlock = true)
+            }
         }
 
     private val screenReceiver =
@@ -269,7 +294,17 @@ class DeviceControlHostImpl(
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
                         screenLockedFlow.value = true
-                        session.onScreenOff()
+                        val allowLocked = settings.allowLockedVirtualScreen
+                        session.onScreenOff(stopVirtual = !allowLocked)
+                        if (allowLocked && session.sessionsState.value.virtualSessions.isNotEmpty()) {
+                            scope.launch(Dispatchers.IO) {
+                                virtualDisplayController.ensureAllDisplaysAwake()
+                                virtualDisplayController.grantTempDozeWhitelist(appContext.packageName)
+                            }
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenLockedFlow.value = isDeviceLocked()
                     }
                     Intent.ACTION_USER_PRESENT -> {
                         screenLockedFlow.value = false
@@ -297,7 +332,7 @@ class DeviceControlHostImpl(
 
     init {
         overlayHostRef = overlayHost
-        overlayHost.bindSessions(scope, session.sessionsState)
+        overlayHost.bindSessions(scope, session.sessionsState, screenLockedFlow.asStateFlow())
         VdSessionBridgeHolder.set(bridge)
         settings.registerOnChangeListener(palettePrefListener)
         ThemeStore.changeListeners.add(themeChangeListener)
@@ -306,6 +341,7 @@ class DeviceControlHostImpl(
                 val filter =
                     IntentFilter().apply {
                         addAction(Intent.ACTION_SCREEN_OFF)
+                        addAction(Intent.ACTION_SCREEN_ON)
                         addAction(Intent.ACTION_USER_PRESENT)
                     }
                 ContextCompat.registerReceiver(
@@ -399,6 +435,21 @@ class DeviceControlHostImpl(
         return framePumpPool.framesFlow(displayId)
     }
 
+    override fun canRunLockedVirtualScreen(): Boolean {
+        if (!settings.allowLockedVirtualScreen) return false
+        if (Build.VERSION.SDK_INT < DeviceControlSession.VIRTUAL_MIN_API_LEVEL) return false
+        if (settings.displayMode == DisplayMode.Main) return false
+        if (!isUserUnlocked()) return false
+        if (PhoneControlService.current.get() == null) return false
+        return shizuku.ready()
+    }
+
+    private fun isUserUnlocked(): Boolean =
+        runCatching {
+            val um = appContext.getSystemService(UserManager::class.java)
+            um?.isUserUnlocked != false
+        }.getOrDefault(true)
+
     private fun displaySpecForSession(sessionId: String): DisplaySpec? {
         val displayId = session.displayIdForSession(sessionId) ?: session.activeDisplayId()
         return displayId?.let { virtualDisplayController.displaySpec(it) } ?: virtualDisplayController.displaySpec
@@ -468,6 +519,7 @@ class DeviceControlHostImpl(
             }
             val displayId = createResult.getOrThrow()
             createdDisplayId = displayId
+            val keepAwakeOk = virtualDisplayController.ensureDisplayAwake(displayId)
             val spec = virtualDisplayController.displaySpec(displayId)
             val launchResult = virtualDisplayLauncher.launchApp(DIAGNOSTIC_PACKAGE, displayId)
             if (launchResult.isFailure) {
@@ -517,10 +569,11 @@ class DeviceControlHostImpl(
                 )
             }
             val dims = spec?.let { "${it.width}x${it.height}" } ?: frameSize
+            val wakeSuffix = if (keepAwakeOk) " · keep-awake ok" else " · keep-awake fallback"
             return DiagnosticResult(
                 ok = true,
                 status = "ok",
-                detail = "display #$displayId · $dims",
+                detail = "display #$displayId · $dims$wakeSuffix",
             )
         } finally {
             withContext(NonCancellable) {

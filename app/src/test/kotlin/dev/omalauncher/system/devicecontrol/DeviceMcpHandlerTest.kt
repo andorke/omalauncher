@@ -75,6 +75,7 @@ class DeviceMcpHandlerTest {
             val direction: String?,
             val strength: String?,
             val coords: List<Int>?,
+            val count: Int = 1,
         )
 
         data class FinishCall(
@@ -137,8 +138,28 @@ class DeviceMcpHandlerTest {
             coords: IntArray?,
         ): SessionReply {
             calls += "swipe"
-            lastSwipe = SwipeCall(sessionId, direction, strength, coords?.toList())
-            return SessionReply(ok = true, jsonPayload = JSONObject().put("status", "ok").toString())
+            lastSwipe = SwipeCall(sessionId, direction, strength, coords?.toList(), 1)
+            return SessionReply(ok = true, jsonPayload = JSONObject().put("status", "ok").put("summary", "swiped").toString())
+        }
+
+        override suspend fun swipe(
+            sessionId: String,
+            direction: String?,
+            strength: String?,
+            coords: IntArray?,
+            count: Int,
+        ): SessionReply {
+            calls += "swipe"
+            lastSwipe = SwipeCall(sessionId, direction, strength, coords?.toList(), count)
+            return SessionReply(
+                ok = true,
+                jsonPayload =
+                    JSONObject()
+                        .put("status", "ok")
+                        .put("summary", "swiped (${count}x)")
+                        .put("swipes_performed", count)
+                        .toString(),
+            )
         }
 
         override suspend fun key(
@@ -1151,5 +1172,61 @@ class DeviceMcpHandlerTest {
                 ).getJSONObject("result")
             assertTrue(badStartReason.getBoolean("isError"))
             assertTrue(badStartReason.getJSONArray("content").getJSONObject(0).getString("text").contains("invalid_arguments"))
+        }
+
+    @Test
+    fun actionsSupportInlineObserveAndSwipeCountValidation() =
+        runBlocking {
+            val dispatcher = FakeDispatcher()
+            val handler = DeviceMcpHandler(dispatcher, actionObserveSettleMs = 0L, openObserveSettleMs = 0L)
+
+            val swipeObserve =
+                JSONObject(
+                    handler.handleLine(
+                        "90",
+                        """{"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"device_swipe","arguments":{"session_id":"s1","direction":"down","strength":"long","count":3,"observe":true}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertFalse(swipeObserve.getBoolean("isError"))
+            assertEquals(3, dispatcher.lastSwipe?.count)
+            assertEquals(listOf("swipe", "observe"), dispatcher.calls)
+            val content = swipeObserve.getJSONArray("content")
+            assertEquals(2, content.length())
+            assertEquals("image", content.getJSONObject(0).getString("type"))
+            val merged = JSONObject(content.getJSONObject(1).getString("text"))
+            assertEquals("ok", merged.getString("status"))
+            assertEquals("swiped (3x)", merged.getString("action_summary"))
+            assertEquals(3, merged.getInt("swipes_performed"))
+            assertEquals("/run/user/0/phone/shots/obs-1.jpg", merged.getString("screenshot_path"))
+
+            dispatcher.calls.clear()
+            dispatcher.nextTapReply =
+                SessionReply(
+                    ok = true,
+                    jsonPayload = JSONObject().put("status", "waiting_user").put("wait_id", "w-1").toString(),
+                )
+            val waitingTap =
+                JSONObject(
+                    handler.handleLine(
+                        "90",
+                        """{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"device_tap","arguments":{"session_id":"s1","index":1,"observe":true}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertFalse(waitingTap.getBoolean("isError"))
+            assertEquals(listOf("tap"), dispatcher.calls)
+            assertEquals(1, waitingTap.getJSONArray("content").length())
+
+            val badCount =
+                JSONObject(
+                    handler.handleLine(
+                        "90",
+                        """{"jsonrpc":"2.0","id":52,"method":"tools/call","params":{"name":"device_swipe","arguments":{"session_id":"s1","direction":"down","count":6}}}""",
+                        readOnly = false,
+                    )!!,
+                ).getJSONObject("result")
+            assertTrue(badCount.getBoolean("isError"))
+            assertTrue(badCount.getJSONArray("content").getJSONObject(0).getString("text").contains("invalid_arguments"))
         }
 }

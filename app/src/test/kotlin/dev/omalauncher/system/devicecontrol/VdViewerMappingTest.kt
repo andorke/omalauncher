@@ -500,5 +500,85 @@ class VdViewerMappingTest {
             )
         assertTrue(fallbackPlan.active)
         assertEquals("Корзина", fallbackPlan.screenContext)
+
+        val lockedNonUrgent =
+            VdNotificationPlanner.plan(
+                DeviceControlUiState(
+                    sessions =
+                        listOf(
+                            s1.copy(
+                                step = 3,
+                                actionKind = DeviceActionKind.Tapping,
+                                actionTarget = "В корзину",
+                            ),
+                        ),
+                    focusedSessionId = "s-1",
+                ),
+                bubbleHiddenInShade = false,
+                overlayAvailable = true,
+                screenLocked = true,
+            )
+        assertTrue(lockedNonUrgent.active)
+        assertTrue(lockedNonUrgent.screenLocked)
+        assertEquals(VdNotificationKind.Step, lockedNonUrgent.kind)
+        assertEquals("Самокат", lockedNonUrgent.currentAppLabel)
+        assertEquals("Корзина", lockedNonUrgent.screenContext)
+        assertEquals(DeviceActionKind.Tapping, lockedNonUrgent.actionKind)
+        assertEquals("В корзину", lockedNonUrgent.actionTarget)
+    }
+
+    @Test
+    fun lockedPowerPolicyAndGuardTrackProgressThermalAndBatteryCaps() {
+        val activeVd =
+            DeviceSessionUiState(
+                sessionId = "s-1",
+                displayId = 12,
+                active = true,
+                mode = DisplayMode.Virtual,
+                phase = OverlayPhase.Acting,
+                step = 2,
+                currentPackage = "ru.samokat.app",
+                actionKind = DeviceActionKind.Tapping,
+                actionTarget = "Молоко",
+            )
+        val pausedVd = activeVd.copy(sessionId = "s-2", paused = true, phase = OverlayPhase.Manual)
+        val approvalVd = activeVd.copy(sessionId = "s-3", pendingApproval = PendingApproval("w1", "Оплатить", "ru.samokat.app", true))
+        val mainOnly = activeVd.copy(sessionId = "s-4", mode = DisplayMode.Main)
+
+        assertTrue(LockedSessionPowerPolicy.shouldHoldCpuWakeLock(DeviceControlUiState(sessions = listOf(activeVd)), screenLocked = true))
+        assertFalse(LockedSessionPowerPolicy.shouldHoldCpuWakeLock(DeviceControlUiState(sessions = listOf(activeVd)), screenLocked = false))
+        assertFalse(LockedSessionPowerPolicy.shouldHoldCpuWakeLock(DeviceControlUiState(sessions = listOf(pausedVd)), screenLocked = true))
+        assertFalse(LockedSessionPowerPolicy.shouldHoldCpuWakeLock(DeviceControlUiState(sessions = listOf(approvalVd)), screenLocked = true))
+        assertFalse(LockedSessionPowerPolicy.shouldHoldCpuWakeLock(DeviceControlUiState(sessions = listOf(mainOnly)), screenLocked = true))
+
+        assertEquals(
+            listOf("ru.samokat.app"),
+            LockedSessionPowerPolicy.activeTargetPackages(DeviceControlUiState(sessions = listOf(activeVd, pausedVd, approvalVd))),
+        )
+
+        val fp1 = LockedSessionPowerPolicy.progressFingerprint(DeviceControlUiState(sessions = listOf(activeVd)))
+        val fp2 = LockedSessionPowerPolicy.progressFingerprint(DeviceControlUiState(sessions = listOf(activeVd.copy(step = 3))))
+        assertTrue(fp1.isNotEmpty() && fp1 != fp2)
+
+        var nowMs = 1_000L
+        val tracker = LockedPowerGuardTracker(hardCapMs = 60_000L, minBatteryPct = 5, clockMs = { nowMs })
+        assertEquals(LockedPowerGuardDecision.Allow, tracker.evaluate(true, fp1, thermalStatus = 0, batteryPct = 40, charging = false))
+
+        nowMs += 50_000L
+        assertEquals(LockedPowerGuardDecision.Allow, tracker.evaluate(true, fp1, thermalStatus = 0, batteryPct = 40, charging = false))
+
+        nowMs += 5_000L
+        assertEquals(LockedPowerGuardDecision.Allow, tracker.evaluate(true, fp2, thermalStatus = 0, batteryPct = 40, charging = false))
+
+        nowMs += 60_000L
+        assertEquals(LockedPowerGuardDecision.HardCapExceeded, tracker.evaluate(true, fp2, thermalStatus = 0, batteryPct = 40, charging = false))
+
+        assertEquals(LockedPowerGuardDecision.ThermalSevere, tracker.evaluate(true, fp2, thermalStatus = 4, batteryPct = 40, charging = true))
+        assertEquals(LockedPowerGuardDecision.BatteryCritical, tracker.evaluate(true, fp2, thermalStatus = 0, batteryPct = 5, charging = false))
+        assertEquals(LockedPowerGuardDecision.Allow, tracker.evaluate(true, "fp3", thermalStatus = 0, batteryPct = 5, charging = true))
+
+        assertEquals(LockedPowerGuardDecision.Allow, tracker.evaluate(false, "", thermalStatus = 0, batteryPct = 50, charging = false))
+        nowMs += 100_000L
+        assertEquals(LockedPowerGuardDecision.Allow, tracker.evaluate(true, fp2, thermalStatus = 0, batteryPct = 50, charging = false))
     }
 }

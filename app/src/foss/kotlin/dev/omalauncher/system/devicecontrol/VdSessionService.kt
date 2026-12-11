@@ -1,5 +1,6 @@
 package dev.omalauncher.system.devicecontrol
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,16 +19,20 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Icon
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.omalauncher.MainActivity
 import dev.omalauncher.R
+import dev.omalauncher.system.declares
 import dev.omalauncher.system.devicecontrol.virtualscreen.DisplaySpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +53,8 @@ internal interface VdSessionBridge {
         get() = MutableStateFlow(DeviceControlUiState()).asStateFlow()
     val bubbleHiddenInShade: StateFlow<Boolean>
         get() = MutableStateFlow(true).asStateFlow()
+    val screenLocked: StateFlow<Boolean>
+        get() = MutableStateFlow(false).asStateFlow()
     val frames: StateFlow<Bitmap?>
 
     fun framesFlow(sessionId: String? = null): StateFlow<Bitmap?> = frames
@@ -153,6 +160,12 @@ internal interface VdSessionBridge {
     fun openChat()
 
     fun themeAccentRgb(): FloatArray
+
+    fun onLockedSafetyPause(reason: String) {}
+
+    fun refreshLockedBackgroundPower(activePackages: List<String>) {}
+
+    fun requestHandoffAfterUnlock(sessionId: String? = null) {}
 }
 
 internal object VdSessionBridgeHolder {
@@ -201,7 +214,96 @@ data class VdNotificationPlan(
     val approval: PendingApproval? = null,
     val question: PendingQuestion? = null,
     val alertWaitId: String? = null,
+    val screenLocked: Boolean = false,
 )
+
+enum class LockedPowerGuardDecision {
+    Allow,
+    HardCapExceeded,
+    ThermalSevere,
+    BatteryCritical,
+}
+
+object LockedSessionPowerPolicy {
+    fun isActivelyExecuting(state: DeviceSessionUiState): Boolean =
+        state.active &&
+            state.mode == DisplayMode.Virtual &&
+            !state.paused &&
+            !state.heldForChat &&
+            state.pendingApproval == null &&
+            state.pendingQuestion == null &&
+            (
+                state.phase == OverlayPhase.Invocation ||
+                    state.phase == OverlayPhase.Processing ||
+                    state.phase == OverlayPhase.Acting
+            )
+
+    fun shouldHoldCpuWakeLock(
+        ui: DeviceControlUiState,
+        screenLocked: Boolean,
+    ): Boolean = screenLocked && ui.virtualSessions.any(::isActivelyExecuting)
+
+    fun activeTargetPackages(ui: DeviceControlUiState): List<String> =
+        ui.virtualSessions
+            .filter(::isActivelyExecuting)
+            .mapNotNull { it.currentPackage.trim().takeIf { pkg -> pkg.isNotEmpty() } }
+            .distinct()
+
+    fun progressFingerprint(ui: DeviceControlUiState): String =
+        ui.virtualSessions
+            .filter(::isActivelyExecuting)
+            .joinToString("|") { s ->
+                "${s.sessionId}:${s.step}:${s.currentPackage}:${s.screenContext}:${s.actionKind}:${s.actionTarget}"
+            }
+}
+
+class LockedPowerGuardTracker(
+    private val hardCapMs: Long = DEFAULT_HARD_CAP_MS,
+    private val minBatteryPct: Int = DEFAULT_MIN_BATTERY_PCT,
+    private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
+) {
+    private var lastProgressAtMs: Long = 0L
+    private var lastFingerprint: String = ""
+
+    fun reset() {
+        lastProgressAtMs = 0L
+        lastFingerprint = ""
+    }
+
+    fun evaluate(
+        holdingWakeLock: Boolean,
+        fingerprint: String,
+        thermalStatus: Int,
+        batteryPct: Int?,
+        charging: Boolean,
+    ): LockedPowerGuardDecision {
+        if (!holdingWakeLock) {
+            reset()
+            return LockedPowerGuardDecision.Allow
+        }
+        if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+            return LockedPowerGuardDecision.ThermalSevere
+        }
+        if (batteryPct != null && batteryPct in 0..minBatteryPct && !charging) {
+            return LockedPowerGuardDecision.BatteryCritical
+        }
+        val now = clockMs()
+        if (lastProgressAtMs == 0L || fingerprint != lastFingerprint) {
+            lastProgressAtMs = now
+            lastFingerprint = fingerprint
+            return LockedPowerGuardDecision.Allow
+        }
+        if ((now - lastProgressAtMs) >= hardCapMs) {
+            return LockedPowerGuardDecision.HardCapExceeded
+        }
+        return LockedPowerGuardDecision.Allow
+    }
+
+    companion object {
+        const val DEFAULT_HARD_CAP_MS = 15L * 60_000L
+        const val DEFAULT_MIN_BATTERY_PCT = 5
+    }
+}
 
 data class VdProgressSegment(
     val weight: Int,
@@ -393,9 +495,7 @@ object VdNotificationPlanner {
             virtuals.firstOrNull { it.pendingApproval != null || it.pendingQuestion != null || it.heldForChat }
                 ?: virtuals.firstOrNull { it.sessionId == ui.focusedSessionId }
                 ?: virtuals.last()
-        val needsUrgentAlert =
-            screenLocked && (primary.pendingApproval != null || primary.pendingQuestion != null || primary.heldForChat)
-        if (!bubbleHiddenInShade && overlayAvailable && !needsUrgentAlert) {
+        if (!screenLocked && !bubbleHiddenInShade && overlayAvailable) {
             return VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
         }
         val others =
@@ -406,6 +506,7 @@ object VdNotificationPlanner {
             sessionId = primary.sessionId,
             activeCount = virtuals.size,
             otherApps = others,
+            screenLocked = screenLocked,
         )
     }
 
@@ -620,9 +721,34 @@ class VdSessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watchJob: Job? = null
     private val notificationSync = VdNotificationSync()
+    private val powerGuard = LockedPowerGuardTracker()
+    private var cpuWakeLock: PowerManager.WakeLock? = null
+    @Volatile
+    private var currentThermalStatus: Int = PowerManager.THERMAL_STATUS_NONE
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
     private var sessionStartedAtMs: Long = 0L
     private var cachedLargeIconKey: String? = null
     private var cachedLargeIcon: Icon? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            currentThermalStatus = runCatching { pm.currentThermalStatus }.getOrDefault(PowerManager.THERMAL_STATUS_NONE)
+            val listener =
+                PowerManager.OnThermalStatusChangedListener { status ->
+                    currentThermalStatus = status
+                    if (status >= PowerManager.THERMAL_STATUS_SEVERE) {
+                        VdSessionBridgeHolder.current?.let { b ->
+                            syncLockedPower(b, b.sessionsState.value, isDeviceLocked() || b.screenLocked.value)
+                        }
+                    }
+                }
+            if (runCatching { pm.addThermalStatusListener(listener); true }.getOrDefault(false)) {
+                thermalListener = listener
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -686,21 +812,26 @@ class VdSessionService : Service() {
         if (action == ACTION_HANDOFF) {
             val bridge = VdSessionBridgeHolder.current
             if (bridge != null) {
-                scope.launch {
-                    runCatching { bridge.handOffToMainAndAwait() }
+                if (isDeviceLocked()) {
+                    bridge.requestHandoffAfterUnlock()
+                } else {
+                    scope.launch {
+                        runCatching { bridge.handOffToMainAndAwait() }
+                    }
                 }
             }
             return START_NOT_STICKY
         }
 
         val bridge = VdSessionBridgeHolder.current
+        val initialLocked = isDeviceLocked() || (bridge?.screenLocked?.value == true)
         val initialPlan =
             bridge?.let { b ->
                 VdNotificationPlanner.plan(
                     ui = b.sessionsState.value,
                     bubbleHiddenInShade = b.bubbleHiddenInShade.value,
                     overlayAvailable = dev.omalauncher.system.PhoneControlService.current.get() != null,
-                    screenLocked = isDeviceLocked(),
+                    screenLocked = initialLocked,
                 )
             } ?: VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
         if (sessionStartedAtMs == 0L) {
@@ -715,6 +846,8 @@ class VdSessionService : Service() {
 
         val shouldStopAfterConsume = stopGuard.onStartCommandConsumed()
         if (shouldStopAfterConsume || !stopGuard.wanted || bridge == null || !initialPlan.active) {
+            releaseCpuWakeLock()
+            powerGuard.reset()
             if (notificationSync.reset()) {
                 nm.cancel(NOTIFICATION_ID_ALERT)
             }
@@ -725,20 +858,29 @@ class VdSessionService : Service() {
             return START_NOT_STICKY
         }
 
+        syncLockedPower(bridge, bridge.sessionsState.value, initialLocked)
         applyOps(nm, initialPlan, notificationSync.seedForeground(initialPlan))
         if (watchJob == null) {
             watchJob =
                 scope.launch {
-                    combine(bridge.sessionsState, bridge.bubbleHiddenInShade) { ui, hidden ->
-                        VdNotificationPlanner.plan(
-                            ui = ui,
-                            bubbleHiddenInShade = hidden,
-                            overlayAvailable = dev.omalauncher.system.PhoneControlService.current.get() != null,
-                            screenLocked = isDeviceLocked(),
+                    combine(bridge.sessionsState, bridge.bubbleHiddenInShade, bridge.screenLocked) { ui, hidden, lockedFlow ->
+                        val locked = lockedFlow || isDeviceLocked()
+                        Triple(
+                            ui,
+                            locked,
+                            VdNotificationPlanner.plan(
+                                ui = ui,
+                                bubbleHiddenInShade = hidden,
+                                overlayAvailable = dev.omalauncher.system.PhoneControlService.current.get() != null,
+                                screenLocked = locked,
+                            ),
                         )
-                    }.collect { plan ->
+                    }.collect { (ui, locked, plan) ->
+                        syncLockedPower(bridge, ui, locked)
                         if (!plan.active) {
                             sessionStartedAtMs = 0L
+                            releaseCpuWakeLock()
+                            powerGuard.reset()
                             if (notificationSync.reset()) {
                                 nm.cancel(NOTIFICATION_ID_ALERT)
                             }
@@ -755,6 +897,63 @@ class VdSessionService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun syncLockedPower(
+        bridge: VdSessionBridge,
+        ui: DeviceControlUiState,
+        locked: Boolean,
+    ) {
+        val wantHold = LockedSessionPowerPolicy.shouldHoldCpuWakeLock(ui, locked)
+        if (!wantHold) {
+            releaseCpuWakeLock()
+            powerGuard.reset()
+            return
+        }
+        val bm = getSystemService(BatteryManager::class.java)
+        val batteryPct =
+            runCatching { bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }
+                .getOrNull()
+                ?.takeIf { it in 0..100 }
+        val charging = runCatching { bm?.isCharging == true }.getOrDefault(false)
+        val decision =
+            powerGuard.evaluate(
+                holdingWakeLock = true,
+                fingerprint = LockedSessionPowerPolicy.progressFingerprint(ui),
+                thermalStatus = currentThermalStatus,
+                batteryPct = batteryPct,
+                charging = charging,
+            )
+        if (decision != LockedPowerGuardDecision.Allow) {
+            releaseCpuWakeLock()
+            powerGuard.reset()
+            bridge.onLockedSafetyPause(decision.name)
+            return
+        }
+        acquireCpuWakeLockLease()
+        bridge.refreshLockedBackgroundPower(LockedSessionPowerPolicy.activeTargetPackages(ui))
+    }
+
+    private fun acquireCpuWakeLockLease() {
+        if (!declares(Manifest.permission.WAKE_LOCK)) return
+        val wl =
+            cpuWakeLock ?: run {
+                val pm = getSystemService(PowerManager::class.java) ?: return
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, CPU_WAKELOCK_TAG).apply {
+                    setReferenceCounted(false)
+                    cpuWakeLock = this
+                }
+            }
+        runCatching { wl.acquire(STEP_WAKE_LEASE_MS) }
+    }
+
+    private fun releaseCpuWakeLock() {
+        val wl = cpuWakeLock ?: return
+        runCatching {
+            if (wl.isHeld) {
+                wl.release()
+            }
+        }
+    }
+
     private fun isDeviceLocked(): Boolean =
         runCatching {
             val km = getSystemService(android.app.KeyguardManager::class.java)
@@ -764,6 +963,14 @@ class VdSessionService : Service() {
     override fun onDestroy() {
         watchJob?.cancel()
         watchJob = null
+        releaseCpuWakeLock()
+        cpuWakeLock = null
+        powerGuard.reset()
+        val listener = thermalListener
+        thermalListener = null
+        if (listener != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { getSystemService(PowerManager::class.java)?.removeThermalStatusListener(listener) }
+        }
         notificationSync.reset()
         cachedLargeIconKey = null
         cachedLargeIcon = null
@@ -807,6 +1014,7 @@ class VdSessionService : Service() {
     private fun ensureChannels(nm: NotificationManager) {
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_PROGRESS) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_PROGRESS_V1) }
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ALERTS) }
         val progressChannel =
             NotificationChannel(
                 CHANNEL_PROGRESS,
@@ -829,6 +1037,7 @@ class VdSessionService : Service() {
             ).apply {
                 description = getString(R.string.device_control_channel_alert_desc)
                 enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         nm.createNotificationChannel(progressChannel)
         nm.createNotificationChannel(alertChannel)
@@ -883,21 +1092,29 @@ class VdSessionService : Service() {
         when (plan.kind) {
             VdNotificationKind.WaitingInChat -> {
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_open_chat), chatIntent).build())
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                if (!plan.screenLocked) {
+                    builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                }
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
             VdNotificationKind.Approval -> {
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_watch), watchIntent).build())
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                if (!plan.screenLocked) {
+                    builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                }
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
             VdNotificationKind.Paused -> {
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_resume), togglePauseIntent).build())
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                if (!plan.screenLocked) {
+                    builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                }
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
             else -> {
-                builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                if (!plan.screenLocked) {
+                    builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_show_orb), showOrbIntent).build())
+                }
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_pause), togglePauseIntent).build())
                 builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
             }
@@ -1138,6 +1355,7 @@ class VdSessionService : Service() {
                 .setContentTitle(title)
                 .setContentIntent(watchIntent)
                 .setAutoCancel(true)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .addAction(Notification.Action.Builder(null, getString(R.string.device_control_notif_watch), watchIntent).build())
                 .addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stopIntent).build())
@@ -1161,7 +1379,10 @@ class VdSessionService : Service() {
         const val CHANNEL_PROGRESS = "vd_session_live_progress_v2"
         private const val LEGACY_CHANNEL_PROGRESS = "vd_session_progress"
         private const val LEGACY_CHANNEL_PROGRESS_V1 = "vd_session_live_progress"
-        const val CHANNEL_ALERTS = "vd_session_alerts"
+        private const val LEGACY_CHANNEL_ALERTS = "vd_session_alerts"
+        const val CHANNEL_ALERTS = "vd_session_alerts_v2"
+        private const val CPU_WAKELOCK_TAG = "omalauncher:vd_session_cpu"
+        private const val STEP_WAKE_LEASE_MS = 180_000L
         private const val EXTRA_REQUEST_PROMOTED_ONGOING_KEY = "android.requestPromotedOngoing"
         private const val NOTIFICATION_ID_PROGRESS = 1001
         private const val NOTIFICATION_ID_ALERT = 1002

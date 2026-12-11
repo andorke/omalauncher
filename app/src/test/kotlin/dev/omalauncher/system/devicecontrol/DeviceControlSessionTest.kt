@@ -1414,6 +1414,8 @@ class DeviceControlSessionTest {
         scale: Float = 0.5f,
         secureBlackFrame: Boolean = false,
         consecutiveBlackFrames: Int = 0,
+        authPromptVisible: Boolean = false,
+        a11yEmptyWhileLocked: Boolean = false,
     ): CapturedObservation {
         val argb = (0xFF shl 24) or (lumaByte shl 16) or (lumaByte shl 8) or lumaByte
         val luma = LumaSignature.fromArgb(IntArray(16 * 16) { argb }, 16, 16)
@@ -1438,9 +1440,174 @@ class DeviceControlSessionTest {
             imageBytes = byteArrayOf(1, 2, 3, 4),
             secureBlackFrame = secureBlackFrame,
             consecutiveBlackFrames = consecutiveBlackFrames,
+            authPromptVisible = authPromptVisible,
+            a11yEmptyWhileLocked = a11yEmptyWhileLocked,
             error = null,
         )
     }
+
+    @Test
+    fun screenOffStopsVirtualOnlyWhenRequestedAndSafetyPauseReleasesAndRestoresKeepAwake() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val session = DeviceControlSession(backend, newSettings(), scope)
+                val sid = startVirtual(session)
+                val displayId = session.uiState.value.displayId!!
+
+                session.onScreenOff(stopVirtual = false)
+                assertTrue(session.uiState.value.active)
+
+                session.onLockedSafetyPause("thermal_severe")
+                assertTrue(session.uiState.value.paused)
+                assertEquals(OverlayPhase.Manual, session.uiState.value.phase)
+                assertEquals("thermal_severe", session.uiState.value.thought)
+                awaitUntil { (displayId to false) in backend.keepAwakeEvents }
+
+                session.onUserResume(sid)
+                assertFalse(session.uiState.value.paused)
+                assertEquals(OverlayPhase.Processing, session.uiState.value.phase)
+                awaitUntil { (displayId to true) in backend.keepAwakeEvents }
+
+                session.onScreenOff(stopVirtual = true)
+                awaitUntil { !session.uiState.value.active && backend.teardowns.isNotEmpty() }
+                assertFalse(session.uiState.value.active)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun lockedSecureBlackFrameAndAuthPromptPauseSessionAndExposeRequiresUnlock() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                backend.screenLocked = true
+                val session = DeviceControlSession(backend, newSettings(), scope)
+                val sid = startVirtual(session)
+                val displayId = session.uiState.value.displayId!!
+
+                backend.nextObservation =
+                    sampleObservation(
+                        mode = DisplayMode.Virtual,
+                        nodes = emptyMap(),
+                        hash = "sec",
+                        lumaByte = 0,
+                        secureBlackFrame = true,
+                        consecutiveBlackFrames = 3,
+                    )
+                val secReply = session.observe(sid, forceGrid = false)
+                assertFalse(secReply.ok)
+                val secJson = JSONObject(secReply.jsonPayload)
+                assertEquals("secure_black_frame", secJson.getString("status"))
+                assertTrue(secJson.getBoolean("requires_unlock"))
+                assertTrue(session.uiState.value.paused)
+                assertEquals(OverlayPhase.AwaitingUser, session.uiState.value.phase)
+                assertNotNull(session.uiState.value.pendingQuestion)
+                assertTrue((displayId to false) in backend.keepAwakeEvents)
+
+                session.onUserResume(sid)
+                assertFalse(session.uiState.value.paused)
+                assertNull(session.uiState.value.pendingQuestion)
+                awaitUntil { (displayId to true) in backend.keepAwakeEvents }
+
+                backend.keepAwakeEvents.clear()
+                backend.nextObservation =
+                    sampleObservation(
+                        mode = DisplayMode.Virtual,
+                        nodes = emptyMap(),
+                        hash = "bio",
+                        lumaByte = 40,
+                        authPromptVisible = true,
+                    )
+                val authReply = session.observe(sid, forceGrid = false)
+                assertFalse(authReply.ok)
+                val authJson = JSONObject(authReply.jsonPayload)
+                assertEquals("auth_prompt_requires_unlock", authJson.getString("status"))
+                assertTrue(authJson.getBoolean("requires_unlock"))
+                assertTrue(session.uiState.value.paused)
+                assertEquals(OverlayPhase.AwaitingUser, session.uiState.value.phase)
+                assertNotNull(session.uiState.value.pendingQuestion)
+                assertTrue((displayId to false) in backend.keepAwakeEvents)
+
+                session.onUserResume(sid)
+                backend.nextObservation =
+                    sampleObservation(
+                        mode = DisplayMode.Virtual,
+                        nodes = emptyMap(),
+                        hash = "ok-locked",
+                        lumaByte = 80,
+                        blindTree = true,
+                        a11yEmptyWhileLocked = true,
+                    )
+                val normalLocked = session.observe(sid, forceGrid = false)
+                assertTrue(normalLocked.ok)
+                val normalJson = JSONObject(normalLocked.jsonPayload)
+                assertTrue(normalJson.getBoolean("a11y_empty_while_locked"))
+                assertTrue("ru.samokat.app" in backend.dozeWhitelistGrants)
+
+                session.finish(sid, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun lockedWaitUsesExtendedTimeoutAndTogglesKeepAwakeAroundUserAnswer() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                backend.screenLocked = true
+                val timings = SessionTimings(approvalTimeoutMs = 80L, lockedWaitTimeoutMs = 500L)
+                val session = DeviceControlSession(backend, newSettings(), scope, timings = timings)
+                val sid = startVirtual(session)
+                val displayId = session.uiState.value.displayId!!
+
+                val waitDeferred = async { session.askUser(sid, "Какой адрес доставки?") }
+                awaitUntil { session.hasActiveWaiter() }
+                awaitUntil { (displayId to false) in backend.keepAwakeEvents }
+
+                delay(160L)
+                assertTrue(session.hasActiveWaiter())
+                assertFalse(waitDeferred.isCompleted)
+
+                session.onUserAnswer("Тверская 1", sid)
+                val reply = waitDeferred.await()
+                assertTrue(reply.ok)
+                assertEquals("Тверская 1", JSONObject(reply.jsonPayload).getString("answer"))
+                awaitUntil { (displayId to true) in backend.keepAwakeEvents }
+
+                session.finish(sid, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun multiCountSwipeExecutesSeriesAsSingleStepAndStopsOnPause() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                val timings = SessionTimings(repeatSwipeGapMs = 1L)
+                val session = DeviceControlSession(backend, newSettings(), scope, timings = timings)
+                val sid = startVirtual(session)
+
+                val multiReply = session.swipe(sid, direction = "down", strength = "long", coords = null, count = 3)
+                assertTrue(multiReply.ok)
+                val multiJson = JSONObject(multiReply.jsonPayload)
+                assertEquals(1, multiJson.getInt("step"))
+                assertEquals(3, multiJson.getInt("swipes_performed"))
+                assertEquals(3, backend.swipeCalls.size)
+
+                session.finish(sid, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
 }
 
 private class FakeSessionBackend(
@@ -1480,6 +1647,22 @@ private class FakeSessionBackend(
     val swipeCalls = CopyOnWriteArrayList<Boolean>()
     val teardowns = CopyOnWriteArrayList<Boolean>()
     val pauseEvents = CopyOnWriteArrayList<Pair<DisplayMode, Boolean>>()
+    var screenLocked = false
+    val keepAwakeEvents = CopyOnWriteArrayList<Pair<Int?, Boolean>>()
+    val dozeWhitelistGrants = CopyOnWriteArrayList<String>()
+
+    override fun isScreenLocked(): Boolean = screenLocked
+
+    override suspend fun setDisplayKeepAwake(
+        displayId: Int?,
+        awake: Boolean,
+    ) {
+        keepAwakeEvents.add(displayId to awake)
+    }
+
+    override suspend fun grantTempDozeWhitelist(packageName: String) {
+        dozeWhitelistGrants.add(packageName)
+    }
 
     override suspend fun isShizukuReady(): Boolean = shizukuReady
 

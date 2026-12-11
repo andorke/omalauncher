@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">nascondo tastiera</string>
     <string name="device_control_bubble_subtitles_on">mostra sottotitoli azioni</string>
     <string name="device_control_bubble_subtitles_off">nascondi sottotitoli azioni</string>
+    <string name="device_control_allow_locked">lavora a schermo bloccato</string>
+    <string name="device_control_allow_locked_desc">mantieni attive le attività su schermo virtuale e avvia quelle pianificate a schermo spento</string>
 </resources>

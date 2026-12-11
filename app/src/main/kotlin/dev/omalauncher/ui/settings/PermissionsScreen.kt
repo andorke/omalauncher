@@ -305,6 +305,7 @@ private fun DeviceControlSettingsSection(
 
     var displayMode by remember(settings) { mutableStateOf(settings.displayMode) }
     var confirmSensitive by remember(settings) { mutableStateOf(settings.confirmSensitive) }
+    var allowLockedVirtualScreen by remember(settings) { mutableStateOf(settings.allowLockedVirtualScreen) }
     var overlayPalette by remember(settings) { mutableStateOf(settings.overlayPalette) }
     var maxSteps by remember(settings) { mutableIntStateOf(settings.maxSteps) }
     var diagRunning by remember { mutableStateOf(false) }
@@ -368,6 +369,20 @@ private fun DeviceControlSettingsSection(
         turnOff = {
             confirmSensitive = false
             settings.confirmSensitive = false
+        },
+    )
+
+    SwitchRow(
+        title = stringResource(R.string.device_control_allow_locked),
+        status = stringResource(R.string.device_control_allow_locked_desc),
+        on = allowLockedVirtualScreen,
+        turnOn = {
+            allowLockedVirtualScreen = true
+            settings.allowLockedVirtualScreen = true
+        },
+        turnOff = {
+            allowLockedVirtualScreen = false
+            settings.allowLockedVirtualScreen = false
         },
     )
 

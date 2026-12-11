@@ -5,6 +5,8 @@ import dev.omalauncher.system.devicecontrol.virtualscreen.FramePumpEngine
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayCapture
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayController
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayLauncher
+import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayPowerCoordinator
+import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayPowerOps
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFlags
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePump
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenUserService
@@ -276,8 +278,128 @@ class VirtualDisplayContractTest {
 
         val fossAidl = File("src/foss/aidl/dev/omalauncher/system/devicecontrol/IVirtualScreenService.aidl")
         assertTrue(fossAidl.isFile)
-        assertTrue("destroy() = 16777114;" in fossAidl.readText())
+        val aidlText = fossAidl.readText()
+        assertTrue("destroy() = 16777114;" in aidlText)
+        assertTrue("ensureDisplayAwake(int displayId) = 8;" in aidlText)
+        assertTrue("setDisplayKeepAwake(int displayId, boolean awake) = 9;" in aidlText)
+        assertTrue("grantTempDozeWhitelist(String packageName, long durationMs) = 10;" in aidlText)
         assertFalse(File("src/main/aidl/dev/omalauncher/system/devicecontrol/IVirtualScreenService.aidl").exists())
         assertFalse(File("src/play/aidl/dev/omalauncher/system/devicecontrol/IVirtualScreenService.aidl").exists())
+    }
+
+    @Test
+    fun powerCoordinatorNeverTouchesDefaultDisplayAndRecoversSleepingVirtualDisplay() {
+        var nowMs = 1_000L
+        val interactive = mutableMapOf(7 to false)
+        val wokeIds = mutableListOf<Int>()
+        val poweredIds = mutableListOf<Int>()
+        val userActivityIds = mutableListOf<Int>()
+        val acquired = mutableListOf<Pair<Any, Int>>()
+        val released = mutableListOf<Any>()
+        val whitelisted = mutableListOf<Pair<String, Long>>()
+        val ops =
+            object : VirtualDisplayPowerOps {
+                override fun isDisplayInteractive(displayId: Int): Boolean? = interactive[displayId]
+
+                override fun wakeUpDisplay(
+                    displayId: Int,
+                    uptimeMs: Long,
+                ): Boolean {
+                    wokeIds += displayId
+                    interactive[displayId] = true
+                    return true
+                }
+
+                override fun requestDisplayOn(displayId: Int): Boolean {
+                    poweredIds += displayId
+                    return true
+                }
+
+                override fun userActivity(
+                    displayId: Int,
+                    uptimeMs: Long,
+                ): Boolean {
+                    userActivityIds += displayId
+                    return true
+                }
+
+                override fun acquireDisplayWakeLock(
+                    token: Any,
+                    displayId: Int,
+                    tag: String,
+                ): Boolean {
+                    acquired += token to displayId
+                    return true
+                }
+
+                override fun releaseWakeLock(token: Any): Boolean {
+                    released += token
+                    return true
+                }
+
+                override fun grantTempDozeWhitelist(
+                    packageName: String,
+                    durationMs: Long,
+                ): Boolean {
+                    whitelisted += packageName to durationMs
+                    return true
+                }
+            }
+        var seq = 0
+        val coordinator =
+            VirtualDisplayPowerCoordinator(
+                ops = ops,
+                tokenFactory = { "tok-${++seq}" },
+                clockMs = { nowMs },
+            )
+
+        assertFalse(coordinator.onDisplayCreated(0))
+        assertFalse(coordinator.ensureDisplayAwake(0, forceWake = true))
+        assertFalse(coordinator.onDisplayChanged(0))
+        assertFalse(coordinator.noteUserActivity(0))
+        assertTrue(wokeIds.isEmpty())
+        assertTrue(poweredIds.isEmpty())
+        assertTrue(acquired.isEmpty())
+
+        assertTrue(coordinator.onDisplayCreated(7))
+        assertEquals(listOf(7), wokeIds)
+        assertEquals(listOf(7), poweredIds)
+        assertEquals(1, coordinator.heldWakeLockCount())
+
+        interactive[7] = false
+        assertTrue(coordinator.onDisplayChanged(7))
+        assertEquals(listOf(7, 7), wokeIds)
+
+        interactive[7] = false
+        nowMs += 200L
+        assertFalse(coordinator.onDisplayChanged(7))
+        assertEquals(listOf(7, 7), wokeIds)
+
+        nowMs += VirtualDisplayPowerCoordinator.RECOVERY_DEBOUNCE_MS
+        assertTrue(coordinator.onDisplayChanged(7))
+        assertEquals(listOf(7, 7, 7), wokeIds)
+
+        coordinator.setKeepAwake(7, false)
+        assertEquals(0, coordinator.heldWakeLockCount())
+        assertEquals(1, released.size)
+        assertFalse(coordinator.ensureDisplayAwake(7, forceWake = true))
+        assertFalse(coordinator.noteUserActivity(7))
+
+        coordinator.setKeepAwake(7, true)
+        assertEquals(1, coordinator.heldWakeLockCount())
+
+        coordinator.onDisplayReleased(7)
+        assertEquals(0, coordinator.heldWakeLockCount())
+        assertEquals(2, released.size)
+
+        assertFalse(coordinator.grantTempDozeWhitelist("   ", 60_000L))
+        assertFalse(coordinator.grantTempDozeWhitelist("dev.omalauncher", 0L))
+        assertTrue(coordinator.grantTempDozeWhitelist("dev.omalauncher", 300_000L))
+        assertTrue(coordinator.grantTempDozeWhitelist("dev.omalauncher", 300_000L))
+        assertEquals(1, whitelisted.size)
+
+        nowMs += VirtualDisplayPowerCoordinator.WHITELIST_DEBOUNCE_MS
+        assertTrue(coordinator.grantTempDozeWhitelist("dev.omalauncher", 300_000L))
+        assertEquals(2, whitelisted.size)
     }
 }

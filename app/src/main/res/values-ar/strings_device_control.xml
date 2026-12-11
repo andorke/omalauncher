@@ -104,4 +104,6 @@
     <string name="device_control_action_key_hide_keyboard">إخفاء لوحة المفاتيح</string>
     <string name="device_control_bubble_subtitles_on">إظهار وصف الإجراءات</string>
     <string name="device_control_bubble_subtitles_off">إخفاء وصف الإجراءات</string>
+    <string name="device_control_allow_locked">العمل أثناء قفل الشاشة</string>
+    <string name="device_control_allow_locked_desc">إبقاء مهام الشاشة الافتراضية قيد التشغيل وبدء المهام المجدولة والشاشة مطفأة</string>
 </resources>
