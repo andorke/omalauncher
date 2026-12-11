@@ -72,6 +72,13 @@ a module folder; the OWL language is under
   restricted task execution (`TaskRunner`, `TaskRunPolicy`, `TaskArtifactStore`),
   source reading (`TaskSourceReader`, `TaskDiscovery`), background scheduling
   and recovery (`TaskCoordinator`, `TaskWakeScheduler`, `TaskDelivery`)
+- `digitalassistant/`: system digital assistant surface on top of any app
+  (`vis/` `VoiceInteractionService`/`VoiceInteractionSession`/`RecognitionService`,
+  `VisComposeHost`, `VisTouchRegion`, `VisKeyboardConnection`, `ScreenContextCapture`),
+  second-order spring physics and cornerless C²/C¹ liquid geometry (`physics/`),
+  versioned settings and overlay state (`state/`), Compose rendering (`ui/`),
+  and integration with `VoiceSession`, `AgentHub`, `TaskCoordinator`, and
+  `DeviceOverlayHost` (`bridge/`)
 - `apps/`: the phone's Android apps, their shortcuts, usage and icon packs
 - `net/`: HTTPS with pinning, WebSocket, the local network
 - `overlay/`: leftmost feed overlay client (`OverlayClient`, `OverlayProviders`, `OverlayGesture`) speaking the standard Launcher3 `WINDOW_OVERLAY` / `ILauncherOverlay` AIDL protocol (`app/src/main/aidl/com/google/android/libraries/launcherclient/`) with Pixel Launcher's `DragLayer` scroll/fade physics, automatic provider discovery, theme hints and honest connection status in `StyleScreen`
@@ -451,3 +458,13 @@ they cover, in `owl/src/test` or `app/src/test`.
   the compact ready-help indicator and opens `AssistantTaskSheet` without
   changing empty-chat suggestions; `PhoneBridge` and `assets/omalauncher.sh`
   expose read-only `omalauncher tasks list` and `omalauncher tasks show <id>`.
+- **Digital Assistant ("Goose Petr")**: `digitalassistant/` hosts a single
+  `VoiceInteractionSession` window in both `play` and `foss` builds without
+  `SYSTEM_ALERT_WINDOW` (`play-permissions.txt` unchanged). `VisTouchRegion`
+  passes through touches outside Petr's silhouette (`TOUCHABLE_INSETS_REGION` +
+  `FLAG_NOT_FOCUSABLE`), `VisKeyboardConnection` holds input focus until IME
+  dismissal completes, and `onCloseSystemDialogs()` collapses only text input
+  in Always-On mode so the assistant survives Home, Recents, and app switching.
+  Preferences live in `files/digital-assistant.json` (`Versioned` v1 with
+  read-only downgrade protection). In `foss`, `DeviceOverlayHost` suppresses
+  its competing bubble while `Runtime.isDigitalAssistantOverlayActive` is true.

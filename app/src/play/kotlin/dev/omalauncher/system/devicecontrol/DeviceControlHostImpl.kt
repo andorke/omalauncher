@@ -20,6 +20,7 @@ class DeviceControlHostImpl(
     @Suppress("UNUSED_PARAMETER") onMainSessionStart: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onMainSessionEnd: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") onAllVirtualSessionsStoppedByUser: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") suppressBubbleForDigitalAssistant: () -> Boolean = { false },
 ) : DeviceControlHost {
     private val emptyFrameFlow: StateFlow<Bitmap?> = MutableStateFlow<Bitmap?>(null).asStateFlow()
 

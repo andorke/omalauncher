@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">trợ lý số</string>
+    <string name="digital_assistant_subtitle_active">đang bật làm trợ lý hệ thống</string>
+    <string name="digital_assistant_subtitle_inactive">chưa đặt làm trợ lý hệ thống</string>
+    <string name="digital_assistant_role_section">vai trò hệ thống</string>
+    <string name="digital_assistant_role_active">Omalauncher đang là trợ lý số mặc định</string>
+    <string name="digital_assistant_role_inactive">chọn Omalauncher trong cài đặt trợ lý Android để gọi Petr trên mọi ứng dụng</string>
+    <string name="digital_assistant_open_role_settings">mở cài đặt trợ lý</string>
+    <string name="digital_assistant_behavior_section">hành vi</string>
+    <string name="digital_assistant_always_on">luôn trên màn hình (always-on)</string>
+    <string name="digital_assistant_always_on_desc">giữ Petr ở cạnh màn hình khi thu nhỏ hoặc chuyển ứng dụng</string>
+    <string name="digital_assistant_screen_context">chia sẻ ngữ cảnh màn hình</string>
+    <string name="digital_assistant_screen_context_desc">đính kèm chữ và ảnh chụp màn hình khi gọi</string>
+    <string name="digital_assistant_activation_ripple">sóng viền khi gọi</string>
+    <string name="digital_assistant_activation_ripple_desc">gợn sóng đen đàn hồi quanh bốn cạnh khi kích hoạt</string>
+    <string name="digital_assistant_haptics">phản hồi rung</string>
+    <string name="digital_assistant_haptics_desc">rung nhẹ khi gọi và bám vào cạnh</string>
+    <string name="digital_assistant_on">bật</string>
+    <string name="digital_assistant_off">tắt</string>
+    <string name="digital_assistant_ask_hint">hỏi Petr…</string>
+    <string name="digital_assistant_send">gửi</string>
+    <string name="digital_assistant_stop">dừng</string>
+    <string name="digital_assistant_allow">cho phép</string>
+    <string name="digital_assistant_always">luôn luôn</string>
+    <string name="digital_assistant_deny">từ chối</string>
+    <string name="digital_assistant_listening">đang nghe</string>
+    <string name="digital_assistant_working">đang xử lý</string>
+    <string name="digital_assistant_ready">xong</string>
+    <string name="digital_assistant_no_agent">hãy cài đặt tác nhân giọng nói trong Omalauncher</string>
+    <string name="digital_assistant_open_agents">mở tác nhân</string>
+    <string name="digital_assistant_mic_denied">mic đang tắt — nhập yêu cầu bên dưới</string>
+    <string name="digital_assistant_device_control">đang điều khiển màn hình</string>
+</resources>

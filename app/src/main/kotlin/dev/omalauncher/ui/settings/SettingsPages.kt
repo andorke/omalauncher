@@ -49,6 +49,8 @@ enum class SettingsPage {
 
     Permissions,
 
+    DigitalAssistant,
+
     Computers,
 }
 
@@ -115,6 +117,7 @@ private fun SettingsPage(
                 onLicenses = { stack.push(SettingsPage.Licenses) },
                 onGestures = { stack.push(SettingsPage.Gestures) },
                 onPermissions = { stack.push(SettingsPage.Permissions) },
+                onDigitalAssistant = { stack.push(SettingsPage.DigitalAssistant) },
                 onComputers = { stack.push(SettingsPage.Computers) },
             )
         SettingsPage.Style -> StyleScreen(runtime, onDismiss = close, onBrowse = { stack.push(SettingsPage.Themes) }, onAgent = ::agent)
@@ -163,6 +166,7 @@ private fun SettingsPage(
         SettingsPage.Licenses -> LicensesScreen(onDismiss = close)
         SettingsPage.Gestures -> GesturesScreen(runtime, onDismiss = close, onAgent = ::agent)
         SettingsPage.Permissions -> PermissionsScreen(runtime, onDismiss = close)
+        SettingsPage.DigitalAssistant -> DigitalAssistantSettingsScreen(runtime, onDismiss = close)
         SettingsPage.Computers -> LinkedComputersScreen(runtime, onDismiss = close, onLinux = { stack.push(SettingsPage.Linux) })
     }
 }

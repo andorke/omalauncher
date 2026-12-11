@@ -1,0 +1,118 @@
+package dev.omalauncher.digitalassistant.state
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class DigitalAssistantStateTest {
+    @Rule
+    @JvmField
+    val tmp = TemporaryFolder()
+
+    @Test
+    fun prefsStoreUpgradesCleanlyAndProtectsFutureSchemaVersions() {
+        val file = File(tmp.root, AssistantPrefsStore.FILE_NAME)
+        val store = AssistantPrefsStore(file)
+        val defaults = store.load()
+        assertEquals(DockEdge.Bottom, defaults.lastDock)
+        assertTrue(defaults.alwaysOn)
+        assertFalse(store.readOnly)
+
+        assertTrue(
+            store.save(
+                defaults.copy(
+                    lastDock = DockEdge.Left,
+                    lastSideEdge = DockEdge.Left,
+                    dockYFraction = 0.35f,
+                    attachScreenContext = false,
+                ),
+            ),
+        )
+        val reloaded = AssistantPrefsStore(file).load()
+        assertEquals(DockEdge.Left, reloaded.lastDock)
+        assertEquals(DockEdge.Left, reloaded.lastSideEdge)
+        assertEquals(0.35f, reloaded.dockYFraction, 0.001f)
+        assertFalse(reloaded.attachScreenContext)
+
+        val futurePayload = """{"v":99,"data":{"alwaysOn":false}}"""
+        file.writeText(futurePayload)
+        val futureStore = AssistantPrefsStore(file)
+        val fallback = futureStore.load()
+        assertTrue(futureStore.readOnly)
+        assertEquals(DockEdge.Bottom, fallback.lastDock)
+        assertFalse(futureStore.save(fallback.copy(alwaysOn = false)))
+        assertEquals(futurePayload, file.readText())
+    }
+
+    @Test
+    fun repeatedActivationPreservesCurrentDockEdgeAndTriggersRipple() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "prefs.json")))
+        controller.onDockChanged(DockEdge.Right, 0.38f)
+
+        controller.onSystemActivate(ActivationTrigger.SystemAssist, micAvailable = true)
+        val first = controller.state.value
+        assertTrue(first.visible)
+        assertEquals(DockEdge.Right, first.dock)
+        assertEquals(PresentationMode.Listening, first.mode)
+        assertEquals(1L, first.activationSeq)
+
+        controller.onSystemActivate(ActivationTrigger.SystemAssist, micAvailable = false)
+        val second = controller.state.value
+        assertEquals(DockEdge.Right, second.dock)
+        assertEquals(PresentationMode.Dialog, second.mode)
+        assertTrue(second.inputRequested)
+        assertTrue(second.content.micDenied)
+        assertEquals(2L, second.activationSeq)
+    }
+
+    @Test
+    fun systemNavigationCollapsesInputOnlyWhenAlwaysOn() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "prefs2.json")))
+        controller.onSystemActivate(ActivationTrigger.SystemAssist, micAvailable = false)
+        assertTrue(controller.state.value.inputRequested)
+
+        assertTrue(controller.onSystemNavigation())
+        val afterNav = controller.state.value
+        assertTrue(afterNav.visible)
+        assertFalse(afterNav.inputRequested)
+        assertEquals(PresentationMode.Idle, afterNav.mode)
+
+        controller.updatePrefs { it.copy(alwaysOn = false) }
+        assertFalse(controller.onSystemNavigation())
+    }
+
+    @Test
+    fun hostImeMovesBottomIdleToSideAndRestoresOnClose() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "prefs3.json")))
+        controller.onDockChanged(DockEdge.Bottom)
+        controller.onSystemActivate()
+        controller.setMode(PresentationMode.Idle)
+
+        controller.onHostImeChanged(true)
+        assertEquals(DockEdge.Right, controller.state.value.dock)
+        assertEquals(DockEdge.Bottom, controller.state.value.savedDockBeforeIme)
+
+        controller.onHostImeChanged(false)
+        assertEquals(DockEdge.Bottom, controller.state.value.dock)
+        assertNull(controller.state.value.savedDockBeforeIme)
+    }
+
+    @Test
+    fun fullscreenMediaShrinksSideIdleToStealthAndRestores() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "prefs4.json")))
+        controller.onDockChanged(DockEdge.Left)
+        controller.onSystemActivate()
+        controller.setMode(PresentationMode.Idle)
+
+        controller.onFullscreenMediaChanged(true)
+        assertEquals(PresentationMode.Stealth, controller.state.value.mode)
+
+        controller.onFullscreenMediaChanged(false)
+        assertEquals(PresentationMode.Idle, controller.state.value.mode)
+    }
+}

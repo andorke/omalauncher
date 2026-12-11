@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">digitaler assistent</string>
+    <string name="digital_assistant_subtitle_active">als systemassistent aktiv</string>
+    <string name="digital_assistant_subtitle_inactive">nicht als systemassistent gesetzt</string>
+    <string name="digital_assistant_role_section">systemrolle</string>
+    <string name="digital_assistant_role_active">Omalauncher ist dein standard-assistent</string>
+    <string name="digital_assistant_role_inactive">wähle Omalauncher in den android-assistenteinstellungen, um Petr über jeder app zu rufen</string>
+    <string name="digital_assistant_open_role_settings">assistent-einstellungen öffnen</string>
+    <string name="digital_assistant_behavior_section">verhalten</string>
+    <string name="digital_assistant_always_on">auf dem bildschirm bleiben (always-on)</string>
+    <string name="digital_assistant_always_on_desc">halte Petr beim wechseln oder minimieren von apps am rand aktiv</string>
+    <string name="digital_assistant_screen_context">bildschirmkontext teilen</string>
+    <string name="digital_assistant_screen_context_desc">bildschirmtext und screenshot beim aufruf anhängen</string>
+    <string name="digital_assistant_activation_ripple">randwelle beim aufruf</string>
+    <string name="digital_assistant_activation_ripple_desc">schwarze welle an allen vier rändern beim aufruf</string>
+    <string name="digital_assistant_haptics">haptisches feedback</string>
+    <string name="digital_assistant_haptics_desc">spürbarer impuls beim aufruf und einrasten am rand</string>
+    <string name="digital_assistant_on">an</string>
+    <string name="digital_assistant_off">aus</string>
+    <string name="digital_assistant_ask_hint">frag Petr…</string>
+    <string name="digital_assistant_send">senden</string>
+    <string name="digital_assistant_stop">stopp</string>
+    <string name="digital_assistant_allow">erlauben</string>
+    <string name="digital_assistant_always">immer</string>
+    <string name="digital_assistant_deny">ablehnen</string>
+    <string name="digital_assistant_listening">hört zu</string>
+    <string name="digital_assistant_working">arbeitet</string>
+    <string name="digital_assistant_ready">fertig</string>
+    <string name="digital_assistant_no_agent">richte einen sprachagenten in Omalauncher ein</string>
+    <string name="digital_assistant_open_agents">agenten öffnen</string>
+    <string name="digital_assistant_mic_denied">mikrofon ist aus — tippe deine anfrage unten ein</string>
+    <string name="digital_assistant_device_control">steuert bildschirm</string>
+</resources>

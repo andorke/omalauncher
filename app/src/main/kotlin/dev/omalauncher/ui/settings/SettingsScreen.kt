@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import dev.omalauncher.digitalassistant.vis.AssistantRoleHelper
 import dev.omalauncher.system.AppLanguage
 import dev.omalauncher.BuildConfig
 import dev.omalauncher.net.LocalNetwork
@@ -82,6 +83,7 @@ fun SettingsScreen(
     onLicenses: () -> Unit,
     onGestures: () -> Unit,
     onPermissions: () -> Unit,
+    onDigitalAssistant: () -> Unit,
     onComputers: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -93,8 +95,10 @@ fun SettingsScreen(
     val roles = remember { context.getSystemService(RoleManager::class.java) }
     val homeRoleMissing = { roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME) }
     var notHome by remember { mutableStateOf(homeRoleMissing()) }
+    var assistantRoleHeld by remember { mutableStateOf(AssistantRoleHelper.isDefaultAssistant(context)) }
     LifecycleResumeEffect(Unit) {
         notHome = homeRoleMissing()
+        assistantRoleHeld = AssistantRoleHelper.isDefaultAssistant(context)
         localNetworkMissing = LocalNetwork.missing(context)
         onPauseOrDispose {}
     }
@@ -141,6 +145,17 @@ fun SettingsScreen(
                 },
                 SettingsRow(R.string.settings_packages, if (installed) stringResource(R.string.settings_packages_subtitle) else needsLinux, if (installed) onPackages else onLinux),
                 SettingsRow(R.string.link_computers_title, linkedComputersStatus(runtime), onComputers),
+                SettingsRow(
+                    R.string.digital_assistant_title,
+                    stringResource(
+                        if (assistantRoleHeld) {
+                            R.string.digital_assistant_subtitle_active
+                        } else {
+                            R.string.digital_assistant_subtitle_inactive
+                        },
+                    ),
+                    onDigitalAssistant,
+                ),
                 if (notHome) {
                     SettingsRow(R.string.settings_home_app, stringResource(R.string.settings_home_app_subtitle)) {
                         askHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))

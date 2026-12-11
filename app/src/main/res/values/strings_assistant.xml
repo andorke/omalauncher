@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">digital assistant</string>
+    <string name="digital_assistant_subtitle_active">active as system assistant</string>
+    <string name="digital_assistant_subtitle_inactive">not set as system assistant</string>
+    <string name="digital_assistant_role_section">system role</string>
+    <string name="digital_assistant_role_active">Omalauncher is your default digital assistant</string>
+    <string name="digital_assistant_role_inactive">pick Omalauncher in Android\'s default assistant settings to summon Petr over any app</string>
+    <string name="digital_assistant_open_role_settings">open assistant settings</string>
+    <string name="digital_assistant_behavior_section">behavior</string>
+    <string name="digital_assistant_always_on">stay on screen (always-on)</string>
+    <string name="digital_assistant_always_on_desc">keep Petr alive at the edge when minimizing or switching apps</string>
+    <string name="digital_assistant_screen_context">share screen context</string>
+    <string name="digital_assistant_screen_context_desc">attach screen text and screenshot when summoned</string>
+    <string name="digital_assistant_activation_ripple">edge pulse on invoke</string>
+    <string name="digital_assistant_activation_ripple_desc">liquid black ripple along all four edges when summoned</string>
+    <string name="digital_assistant_haptics">haptic feedback</string>
+    <string name="digital_assistant_haptics_desc">tactile impulse on invoke and edge snap</string>
+    <string name="digital_assistant_on">on</string>
+    <string name="digital_assistant_off">off</string>
+    <string name="digital_assistant_ask_hint">ask Petr…</string>
+    <string name="digital_assistant_send">send</string>
+    <string name="digital_assistant_stop">stop</string>
+    <string name="digital_assistant_allow">allow</string>
+    <string name="digital_assistant_always">always</string>
+    <string name="digital_assistant_deny">deny</string>
+    <string name="digital_assistant_listening">listening</string>
+    <string name="digital_assistant_working">working</string>
+    <string name="digital_assistant_ready">done</string>
+    <string name="digital_assistant_no_agent">set up a voice agent in Omalauncher to answer requests</string>
+    <string name="digital_assistant_open_agents">open agents</string>
+    <string name="digital_assistant_mic_denied">microphone is off — type your request below</string>
+    <string name="digital_assistant_device_control">controlling screen</string>
+</resources>

@@ -71,6 +71,7 @@ class OverlayHostPlanner {
         bubbleDismissed: Boolean = false,
         launchAnimating: Boolean = false,
         screenLocked: Boolean = false,
+        suppressBubbleForAssistant: Boolean = false,
     ): OverlayHostPlan {
         val ui =
             if (state.active) {
@@ -88,7 +89,7 @@ class OverlayHostPlanner {
                     paletteVersion = state.paletteVersion,
                 )
             }
-        return plan(ui, viewerVisible, bubbleDismissed, launchAnimating, screenLocked)
+        return plan(ui, viewerVisible, bubbleDismissed, launchAnimating, screenLocked, suppressBubbleForAssistant)
     }
 
     fun plan(
@@ -97,6 +98,7 @@ class OverlayHostPlanner {
         bubbleDismissed: Boolean = false,
         launchAnimating: Boolean = false,
         screenLocked: Boolean = false,
+        suppressBubbleForAssistant: Boolean = false,
     ): OverlayHostPlan {
         val virtuals = ui.virtualSessions
         val virtualCount = virtuals.size
@@ -152,6 +154,7 @@ class OverlayHostPlanner {
         val confirmFocusable = mountConfirm && main.pendingQuestion != null
         val mountBubble =
             when {
+                suppressBubbleForAssistant -> false
                 isMainRunning -> !hasMainCard && !bubbleDismissed
                 isVirtualRunning -> !viewerVisible && !bubbleDismissed && !launchAnimating && !triggerVirtualLaunch
                 else -> false
@@ -187,6 +190,7 @@ class DeviceOverlayHost(
     private val themeAccentProvider: () -> FloatArray = ::defaultThemeAccentRgb,
     private val framesForSession: (String) -> StateFlow<Bitmap?> = { MutableStateFlow<Bitmap?>(null).asStateFlow() },
     private val displaySpecForSession: (String) -> DisplaySpec? = { null },
+    private val suppressBubbleForAssistant: () -> Boolean = { false },
     private val scope: CoroutineScope? = null,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -403,6 +407,7 @@ class DeviceOverlayHost(
                 bubbleDismissed = bubbleDismissedForSession,
                 launchAnimating = launchAnimating,
                 screenLocked = screenLocked,
+                suppressBubbleForAssistant = suppressBubbleForAssistant(),
             )
         val accentRgb = runCatching { themeAccentProvider() }.getOrElse { defaultThemeAccentRgb() }
 

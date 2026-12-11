@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">dijital asistan</string>
+    <string name="digital_assistant_subtitle_active">sistem asistanı olarak etkin</string>
+    <string name="digital_assistant_subtitle_inactive">sistem asistanı olarak ayarlı değil</string>
+    <string name="digital_assistant_role_section">sistem rolü</string>
+    <string name="digital_assistant_role_active">Omalauncher varsayılan dijital asistanın</string>
+    <string name="digital_assistant_role_inactive">Petr\'i her uygulamanın üzerinde çağırmak için Android asistan ayarlarından Omalauncher\'ı seç</string>
+    <string name="digital_assistant_open_role_settings">asistan ayarlarını aç</string>
+    <string name="digital_assistant_behavior_section">davranış</string>
+    <string name="digital_assistant_always_on">ekranda kal (always-on)</string>
+    <string name="digital_assistant_always_on_desc">uygulamaları küçültürken veya değiştirirken Petr\'i kenarda tut</string>
+    <string name="digital_assistant_screen_context">ekran bağlamını paylaş</string>
+    <string name="digital_assistant_screen_context_desc">çağrıldığında ekran metnini ve görüntüsünü ekle</string>
+    <string name="digital_assistant_activation_ripple">çağrıda kenar dalgası</string>
+    <string name="digital_assistant_activation_ripple_desc">etkinleştirildiğinde dört kenarda sıvı siyah dalga</string>
+    <string name="digital_assistant_haptics">dokunsal geri bildirim</string>
+    <string name="digital_assistant_haptics_desc">çağrı ve kenara tutunma anında dokunsal tepki</string>
+    <string name="digital_assistant_on">açık</string>
+    <string name="digital_assistant_off">kapalı</string>
+    <string name="digital_assistant_ask_hint">Petr\'e sor…</string>
+    <string name="digital_assistant_send">gönder</string>
+    <string name="digital_assistant_stop">durdur</string>
+    <string name="digital_assistant_allow">izin ver</string>
+    <string name="digital_assistant_always">her zaman</string>
+    <string name="digital_assistant_deny">reddet</string>
+    <string name="digital_assistant_listening">dinliyor</string>
+    <string name="digital_assistant_working">çalışıyor</string>
+    <string name="digital_assistant_ready">hazır</string>
+    <string name="digital_assistant_no_agent">Omalauncher\'da bir sesli ajan ayarla</string>
+    <string name="digital_assistant_open_agents">ajanları aç</string>
+    <string name="digital_assistant_mic_denied">mikrofon kapalı — isteğini aşağıya yaz</string>
+    <string name="digital_assistant_device_control">ekran kontrol ediliyor</string>
+</resources>

@@ -1,0 +1,235 @@
+package dev.omalauncher.digitalassistant.state
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+class AssistantController(
+    private val prefsStore: AssistantPrefsStore,
+) {
+    private val initialPrefs = prefsStore.load()
+
+    private val _state = MutableStateFlow(
+        AssistantOverlayState(
+            visible = false,
+            dock = initialPrefs.lastDock,
+            lastSideEdge = initialPrefs.lastSideEdge,
+            dockYFraction = initialPrefs.dockYFraction,
+            mode = PresentationMode.Idle,
+            prefs = initialPrefs,
+        ),
+    )
+    val state: StateFlow<AssistantOverlayState> = _state.asStateFlow()
+
+    val isOverlayActive: Boolean
+        get() = _state.value.visible
+
+    fun onSystemActivate(
+        trigger: ActivationTrigger = ActivationTrigger.SystemAssist,
+        micAvailable: Boolean = true,
+    ) {
+        _state.update { cur ->
+            val nextMode = when {
+                trigger == ActivationTrigger.TaskAlert -> PresentationMode.Speaking
+                trigger == ActivationTrigger.DeviceControl -> PresentationMode.Working
+                micAvailable -> PresentationMode.Listening
+                else -> PresentationMode.Dialog
+            }
+            val nextInput = !micAvailable && trigger == ActivationTrigger.SystemAssist
+            cur.copy(
+                visible = true,
+                mode = nextMode,
+                inputRequested = nextInput,
+                activationSeq = if (cur.prefs.activationRipple) cur.activationSeq + 1L else cur.activationSeq,
+                homeSwaySeq = if (cur.dock == DockEdge.Bottom) cur.homeSwaySeq + 1L else cur.homeSwaySeq,
+                lastTrigger = trigger,
+                content = cur.content.copy(micDenied = !micAvailable),
+            )
+        }
+    }
+
+    fun onSystemNavigation(): Boolean {
+        val cur = _state.value
+        if (!cur.visible) return false
+        if (!cur.prefs.alwaysOn) return false
+        _state.update { s ->
+            val collapsedMode = if (s.mode == PresentationMode.Dialog || s.inputRequested) {
+                PresentationMode.Idle
+            } else {
+                s.mode
+            }
+            s.copy(
+                mode = collapsedMode,
+                inputRequested = false,
+            )
+        }
+        return true
+    }
+
+    fun onSessionHidden() {
+        _state.update { cur ->
+            val restoredDock = cur.savedDockBeforeIme ?: cur.dock
+            cur.copy(
+                visible = false,
+                dock = restoredDock,
+                savedDockBeforeIme = null,
+                mode = PresentationMode.Idle,
+                inputRequested = false,
+                voiceAmplitude = 0f,
+            )
+        }
+    }
+
+    fun onDockChanged(
+        edge: DockEdge,
+        yFraction: Float = _state.value.dockYFraction,
+    ) {
+        val clampedY = yFraction.coerceIn(0.15f, 0.85f)
+        val nextSide = if (edge == DockEdge.Left || edge == DockEdge.Right) edge else _state.value.lastSideEdge
+        val nextPrefs = _state.value.prefs.copy(
+            lastDock = edge,
+            lastSideEdge = nextSide,
+            dockYFraction = clampedY,
+        )
+        prefsStore.save(nextPrefs)
+        _state.update { cur ->
+            val nextMode = when {
+                cur.fullscreenMedia && (edge == DockEdge.Left || edge == DockEdge.Right) && cur.mode == PresentationMode.Idle ->
+                    PresentationMode.Stealth
+                edge == DockEdge.Bottom && cur.mode == PresentationMode.Stealth ->
+                    PresentationMode.Idle
+                else -> cur.mode
+            }
+            cur.copy(
+                dock = edge,
+                lastSideEdge = nextSide,
+                dockYFraction = clampedY,
+                savedDockBeforeIme = null,
+                mode = nextMode,
+                prefs = nextPrefs,
+            )
+        }
+    }
+
+    fun onHostImeChanged(imeVisible: Boolean) {
+        _state.update { cur ->
+            if (cur.imeOpenInHostApp == imeVisible) return@update cur
+            if (imeVisible) {
+                val shouldHopToSide = cur.dock == DockEdge.Bottom && !cur.inputRequested && cur.mode == PresentationMode.Idle
+                if (shouldHopToSide) {
+                    cur.copy(
+                        imeOpenInHostApp = true,
+                        savedDockBeforeIme = DockEdge.Bottom,
+                        dock = cur.lastSideEdge,
+                    )
+                } else {
+                    cur.copy(imeOpenInHostApp = true)
+                }
+            } else {
+                val restoreDock = cur.savedDockBeforeIme
+                if (restoreDock != null) {
+                    cur.copy(
+                        imeOpenInHostApp = false,
+                        dock = restoreDock,
+                        savedDockBeforeIme = null,
+                    )
+                } else {
+                    cur.copy(imeOpenInHostApp = false)
+                }
+            }
+        }
+    }
+
+    fun onFullscreenMediaChanged(fullscreen: Boolean) {
+        _state.update { cur ->
+            if (cur.fullscreenMedia == fullscreen) return@update cur
+            val nextMode = when {
+                fullscreen && cur.isSideDocked && cur.mode == PresentationMode.Idle -> PresentationMode.Stealth
+                !fullscreen && cur.mode == PresentationMode.Stealth -> PresentationMode.Idle
+                else -> cur.mode
+            }
+            cur.copy(fullscreenMedia = fullscreen, mode = nextMode)
+        }
+    }
+
+    fun setMode(mode: PresentationMode) {
+        _state.update { cur ->
+            val shouldSway = mode == PresentationMode.Dialog && cur.mode != PresentationMode.Dialog && cur.dock == DockEdge.Bottom
+            cur.copy(
+                mode = mode,
+                inputRequested = if (mode == PresentationMode.Idle || mode == PresentationMode.Stealth) false else cur.inputRequested,
+                homeSwaySeq = if (shouldSway) cur.homeSwaySeq + 1L else cur.homeSwaySeq,
+            )
+        }
+    }
+
+    fun requestTextInput(open: Boolean) {
+        _state.update { cur ->
+            val nextMode = when {
+                open -> PresentationMode.Dialog
+                cur.mode == PresentationMode.Dialog && cur.content.body.isBlank() && cur.content.approval == null ->
+                    PresentationMode.Idle
+                else -> cur.mode
+            }
+            cur.copy(
+                inputRequested = open,
+                mode = nextMode,
+                homeSwaySeq = if (open && cur.dock == DockEdge.Bottom) cur.homeSwaySeq + 1L else cur.homeSwaySeq,
+            )
+        }
+    }
+
+    fun updateInputText(text: String) {
+        _state.update { it.copy(inputText = text) }
+    }
+
+    fun updateVoiceAmplitude(amplitude: Float) {
+        _state.update { it.copy(voiceAmplitude = amplitude.coerceIn(0f, 1f)) }
+    }
+
+    fun updateContent(transform: (AssistantContent) -> AssistantContent) {
+        _state.update { cur -> cur.copy(content = transform(cur.content)) }
+    }
+
+    fun deliverTaskBanner(banner: AssistantTaskBanner) {
+        _state.update { cur ->
+            if (!cur.visible) return@update cur
+            cur.copy(
+                mode = if (cur.mode == PresentationMode.Idle || cur.mode == PresentationMode.Stealth) {
+                    PresentationMode.Speaking
+                } else {
+                    cur.mode
+                },
+                lastTrigger = ActivationTrigger.TaskAlert,
+                content = cur.content.copy(
+                    headline = banner.title,
+                    body = banner.summary,
+                    taskBanner = banner,
+                ),
+            )
+        }
+    }
+
+    fun updateDeviceControlBanner(banner: DeviceControlBanner?) {
+        _state.update { cur ->
+            val nextMode = when {
+                banner != null && banner.active && cur.visible -> PresentationMode.Working
+                banner == null && cur.mode == PresentationMode.Working && cur.lastTrigger == ActivationTrigger.DeviceControl ->
+                    PresentationMode.Idle
+                else -> cur.mode
+            }
+            cur.copy(
+                mode = nextMode,
+                lastTrigger = if (banner?.active == true) ActivationTrigger.DeviceControl else cur.lastTrigger,
+                content = cur.content.copy(deviceControlBanner = banner),
+            )
+        }
+    }
+
+    fun updatePrefs(transform: (AssistantPrefs) -> AssistantPrefs) {
+        val next = transform(_state.value.prefs)
+        prefsStore.save(next)
+        _state.update { it.copy(prefs = next) }
+    }
+}

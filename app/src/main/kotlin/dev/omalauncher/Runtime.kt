@@ -267,6 +267,19 @@ class Runtime(
         }
     val assistantTasks: TaskCoordinator by assistantTasksLazy
 
+    private val digitalAssistantLazy =
+        lazy {
+            dev.omalauncher.digitalassistant.state.AssistantController(
+                dev.omalauncher.digitalassistant.state.AssistantPrefsStore(
+                    File(context.filesDir, dev.omalauncher.digitalassistant.state.AssistantPrefsStore.FILE_NAME),
+                ),
+            )
+        }
+    val digitalAssistant: dev.omalauncher.digitalassistant.state.AssistantController by digitalAssistantLazy
+
+    val isDigitalAssistantOverlayActive: Boolean
+        get() = digitalAssistantLazy.isInitialized() && digitalAssistant.isOverlayActive
+
     val deckAttachments by lazy { dev.omalauncher.voice.DeckAttachmentStore(context, proot) }
 
     private val voiceSession =
@@ -350,6 +363,7 @@ class Runtime(
                         }
                     }
                 },
+                suppressBubbleForDigitalAssistant = { isDigitalAssistantOverlayActive },
             )
         }
     val deviceControl: DeviceControlHost by deviceControlLazy

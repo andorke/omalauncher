@@ -437,6 +437,34 @@
         </service>
 
         <service
+            android:name=".digitalassistant.vis.OmalauncherVoiceInteractionService"
+            android:exported="true"
+            android:label="@string/digital_assistant_title"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".digitalassistant.vis.OmalauncherVoiceInteractionSessionService"
+            android:exported="false"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <service
+            android:name=".digitalassistant.vis.OmalauncherRecognitionService"
+            android:exported="true"
+            android:label="@string/digital_assistant_title"
+            android:permission="android.permission.BIND_RECOGNITION_SERVICE">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name=".LinuxService"
             android:exported="false"
             android:foregroundServiceType="specialUse">

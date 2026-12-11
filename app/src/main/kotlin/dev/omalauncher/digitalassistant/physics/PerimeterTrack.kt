@@ -1,0 +1,183 @@
+package dev.omalauncher.digitalassistant.physics
+
+import kotlin.math.hypot
+
+enum class PerimeterWall {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+data class PerimeterSample(
+    val x: Float,
+    val y: Float,
+    val nx: Float,
+    val ny: Float,
+    val tx: Float,
+    val ty: Float,
+    val wall: PerimeterWall,
+)
+
+object PerimeterTrack {
+    const val SIDE_STRETCH_FRACTION = 0.40f
+    const val SIDE_DOCK_CATCH_FRACTION = 0.25f
+    const val BOTTOM_SIDE_ZONE_FRACTION = 0.22f
+    const val DROP_TO_BOTTOM_Y_FRACTION = 0.78f
+    const val DROP_TO_BOTTOM_X_MARGIN = 0.14f
+
+    fun length(width: Float, height: Float): Float = 2f * (width + height)
+
+    fun wrap(s: Float, perimLen: Float): Float {
+        if (perimLen <= 0f) return 0f
+        return ((s % perimLen) + perimLen) % perimLen
+    }
+
+    fun samplePerimeter(s: Float, width: Float, height: Float): PerimeterSample {
+        val p = length(width, height)
+        val w = wrap(s, p)
+        return when {
+            w < width -> PerimeterSample(
+                x = w,
+                y = 0f,
+                nx = 0f,
+                ny = 1f,
+                tx = 1f,
+                ty = 0f,
+                wall = PerimeterWall.Top,
+            )
+            w < width + height -> PerimeterSample(
+                x = width,
+                y = w - width,
+                nx = -1f,
+                ny = 0f,
+                tx = 0f,
+                ty = 1f,
+                wall = PerimeterWall.Right,
+            )
+            w < 2f * width + height -> PerimeterSample(
+                x = width - (w - width - height),
+                y = height,
+                nx = 0f,
+                ny = -1f,
+                tx = -1f,
+                ty = 0f,
+                wall = PerimeterWall.Bottom,
+            )
+            else -> PerimeterSample(
+                x = 0f,
+                y = height - (w - 2f * width - height),
+                nx = 1f,
+                ny = 0f,
+                tx = 0f,
+                ty = -1f,
+                wall = PerimeterWall.Left,
+            )
+        }
+    }
+
+    fun sampleSmoothRoot(
+        s: Float,
+        width: Float,
+        height: Float,
+        cornerRadiusPx: Float = 34f,
+    ): PerimeterSample {
+        val p0 = samplePerimeter(s, width, height)
+        val pA = samplePerimeter(s - cornerRadiusPx * 0.65f, width, height)
+        val pB = samplePerimeter(s + cornerRadiusPx * 0.65f, width, height)
+        val x = p0.x * 0.5f + (pA.x + pB.x) * 0.25f
+        val y = p0.y * 0.5f + (pA.y + pB.y) * 0.25f
+        var nx = p0.nx * 0.5f + (pA.nx + pB.nx) * 0.25f
+        var ny = p0.ny * 0.5f + (pA.ny + pB.ny) * 0.25f
+        val len = hypot(nx.toDouble(), ny.toDouble()).toFloat().coerceAtLeast(1e-4f)
+        nx /= len
+        ny /= len
+        return PerimeterSample(
+            x = x,
+            y = y,
+            nx = nx,
+            ny = ny,
+            tx = -ny,
+            ty = nx,
+            wall = p0.wall,
+        )
+    }
+
+    fun resolveAnchorWall(
+        hx: Float,
+        hy: Float,
+        width: Float,
+        height: Float,
+        currentWall: PerimeterWall,
+        dragOrigin: PerimeterWall? = null,
+        pullSnapY: Float = height * 0.78f,
+    ): PerimeterWall {
+        if (dragOrigin == PerimeterWall.Bottom) {
+            val sideEdgeZone = width * BOTTOM_SIDE_ZONE_FRACTION
+            if (hy <= pullSnapY || hx <= sideEdgeZone || hx >= width - sideEdgeZone) {
+                return if (hx < width * 0.5f) PerimeterWall.Left else PerimeterWall.Right
+            }
+            return PerimeterWall.Bottom
+        }
+        val stretchMax = width * SIDE_STRETCH_FRACTION
+        val dockCatch = width * SIDE_DOCK_CATCH_FRACTION
+        return when (currentWall) {
+            PerimeterWall.Left -> {
+                if (hy > height * DROP_TO_BOTTOM_Y_FRACTION && hx > width * DROP_TO_BOTTOM_X_MARGIN) {
+                    PerimeterWall.Bottom
+                } else if (hx <= stretchMax) {
+                    PerimeterWall.Left
+                } else if (hy < height * 0.5f) {
+                    PerimeterWall.Top
+                } else {
+                    PerimeterWall.Bottom
+                }
+            }
+            PerimeterWall.Right -> {
+                if (hy > height * DROP_TO_BOTTOM_Y_FRACTION && hx < width * (1f - DROP_TO_BOTTOM_X_MARGIN)) {
+                    PerimeterWall.Bottom
+                } else if (hx >= width - stretchMax) {
+                    PerimeterWall.Right
+                } else if (hy < height * 0.5f) {
+                    PerimeterWall.Top
+                } else {
+                    PerimeterWall.Bottom
+                }
+            }
+            PerimeterWall.Top, PerimeterWall.Bottom -> {
+                when {
+                    hx <= dockCatch -> PerimeterWall.Left
+                    hx >= width - dockCatch -> PerimeterWall.Right
+                    hy < height * 0.5f -> PerimeterWall.Top
+                    else -> PerimeterWall.Bottom
+                }
+            }
+        }
+    }
+
+    fun wallToPerimeterS(
+        wall: PerimeterWall,
+        hx: Float,
+        hy: Float,
+        width: Float,
+        height: Float,
+        padX: Float = width * 0.15f,
+        padY: Float = height * 0.11f,
+    ): Float {
+        val clampedY = hy.coerceIn(padY, (height - padY).coerceAtLeast(padY))
+        val clampedX = hx.coerceIn(padX, (width - padX).coerceAtLeast(padX))
+        return when (wall) {
+            PerimeterWall.Top -> clampedX
+            PerimeterWall.Right -> width + clampedY
+            PerimeterWall.Bottom -> width + height + (width - clampedX)
+            PerimeterWall.Left -> 2f * width + height + (height - clampedY)
+        }
+    }
+
+    fun shortestPerimDelta(fromS: Float, toS: Float, perimLen: Float): Float {
+        if (perimLen <= 0f) return 0f
+        var d = ((toS - fromS) % perimLen + perimLen) % perimLen
+        if (d > perimLen * 0.5f) d -= perimLen
+        return d
+    }
+}

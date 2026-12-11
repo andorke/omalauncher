@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">デジタルアシスタント</string>
+    <string name="digital_assistant_subtitle_active">システムアシスタントとして有効</string>
+    <string name="digital_assistant_subtitle_inactive">システムアシスタント未設定</string>
+    <string name="digital_assistant_role_section">システム役割</string>
+    <string name="digital_assistant_role_active">Omalauncher が既定のデジタルアシスタントです</string>
+    <string name="digital_assistant_role_inactive">どのアプリ上でも Petr を呼び出すには Android のアシスタント設定で Omalauncher を選択してください</string>
+    <string name="digital_assistant_open_role_settings">アシスタント設定を開く</string>
+    <string name="digital_assistant_behavior_section">動作</string>
+    <string name="digital_assistant_always_on">画面に常駐 (always-on)</string>
+    <string name="digital_assistant_always_on_desc">アプリを最小化・切替しても Petr を画面端に保持</string>
+    <string name="digital_assistant_screen_context">画面コンテキストを共有</string>
+    <string name="digital_assistant_screen_context_desc">呼び出し時に画面テキストとスクリーンショットを添付</string>
+    <string name="digital_assistant_activation_ripple">起動時の端パルス</string>
+    <string name="digital_assistant_activation_ripple_desc">呼び出し時に四辺へ黒い波紋を流す</string>
+    <string name="digital_assistant_haptics">触覚フィードバック</string>
+    <string name="digital_assistant_haptics_desc">呼び出し時と端吸着時の触覚パルス</string>
+    <string name="digital_assistant_on">オン</string>
+    <string name="digital_assistant_off">オフ</string>
+    <string name="digital_assistant_ask_hint">Petr に聞く…</string>
+    <string name="digital_assistant_send">送信</string>
+    <string name="digital_assistant_stop">停止</string>
+    <string name="digital_assistant_allow">許可</string>
+    <string name="digital_assistant_always">常に許可</string>
+    <string name="digital_assistant_deny">拒否</string>
+    <string name="digital_assistant_listening">聞いています</string>
+    <string name="digital_assistant_working">処理中</string>
+    <string name="digital_assistant_ready">完了</string>
+    <string name="digital_assistant_no_agent">Omalauncher で音声エージェントを設定してください</string>
+    <string name="digital_assistant_open_agents">エージェントを開く</string>
+    <string name="digital_assistant_mic_denied">マイクが無効です — 下に入力してください</string>
+    <string name="digital_assistant_device_control">画面を操作中</string>
+</resources>

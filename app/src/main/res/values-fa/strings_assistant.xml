@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">دستیار دیجیتال</string>
+    <string name="digital_assistant_subtitle_active">فعال به عنوان دستیار سیستم</string>
+    <string name="digital_assistant_subtitle_inactive">به عنوان دستیار سیستم تنظیم نشده</string>
+    <string name="digital_assistant_role_section">نقش سیستم</string>
+    <string name="digital_assistant_role_active">Omalauncher دستیار دیجیتال پیش‌فرض شماست</string>
+    <string name="digital_assistant_role_inactive">برای فراخوانی Petr روی هر برنامه، Omalauncher را در تنظیمات دستیار Android انتخاب کنید</string>
+    <string name="digital_assistant_open_role_settings">باز کردن تنظیمات دستیار</string>
+    <string name="digital_assistant_behavior_section">رفتار</string>
+    <string name="digital_assistant_always_on">ماندن روی صفحه (always-on)</string>
+    <string name="digital_assistant_always_on_desc">نگه‌داشتن Petr روی لبه هنگام کوچک کردن یا تغییر برنامه‌ها</string>
+    <string name="digital_assistant_screen_context">اشتراک‌گذاری محتوای صفحه</string>
+    <string name="digital_assistant_screen_context_desc">پیوست کردن متن و تصویر صفحه هنگام فراخوانی</string>
+    <string name="digital_assistant_activation_ripple">موج لبه‌ها هنگام فراخوانی</string>
+    <string name="digital_assistant_activation_ripple_desc">موج سیاه روان در چهار لبه صفحه هنگام فعال‌سازی</string>
+    <string name="digital_assistant_haptics">بازخورد لمسی</string>
+    <string name="digital_assistant_haptics_desc">لرزش ملایم هنگام فراخوانی و چسبیدن به لبه</string>
+    <string name="digital_assistant_on">روشن</string>
+    <string name="digital_assistant_off">خاموش</string>
+    <string name="digital_assistant_ask_hint">از Petr بپرس…</string>
+    <string name="digital_assistant_send">ارسال</string>
+    <string name="digital_assistant_stop">توقف</string>
+    <string name="digital_assistant_allow">اجازه</string>
+    <string name="digital_assistant_always">همیشه</string>
+    <string name="digital_assistant_deny">رد</string>
+    <string name="digital_assistant_listening">در حال گوش دادن</string>
+    <string name="digital_assistant_working">در حال کار</string>
+    <string name="digital_assistant_ready">انجام شد</string>
+    <string name="digital_assistant_no_agent">یک عامل صوتی در Omalauncher تنظیم کنید</string>
+    <string name="digital_assistant_open_agents">باز کردن عامل‌ها</string>
+    <string name="digital_assistant_mic_denied">میکروفون خاموش است — درخواستت را پایین بنویس</string>
+    <string name="digital_assistant_device_control">کنترل صفحه</string>
+</resources>

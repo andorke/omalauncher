@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">المساعد الرقمي</string>
+    <string name="digital_assistant_subtitle_active">نشط كمساعد للنظام</string>
+    <string name="digital_assistant_subtitle_inactive">غير معيّن كمساعد للنظام</string>
+    <string name="digital_assistant_role_section">دور النظام</string>
+    <string name="digital_assistant_role_active">Omalauncher هو مساعدك الرقمي الافتراضي</string>
+    <string name="digital_assistant_role_inactive">اختر Omalauncher في إعدادات مساعد Android لاستدعاء Petr فوق أي تطبيق</string>
+    <string name="digital_assistant_open_role_settings">فتح إعدادات المساعد</string>
+    <string name="digital_assistant_behavior_section">السلوك</string>
+    <string name="digital_assistant_always_on">البقاء على الشاشة (always-on)</string>
+    <string name="digital_assistant_always_on_desc">إبقاء Petr على الحافة عند تصغير التطبيقات أو تبديلها</string>
+    <string name="digital_assistant_screen_context">مشاركة سياق الشاشة</string>
+    <string name="digital_assistant_screen_context_desc">إرفاق نص ولقطة الشاشة عند الاستدعاء</string>
+    <string name="digital_assistant_activation_ripple">تموج الحواف عند الاستدعاء</string>
+    <string name="digital_assistant_activation_ripple_desc">موجة سوداء مرنة على الحواف الأربع عند التفعيل</string>
+    <string name="digital_assistant_haptics">اهتزاز لمسي</string>
+    <string name="digital_assistant_haptics_desc">نبضة لمسية عند الاستدعاء والتثبيت على الحافة</string>
+    <string name="digital_assistant_on">تشغيل</string>
+    <string name="digital_assistant_off">إيقاف</string>
+    <string name="digital_assistant_ask_hint">اسأل Petr…</string>
+    <string name="digital_assistant_send">إرسال</string>
+    <string name="digital_assistant_stop">إيقاف</string>
+    <string name="digital_assistant_allow">سماح</string>
+    <string name="digital_assistant_always">دائماً</string>
+    <string name="digital_assistant_deny">رفض</string>
+    <string name="digital_assistant_listening">يستمع</string>
+    <string name="digital_assistant_working">يعمل</string>
+    <string name="digital_assistant_ready">تم</string>
+    <string name="digital_assistant_no_agent">قم بإعداد وكيل صوتي في Omalauncher</string>
+    <string name="digital_assistant_open_agents">فتح الوكلاء</string>
+    <string name="digital_assistant_mic_denied">الميكروفون متوقف — اكتب طلبك بالأسفل</string>
+    <string name="digital_assistant_device_control">التحكم بالشاشة</string>
+</resources>

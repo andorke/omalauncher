@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">asisten digital</string>
+    <string name="digital_assistant_subtitle_active">aktif sebagai asisten sistem</string>
+    <string name="digital_assistant_subtitle_inactive">belum diatur sebagai asisten sistem</string>
+    <string name="digital_assistant_role_section">peran sistem</string>
+    <string name="digital_assistant_role_active">Omalauncher adalah asisten digital default kamu</string>
+    <string name="digital_assistant_role_inactive">pilih Omalauncher di pengaturan asisten Android untuk memanggil Petr di atas aplikasi apa pun</string>
+    <string name="digital_assistant_open_role_settings">buka pengaturan asisten</string>
+    <string name="digital_assistant_behavior_section">perilaku</string>
+    <string name="digital_assistant_always_on">tetap di layar (always-on)</string>
+    <string name="digital_assistant_always_on_desc">jaga Petr tetap di tepi saat meminimalkan atau mengganti aplikasi</string>
+    <string name="digital_assistant_screen_context">bagikan konteks layar</string>
+    <string name="digital_assistant_screen_context_desc">lampirkan teks dan tangkapan layar saat dipanggil</string>
+    <string name="digital_assistant_activation_ripple">gelombang tepi saat dipanggil</string>
+    <string name="digital_assistant_activation_ripple_desc">riakan hitam cair di keempat tepi saat diaktifkan</string>
+    <string name="digital_assistant_haptics">umpan balik haptik</string>
+    <string name="digital_assistant_haptics_desc">getaran halus saat dipanggil dan menempel di tepi</string>
+    <string name="digital_assistant_on">aktif</string>
+    <string name="digital_assistant_off">mati</string>
+    <string name="digital_assistant_ask_hint">tanya Petr…</string>
+    <string name="digital_assistant_send">kirim</string>
+    <string name="digital_assistant_stop">berhenti</string>
+    <string name="digital_assistant_allow">izinkan</string>
+    <string name="digital_assistant_always">selalu</string>
+    <string name="digital_assistant_deny">tolak</string>
+    <string name="digital_assistant_listening">mendengarkan</string>
+    <string name="digital_assistant_working">bekerja</string>
+    <string name="digital_assistant_ready">selesai</string>
+    <string name="digital_assistant_no_agent">atur agen suara di Omalauncher terlebih dahulu</string>
+    <string name="digital_assistant_open_agents">buka agen</string>
+    <string name="digital_assistant_mic_denied">mikrofon mati — ketik permintaan di bawah</string>
+    <string name="digital_assistant_device_control">mengontrol layar</string>
+</resources>

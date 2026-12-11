@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">数字助手</string>
+    <string name="digital_assistant_subtitle_active">已设为系统默认助手</string>
+    <string name="digital_assistant_subtitle_inactive">未设为系统默认助手</string>
+    <string name="digital_assistant_role_section">系统角色</string>
+    <string name="digital_assistant_role_active">Omalauncher 已是你的默认数字助手</string>
+    <string name="digital_assistant_role_inactive">在 Android 默认助手设置中选择 Omalauncher，即可在任意应用上呼出 Petr</string>
+    <string name="digital_assistant_open_role_settings">打开助手设置</string>
+    <string name="digital_assistant_behavior_section">行为</string>
+    <string name="digital_assistant_always_on">屏幕常驻 (always-on)</string>
+    <string name="digital_assistant_always_on_desc">最小化或切换应用时让 Petr 留在屏幕边缘</string>
+    <string name="digital_assistant_screen_context">共享屏幕上下文</string>
+    <string name="digital_assistant_screen_context_desc">呼出时附带屏幕文本和截图</string>
+    <string name="digital_assistant_activation_ripple">呼出边缘波动</string>
+    <string name="digital_assistant_activation_ripple_desc">激活时沿四条屏幕边缘泛起弹性黑色波纹</string>
+    <string name="digital_assistant_haptics">触觉反馈</string>
+    <string name="digital_assistant_haptics_desc">呼出和吸附边缘时提供轻触震动</string>
+    <string name="digital_assistant_on">开</string>
+    <string name="digital_assistant_off">关</string>
+    <string name="digital_assistant_ask_hint">问问 Petr…</string>
+    <string name="digital_assistant_send">发送</string>
+    <string name="digital_assistant_stop">停止</string>
+    <string name="digital_assistant_allow">允许</string>
+    <string name="digital_assistant_always">始终允许</string>
+    <string name="digital_assistant_deny">拒绝</string>
+    <string name="digital_assistant_listening">聆听中</string>
+    <string name="digital_assistant_working">处理中</string>
+    <string name="digital_assistant_ready">完成</string>
+    <string name="digital_assistant_no_agent">请在 Omalauncher 中配置语音智能体</string>
+    <string name="digital_assistant_open_agents">打开智能体</string>
+    <string name="digital_assistant_mic_denied">麦克风未开启 — 请在下方输入</string>
+    <string name="digital_assistant_device_control">正在控制屏幕</string>
+</resources>

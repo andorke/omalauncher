@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:recognitionService="dev.omalauncher.digitalassistant.vis.OmalauncherRecognitionService"
+    android:sessionService="dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionSessionService"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

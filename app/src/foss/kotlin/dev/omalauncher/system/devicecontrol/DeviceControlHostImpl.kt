@@ -53,6 +53,7 @@ class DeviceControlHostImpl(
     private val onMainSessionStart: () -> Unit = {},
     private val onMainSessionEnd: () -> Unit = {},
     private val onAllVirtualSessionsStoppedByUser: () -> Unit = {},
+    private val suppressBubbleForDigitalAssistant: () -> Boolean = { false },
 ) : DeviceControlHost {
     private val appContext = context.applicationContext ?: context
     private val settings = DeviceControlSettings(appContext)
@@ -128,6 +129,7 @@ class DeviceControlHostImpl(
                 ),
             framesForSession = ::framesFlow,
             displaySpecForSession = ::displaySpecForSession,
+            suppressBubbleForAssistant = suppressBubbleForDigitalAssistant,
             scope = scope,
         )
 

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="digital_assistant_title">цифровой ассистент</string>
+    <string name="digital_assistant_subtitle_active">назначен ассистентом ОС</string>
+    <string name="digital_assistant_subtitle_inactive">не назначен ассистентом ОС</string>
+    <string name="digital_assistant_role_section">системная роль</string>
+    <string name="digital_assistant_role_active">Omalauncher выбран цифровым ассистентом по умолчанию</string>
+    <string name="digital_assistant_role_inactive">выбери Omalauncher в настройках ассистента Android, чтобы вызывать Петра поверх любых приложений</string>
+    <string name="digital_assistant_open_role_settings">настройки ассистента</string>
+    <string name="digital_assistant_behavior_section">поведение</string>
+    <string name="digital_assistant_always_on">оставаться на экране (always-on)</string>
+    <string name="digital_assistant_always_on_desc">сохранять Петра на краю при сворачивании и смене приложений</string>
+    <string name="digital_assistant_screen_context">передавать контекст экрана</string>
+    <string name="digital_assistant_screen_context_desc">прикладывать текст и снимок экрана при вызове</string>
+    <string name="digital_assistant_activation_ripple">волна по краям при вызове</string>
+    <string name="digital_assistant_activation_ripple_desc">упругое чёрное подёргивание всех четырёх краёв при активации</string>
+    <string name="digital_assistant_haptics">тактильный отклик</string>
+    <string name="digital_assistant_haptics_desc">импульсы при вызове и перещёлкивании на край</string>
+    <string name="digital_assistant_on">вкл</string>
+    <string name="digital_assistant_off">выкл</string>
+    <string name="digital_assistant_ask_hint">спросить Петра…</string>
+    <string name="digital_assistant_send">отправить</string>
+    <string name="digital_assistant_stop">стоп</string>
+    <string name="digital_assistant_allow">разрешить</string>
+    <string name="digital_assistant_always">всегда</string>
+    <string name="digital_assistant_deny">отклонить</string>
+    <string name="digital_assistant_listening">слушаю</string>
+    <string name="digital_assistant_working">работаю</string>
+    <string name="digital_assistant_ready">готово</string>
+    <string name="digital_assistant_no_agent">настрой голосового агента в Omalauncher для ответов</string>
+    <string name="digital_assistant_open_agents">открыть агентов</string>
+    <string name="digital_assistant_mic_denied">микрофон выключен — напиши запрос ниже</string>
+    <string name="digital_assistant_device_control">управление экраном</string>
+</resources>
