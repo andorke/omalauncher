@@ -84,15 +84,7 @@ internal class FramePumpEngine<R : Any, F : Any>(
         wakeChannel.trySend(Unit)
     }
 
-    fun latest(): F? {
-        if (readerProvider() == null) {
-            synchronized(captureLock) {
-                _frames.value = null
-            }
-            return null
-        }
-        return _frames.value ?: pollOnce(expectedToken = null)
-    }
+    fun latest(): F? = pollOnce(expectedToken = null)
 
     internal fun pollOnce(expectedToken: Long?): F? =
         synchronized(captureLock) {

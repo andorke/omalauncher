@@ -35,6 +35,7 @@ data class IntRectBounds(
 object VisTouchPolicy {
     const val SESSION_WINDOW_FLAGS: Int =
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
 
     const val MAX_SIDE_EXCLUSION_HEIGHT_DP = 160f
@@ -43,16 +44,11 @@ object VisTouchPolicy {
     fun sessionWindowFlags(
         hasRegion: Boolean,
         focusable: Boolean,
-        watchOutsideTouch: Boolean = false,
-    ): Int =
-        when {
-            !hasRegion -> 0
-            focusable -> WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-            watchOutsideTouch ->
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
-            else -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-        }
+    ): Int {
+        if (!hasRegion) return 0
+        val input = if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        return WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or input
+    }
 
     fun computeBackGestureEdges(
         width: Int,
@@ -112,17 +108,17 @@ internal fun backGestureEdges(
 
 internal fun outsideTouchListener(onOutside: () -> Unit): View.OnTouchListener =
     View.OnTouchListener { _, event ->
-        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) onOutside()
-        false
+        if (event.actionMasked != MotionEvent.ACTION_OUTSIDE) return@OnTouchListener false
+        onOutside()
+        true
     }
 
 internal class VisTouchRegion(
-    private val onChanged: (hasRegion: Boolean, focusable: Boolean, watchOutsideTouch: Boolean) -> Unit,
+    private val onChanged: (hasRegion: Boolean, focusable: Boolean) -> Unit,
 ) {
     private var region: Region? = null
     private var published: IntRectBounds? = null
     private var focusable: Boolean = false
-    private var watchOutsideTouch: Boolean = false
 
     fun updateFromOps(
         ops: List<ContourOp>,
@@ -130,7 +126,7 @@ internal class VisTouchRegion(
         height: Int,
         marginPx: Float,
         focusable: Boolean,
-        watchOutsideTouch: Boolean = false,
+        offsetY: Int = 0,
     ) {
         if (ops.isEmpty() || width <= 0 || height <= 0) {
             clear()
@@ -139,17 +135,17 @@ internal class VisTouchRegion(
         val bounds = GooseLiquidGeometry.contourBounds(ops, marginPx)
         val next = IntRectBounds(
             floor(bounds.left).toInt().coerceIn(0, width),
-            floor(bounds.top).toInt().coerceIn(0, height),
+            (floor(bounds.top).toInt() + offsetY).coerceIn(0, height),
             ceil(bounds.right).toInt().coerceIn(0, width),
-            ceil(bounds.bottom).toInt().coerceIn(0, height),
+            (ceil(bounds.bottom).toInt() + offsetY).coerceIn(0, height),
         )
         val padded = marginPx > 0.5f
-        if (padded && focusable == this.focusable && watchOutsideTouch == this.watchOutsideTouch &&
+        if (padded && focusable == this.focusable &&
             published?.near(next, marginPx * 0.4f) == true
         ) return
         val clip = Region(next.left, next.top, next.right, next.bottom)
         published = next.takeIf { padded }
-        region = if (padded) clip else {
+        region = run {
             val path = Path()
             for (op in ops) {
                 when (op) {
@@ -159,33 +155,31 @@ internal class VisTouchRegion(
                     ContourOp.Close -> path.close()
                 }
             }
-            Region().takeIf { it.setPath(path, clip) && !it.isEmpty } ?: clip
+            path.offset(0f, offsetY.toFloat())
+            val touchable = Region()
+            if (!touchable.setPath(path, clip)) clip else touchable
         }
         this.focusable = focusable
-        this.watchOutsideTouch = watchOutsideTouch
-        onChanged(true, focusable, watchOutsideTouch)
+        onChanged(true, focusable)
     }
 
     fun expandFullScreen(
         width: Int,
         height: Int,
         focusable: Boolean,
-        watchOutsideTouch: Boolean = false,
     ) {
         if (width <= 0 || height <= 0) return
         published = null
         region = Region(0, 0, width, height)
         this.focusable = focusable
-        this.watchOutsideTouch = watchOutsideTouch
-        onChanged(true, focusable, watchOutsideTouch)
+        onChanged(true, focusable)
     }
 
     fun clear() {
         region = null
         published = null
         focusable = false
-        watchOutsideTouch = false
-        onChanged(false, false, false)
+        onChanged(false, false)
     }
 
     fun applyTo(

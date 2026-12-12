@@ -4,14 +4,115 @@ import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.ui.GooseEmotion
 import dev.omalauncher.digitalassistant.ui.GooseEmotionResolver
 import dev.omalauncher.digitalassistant.ui.GooseFacePainter
+import dev.omalauncher.digitalassistant.ui.SideProp
+import dev.omalauncher.digitalassistant.ui.SidePropMotion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.hypot
 
 class DigitalAssistantPhysicsTest {
+    @Test
+    fun sidePropsRetractBeforeSwitchingAndRespectReducedMotion() {
+        val prop = SidePropMotion()
+        prop.step(SideProp.Laptop, 0.3f, false)
+        assertEquals(1f, prop.reveal)
+        prop.step(SideProp.Lamp, 0.05f, false)
+        assertEquals(SideProp.Laptop, prop.shown)
+        assertTrue(prop.reveal in 0.01f..0.99f)
+        prop.step(SideProp.Lamp, 0.12f, false)
+        assertEquals(0f, prop.reveal)
+        prop.step(SideProp.Lamp, 0.1f, false)
+        assertEquals(SideProp.Lamp, prop.shown)
+        prop.step(null, 0.01f, true)
+        assertNull(prop.shown)
+        assertEquals(0f, prop.reveal)
+        assertEquals(SideProp.Laptop, SideProp.forState(PresentationMode.Working, false, false))
+        assertEquals(SideProp.Lamp, SideProp.forState(PresentationMode.Working, true, false))
+        assertEquals(SideProp.Microphone, SideProp.forState(PresentationMode.Listening, false, false))
+        assertEquals(SideProp.Question, SideProp.forState(PresentationMode.Approval, false, false))
+        assertEquals(SideProp.Envelope, SideProp.forState(PresentationMode.Dialog, false, true))
+        assertNull(SideProp.forState(PresentationMode.Idle, false, true))
+    }
+
+    @Test
+    fun idleNeckVariesWithoutInterruptingReactions() {
+        val neck = GooseNeckMotion()
+        neck.play(NeckTrick.DoubleTake)
+        assertFalse(neck.playIdle())
+        neck.step(2f, true)
+        val poses = NeckTrick.entries.map {
+            assertTrue(neck.playIdle())
+            neck.step(0.35f, true)
+            val pose = neck.pose
+            neck.step(2f, true)
+            assertEquals(NeckPose.Rest, neck.pose)
+            pose
+        }
+        assertEquals(NeckTrick.entries.size, poses.distinct().size)
+    }
+
+    @Test
+    fun idleWaveTravelsWithoutMovingTheBaseOfThePanel() {
+        fun heights(time: Float) = GooseLiquidGeometry.buildBottomBlackSpace(
+            390f, 850f, 38f, 180f, 1f, time, 0f, false,
+        ).filterIsInstance<ContourOp.Line>().dropLast(1).map { it.p.y }
+        val start = heights(0f)
+        val next = heights(1.8f)
+        assertTrue(start.zip(next).count { (a, b) -> abs(a - b) > 2f } >= 12)
+        assertTrue((start + next).all { it in 654f..676f })
+    }
+
+    @Test
+    fun fiveNeckTricksMoveTheSpineWithoutLosingItsEnds() {
+        val root = PointF2(24f, 160f)
+        val head = PointF2(24f, 0f)
+        val shapes = NeckTrick.entries.map { trick ->
+            assertEquals(NeckPose.Rest, trick.pose(0f))
+            assertEquals(NeckPose.Rest, trick.pose(1f))
+            (1..9).map { frame ->
+                val pose = trick.pose(frame / 10f)
+                val spine = GooseLiquidGeometry.sampleCubicNeckFromHead(
+                    root, PointF2(24f, 104f), PointF2(24f, 48f), head,
+                    cell = 4f, pose = pose,
+                )
+                assertEquals(head.x, spine.first().x, 0.001f)
+                assertEquals(head.y, spine.first().y, 0.001f)
+                assertTrue(hypot(root.x - spine.last().x, root.y - spine.last().y) <= 4f)
+                assertTrue(spine.all { it.x >= 10f })
+                assertTrue(spine.zipWithNext().all { (a, b) -> hypot(a.x - b.x, a.y - b.y) in 3.4f..3.9f })
+                spine.maxOf { abs(it.x - root.x) }
+            }.also { assertTrue(it.max() > 5f) }
+        }
+        assertEquals(5, shapes.distinct().size)
+    }
+
+    @Test
+    fun neckCarriesItsPoseThroughInterruptionsAndParksWhenMotionIsDisabled() {
+        val neck = GooseNeckMotion()
+        neck.play(NeckTrick.Accordion)
+        neck.step(0.25f, true)
+        val compressed = neck.pose
+        assertTrue(compressed.drop > 4f)
+        neck.play(NeckTrick.Ripple)
+        neck.step(0f, true)
+        assertEquals(compressed, neck.pose)
+        neck.step(0.016f, false)
+        assertEquals(NeckPose.Rest, neck.pose)
+        assertFalse(neck.active)
+        for (rate in listOf(60, 90, 120)) {
+            for (trick in NeckTrick.entries) {
+                neck.play(trick)
+                repeat((rate * trick.seconds).toInt() + 1) { neck.step(1f / rate, true) }
+                assertEquals(NeckPose.Rest, neck.pose)
+                assertFalse(neck.active)
+            }
+        }
+    }
+
     @Test
     fun springOvershootsAndSettlesToParkClock() {
         val sp = Spring1D(value = 0f, stiffness = 210f, damping = 15.5f)
@@ -469,14 +570,15 @@ class DigitalAssistantPhysicsTest {
 
         fun cushionDepthAtDy(dy: Float): Float = depth * GooseLiquidGeometry.sideCushionEnvelope(dy / span)
 
+        val lift = GooseLiquidGeometry.SIDE_HEAD_LIFT_DP
         val beakTipFromEdge = reach + 6.0f * cell
-        assertTrue(cushionDepthAtDy(0f) - beakTipFromEdge >= 6f)
+        assertTrue(cushionDepthAtDy(-lift) - beakTipFromEdge >= 6f)
 
-        val crownTopDy = -5.4f * cell
+        val crownTopDy = -lift - 5.4f * cell
         val crownLeftFromEdge = reach + 2.5f * cell
         assertTrue(cushionDepthAtDy(crownTopDy) - crownLeftFromEdge >= 6f)
 
-        val sleepZDy = -4.22f * cell
+        val sleepZDy = -lift - 4.22f * cell
         val sleepZFromEdge = reach + 2.9f * cell
         assertTrue(cushionDepthAtDy(sleepZDy) - sleepZFromEdge >= 6f)
     }
@@ -511,6 +613,33 @@ class DigitalAssistantPhysicsTest {
             val dist = hypot((samples[i].x - samples[i - 1].x).toDouble(), (samples[i].y - samples[i - 1].y).toDouble()).toFloat()
             assertTrue(dist in (cell * 0.7f)..(cell * 1.25f))
         }
+    }
+
+    @Test
+    fun draggingSendsSmallWavesAcrossTheTopAndBottomAndLargerCrestsAlongBothSides() {
+        val insets = GooseLiquidGeometry.computeLocalAnchorInsets(
+            width = 360f, height = 760f, corners = ScreenCornerRadii.uniform(36f), focusU = 0.25f,
+            intensity = 0.85f, pullEnergy = 1f, wavePhase = 1.7f, density = 1f, drag = 1f, steps = 224,
+        )
+        for (start in listOf(0, 112)) {
+            val horizontal = insets.slice(start + 3..start + 32)
+            val vertical = insets.slice(start + 45..start + 103)
+            assertTrue(horizontal.min() > 0.4f)
+            assertTrue(horizontal.max() in 2f..5.5f)
+            assertTrue(vertical.max() - vertical.min() > 9f)
+            assertTrue(vertical.max() > horizontal.max() * 2f)
+        }
+    }
+
+    @Test
+    fun restingGooseRetreatsWithTheBackgroundAndStillLeavesRoomForTheBeak() {
+        for (frame in 0..10) {
+            val sleep = frame / 10f
+            val reach = GooseLiquidGeometry.sideReach(sleep)
+            assertTrue(reach >= 16f)
+            assertTrue(GooseLiquidGeometry.sideDepth(sleep) - reach > 7f * GooseLiquidGeometry.SIDE_IDLE_CELL_DP)
+        }
+        assertTrue(GooseLiquidGeometry.sideDepth(1f) < GooseLiquidGeometry.SIDE_IDLE_DEPTH_DP - 10f)
     }
 
     @Test

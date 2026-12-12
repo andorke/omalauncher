@@ -462,9 +462,14 @@ they cover, in `owl/src/test` or `app/src/test`.
   `VoiceInteractionSession` window in both `play` and `foss` builds without
   `SYSTEM_ALERT_WINDOW` (`play-permissions.txt` unchanged). `VisTouchRegion`
   passes through touches outside Petr's silhouette (`TOUCHABLE_INSETS_REGION` +
-  `FLAG_NOT_FOCUSABLE`), `VisKeyboardConnection` holds input focus until IME
+  `FLAG_NOT_TOUCH_MODAL`), `VisKeyboardConnection` holds input focus until IME
   dismissal completes, and `onCloseSystemDialogs()` collapses only text input
   in Always-On mode so the assistant survives Home, Recents, and app switching.
+  After an APK update, Android can keep the selected assistant but lose its
+  service binding. On `MY_PACKAGE_REPLACED`, `AssistantUpdateReceiver` waits
+  two seconds for `onReady`. If our service is still selected and unbound,
+  it switches between the manifest's enabled default and explicit enabled
+  so Android rechecks that component. It leaves disabled states untouched.
   Preferences live in `files/digital-assistant.json` (`Versioned` v1 with
   read-only downgrade protection). In `foss`, `DeviceOverlayHost` suppresses
   its competing bubble while `Runtime.isDigitalAssistantOverlayActive` is true.
@@ -475,7 +480,10 @@ they cover, in `owl/src/test` or `app/src/test`.
    Поиск приложений по-прежнему читает `state.query`. Черновик живёт в памяти
    процесса. Смена вкладки оставляет его на прежней вкладке. Новый сеанс его
    очищает. Распознаваемый текст остаётся в голосовой панели до отправки.
-2. Обе панели получают блоки через `DeckFeedProjector`. Ключ карточки внутри
+2. Обе панели получают блоки через `DeckFeedProjector`. Боковая и нижняя
+   панели Digital Assistant разделяют `AssistantHistory` активной вкладки и
+   позицию чтения до смены вкладки или сеанса. Озвучка двигает клюв Петра,
+   текст остаётся в том же Markdown-бабле. Ключ карточки внутри
    проекции состоит из ID сообщения и номера блока. Совпадающий исходник
    в двух ходах не связывает их выбор. Только проекция хранит снимок OpenUI,
    редакцию, свёрнутый итог, закрепление и ожидающее подтверждение. Каждый

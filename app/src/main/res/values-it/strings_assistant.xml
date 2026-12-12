@@ -29,6 +29,7 @@
     <string name="digital_assistant_ready">fatto</string>
     <string name="digital_assistant_no_agent">configura un agente vocale in Omalauncher</string>
     <string name="digital_assistant_open_agents">apri agenti</string>
+    <string name="digital_assistant_timeout">%1$s non ha risposto in tempo. Invia di nuovo la domanda.</string>
     <string name="digital_assistant_mic_denied">microfono spento — scrivi qui sotto</string>
     <string name="digital_assistant_device_control">controllo schermo</string>
     <string name="digital_assistant_you">tu</string>

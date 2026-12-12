@@ -70,8 +70,9 @@ object GooseLiquidGeometry {
     private const val FILLET_KAPPA = 0.62f
     const val SIDE_IDLE_DEPTH_DP = 65f
     const val SIDE_IDLE_SPAN_DP = 84f
-    const val SIDE_IDLE_REACH_DP = 28.5f
-    const val SIDE_IDLE_CELL_DP = 2.94f
+    const val SIDE_IDLE_REACH_DP = 30f
+    const val SIDE_IDLE_CELL_DP = 3.85f
+    const val SIDE_HEAD_LIFT_DP = 5f
     const val SIDE_POCKET_WIDTH_DP = 276f
     const val SIDE_POCKET_HEIGHT_DP = 108f
 
@@ -80,6 +81,10 @@ object GooseLiquidGeometry {
         val c = 0.5f + 0.5f * cos(u * PI).toFloat()
         return c * c
     }
+
+    fun sideReach(sleep: Float) = SIDE_IDLE_REACH_DP - 13f * sleep
+
+    fun sideDepth(sleep: Float) = SIDE_IDLE_DEPTH_DP - 13f * sleep
 
     fun sideCushionEnvelope(u: Float): Float {
         if (u <= -1f || u >= 1f) return 0f
@@ -141,9 +146,9 @@ object GooseLiquidGeometry {
         fillet: Float,
         steps: Int,
     ): Array<PointF2> {
-        val r = min(pocketHeight * 0.5f, pocketWidth * 0.48f).coerceAtLeast(4f)
-        val yTop = centerY - r
-        val yBot = centerY + r
+        val r = min(fillet, min(pocketHeight * 0.5f, pocketWidth * 0.48f)).coerceAtLeast(4f)
+        val yTop = centerY - pocketHeight * 0.5f
+        val yBot = centerY + pocketHeight * 0.5f
         val reachF = min(fillet, max(12f, pocketWidth - r))
         val isRight = side == PerimeterWall.Right
         val edgeX = if (isRight) width + 0.5f else -0.5f
@@ -177,12 +182,13 @@ object GooseLiquidGeometry {
         addCubic(
             PointF2(capX, yTop),
             PointF2(capX + sign * r * k, yTop),
-            PointF2(innerX, centerY - r * k),
-            PointF2(innerX, centerY),
+            PointF2(innerX, yTop + r * (1f - k)),
+            PointF2(innerX, yTop + r),
         )
+        addLine(PointF2(innerX, yTop + r), PointF2(innerX, yBot - r))
         addCubic(
-            PointF2(innerX, centerY),
-            PointF2(innerX, centerY + r * k),
+            PointF2(innerX, yBot - r),
+            PointF2(innerX, yBot - r * (1f - k)),
             PointF2(capX + sign * r * k, yBot),
             PointF2(capX, yBot),
         )
@@ -219,23 +225,25 @@ object GooseLiquidGeometry {
         val edgeX = if (isRight) width + 0.5f else -0.5f
         val sign = if (isRight) -1f else 1f
 
-        val rawCount = steps * 2
-        val cushionRaw = ArrayList<PointF2>(rawCount + 1)
-        for (i in 0..rawCount) {
-            val u = (i.toFloat() / rawCount) * 2f - 1f
-            val y = centerY + u * spanIdle
-            val env = sideCushionEnvelope(u)
-            val imp = impactWave * sin(u * u * 7.5f - timeSec * 14f) * env * (1f - u * u * 0.45f)
-            val rip = if (active) sin(y * 0.06f / d - timeSec * 5.2f) * 1.2f * d * env else 0f
-            val offset = max(0f, depthIdle * env + rip + imp)
-            cushionRaw.add(PointF2(edgeX + sign * offset, y))
+        fun cushionPoints(): Array<PointF2> {
+            val rawCount = steps * 2
+            val cushionRaw = ArrayList<PointF2>(rawCount + 1)
+            for (i in 0..rawCount) {
+                val u = (i.toFloat() / rawCount) * 2f - 1f
+                val y = centerY + u * spanIdle
+                val env = sideCushionEnvelope(u)
+                val imp = impactWave * sin(u * u * 7.5f - timeSec * 14f) * env * (1f - u * u * 0.45f)
+                val rip = if (active) sin(y * 0.06f / d - timeSec * 5.2f) * 1.2f * d * env else 0f
+                val offset = max(0f, depthIdle * env + rip + imp)
+                cushionRaw.add(PointF2(edgeX + sign * offset, y))
+            }
+            return resamplePolylineUniform(cushionRaw, steps)
         }
-        val cushionPts = resamplePolylineUniform(cushionRaw, steps)
 
         val finalPts = if (m > 0.001f) {
             val pw = depthIdle + (pocketWidth - depthIdle) * m
             val basePh = depthIdle * 1.50f
-            val ph = max(basePh, basePh + (pocketHeight - basePh) * m)
+            val ph = basePh + (pocketHeight - basePh) * m
             val fillet = (38f - 4f * m) * d
             val pocketPts = sampleSidePocketUniform(
                 width = width,
@@ -246,16 +254,21 @@ object GooseLiquidGeometry {
                 fillet = fillet,
                 steps = steps,
             )
-            val bRaw = (m / 0.32f).coerceIn(0f, 1f)
-            val blend = bRaw * bRaw * (3f - 2f * bRaw)
-            Array(steps + 1) { i ->
-                PointF2(
-                    x = cushionPts[i].x + (pocketPts[i].x - cushionPts[i].x) * blend,
-                    y = cushionPts[i].y + (pocketPts[i].y - cushionPts[i].y) * blend,
-                )
+            if (m >= 0.32f) {
+                pocketPts
+            } else {
+                val cushionPts = cushionPoints()
+                val bRaw = m / 0.32f
+                val blend = bRaw * bRaw * (3f - 2f * bRaw)
+                Array(steps + 1) { i ->
+                    PointF2(
+                        x = cushionPts[i].x + (pocketPts[i].x - cushionPts[i].x) * blend,
+                        y = cushionPts[i].y + (pocketPts[i].y - cushionPts[i].y) * blend,
+                    )
+                }
             }
         } else {
-            cushionPts
+            cushionPoints()
         }
 
         val ops = ArrayList<ContourOp>(steps + 5)
@@ -346,6 +359,7 @@ object GooseLiquidGeometry {
         steps: Int = 64,
         catchSec: Float = 1f,
         catchStrength: Float = 0f,
+        activity: Float = if (active) 1f else 0f,
     ): List<ContourOp> {
         val ops = ArrayList<ContourOp>(steps + 4)
         ops.add(ContourOp.Move(PointF2(-4f, height + 4f)))
@@ -363,12 +377,11 @@ object GooseLiquidGeometry {
             val wave = if (lift > 0f) lift * (1f - 2f * distance * distance) * exp(-distance * distance) else 0f
             val dome = env * domeHeight + wave
             val imp = if (abs(impactWave) < 0.01f) 0f else impactWave * sin(d * d * 3.5f - timeSec * 14f) * exp(-d * d * 0.35f)
-            val rip = if (active) {
-                (sin(x * 0.026f * invScale - timeSec * 2.4f) * (1.8f + 1.2f * voiceLevel) +
-                    cos(x * 0.048f * invScale + timeSec * 1.6f) * 1.0f) * scale
-            } else {
-                sin(x * 0.024f * invScale - timeSec * 1.4f) * 0.9f * scale
-            }
+            val u = x * invScale
+            val drift = 2.65f * sin(u * 0.034f - timeSec * 1.32f) + 1.35f * cos(u * 0.052f + timeSec * 0.81f)
+            val live = sin(u * 0.026f - timeSec * 2.4f) * (1.8f + 1.2f * voiceLevel) +
+                cos(u * 0.048f + timeSec * 1.6f)
+            val rip = (drift + (live - drift) * activity) * scale
             ops.add(ContourOp.Line(PointF2(x, height - max(2f, barHeight + dome + rip + imp))))
         }
         ops.add(ContourOp.Line(PointF2(width + 4f, height + 4f)))
@@ -631,6 +644,7 @@ object GooseLiquidGeometry {
         density: Float,
         ripple: ActivationRipple? = null,
         steps: Int = 168,
+        drag: Float = 0f,
     ): FloatArray {
         val raw = FloatArray(steps)
         val rippleActive = ripple?.active == true
@@ -646,6 +660,9 @@ object GooseLiquidGeometry {
         val maxInset = min(maxInsetByCorner, min(width, height) * 0.082f).coerceAtLeast(4f * d)
         val scaleW = (width / (190f * d)).coerceIn(0.8f, 2.6f) * d
         val heightMul = 1f + pullEnergy.coerceIn(0f, 1.5f) * 0.65f
+        val dragMix = drag.coerceIn(0f, 1f)
+        val cycles = (perimLen / (212f * d)).roundToInt().coerceIn(5, 14)
+        val phaseScale = (PI * 2.0 * cycles).toFloat()
         val fU = ((focusU % 1f) + 1f) % 1f
 
         for (i in 0 until steps) {
@@ -661,7 +678,17 @@ object GooseLiquidGeometry {
                 0f
             }
             val rip = if (rippleActive) ripple.displacementAt(u * perimLen, perimLen) * (0.25f + 0.75f * localEnv) else 0f
-            raw[i] = (localWave + rip).coerceIn(0f, maxInset)
+            val moving = if (dragMix > 0.001f) {
+                val along = (u * perimLen) % (width + height)
+                val side = (min(along - width, width + height - along) / (52f * d)).coerceIn(0f, 1f)
+                val crest = 0.5f + 0.5f * cos(u * phaseScale - wavePhase * 3.8f)
+                val horizontal = d * (0.75f + 4.3f * crest * crest)
+                val vertical = d * (1.5f + (10f + 5.2f * heightMul) * crest * crest) + localWave * 0.38f
+                horizontal + (vertical - horizontal) * side * side * (3f - 2f * side)
+            } else {
+                localWave
+            }
+            raw[i] = (localWave + (moving - localWave) * dragMix + rip).coerceIn(0f, maxInset)
         }
 
         var cur = raw
@@ -691,6 +718,7 @@ object GooseLiquidGeometry {
         density: Float,
         ripple: ActivationRipple? = null,
         steps: Int = 168,
+        drag: Float = 0f,
     ): List<ContourOp> {
         val rippleActive = ripple?.active == true
         if (width <= 2f || height <= 2f) return emptyList()
@@ -707,6 +735,7 @@ object GooseLiquidGeometry {
             density = density,
             ripple = ripple,
             steps = steps,
+            drag = drag,
         )
         var peak = 0f
         for (v in insets) if (v > peak) peak = v
@@ -818,6 +847,14 @@ object GooseLiquidGeometry {
         return UnifiedDropGeometry(ops = ops, p0 = p0, p1 = p1, p2 = p2, p3 = p3, stretchNorm = stretchNorm)
     }
 
+    private const val NECK_SEGMENTS = 44
+    private val waist = FloatArray(NECK_SEGMENTS + 1) { i ->
+        val u = i.toFloat() / NECK_SEGMENTS
+        16f * u * u * (1f - u) * (1f - u)
+    }
+    private val wave = FloatArray(waist.size) { waist[it] * sin(3.0 * PI * it / NECK_SEGMENTS).toFloat() }
+    private val fold = FloatArray(waist.size) { waist[it] * cos(3.0 * PI * it / NECK_SEGMENTS).toFloat() }
+
     fun sampleCubicNeckFromHead(
         p0: PointF2,
         p1: PointF2,
@@ -826,8 +863,18 @@ object GooseLiquidGeometry {
         cell: Float,
         startFromHeadPx: Float = 0f,
         stretchNorm: Float = 0f,
+        pose: NeckPose = NeckPose.Rest,
+        wall: PerimeterWall = PerimeterWall.Bottom,
+        motionScale: Float = 1f,
     ): List<NeckSample> {
-        val rawN = 44
+        val bottom = wall == PerimeterWall.Bottom
+        val bendX = cell * motionScale * when (wall) {
+            PerimeterWall.Left -> 0.42f
+            PerimeterWall.Right -> -0.42f
+            else -> 1f
+        }
+        val bendY = if (bottom) 0f else cell * motionScale
+        val rawN = NECK_SEGMENTS
         val rx = FloatArray(rawN + 1)
         val ry = FloatArray(rawN + 1)
         val rnx = FloatArray(rawN + 1)
@@ -841,15 +888,34 @@ object GooseLiquidGeometry {
             val u2 = u * u
             rx[i] = m2 * m * p0.x + 3f * m2 * u * p1.x + 3f * m * u2 * p2.x + u2 * u * p3.x
             ry[i] = m2 * m * p0.y + 3f * m2 * u * p1.y + 3f * m * u2 * p2.y + u2 * u * p3.y
-            val tx = 3f * m2 * (p1.x - p0.x) + 6f * m * u * (p2.x - p1.x) + 3f * u2 * (p3.x - p2.x)
-            val ty = 3f * m2 * (p1.y - p0.y) + 6f * m * u * (p2.y - p1.y) + 3f * u2 * (p3.y - p2.y)
-            val tLen = hypot(tx.toDouble(), ty.toDouble()).toFloat().coerceAtLeast(1e-4f)
-            rnx[i] = -ty / tLen
-            rny[i] = tx / tLen
+            if (pose !== NeckPose.Rest) {
+                val offset = waist[i] * pose.bend + wave[i] * pose.wave + fold[i] * pose.fold
+                val dx = bendX * offset
+                val room = (rx[i] - 2.5f * cell).coerceAtLeast(0f)
+                rx[i] += if (bottom && dx < -0.5f * room) -room * (1f + room / (4f * dx)) else dx
+                ry[i] += bendY * offset
+            }
+            if (pose === NeckPose.Rest || i == 0 || i == rawN) {
+                val tx = 3f * m2 * (p1.x - p0.x) + 6f * m * u * (p2.x - p1.x) + 3f * u2 * (p3.x - p2.x)
+                val ty = 3f * m2 * (p1.y - p0.y) + 6f * m * u * (p2.y - p1.y) + 3f * u2 * (p3.y - p2.y)
+                val tLen = hypot(tx, ty).coerceAtLeast(1e-4f)
+                rnx[i] = -ty / tLen
+                rny[i] = tx / tLen
+            }
             if (i > 0) {
                 totalLen += hypot((rx[i] - rx[i - 1]).toDouble(), (ry[i] - ry[i - 1]).toDouble()).toFloat()
             }
             rs[i] = totalLen
+        }
+
+        if (pose !== NeckPose.Rest) {
+            for (i in 1 until rawN) {
+                val dx = rx[i + 1] - rx[i - 1]
+                val dy = ry[i + 1] - ry[i - 1]
+                val length = hypot(dx, dy).coerceAtLeast(1e-4f)
+                rnx[i] = -dy / length
+                rny[i] = dx / length
+            }
         }
 
         val stepPx = max(1.4f, cell * 0.96f)
@@ -938,6 +1004,11 @@ object GooseLiquidGeometry {
                 endX - dir * (3.4f + 5.2f * reach) * cell + midLagX + eMidX,
                 endY + dist * 0.20f + midLagY + eMidY,
             )
+            return arrayOf(p0, p1, p2, PointF2(endX, endY))
+        }
+        if (inBlackBg && (root.wall == PerimeterWall.Left || root.wall == PerimeterWall.Right)) {
+            val p1 = PointF2(root.x + dx * 0.96f + eMidX, root.y + midLagY)
+            val p2 = PointF2(endX - dir * cell * 3.1f + midLagX, endY - dy * 0.42f + eMidY)
             return arrayOf(p0, p1, p2, PointF2(endX, endY))
         }
         val pushOut = min(dist * 0.52f, (if (inBlackBg) 8.5f else 24f) * cell)

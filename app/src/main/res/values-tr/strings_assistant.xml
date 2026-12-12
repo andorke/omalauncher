@@ -29,6 +29,7 @@
     <string name="digital_assistant_ready">hazır</string>
     <string name="digital_assistant_no_agent">Omalauncher\'da bir sesli ajan ayarla</string>
     <string name="digital_assistant_open_agents">ajanları aç</string>
+    <string name="digital_assistant_timeout">%1$s zamanında yanıt vermedi. Sorunuzu tekrar gönderin.</string>
     <string name="digital_assistant_mic_denied">mikrofon kapalı — isteğini aşağıya yaz</string>
     <string name="digital_assistant_device_control">ekran kontrol ediliyor</string>
     <string name="digital_assistant_you">sen</string>

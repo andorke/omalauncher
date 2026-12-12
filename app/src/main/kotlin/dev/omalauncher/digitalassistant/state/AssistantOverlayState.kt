@@ -92,6 +92,7 @@ data class AssistantTaskBanner(
 data class DeviceControlBanner(
     val stepLabel: String,
     val active: Boolean,
+    val screenCount: Int = 0,
 )
 
 data class AssistantToolStepSummary(
@@ -102,10 +103,19 @@ data class AssistantToolStepSummary(
     val error: Boolean = false,
 )
 
+sealed interface AssistantFailure {
+    data object LinuxMissing : AssistantFailure
+    data object LinuxStopped : AssistantFailure
+    data object Failed : AssistantFailure
+    data class NoAnswer(val agent: String) : AssistantFailure
+    data class EmptyAnswer(val agent: String) : AssistantFailure
+    data class TimedOut(val agent: String) : AssistantFailure
+    data class Detail(val message: String) : AssistantFailure
+}
+
 data class AssistantContent(
     val headline: String = "",
     val body: String = "",
-    val spokenWords: List<String> = emptyList(),
     val activeWordIndex: Int = -1,
     val liveTranscript: String = "",
     val choices: List<AssistantChoice> = emptyList(),
@@ -116,6 +126,7 @@ data class AssistantContent(
     val openUiSpec: String? = null,
     val micDenied: Boolean = false,
     val agentUnavailable: Boolean = false,
+    val agentError: AssistantFailure? = null,
     val feed: List<AssistantFeedEntry> = emptyList(),
     val planSteps: List<PlanStep> = emptyList(),
     val planRunning: Boolean = false,
@@ -142,6 +153,8 @@ data class AssistantOverlayState(
     val dockYFraction: Float = 0.42f,
     val mode: PresentationMode = PresentationMode.Idle,
     val agentThinking: Boolean = false,
+    val sideMinimized: Boolean = false,
+    val dismissRequested: Boolean = false,
     val inputRequested: Boolean = false,
     val inputText: String = "",
     val voiceAmplitude: Float = 0f,
@@ -156,18 +169,10 @@ data class AssistantOverlayState(
 ) {
     val isSideDocked: Boolean get() = dock == DockEdge.Left || dock == DockEdge.Right
 
+    val presentationMode: PresentationMode
+        get() = if (isSideDocked && sideMinimized && mode != PresentationMode.Stealth) PresentationMode.Idle else mode
     val showsSidePocket: Boolean
-        get() = isSideDocked && (
-            mode in setOf(
-                PresentationMode.Listening,
-                PresentationMode.Speaking,
-                PresentationMode.Dialog,
-                PresentationMode.Approval,
-            ) || (
-                mode == PresentationMode.Working &&
-                    (content.deviceControlBanner?.active == true || content.headline.isNotBlank() || content.feed.isNotEmpty())
-                )
-            )
+        get() = isSideDocked && !sideMinimized && mode != PresentationMode.Idle && mode != PresentationMode.Stealth
 
     val showsBottomBlackSpace: Boolean
         get() = dock == DockEdge.Bottom

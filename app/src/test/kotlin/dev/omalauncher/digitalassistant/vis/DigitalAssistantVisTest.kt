@@ -1,5 +1,6 @@
 package dev.omalauncher.digitalassistant.vis
 
+import android.content.pm.PackageManager
 import android.view.WindowManager
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
 import org.junit.Assert.assertEquals
@@ -11,20 +12,41 @@ import org.junit.Test
 
 class DigitalAssistantVisTest {
     @Test
-    fun sessionWindowFlagsSwitchCleanlyBetweenSidePassThroughBottomOutsideDismissAndInput() {
+    fun anUpdateOnlyRefreshesOurSelectedUnboundService() {
+        val default = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        val enabled = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        assertEquals(enabled, assistantRefreshState(selected = true, ready = false, state = default))
+        assertEquals(default, assistantRefreshState(selected = true, ready = false, state = enabled))
+        for (state in listOf(default, enabled)) {
+            assertNull(assistantRefreshState(selected = true, ready = true, state = state))
+            assertNull(assistantRefreshState(selected = false, ready = false, state = state))
+        }
+    }
+
+    @Test
+    fun assistantRefreshNeverEnablesADisabledService() {
+        for (state in listOf(
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED,
+        )) {
+            assertNull(assistantRefreshState(selected = true, ready = false, state = state))
+        }
+    }
+
+    @Test
+    fun outsideSwipesPassThroughInBothDocksEvenDuringTextInput() {
+        val nonModal = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
         assertEquals(0, VisTouchPolicy.sessionWindowFlags(hasRegion = false, focusable = false))
         assertEquals(
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = false, watchOutsideTouch = false),
+            nonModal or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = false),
         )
         assertEquals(
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = false, watchOutsideTouch = true),
+            nonModal or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = true),
         )
-        assertEquals(
-            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = true, watchOutsideTouch = true),
-        )
+        assertEquals(nonModal, nonModal and VisTouchPolicy.SESSION_WINDOW_FLAGS)
     }
 
     @Test

@@ -3,6 +3,11 @@ package dev.omalauncher.ui.home
 import dev.omalauncher.appwidgets.NativeWidgetRecord
 import dev.omalauncher.digitalassistant.physics.PrilivMotion
 import dev.omalauncher.digitalassistant.vis.IntRectBounds
+import dev.omalauncher.digitalassistant.state.AssistantOverlayState
+import dev.omalauncher.digitalassistant.state.DockEdge
+import dev.omalauncher.digitalassistant.state.PresentationMode
+import dev.omalauncher.digitalassistant.ui.AssistantHistory
+import dev.omalauncher.digitalassistant.ui.assistantHistory
 import dev.omalauncher.widgets.Cell
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.NativeWidgetItem
@@ -20,6 +25,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrilivTest {
+    @Test fun sidePanelKeepsItsAnchorUntilTheKeyboardWouldCoverTheInput() {
+        for (inset in 0..340) {
+            val center = PrilivMotion.sideCenter(0.55f, 840f - inset, inset.toFloat(), 24f, 0f, 248f, 1f)
+            assertEquals(minOf(462f, 840f - inset - 132f), center, 0.01f)
+            assertTrue(center + 124f <= 840f - inset)
+        }
+    }
+
     @Test fun touchBoundsFollowTheExpandingPanelAndReleaseTheOldEdge() {
         val open = IntRectBounds(0, 1518, 1080, 2410)
         val closed = open.copy(top = 2340)
@@ -44,6 +57,68 @@ class PrilivTest {
         assertEquals(Cell(0, 0, 2, 2), crowded.first().second)
         val full = fitSplitDeck(listOf(widget to Cell(0, 0, 4, 2), first, last), 4, 2)
         assertEquals(listOf(first, last), full)
+    }
+
+    @Test fun followFirstReplyUntilTheReaderScrolls() {
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root")),
+            launcher = { _, _, _ -> null },
+        )
+        val tab = hub.activeTab!!
+        val history = AssistantHistory(tab)
+        tab.chat.onUserPrompt("first")
+        assertEquals(0, history.replyAnchor)
+        tab.chat.onText("**short**")
+        assertEquals(1, history.replyAnchor)
+        tab.chat.onText("\n\n```openui\nroot = Stack([])\n```\n\n_after_")
+        assertEquals(1, history.replyAnchor)
+        history.stopFollowing()
+        tab.chat.onDone(null, false)
+        assertNull(history.replyAnchor)
+        tab.chat.onUserPrompt("second")
+        assertEquals(4, history.replyAnchor)
+        tab.chat.onText("stream")
+        assertEquals(5, history.replyAnchor)
+        tab.chat.onText("ing")
+        assertEquals(5, history.replyAnchor)
+    }
+
+    @Test fun assistantKeepsAllMarkdownBubblesAroundWidgetsThroughCompletion() {
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root")),
+            launcher = { _, _, _ -> null },
+        )
+        val tab = hub.activeTab!!
+        val chat = tab.chat
+        val projector = DeckFeedProjector()
+        val longAnswer = "# Intro\n\n" + "paragraph\n\n".repeat(75) + "```kotlin\nval n = 1\n```"
+        chat.onUserPrompt("first")
+        chat.onText(longAnswer)
+        chat.onDone(null, false)
+        chat.onUserPrompt("second")
+        chat.onText("**before**")
+        val history = AssistantHistory(tab)
+        val partial = projector.assistantHistory(tab)
+        val side = AssistantOverlayState(dock = DockEdge.Left, mode = PresentationMode.Working)
+        assertTrue(history.showSideHistory(side))
+        assertEquals(3, history.scroll.firstVisibleItemIndex)
+        assertEquals(listOf("user", "assistant", "user", "assistant"), partial.map { it.contentType })
+        chat.onText("\n\n```openui\nroot = Stack([])\n```\n\n_after_")
+        val speaking = projector.assistantHistory(tab)
+        assertTrue(history.showSideHistory(side.copy(dock = DockEdge.Right, mode = PresentationMode.Speaking)))
+        chat.onDone(null, false)
+        val done = projector.assistantHistory(tab)
+        assertTrue(history.showSideHistory(side.copy(mode = PresentationMode.Dialog)))
+        assertFalse(history.showSideHistory(side.copy(mode = PresentationMode.Idle)))
+        assertEquals(3, history.scroll.firstVisibleItemIndex)
+        assertEquals(speaking.map { it.key }, done.map { it.key })
+        assertEquals(partial.last().key, done[3].key)
+        assertTrue(partial[1] === done[1])
+        assertEquals(listOf("assistant", "assistant-openui", "assistant"), done.takeLast(3).map { it.contentType })
+        val answers = done.filterIsInstance<DeckFeedItem.AssistantBubble>().flatMap { it.renderBlocks }
+        assertEquals(listOf(longAnswer, "**before**", "_after_"), answers.map { (it as DeckRenderBlock.Markdown).text })
+        chat.reset()
+        assertTrue(projector.assistantHistory(tab).isEmpty())
     }
 
     @Test fun identitiesSurvivePartialBlocksButNotReset() {
@@ -119,15 +194,28 @@ class PrilivTest {
         var lastHeight = 0f
         for (height in 132..360) {
             val badge = maxOf(96f, height - 49f)
-            val pose = PrilivMotion.bottomPose(height.toFloat(), badge, false)
+            val pose = PrilivMotion.bottomPose(height.toFloat(), badge, PrilivMotion.keyboardFrame(0, 0, 0, 60))
             assertTrue(pose.lift >= lastHeight)
             assertTrue(pose.lift + pose.cell * 7.8f + 10f <= badge)
             assertTrue(pose.headX + pose.cell * 10.4f + 6f <= 94f)
             lastHeight = pose.lift
         }
         assertTrue(lastHeight > 240f)
-        val compact = PrilivMotion.bottomPose(98f, 66f, true)
+        val compact = PrilivMotion.bottomPose(98f, 66f, PrilivMotion.keyboardFrame(740, 0, 740, 60))
         assertTrue(compact.lift + compact.cell * 7.8f < 60f)
+    }
+
+    @Test fun composerFollowsKeyboardInsetsInBothDirectionsWithoutAddingNavigationTwice() {
+        for (inset in 0..800 step 10) {
+            val opening = PrilivMotion.keyboardFrame(inset, 0, 800, 60)
+            val closing = PrilivMotion.keyboardFrame(inset, 800, 0, 60)
+            assertEquals(opening, closing)
+            assertEquals(maxOf(60, inset), 60 - opening.offsetPx)
+            assertTrue(opening.progress in 0f..1f)
+        }
+        assertEquals(0f, PrilivMotion.keyboardFrame(0, 0, 0, 0).progress)
+        assertEquals(0.5f, PrilivMotion.keyboardFrame(430, 0, 800, 60).progress)
+        assertEquals(1f, PrilivMotion.keyboardFrame(800, 0, 0, 60).progress)
     }
 
     @Test fun gazeLeadsHeadAndWaveSettlesAtAnyRefreshRate() {

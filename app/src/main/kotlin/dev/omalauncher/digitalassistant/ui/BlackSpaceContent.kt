@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -20,14 +19,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -38,11 +37,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,7 +49,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -59,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,9 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -80,23 +77,26 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.ai.elements.ui.markdown.MarkdownContent
 import dev.omalauncher.R
+import dev.omalauncher.digitalassistant.state.AssistantFailure
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.AssistantToolStepSummary
 import dev.omalauncher.digitalassistant.state.DockEdge
@@ -112,28 +112,31 @@ import dev.omalauncher.ui.home.ChevronDownGlyph
 import dev.omalauncher.ui.home.DeckBubbleShape
 import dev.omalauncher.ui.home.DeckWorkflowStepperCard
 import dev.omalauncher.ui.home.PromptQueueStrip
-import dev.omalauncher.ui.home.formatWorkDuration
-import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
 import dev.omalauncher.Runtime
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.DeckFeedItem
-import dev.omalauncher.ui.home.DeckFeedProjector
-import dev.omalauncher.ui.home.DeckImagePeekCarousel
-import dev.omalauncher.ui.home.DeckModelPicker
-import dev.omalauncher.ui.home.DeckRenderBlock
-import dev.omalauncher.ui.home.resolveDeckImageFile
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
-import dev.omalauncher.voice.OpenUiBlockKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import kotlin.math.cos
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
-private val AssistantCardFill = Color(0xFF19191C)
+internal val AssistantCardFill = Color(0xFF19191C)
 private val AssistantHeaderPillFill = Color(0xFF232428)
 private val AssistantPromptFill = Color(0xFF1E1F23)
 private val AssistantUserBubbleFill = Color(0xFF2B2C31)
 private val AssistantUserBubbleFg = Color(0xFFF6F7FA)
-private val AssistantBorder = Color(0x24FFFFFF)
+internal val AssistantBorder = Color(0x24FFFFFF)
 private val AssistantBorderStrong = Color(0x3DFFFFFF)
 private val AssistantOkColor = Color(0xFF7CE38B)
 private val AssistantErrColor = Color(0xFFE85D5D)
@@ -231,87 +234,21 @@ internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
     }
 }
 
-@Composable
-internal fun GooseIdentityBadge(
-    state: AssistantOverlayState,
-    compactIme: Boolean,
-    onOpenFullDeck: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val dotColor by animateColorAsState(
-        targetValue = statusDotColorFor(state),
-        animationSpec = tween(220, easing = FastOutSlowInEasing),
-        label = "badgeDotColor",
-    )
-    val pulseDot = state.mode == PresentationMode.Listening ||
-        state.mode == PresentationMode.Working ||
-        state.mode == PresentationMode.Speaking ||
-        state.mode == PresentationMode.Approval
-    val subStatus = badgeSubStatusFor(state)
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
-        label = "badgePressScale",
-    )
-    Column(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
-            }
-            .clickable(interactionSource = interaction, indication = null, onClick = onOpenFullDeck),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StatusDot(dotColor, sizeDp = 5.5f, pulsing = pulseDot)
-            BasicText(
-                text = dev.omalauncher.ui.LauncherStyle.mascotName,
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
-                style = MonoCode.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xE8FFFFFF),
-                ),
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (!compactIme && subStatus.isNotEmpty()) {
-            AnimatedContent(
-                targetState = subStatus,
-                transitionSpec = {
-                    (fadeIn(tween(170)) + slideInVertically(tween(180)) { it / 2 }) togetherWith
-                        (fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 2 })
-                },
-                label = "badgeSubStatus",
-            ) { label ->
-                BasicText(
-                    text = label,
-                    style = MonoCode.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xB3FFFFFF),
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 10.5.dp),
-                )
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SidePocketContent(
+    history: AssistantHistory,
+    runtime: Runtime,
+    onOpenFullDeck: () -> Unit,
+    onOpenScreens: () -> Unit,
+    onOpenSettings: () -> Unit,
     state: AssistantOverlayState,
-    onTapOpen: () -> Unit,
+    onEditVoice: () -> Unit,
+    onInputChanged: (String) -> Unit,
+    onSubmitInput: (String) -> Unit,
+    onRequestInput: (Boolean) -> Unit,
+    onStartListening: () -> Unit,
+    onChoiceSelected: (String) -> Unit,
     onStop: () -> Unit,
     onApprove: (allow: Boolean, always: Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -320,124 +257,276 @@ internal fun SidePocketContent(
         val isRight = state.dock == DockEdge.Right
         val align = if (isRight) Alignment.End else Alignment.Start
         val textAlign = if (isRight) TextAlign.End else TextAlign.Start
-        val dotColor = statusDotColorFor(state)
-        val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
-        val liveSummary = when {
-            state.content.approval != null -> state.content.approval.title
-            state.content.deviceControlBanner?.active == true -> state.content.deviceControlBanner.stepLabel
-            state.content.activeToolStep != null -> state.content.activeToolStep.summary
-            state.content.liveTranscript.isNotBlank() -> state.content.liveTranscript
-            state.content.body.isNotBlank() -> state.content.body
-            state.content.headline.isNotBlank() -> state.content.headline
-            else -> ""
+        if (state.mode == PresentationMode.Listening) {
+            Column(
+                modifier = modifier.width(186.dp),
+                horizontalAlignment = align,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                VoiceInputPanel(state, onEditVoice)
+                val spoken = state.content.liveTranscript.trim()
+                ListeningActions(
+                    hasWords = spoken.isNotEmpty(),
+                    onType = onEditVoice,
+                    onAction = { if (spoken.isEmpty()) onStop() else onSubmitInput(spoken) },
+                )
+            }
+            return@AssistantBlackSpaceTheme
         }
-
+        val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
+        val reading = history.showSideHistory(state)
+        val summary = when {
+            reading -> ""
+            state.content.approval != null -> state.content.approval.title
+            state.content.micDenied -> stringResource(R.string.digital_assistant_mic_denied)
+            state.content.deviceControlBanner?.active == true -> state.content.deviceControlBanner.stepLabel
+            isWorking -> state.content.activeToolStep?.summary ?: state.content.headline
+            else -> state.content.headline
+        }
         Column(
             modifier = modifier
-                .fillMaxWidth()
-                .animateContentSize(spring(dampingRatio = 0.80f, stiffness = 440f))
-                .clickable(onClick = onTapOpen)
-                .padding(horizontal = 4.dp, vertical = 3.dp),
+                .then(
+                    if (reading) Modifier.scrollable(history.scroll, Orientation.Vertical, reverseDirection = true)
+                    else Modifier,
+                )
+                .padding(vertical = 3.dp),
             horizontalAlignment = align,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (!isRight && isWorking) {
-                    AgentTypingMatrix()
-                } else if (!isRight) {
-                    StatusDot(dotColor, pulsing = state.mode != PresentationMode.Idle)
-                }
+            if (reading) {
+                val last = history.entries.lastOrNull()
+                val thinking = isWorking && (state.agentThinking || last == null || last is DeckFeedItem.UserTurn)
+                val banner = state.content.deviceControlBanner?.takeIf { it.active }
+                val screens = banner?.screenCount ?: 0
+                val step = banner?.stepLabel?.takeIf { it.isNotBlank() }
+                AssistantHistoryList(
+                    history = history,
+                    runtime = runtime,
+                    onOpenFullDeck = onOpenFullDeck,
+                    onOpenSettings = onOpenSettings,
+                    modifier = Modifier.weight(1f, fill = false),
+                    pocket = true,
+                    footer = if (last == null || thinking || step != null || screens > 0) ({
+                        when {
+                            screens > 0 -> VirtualScreensBubble(screens, onOpenScreens)
+                            step != null -> AssistantBubbleSurface(fillWidth = false) {
+                                BasicText(step, style = MaterialTheme.typography.bodySmall.copy(color = AssistantUserBubbleFg), maxLines = 2)
+                            }
+                            thinking -> CompactThinkingPill()
+                            state.content.body.isNotBlank() -> AssistantBubbleSurface(fillWidth = false) {
+                                MarkdownContent(state.content.body)
+                            }
+                        }
+                    }) else null,
+                )
+            } else if (summary.isNotBlank()) {
                 BasicText(
-                    text = if (state.content.approval != null) {
-                        stringResource(R.string.digital_assistant_petr_name)
-                    } else {
-                        statusTextFor(state)
-                    },
-                    style = MonoCode.copy(
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (state.content.approval != null) Color.White else dotColor,
+                    text = summary,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        color = AssistantUserBubbleFg,
                         textAlign = textAlign,
                     ),
-                    maxLines = 1,
+                    maxLines = if (isWorking || state.content.approval != null) 2 else 3,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (isRight && isWorking) {
-                    AgentTypingMatrix()
-                } else if (isRight) {
-                    StatusDot(dotColor, pulsing = state.mode != PresentationMode.Idle)
+            }
+            if (!isWorking && state.content.approval == null && state.content.agentError != null) {
+                BasicText(
+                    text = failureText(state.content.agentError),
+                    style = MaterialTheme.typography.bodySmall.copy(color = AssistantErrColor, textAlign = textAlign),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (state.content.approval != null) {
+                FlowRow(
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, align),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (state.content.choices.isNotEmpty()) {
+                        state.content.choices.forEach { choice ->
+                            ActionPillButton(choice.label, PillTone.Neutral) { onChoiceSelected(choice.id) }
+                        }
+                    } else {
+                        ActionPillButton(stringResource(R.string.deck_allow), PillTone.Allow) { onApprove(true, false) }
+                        ActionPillButton(stringResource(R.string.deck_deny), PillTone.Deny) { onApprove(false, false) }
+                    }
                 }
             }
-            if (liveSummary.isNotBlank()) {
-                AnimatedContent(
-                    targetState = liveSummary,
-                    transitionSpec = {
-                        (fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 3 }) togetherWith
-                            fadeOut(tween(110))
-                    },
-                    label = "sidePocketSummary",
-                ) { text ->
-                    BasicText(
-                        text = text,
-                        style = TextStyle(
-                            fontSize = 11.sp,
-                            lineHeight = 14.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xEBFFFFFF),
-                            textAlign = textAlign,
-                        ),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+            CompactPromptComposerRow(
+                state = state,
+                fillPocket = reading,
+                onInputChanged = onInputChanged,
+                onSubmitInput = onSubmitInput,
+                onRequestInput = onRequestInput,
+                onStartListening = onStartListening,
+                onStop = onStop,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceInputPanel(
+    state: AssistantOverlayState,
+    onType: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val reduced = LocalReduceMotion.current
+    val transcript = state.content.liveTranscript.trim()
+    val spoken = remember(transcript, accent) {
+        val recent = transcript.takeLast(66)
+        buildAnnotatedString {
+            val boundary = recent.indexOfLast(Char::isWhitespace) + 1
+            if (recent.length < transcript.length) append("…")
+            append(recent.take(boundary))
+            withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(recent.drop(boundary)) }
+        }
+    }
+    val right = state.dock == DockEdge.Right
+    val samples = remember { FloatArray(51) }
+    val level by rememberUpdatedState(state.voiceAmplitude)
+    var head by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reduced) {
+        if (reduced) return@LaunchedEffect
+        while (true) {
+            delay(44L)
+            val next = (head + 1) % samples.size
+            samples[next] = maxOf(level.coerceIn(0f, 1f), samples[head] * 0.74f)
+            head = next
+        }
+    }
+    Column(
+        modifier = modifier.clickable(onClickLabel = stringResource(R.string.voice_type), role = Role.Button, onClick = onType),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Canvas(Modifier.fillMaxWidth().height(54.dp)) {
+            val count = (size.width / 5.dp.toPx()).roundToInt().coerceIn(1, samples.size)
+            val pitch = size.width / count
+            val radius = minOf(pitch * 0.29f, 1.65.dp.toPx())
+            val latest = head
+            for (i in 0 until count) {
+                val weight = 1f - i.toFloat() / count
+                val sample = if (reduced) 0f else samples[(latest - i + samples.size) % samples.size]
+                val x = pitch * (i + 0.5f)
+                val height = (sample * 5f).roundToInt()
+                val pulse = if (reduced) 0f else (1f + cos((i - latest) * 0.2464f)) * 0.12f
+                val tint = if (i < 3 && height > 0) Color.White else accent
+                val opacity = (0.25f + pulse + weight * 0.31f + sample * 0.5f).coerceAtMost(1f)
+                for (j in -height..height) {
+                    drawCircle(
+                        color = tint,
+                        alpha = opacity * (1f - abs(j) * 0.055f),
+                        radius = radius,
+                        center = Offset(if (right) size.width - x else x, center.y + j * 4.5.dp.toPx()),
                     )
                 }
             }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(5.dp, align),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (state.content.approval != null) {
-                    ActionPillButton(
-                        label = stringResource(R.string.deck_allow),
-                        tone = PillTone.Allow,
-                        onClick = { onApprove(true, false) },
-                    )
-                    ActionPillButton(
-                        label = stringResource(R.string.deck_deny),
-                        tone = PillTone.Deny,
-                        onClick = { onApprove(false, false) },
-                    )
-                } else if (isWorking) {
-                    ActionPillButton(
-                        label = stringResource(R.string.deck_stop),
-                        tone = PillTone.Deny,
-                        onClick = onStop,
-                    )
-                    ActionPillButton(
-                        label = stringResource(R.string.digital_assistant_open_chat),
-                        tone = PillTone.Neutral,
-                        onClick = onTapOpen,
-                    )
+        }
+        BasicText(
+            text = if (spoken.isEmpty()) AnnotatedString(stringResource(R.string.prompt_listening)) else spoken,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                color = if (spoken.isEmpty()) AssistantSecondaryColor else AssistantUserBubbleFg,
+                fontSize = if (state.isSideDocked) 15.sp else 17.sp,
+                lineHeight = 21.sp,
+                textAlign = TextAlign.Center,
+            ),
+            maxLines = 3,
+            overflow = TextOverflow.StartEllipsis,
+        )
+    }
+}
+
+@Composable
+internal fun ListeningActions(
+    hasWords: Boolean,
+    onType: () -> Unit,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(modifier) {
+        GooseButton(stringResource(R.string.voice_type), onType) {
+            Canvas(Modifier.size(20.dp)) {
+                val u = size.width / 20f
+                drawRoundRect(Color.White, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
+                for (x in 0..3) for (y in 0..1) {
+                    drawCircle(Color.White, 0.87f * u, Offset((4.6f + x * 3.6f) * u, (6.7f + y * 3.25f) * u))
+                }
+                drawLine(Color.White, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
+            }
+        }
+        GooseButton(stringResource(if (hasWords) R.string.voice_send else R.string.voice_stop), onAction, accent) {
+            if (hasWords) SendUpGlyph(Color.Black) else StopGlyph(Color.Black)
+        }
+    }
+}
+
+@Composable
+internal fun GooseButton(
+    label: String,
+    action: () -> Unit,
+    fill: Color = AssistantHeaderPillFill,
+    modifier: Modifier = Modifier,
+    icon: @Composable () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val down by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (down && !LocalReduceMotion.current) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+        label = "gooseButton",
+    )
+    Box(
+        modifier = modifier.size(44.dp)
+            .semantics { contentDescription = label }
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = action)
+            .padding(5.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(fill, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { icon() }
+}
+
+@Composable
+internal fun SideExpandButton(modifier: Modifier, onExpand: () -> Unit) {
+    GooseButton(stringResource(R.string.digital_assistant_open_chat), onExpand, modifier = modifier) {
+        Canvas(Modifier.size(17.dp)) {
+            val u = size.width / 16f
+            for (sign in listOf(-1f, 1f)) {
+                val p = center + Offset(sign * 5f * u, -sign * 5f * u)
+                for (v in listOf(Offset(-4f, 0f), Offset(0f, 4f), Offset(-3.5f, 3.5f))) {
+                    drawLine(Color.White, p, p + v * (sign * u), 1.55f * u, StrokeCap.Round)
                 }
             }
         }
     }
 }
 
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BottomBlackSpaceContent(
+    history: AssistantHistory,
     runtime: Runtime,
     onOpenFullDeck: () -> Unit,
+    onOpenScreens: () -> Unit,
     onImpulse: (String?, Boolean) -> Unit,
     state: AssistantOverlayState,
-    compactIme: Boolean,
+    keyboardProgress: () -> Float,
+    onComposerHeightChanged: (Int) -> Unit,
+    onEditVoice: () -> Unit,
     onInputChanged: (String) -> Unit,
     onSubmitInput: (String) -> Unit,
     onRequestInput: (Boolean) -> Unit,
-    onTakeFieldFromDictation: () -> Unit,
     onStartListening: () -> Unit,
     onStop: () -> Unit,
     onApprove: (allow: Boolean, always: Boolean) -> Unit,
@@ -449,129 +538,55 @@ internal fun BottomBlackSpaceContent(
     modifier: Modifier = Modifier,
 ) {
     AssistantBlackSpaceTheme {
-        val focusRequester = remember { FocusRequester() }
-        val focusSync = remember { TextInputFocusSync() }
-        val tapGate = remember { DictationFieldTapGate() }
-        val scrollState = rememberScrollState()
-        val currentTake by rememberUpdatedState(onTakeFieldFromDictation)
         var planExpanded by remember { mutableStateOf(false) }
         var toolExpanded by remember { mutableStateOf(false) }
 
         val isBusy = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
-        val isListening = state.mode == PresentationMode.Listening
-        tapGate.activeTurn = isBusy
-        tapGate.dictationActive = isListening
-
-        LaunchedEffect(state.inputRequested, state.inputText) {
-            if (state.inputRequested) {
-                focusSync.awaitLayoutFor(state.inputText)
-                runCatching { focusRequester.requestFocus() }
-            }
+        if (state.mode == PresentationMode.Listening) {
+            VoiceInputPanel(state, onEditVoice, modifier.fillMaxWidth().heightIn(min = 132.dp).padding(horizontal = 8.dp))
+            return@AssistantBlackSpaceTheme
         }
-
-        val tab = runtime.agentHub.activeTab
-        val chat = tab?.chat
-        val message = chat?.state?.messages?.lastOrNull()
-        val projector = remember(tab) { DeckFeedProjector() }
-        val items = remember(message, tab?.activeCwd, tab?.busy) {
-            if (tab == null) emptyList() else projector.compactResult(message, tab.activeCwd, tab.busy)
+        val tab = history.tab
+        val message = tab?.chat?.state?.messages?.lastOrNull()
+        val last = history.entries.lastOrNull()
+        val resultKey = when (last) {
+            is DeckFeedItem.AssistantBubble -> last.message.id
+            is DeckFeedItem.OpenUiCard -> last.message.id
+            else -> null
         }
-        val card = items.filterIsInstance<DeckFeedItem.OpenUiCard>().lastOrNull()
-        val blocks = items.filterIsInstance<DeckFeedItem.AssistantBubble>().flatMap { it.renderBlocks }
-        val pictures = blocks.filterIsInstance<DeckRenderBlock.Images>().flatMap { it.items }
-        val answer = blocks.filterIsInstance<DeckRenderBlock.Markdown>().joinToString("\n") { it.text }
-            .ifBlank { if (card == null && pictures.isEmpty()) state.content.body else "" }
         val reduced = LocalReduceMotion.current
-        val resultKey = message?.let { "${tab?.bin}:${chat?.epoch}:${card?.key ?: it.id}" }
-        val ready = card != null || pictures.isNotEmpty() || answer.isNotBlank()
-        val reveal = remember(resultKey) { Animatable(if (reduced || card == null && pictures.isEmpty()) 1f else 0f) }
-        LaunchedEffect(resultKey, ready, reduced) {
-            if (!ready) return@LaunchedEffect
-            if (reduced) reveal.snapTo(1f)
-            else {
-                onImpulse(resultKey, false)
-                if (reveal.value == 1f) return@LaunchedEffect
-                reveal.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
-            }
+        LaunchedEffect(history, resultKey) {
+            if (resultKey != null && !reduced) onImpulse("${tab?.bin}:${tab?.chat?.epoch}:$resultKey", false)
         }
-        LaunchedEffect(message?.id, card?.key, state.content.approval?.id) {
-            scrollState.scrollTo(0)
+        LaunchedEffect(message?.id, state.content.approval?.id) {
             planExpanded = false
             toolExpanded = false
         }
 
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .animateContentSize(spring(dampingRatio = 0.80f, stiffness = 420f)),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (!compactIme) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (tab != null && !state.content.agentUnavailable) DeckModelPicker(runtime.agentHub, tab)
-                    Spacer(Modifier.weight(1f))
-                    val openLabel = stringResource(R.string.digital_assistant_open_chat)
-                    Canvas(
-                        Modifier.size(32.dp).clip(CircleShape).background(AssistantHeaderPillFill)
-                            .clickable(onClickLabel = openLabel, role = Role.Button, onClick = onOpenFullDeck)
-                            .padding(8.dp),
-                    ) {
-                        val u = size.width / 16f
-                        fun line(x: Float, y: Float, a: Float, b: Float) =
-                            drawLine(AssistantUserBubbleFg, Offset(x * u, y * u), Offset(a * u, b * u), 1.4f * u, StrokeCap.Round)
-                        line(1f, 7f, 8f, 1.5f)
-                        line(8f, 1.5f, 15f, 7f)
-                        line(3f, 6f, 3f, 14f)
-                        line(13f, 6f, 13f, 14f)
-                        line(3f, 14f, 13f, 14f)
-                        line(8f, 14f, 8f, 10.5f)
+        Column(modifier = modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .layout { measurable, constraints ->
+                        val body = measurable.measure(constraints)
+                        layout(body.width, body.height) {
+                            val alpha = (1f - keyboardProgress() * 1.5f).coerceIn(0f, 1f)
+                            if (alpha > 0f) body.placeRelativeWithLayer(0, 0) { this.alpha = alpha }
+                        }
                     }
-                }
-                val hasActiveSurface = ready ||
-                    state.content.agentUnavailable ||
-                    state.content.approval != null ||
-                    state.agentThinking ||
-                    state.content.planSteps.isNotEmpty() ||
-                    state.content.activeToolStep != null ||
-                    state.content.spokenWords.isNotEmpty() ||
-                    state.content.liveTranscript.isNotBlank() ||
-                    state.content.body.isNotBlank() ||
-                    state.content.micDenied
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .heightIn(min = 24.dp)
-                        .clipToBounds()
-                        .verticalFadeMask(fadePx = 16f)
-                        .verticalScroll(scrollState)
-                        .padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    if (!hasActiveSurface) {
-                        CompactEmptyStage(onQuickSend = onSubmitInput)
-                    } else {
-
-                        if (state.content.agentUnavailable) {
-                            AssistantBubbleSurface {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    BasicText(
-                                        text = stringResource(R.string.digital_assistant_no_agent),
-                                        style = TextStyle(fontSize = 11.5.sp, lineHeight = 15.5.sp, color = Color.White),
-                                    )
-                                    ActionPillButton(
-                                        label = stringResource(R.string.digital_assistant_open_agents),
-                                        tone = PillTone.Accent,
-                                        onClick = onOpenSettings,
-                                    )
-                                }
-                            }
-                        } else if (state.content.approval != null) {
+                    .padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val content = state.content
+                val screens = content.deviceControlBanner?.takeIf { it.active }?.screenCount ?: 0
+                val hasStatus = state.agentThinking || screens > 0 || content.planSteps.isNotEmpty() ||
+                    content.activeToolStep != null ||
+                    content.choices.isNotEmpty()
+                val listModifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 24.dp)
+                if (content.approval != null || content.micDenied && last == null && !content.agentUnavailable) {
+                    Column(listModifier.verticalScroll(rememberScrollState())) {
+                        if (state.content.approval != null) {
                             val approval = state.content.approval
                             ApprovalBubbleCard(
                                 title = approval.title,
@@ -579,153 +594,84 @@ internal fun BottomBlackSpaceContent(
                                 allowAlways = approval.allowAlways,
                                 onApprove = onApprove,
                             )
-                        } else {
-                            if (state.agentThinking) {
-                                CompactThinkingPill()
-                            }
-                            if (state.content.planSteps.isNotEmpty()) {
-                                DeckWorkflowStepperCard(
-                                    steps = state.content.planSteps,
-                                    running = state.content.planRunning,
-                                    expanded = planExpanded,
-                                    onToggle = { planExpanded = !planExpanded },
+                        } else if (state.content.micDenied) {
+                            AssistantBubbleSurface {
+                                BasicText(
+                                    text = stringResource(R.string.digital_assistant_mic_denied),
+                                    style = TextStyle(fontSize = 11.5.sp, lineHeight = 15.5.sp, color = AssistantSecondaryColor),
                                 )
                             }
-                            state.content.activeToolStep?.let { step ->
-                                CompactToolStepCard(
-                                    step = step,
-                                    open = toolExpanded,
-                                    onToggle = { toolExpanded = !toolExpanded },
-                                )
-                            }
-                            if (ready && tab != null && message != null) {
-                                Column(
-                                    Modifier.fillMaxWidth().graphicsLayer {
-                                        val progress = reveal.value
-                                        translationY = (1f - progress) * 10.dp.toPx()
-                                        alpha = 0.6f + 0.4f * progress
-                                    },
-                                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                                ) {
-                                    if (pictures.isNotEmpty()) {
-                                        DeckImagePeekCarousel(
-                                            items = pictures,
-                                            resolveLocalFile = { resolveDeckImageFile(runtime, it, tab.activeCwd) },
-                                            onOpenGallery = { _, _ -> onOpenFullDeck() },
-                                        )
+                        }
+                    }
+                } else if (last == null && !hasStatus && content.body.isBlank()) {
+                    if (!content.agentUnavailable && content.agentError == null) {
+                        CompactEmptyStage(onQuickSend = onSubmitInput)
+                    }
+                } else {
+                    AssistantHistoryList(
+                        history = history,
+                        runtime = runtime,
+                        onOpenFullDeck = onOpenFullDeck,
+                        onOpenSettings = onOpenSettings,
+                        onSelection = { onImpulse(resultKey, true) },
+                        modifier = listModifier,
+                        footer = if (!hasStatus && last != null) null else ({
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (screens > 0) {
+                                    VirtualScreensBubble(screens, onOpenScreens)
+                                } else if (state.agentThinking) {
+                                    CompactThinkingPill()
+                                }
+                                if (state.content.planSteps.isNotEmpty()) {
+                                    DeckWorkflowStepperCard(
+                                        steps = state.content.planSteps,
+                                        running = state.content.planRunning,
+                                        expanded = planExpanded,
+                                        onToggle = { planExpanded = !planExpanded },
+                                    )
+                                }
+                                state.content.activeToolStep?.let { step ->
+                                    CompactToolStepCard(
+                                        step = step,
+                                        open = toolExpanded,
+                                        onToggle = { toolExpanded = !toolExpanded },
+                                    )
+                                }
+                                if (last == null && content.body.isNotBlank()) {
+                                    AssistantBubbleSurface {
+                                        MarkdownContent(content.body)
                                     }
-                                    if (card != null) {
-                                        val key = OpenUiBlockKey(card.message.id, card.blockIndex)
-                                        val interaction = tab.chat.interaction(key)
-                                        androidx.compose.runtime.key(tab.chat, key) {
-                                            DeckOpenUiBubble(
-                                                blockKey = key,
-                                                interaction = interaction,
-                                                source = card.source,
-                                                isStreaming = card.isStreaming,
-                                                savedStateJson = interaction.snapshot,
-                                                collapsedSummary = tab.chat.openUiCollapsed[key],
-                                                approvalMode = runtime.agentHub.approvalMode,
-                                                bubbleShape = DeckBubbleShape.shape(false, false, false),
-                                                bubbleFill = AssistantCardFill,
-                                                bubbleBorder = AssistantBorder,
-                                                onSaveState = { json ->
-                                                    if (interaction.snapshot != json && !reduced) onImpulse(resultKey, true)
-                                                    interaction.save(json)
-                                                },
-                                                onCollapse = { tab.chat.collapseOpenUi(key, it) },
-                                                onExpand = { tab.chat.expandOpenUi(key) },
-                                                onContinueConversation = { sub ->
-                                                    if (runtime.agentHub.activeTab === tab && interaction.valid) {
-                                                        val sent = runtime.agentHub.sendPrompt(
-                                                            sub.agentPrompt.ifBlank { sub.displayText },
-                                                            bin = tab.bin,
-                                                            displayText = sub.displayText,
-                                                        )
-                                                        if (!sent) onOpenSettings()
-                                                    }
-                                                },
-                                                onRunPhone = { command, args ->
-                                                    runtime.agentHub.activeTab === tab && interaction.valid &&
-                                                        runtime.phoneBridge.runOpenUiCommand(command, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
-                                                },
-                                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                }
+                                if (state.content.choices.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        state.content.choices.forEach { choice ->
+                                            ActionPillButton(
+                                                label = choice.label,
+                                                tone = if (choice.primary) PillTone.Accent else PillTone.Neutral,
+                                                onClick = { onChoiceSelected(choice.id) },
                                             )
                                         }
                                     }
                                 }
                             }
-                            if (state.content.spokenWords.isNotEmpty()) {
-                                AssistantBubbleSurface {
-                                    KaraokeSubtitleLine(
-                                        words = state.content.spokenWords,
-                                        activeIndex = state.content.activeWordIndex,
-                                        accent = Palette.accent,
-                                    )
-                                }
-                            } else if (state.content.liveTranscript.isNotBlank()) {
-                                BasicText(
-                                    text = state.content.liveTranscript,
-                                    style = TextStyle(
-                                        fontSize = 12.5.sp,
-                                        lineHeight = 16.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color(0xF2FFFFFF),
-                                    ),
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            } else if (answer.isNotBlank()) {
-                                if (card != null || pictures.isNotEmpty()) {
-                                    val summary = remember(answer) {
-                                        answer.lineSequence().map { it.trim().trimStart('#').trim().replace("**", "") }
-                                            .firstOrNull { it.isNotBlank() }.orEmpty()
-                                    }
-                                    BasicText(
-                                        text = summary,
-                                        modifier = Modifier.clickable(onClick = onOpenFullDeck).padding(vertical = 3.dp),
-                                        style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = AssistantUserBubbleFg, fontWeight = FontWeight.Medium),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                } else {
-                                    dev.ai.elements.ui.markdown.MarkdownContent(
-                                        markdown = answer,
-                                        citations = emptyList(),
-                                        streaming = tab?.busy == true,
-                                    )
-                                }
-                            } else if (state.content.micDenied) {
-                                AssistantBubbleSurface {
-                                    BasicText(
-                                        text = stringResource(R.string.digital_assistant_mic_denied),
-                                        style = TextStyle(
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 15.5.sp,
-                                            color = AssistantSecondaryColor,
-                                        ),
-                                    )
-                                }
-                            }
-
-                            if (state.content.choices.isNotEmpty()) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    state.content.choices.forEach { choice ->
-                                        ActionPillButton(
-                                            label = choice.label,
-                                            tone = if (choice.primary) PillTone.Accent else PillTone.Neutral,
-                                            onClick = { onChoiceSelected(choice.id) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                        }),
+                    )
                 }
 
+                if (!isBusy && content.approval == null &&
+                    (content.agentUnavailable || content.agentError != null)
+                ) {
+                    AssistantBubbleSurface {
+                        BasicText(
+                            text = content.agentError?.let { failureText(it) } ?: stringResource(R.string.digital_assistant_no_agent),
+                            style = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, color = AssistantErrColor),
+                            modifier = Modifier.heightIn(max = 86.dp).verticalScroll(rememberScrollState()),
+                        )
+                    }
+                }
                 if (state.content.queuedPrompts.isNotEmpty()) {
                     PromptQueueStrip(
                         items = state.content.queuedPrompts,
@@ -739,24 +685,11 @@ internal fun BottomBlackSpaceContent(
             }
 
             CompactPromptComposerRow(
-                inputText = state.inputText,
-                inputRequested = state.inputRequested,
-                listening = isListening,
-                busy = isBusy,
-                voiceAmplitude = state.voiceAmplitude,
-                focusRequester = focusRequester,
-                focusSync = focusSync,
-                tapGate = tapGate,
+                state = state,
+                onHeightChanged = onComposerHeightChanged,
                 onInputChanged = onInputChanged,
-                onSubmit = {
-                    val trimmed = state.inputText.trim()
-                    if (trimmed.isNotEmpty()) onSubmitInput(trimmed)
-                },
-                onTakeFromDictation = {
-                    currentTake()
-                    onRequestInput(true)
-                },
-                onRequestInput = { onRequestInput(true) },
+                onSubmitInput = onSubmitInput,
+                onRequestInput = onRequestInput,
                 onStartListening = onStartListening,
                 onStop = onStop,
             )
@@ -800,12 +733,12 @@ private fun CompactEmptyStage(onQuickSend: (String) -> Unit) {
 }
 
 @Composable
-private fun AssistantBubbleSurface(content: @Composable () -> Unit) {
+internal fun AssistantBubbleSurface(fillWidth: Boolean = true, content: @Composable () -> Unit) {
     Surface(
         shape = DeckBubbleShape.shape(isUser = false, connectTop = false, connectBottom = false),
         color = AssistantCardFill,
         border = BorderStroke(1.dp, AssistantBorder),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max),
     ) {
         Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
             content()
@@ -814,13 +747,43 @@ private fun AssistantBubbleSurface(content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun VirtualScreensBubble(count: Int, onOpen: () -> Unit) {
+    val label = if (count > 1) stringResource(R.string.device_control_notif_multi_title, count)
+    else stringResource(R.string.device_control_viewer_title)
+    val color = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .clip(DeckBubbleShape.shape(false, false, false))
+            .background(AssistantCardFill)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.device_control_chip_open), onClick = onOpen)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(Modifier.size(16.dp)) {
+            val u = size.width / 16f
+            drawRect(color, Offset(u, 4f * u), Size(11f * u, 10f * u), style = Stroke(1.5f * u))
+            drawLine(color, Offset(4f * u, u), Offset(15f * u, u), 1.5f * u)
+            drawLine(color, Offset(15f * u, u), Offset(15f * u, 11f * u), 1.5f * u)
+        }
+        AnimatedContent(
+            targetState = label,
+            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
+            label = "virtualScreensCount",
+        ) {
+            BasicText(it, style = MaterialTheme.typography.bodyMedium.copy(color = color), maxLines = 2)
+        }
+    }
+}
+
+@Composable
 private fun CompactThinkingPill() {
     Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(AssistantHeaderPillFill)
-            .border(1.dp, Palette.accent.copy(alpha = 0.48f), CircleShape)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .clip(DeckBubbleShape.shape(false, false, false))
+            .background(AssistantCardFill)
+            .border(1.dp, AssistantBorder, DeckBubbleShape.shape(false, false, false))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -994,163 +957,173 @@ private fun ApprovalBubbleCard(
 
 @Composable
 private fun CompactPromptComposerRow(
-    inputText: String,
-    inputRequested: Boolean,
-    listening: Boolean,
-    busy: Boolean,
-    voiceAmplitude: Float,
-    focusRequester: FocusRequester,
-    focusSync: TextInputFocusSync,
-    tapGate: DictationFieldTapGate,
+    state: AssistantOverlayState,
     onInputChanged: (String) -> Unit,
-    onSubmit: () -> Unit,
-    onTakeFromDictation: () -> Unit,
-    onRequestInput: () -> Unit,
+    onSubmitInput: (String) -> Unit,
+    onRequestInput: (Boolean) -> Unit,
     onStartListening: () -> Unit,
     onStop: () -> Unit,
+    onHeightChanged: (Int) -> Unit = {},
+    fillPocket: Boolean = false,
 ) {
+    val inputText = state.inputText
+    val inputRequested = state.inputRequested
+    val listening = state.mode == PresentationMode.Listening
+    val busy = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
+    val voiceAmplitude = state.voiceAmplitude
+    val pocket = state.isSideDocked
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val focusSync = remember { TextInputFocusSync() }
+    val tapGate = remember { DictationFieldTapGate() }
+    tapGate.activeTurn = busy
+    tapGate.dictationActive = listening
+    LaunchedEffect(inputRequested) {
+        if (inputRequested) {
+            focusSync.awaitLayoutFor(inputText)
+            focusRequester.requestFocus()
+        } else {
+            focusManager.clearFocus()
+        }
+    }
+    fun onSubmit() {
+        val trimmed = inputText.trim()
+        if (trimmed.isNotEmpty()) onSubmitInput(trimmed)
+    }
     val hasText = inputText.isNotBlank()
-    val accent = Palette.accent
+    val accent = MaterialTheme.colorScheme.primary
+    val reduced = LocalReduceMotion.current
+    val shape = RoundedCornerShape(25.dp)
+    val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = if (pocket) 14.sp else 16.sp, lineHeight = 21.sp)
+    val currentRequest by rememberUpdatedState(onRequestInput)
+    val currentStop by rememberUpdatedState(onStop)
+    val requested by rememberUpdatedState(inputRequested)
     val pillBorder by animateColorAsState(
-        targetValue = if (listening || inputRequested) accent else AssistantBorder,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        targetValue = if (listening || inputRequested) accent.copy(alpha = 0.78f) else AssistantBorderStrong,
+        animationSpec = tween(if (reduced) 0 else 160, easing = FastOutSlowInEasing),
         label = "composerPillBorder",
     )
     val smoothVoiceFrac by animateFloatAsState(
-        targetValue = if (listening) (0.12f + voiceAmplitude * 0.88f).coerceIn(0.12f, 1f) else 0f,
+        targetValue = if (listening && !reduced) voiceAmplitude.coerceIn(0f, 1f) else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 360f),
         label = "composerVoiceLevel",
     )
     val orbCorner by animateDpAsState(
-        targetValue = if (hasText || busy || listening) 11.dp else 17.dp,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 520f),
+        targetValue = if (busy || listening) 13.dp else 19.dp,
+        animationSpec = if (reduced) tween(0) else spring(dampingRatio = 0.84f, stiffness = 560f),
         label = "assistantOrbCorner",
     )
     val orbBg by animateColorAsState(
         targetValue = when {
             listening -> AssistantErrColor
             hasText || busy -> accent
-            else -> AssistantUserBubbleFill
+            else -> accent.copy(alpha = 0.17f)
         },
-        animationSpec = tween(190, easing = FastOutSlowInEasing),
+        animationSpec = tween(if (reduced) 0 else 190, easing = FastOutSlowInEasing),
         label = "assistantOrbBg",
     )
-    val orbVoiceScale by animateFloatAsState(
-        targetValue = if (listening) 1f + voiceAmplitude * 0.11f else 1f,
-        animationSpec = spring(dampingRatio = 0.58f, stiffness = 420f),
-        label = "assistantOrbPulse",
-    )
-    val orbStateKey = when {
-        hasText -> 1
-        busy -> 2
-        listening -> 3
-        else -> 0
+    val action = when {
+        listening -> R.string.voice_stop
+        hasText -> R.string.voice_send
+        busy -> R.string.voice_stop
+        else -> R.string.permissions_mic
     }
-
+    val actionLabel = stringResource(action)
+    val orbInteraction = remember { MutableInteractionSource() }
+    val orbPressed by orbInteraction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (orbPressed && !reduced) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
+        label = "assistantOrbTap",
+    )
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = (if (pocket && !fillPocket) Modifier.width(186.dp) else Modifier.fillMaxWidth())
+            .onSizeChanged { onHeightChanged(it.height) }
+            .clip(shape)
+            .background(AssistantPromptFill)
+            .border(1.dp, pillBorder, shape)
+            .padding(start = 16.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
+        verticalAlignment = Alignment.Bottom,
     ) {
-        Row(
+        BasicTextField(
+            value = inputText,
+            onValueChange = onInputChanged,
+            maxLines = if (pocket) 2 else 3,
+            textStyle = fieldStyle.copy(color = AssistantUserBubbleFg),
+            cursorBrush = SolidColor(accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (hasText && !listening) onSubmit() }),
+            onTextLayout = { focusSync.onTextLaidOut(inputText) },
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 34.dp)
-                .clip(CircleShape)
-                .background(AssistantPromptFill)
-                .border(1.dp, pillBorder, CircleShape)
-                .drawBehind {
-                    if (smoothVoiceFrac > 0.01f) {
-                        val h = 2.5.dp.toPx()
-                        drawRect(accent, Offset(0f, size.height - h), Size(size.width * smoothVoiceFrac, h))
-                    }
-                }
-                .pointerInput(Unit) {
+                .focusRequester(focusRequester)
+                .pointerInput(tapGate) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val down = event.changes.any { it.pressed && !it.previousPressed }
-                            if (down) {
-                                val consume = tapGate.onFieldDown(onTakeFromDictation)
-                                if (consume) {
+                            if (event.changes.any { it.pressed && !it.previousPressed }) {
+                                if (tapGate.onFieldDown { currentStop() }) {
                                     event.changes.forEach { it.consume() }
-                                } else if (!inputRequested) {
-                                    onRequestInput()
+                                } else if (!requested) {
+                                    currentRequest(true)
                                 }
                             }
                         }
                     }
+                },
+            decorationBox = { innerField ->
+                Box(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 10.dp, horizontal = 2.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (inputText.isEmpty()) {
+                        BasicText(
+                            text = stringResource(if (listening) R.string.prompt_listening else R.string.digital_assistant_ask_hint),
+                            style = fieldStyle.copy(color = if (listening) accent else Color(0xFFA8A9B2)),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    innerField()
                 }
-                .padding(horizontal = 11.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(modifier = Modifier.weight(1f)) {
-                if (inputText.isEmpty()) {
-                    BasicText(
-                        text = stringResource(if (listening) R.string.prompt_listening else R.string.digital_assistant_ask_hint),
-                        style = Mono.copy(
-                            fontSize = 11.5.sp,
-                            color = if (listening) accent else AssistantMutedColor,
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = inputText,
-                    onValueChange = onInputChanged,
-                    singleLine = true,
-                    textStyle = Mono.copy(fontSize = 11.5.sp, color = AssistantUserBubbleFg),
-                    cursorBrush = SolidColor(accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSubmit() }),
-                    onTextLayout = { focusSync.onTextLaidOut(inputText) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                )
-            }
-        }
-
-        val orbInteraction = remember { MutableInteractionSource() }
-        val orbPressed by orbInteraction.collectIsPressedAsState()
-        val orbTapScale by animateFloatAsState(
-            targetValue = if (orbPressed) 0.90f else 1f,
-            animationSpec = spring(dampingRatio = 0.62f, stiffness = 560f),
-            label = "assistantOrbTap",
+            },
         )
         Box(
             modifier = Modifier
-                .size(34.dp)
-                .graphicsLayer {
-                    val s = orbVoiceScale * orbTapScale
-                    scaleX = s
-                    scaleY = s
-                }
-                .clip(RoundedCornerShape(orbCorner))
-                .background(orbBg)
-                .clickable(interactionSource = orbInteraction, indication = null) {
-                    when {
-                        hasText -> onSubmit()
-                        busy || listening -> onStop()
+                .size(48.dp)
+                .semantics { contentDescription = actionLabel }
+                .clickable(interactionSource = orbInteraction, indication = null, role = Role.Button) {
+                    when (action) {
+                        R.string.voice_send -> onSubmit()
+                        R.string.voice_stop -> onStop()
                         else -> onStartListening()
                     }
-                },
+                }
+                .padding(5.dp)
+                .graphicsLayer {
+                    val scale = (1f + smoothVoiceFrac * 0.12f) * pressScale
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .background(orbBg, RoundedCornerShape(orbCorner)),
             contentAlignment = Alignment.Center,
         ) {
             AnimatedContent(
-                targetState = orbStateKey,
+                targetState = action,
                 transitionSpec = {
-                    (fadeIn(tween(130)) + scaleIn(spring(dampingRatio = 0.70f, stiffness = 540f), initialScale = 0.72f)) togetherWith
-                        (fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.72f))
+                    if (reduced) {
+                        fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    } else {
+                        (fadeIn(tween(130)) + scaleIn(spring(dampingRatio = 0.76f, stiffness = 540f), initialScale = 0.76f)) togetherWith
+                            (fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.76f))
+                    }
                 },
                 label = "assistantOrbIcon",
             ) { mode ->
                 when (mode) {
-                    1 -> SendUpGlyph(Color(0xFF0A0B0F))
-                    2 -> StopGlyph(Color(0xFF0A0B0F))
-                    3 -> StopGlyph(Color.White)
-                    else -> MicGlyph(AssistantUserBubbleFg)
+                    R.string.voice_send -> SendUpGlyph(MaterialTheme.colorScheme.onPrimary)
+                    R.string.voice_stop -> StopGlyph(if (listening) Color.White else MaterialTheme.colorScheme.onPrimary)
+                    else -> MicGlyph(accent)
                 }
             }
         }
@@ -1203,7 +1176,7 @@ private fun ActionPillButton(
 
 @Composable
 private fun SendUpGlyph(color: Color) {
-    Canvas(Modifier.size(14.dp)) {
+    Canvas(Modifier.size(21.dp)) {
         val u = size.width / 14f
         val s = 1.9f * u
         drawLine(color, Offset(7f * u, 11f * u), Offset(7f * u, 3f * u), s, StrokeCap.Round)
@@ -1214,7 +1187,7 @@ private fun SendUpGlyph(color: Color) {
 
 @Composable
 private fun StopGlyph(color: Color) {
-    Canvas(Modifier.size(11.dp)) {
+    Canvas(Modifier.size(16.dp)) {
         drawRoundRect(
             color = color,
             topLeft = Offset(1.5.dp.toPx(), 1.5.dp.toPx()),
@@ -1226,7 +1199,7 @@ private fun StopGlyph(color: Color) {
 
 @Composable
 private fun MicGlyph(color: Color) {
-    Canvas(Modifier.size(15.dp)) {
+    Canvas(Modifier.size(20.dp)) {
         val u = size.width / 15f
         val s = 1.6f * u
         drawRoundRect(
@@ -1276,99 +1249,30 @@ private fun StatusDot(
     )
 }
 
-@Composable
-private fun KaraokeSubtitleLine(
-    words: List<String>,
-    activeIndex: Int,
-    accent: Color,
-) {
-    val styled = buildAnnotatedString {
-        words.forEachIndexed { idx, word ->
-            if (idx > 0) append(' ')
-            val color = when {
-                idx == activeIndex -> accent
-                idx < activeIndex -> Color(0xDCFFFFFF)
-                else -> Color(0x5CFFFFFF)
-            }
-            withStyle(SpanStyle(color = color)) {
-                append(word)
-            }
-        }
-    }
-    BasicText(
-        text = styled,
-        style = TextStyle(fontSize = 11.5.sp, lineHeight = 15.5.sp, fontWeight = FontWeight.SemiBold),
-        maxLines = 4,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
-
-private fun Modifier.verticalFadeMask(fadePx: Float): Modifier =
-    drawWithContent {
-        drawContent()
+internal fun Modifier.verticalFadeMask(fadePx: Float): Modifier =
+    drawWithCache {
         val f = fadePx.coerceAtMost(size.height * 0.22f)
-        if (f > 1f) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xCC000000), Color.Transparent),
-                    startY = 0f,
-                    endY = f,
-                ),
-                topLeft = Offset.Zero,
-                size = Size(size.width, f),
-            )
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color(0xCC000000)),
-                    startY = size.height - f,
-                    endY = size.height,
-                ),
-                topLeft = Offset(0f, size.height - f),
-                size = Size(size.width, f),
-            )
-        }
-    }
-
-@Composable
-private fun statusDotColorFor(state: AssistantOverlayState): Color =
-    when {
-        state.content.micDenied || state.content.approval != null -> AssistantErrColor
-        state.mode == PresentationMode.Working -> AssistantGoldColor
-        state.mode == PresentationMode.Speaking || state.mode == PresentationMode.Idle || state.mode == PresentationMode.Dialog -> AssistantOkColor
-        else -> Palette.accent
-    }
-
-@Composable
-private fun statusTextFor(state: AssistantOverlayState): String =
-    when {
-        state.content.deviceControlBanner?.active == true -> stringResource(R.string.digital_assistant_device_control)
-        state.content.micDenied -> stringResource(R.string.digital_assistant_mic_off)
-        state.mode == PresentationMode.Approval -> stringResource(R.string.digital_assistant_confirm)
-        state.mode == PresentationMode.Listening -> stringResource(R.string.digital_assistant_listening)
-        state.mode == PresentationMode.Working -> stringResource(R.string.digital_assistant_working)
-        else -> stringResource(R.string.digital_assistant_ready)
-    }
-
-@Composable
-private fun badgeSubStatusFor(state: AssistantOverlayState): String {
-    val secUnit = stringResource(R.string.deck_dur_s)
-    val minUnit = stringResource(R.string.deck_dur_m)
-    return when {
-        state.content.micDenied -> stringResource(R.string.digital_assistant_mic_off)
-        state.content.approval != null -> stringResource(R.string.mascot_act_approval)
-        state.mode == PresentationMode.Listening -> stringResource(R.string.mascot_act_listening)
-        state.agentThinking -> stringResource(R.string.mascot_act_thinking)
-        state.mode == PresentationMode.Working -> {
-            val steps = state.content.planSteps
-            if (steps.isNotEmpty()) {
-                val done = steps.count { it.status == dev.omalauncher.voice.PlanStepStatus.Completed }
-                "$done/${steps.size}"
-            } else {
-                stringResource(R.string.digital_assistant_working)
+        val shadow = Color(0xE6000000)
+        val top = Brush.verticalGradient(listOf(shadow, Color.Transparent), endY = f)
+        val bottom = Brush.verticalGradient(listOf(Color.Transparent, shadow), startY = size.height - f, endY = size.height)
+        val strip = Size(size.width, f)
+        onDrawWithContent {
+            drawContent()
+            if (f > 1f) {
+                drawRect(top, Offset.Zero, strip)
+                drawRect(bottom, Offset(0f, size.height - f), strip)
             }
         }
-        state.content.turnDurationMs != null && state.content.body.isNotBlank() ->
-            formatWorkDuration(state.content.turnDurationMs, secUnit, minUnit)
-        else -> stringResource(R.string.goose_quote_ready)
     }
-}
+
+@Composable
+private fun failureText(error: AssistantFailure): String =
+    when (error) {
+        AssistantFailure.LinuxMissing -> stringResource(R.string.settings_linux_not_installed)
+        AssistantFailure.LinuxStopped -> stringResource(R.string.home_widget_linux_stopped)
+        AssistantFailure.Failed -> stringResource(R.string.voice_failed)
+        is AssistantFailure.NoAnswer -> stringResource(R.string.voice_no_answer, error.agent)
+        is AssistantFailure.EmptyAnswer -> stringResource(R.string.voice_nothing_to_say, error.agent)
+        is AssistantFailure.TimedOut -> stringResource(R.string.digital_assistant_timeout, error.agent)
+        is AssistantFailure.Detail -> error.message
+    }

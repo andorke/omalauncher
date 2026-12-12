@@ -29,6 +29,7 @@
     <string name="digital_assistant_ready">تم</string>
     <string name="digital_assistant_no_agent">قم بإعداد وكيل صوتي في Omalauncher</string>
     <string name="digital_assistant_open_agents">فتح الوكلاء</string>
+    <string name="digital_assistant_timeout">لم يردّ %1$s في الوقت المحدد. أرسل سؤالك مرة أخرى.</string>
     <string name="digital_assistant_mic_denied">الميكروفون متوقف — اكتب طلبك بالأسفل</string>
     <string name="digital_assistant_device_control">التحكم بالشاشة</string>
     <string name="digital_assistant_you">أنت</string>

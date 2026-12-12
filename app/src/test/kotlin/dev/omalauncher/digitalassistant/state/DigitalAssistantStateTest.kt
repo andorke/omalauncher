@@ -15,6 +15,35 @@ class DigitalAssistantStateTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun outsideTouchKeepsTheSideDraftAndBackgroundWorkUntilReopened() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "outside.json")))
+        controller.onSystemActivate()
+        controller.onDockChanged(DockEdge.Right, 0.8f)
+        controller.requestTextInput(true)
+        controller.updateInputText("draft")
+        controller.requestTextInput(false)
+        assertTrue(controller.state.value.showsSidePocket)
+        controller.requestTextInput(true)
+        controller.onOutsideTouch()
+        controller.setMode(PresentationMode.Working)
+        with(controller.state.value) {
+            assertFalse(inputRequested)
+            assertFalse(showsSidePocket)
+            assertEquals(PresentationMode.Idle, presentationMode)
+            assertEquals("draft", inputText)
+            assertEquals(DockEdge.Right, dock)
+        }
+        controller.openSidePocket()
+        assertTrue(controller.state.value.showsSidePocket)
+        assertEquals(PresentationMode.Working, controller.state.value.presentationMode)
+        controller.onDockChanged(DockEdge.Bottom)
+        controller.onOutsideTouch()
+        assertTrue(controller.state.value.dismissRequested)
+        controller.onSystemActivate()
+        assertFalse(controller.state.value.dismissRequested)
+    }
+
+    @Test
     fun prefsStoreUpgradesCleanlyAndProtectsFutureSchemaVersions() {
         val file = File(tmp.root, AssistantPrefsStore.FILE_NAME)
         val store = AssistantPrefsStore(file)

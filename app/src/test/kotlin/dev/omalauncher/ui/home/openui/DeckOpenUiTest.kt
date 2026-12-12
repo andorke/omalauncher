@@ -918,6 +918,17 @@ class DeckOpenUiTest {
     }
 
     @Test
+    fun odometerOnlyRollsForChangedDigitsInAnExistingValue() {
+        assertFalse(canRollDigits("4 150 ₽", "4 150 ₽"))
+        assertTrue(canRollDigits("4 150 ₽", "3 890 ₽"))
+        assertTrue(canRollDigits("07:10", "08:00"))
+        assertFalse(canRollDigits("999", "1000"))
+        assertFalse(canRollDigits("42 kg", "43 kg"))
+        assertFalse(canRollDigits("4 ₽", "4 $"))
+        assertFalse(canRollDigits("—", "1"))
+    }
+
+    @Test
     fun lazyAnimatedFloatStaysIdleOnMountAndAnimatesOnMutation() {
         val clock = StepFrameClock()
         runBlocking(clock) {

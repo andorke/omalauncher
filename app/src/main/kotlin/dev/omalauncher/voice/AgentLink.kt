@@ -589,6 +589,8 @@ class ClaudeLink(
     }
 }
 
+private const val REQUEST_TIMEOUT_MS = 60_000L
+
 /** [jsonrpc]: whether messages carry the "jsonrpc" field (Codex leaves it out). */
 abstract class RpcLink(
     write: (String) -> Unit,
@@ -701,7 +703,7 @@ abstract class RpcLink(
     private fun send(message: JSONObject) = write((if (jsonrpc) message.put("jsonrpc", "2.0") else message).toString())
 }
 
-internal fun CodexLink.watchRequests(main: Handler, onTimeout: (String) -> Unit) {
+internal fun RpcLink.watchRequests(main: Handler, onTimeout: (String) -> Unit) {
     watchRequests(
         schedule = { delayMs, task ->
             main.postDelayed(task, delayMs)
@@ -749,12 +751,12 @@ class AcpLink(
         val fs = json("readTextFile" to false, "writeTextFile" to false)
         // Forms, for questions: without them Hermes asks as a permission request, its choices as "allow" options.
         val capabilities = json("fs" to fs, "terminal" to false, "elicitation" to json("form" to JSONObject()))
-        call("initialize", json("protocolVersion" to 1, "clientCapabilities" to capabilities)) { _, error ->
+        call("initialize", json("protocolVersion" to 1, "clientCapabilities" to capabilities), REQUEST_TIMEOUT_MS) { _, error ->
             if (error != null) return@call listOf(LinkEvent.Failed(reason(error)))
             val id = session
             if (id != null) {
                 loading = true
-                call("session/load", json("sessionId" to id, "cwd" to cwd, "mcpServers" to acpMcpServers())) { result, e -> loaded(result, e) }
+                call("session/load", json("sessionId" to id, "cwd" to cwd, "mcpServers" to acpMcpServers()), REQUEST_TIMEOUT_MS) { result, e -> loaded(result, e) }
             } else {
                 newSession()
             }
@@ -789,7 +791,7 @@ class AcpLink(
     }
 
     private fun newSession() {
-        call("session/new", json("cwd" to cwd, "mcpServers" to acpMcpServers())) { result, error ->
+        call("session/new", json("cwd" to cwd, "mcpServers" to acpMcpServers()), REQUEST_TIMEOUT_MS) { result, error ->
             val id = result?.optString("sessionId")?.takeIf { it.isNotEmpty() }
             if (id == null) return@call listOf(LinkEvent.Failed(error?.let(::reason).orEmpty()))
             session = id
@@ -1411,8 +1413,6 @@ class CodexLink(
         }
 
     companion object {
-        private const val REQUEST_TIMEOUT_MS = 60_000L
-
         /** The command inside Codex's shell wrapper: `/bin/bash -lc 'ls -la'` is `ls -la`. */
         fun unwrap(command: String): String {
             val m = Regex("^(?:\\S*/)?(?:ba|z)?sh -l?c (.+)$", RegexOption.DOT_MATCHES_ALL).find(command.trim()) ?: return command.trim()

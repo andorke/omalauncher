@@ -34,6 +34,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
@@ -327,6 +328,10 @@ internal fun rememberLazyAnimatedDp(
     return anim.value
 }
 
+internal fun canRollDigits(previous: String, next: String): Boolean =
+    previous != next && next.length <= 12 && previous.length == next.length &&
+        next.indices.all { i -> !next[i].isLetter() && (next[i] == previous[i] || (next[i].isDigit() && previous[i].isDigit())) }
+
 @Composable
 internal fun OpenUiOdometerText(
     text: String,
@@ -336,21 +341,25 @@ internal fun OpenUiOdometerText(
 ) {
     val reduced = LocalOpenUiReducedMotion.current
     val tabular = style.copy(fontFeatureSettings = "tnum")
-    val initial = remember { text }
-    val numeric = text.length <= 12 && text.any(Char::isDigit) && text.none(Char::isLetter)
-    if (reduced || !numeric || initial.length != text.length ||
+    var settled by remember { mutableStateOf(text) }
+    if (reduced || !canRollDigits(settled, text) ||
         androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     ) {
+        if (settled != text) SideEffect { settled = text }
         BasicText(text, modifier, style = tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
+    val state = remember { MutableTransitionState(settled) }
+    state.targetState = text
+    val transition = rememberTransition(state, label = "priceDigits")
+    if (state.isIdle && state.currentState == text) SideEffect { settled = text }
     Row(modifier.clearAndSetSemantics { contentDescription = text }) {
         text.forEachIndexed { index, symbol ->
-            if (!symbol.isDigit() || !initial[index].isDigit()) {
+            if (!symbol.isDigit()) {
                 BasicText(symbol.toString(), style = tabular, maxLines = 1)
             } else {
-                AnimatedContent(
-                    targetState = symbol,
+                transition.AnimatedContent(
+                    contentKey = { it[index] },
                     transitionSpec = {
                         val dir = if (direction >= 0) 1 else -1
                         ContentTransform(
@@ -361,9 +370,8 @@ internal fun OpenUiOdometerText(
                             sizeTransform = null,
                         )
                     },
-                    label = "priceDigit",
-                ) { digit ->
-                    BasicText(digit.toString(), style = tabular, maxLines = 1)
+                ) { value ->
+                    BasicText(value[index].toString(), style = tabular, maxLines = 1)
                 }
             }
         }

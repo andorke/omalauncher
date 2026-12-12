@@ -313,14 +313,26 @@ internal fun DeckOpenUiBubble(
             reduced = reducedMotion,
             spec = DeckOpenUiMotion.effectsStandard(false),
         )
-    val changeGlow = remember(interaction) { androidx.compose.animation.core.Animatable(0f) }
-    var previousRevision by remember(interaction) { mutableStateOf(interaction.revision) }
-    LaunchedEffect(interaction.revision, reducedMotion) {
-        if (previousRevision == interaction.revision) return@LaunchedEffect
-        previousRevision = interaction.revision
-        if (!reducedMotion && !isStreaming) {
-            changeGlow.snapTo(0.52f)
-            changeGlow.animateTo(0f, androidx.compose.animation.core.tween(340))
+    val revision = interaction.revision
+    var lastRevision by remember(interaction) { mutableStateOf(revision) }
+    val glow = if (revision == lastRevision) {
+        Modifier
+    } else if (reducedMotion || isStreaming) {
+        SideEffect { lastRevision = revision }
+        Modifier
+    } else {
+        val strength = remember(revision) { androidx.compose.animation.core.Animatable(0.52f) }
+        LaunchedEffect(strength) {
+            strength.animateTo(0f, androidx.compose.animation.core.tween(340))
+            lastRevision = revision
+        }
+        Modifier.drawWithCache {
+            val outline = bubbleShape.createOutline(size, layoutDirection, this)
+            val stroke = Stroke(2.dp.toPx())
+            onDrawWithContent {
+                drawContent()
+                drawOutline(outline, scheme.primary, alpha = strength.value, style = stroke)
+            }
         }
     }
 
@@ -372,15 +384,7 @@ internal fun DeckOpenUiBubble(
                 border = BorderStroke(1.dp, borderColor),
             ) {
                 Column(
-                    modifier = Modifier.drawWithCache {
-                        val outline = bubbleShape.createOutline(size, layoutDirection, this)
-                        val stroke = Stroke(2.dp.toPx())
-                        onDrawWithContent {
-                            drawContent()
-                            val glow = changeGlow.value
-                            if (glow > 0f) drawOutline(outline, scheme.primary, alpha = glow, style = stroke)
-                        }
-                    }.padding(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = glow.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     if (showFallback) {

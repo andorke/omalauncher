@@ -29,6 +29,7 @@
     <string name="digital_assistant_ready">xong</string>
     <string name="digital_assistant_no_agent">hãy cài đặt tác nhân giọng nói trong Omalauncher</string>
     <string name="digital_assistant_open_agents">mở tác nhân</string>
+    <string name="digital_assistant_timeout">%1$s không phản hồi kịp thời. Hãy gửi lại câu hỏi.</string>
     <string name="digital_assistant_mic_denied">mic đang tắt — nhập yêu cầu bên dưới</string>
     <string name="digital_assistant_device_control">đang điều khiển màn hình</string>
     <string name="digital_assistant_you">bạn</string>

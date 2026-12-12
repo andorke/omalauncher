@@ -129,10 +129,12 @@ class AgentConnectionFactory(
             attachReaders(started)
         }
 
-        (link as? CodexLink)?.watchRequests(main) { method ->
+        (link as? RpcLink)?.watchRequests(main) { method ->
             connectionFailed(processRef.get(), "$method timed out")
         }
-        val opening = runCatching { link.open(resume) }.getOrDefault(emptyList())
+        val opening = runCatching { link.open(resume) }.getOrElse {
+            listOf(LinkEvent.Failed(it.message ?: "agent initialization failed"))
+        }
         if (resume != null && promptChanged) {
             runCatching { link.markPromptUpdated() }
         }
@@ -141,7 +143,9 @@ class AgentConnectionFactory(
 
         return object : AgentSessionHandle {
             override fun sendPrompt(text: String) {
-                runCatching { link.prompt(text) }.onFailure { Log.w(TAG, "prompt failed for $bin", it) }
+                runCatching { link.prompt(text) }.onFailure {
+                    connectionFailed(processRef.get(), it.message ?: "agent input failed")
+                }
             }
 
             override fun sendAnswer(

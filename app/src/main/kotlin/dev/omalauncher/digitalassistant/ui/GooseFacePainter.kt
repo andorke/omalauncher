@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
+import dev.omalauncher.digitalassistant.physics.NeckPose
 import dev.omalauncher.digitalassistant.physics.PerimeterSample
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
 import dev.omalauncher.digitalassistant.state.PresentationMode
@@ -285,6 +286,7 @@ object GooseFacePainter {
         midLagY: Float,
         honkStrength: Float,
         scratch: LedDotScratch,
+        neckPose: NeckPose = NeckPose.Rest,
         worldRotRad: Float = 0f,
         edgeInsetPx: Float = 0f,
     ) {
@@ -300,9 +302,12 @@ object GooseFacePainter {
             inBlackBg = inBlackBg,
         )
 
-        val hx = headX + choreo.headDx
-        val hy = headY + choreo.headDy
-        val rotRad = worldRotRad + choreo.pitchRad * dir
+        val range = if (compact) 0.48f else ((root.y - headY) / (cell * 26f)).coerceIn(0.35f, 1f)
+        val reach = choreo.headDx * dir / cell + neckPose.reach * range
+        val drop = choreo.headDy / cell + neckPose.drop * range
+        val hx = headX + reach.coerceIn(-3.4f, MAX_FORWARD_HEAD_EXCURSION_CELLS) * dir * cell
+        val hy = headY + drop.coerceAtLeast(-2.2f) * cell
+        val rotRad = worldRotRad + (choreo.pitchRad + neckPose.pitch * range) * dir
         val cosR = cos(rotRad)
         val sinR = sin(rotRad)
 
@@ -350,7 +355,9 @@ object GooseFacePainter {
                 p3 = cp[3],
                 cell = cell,
                 startFromHeadPx = if (bottom) cell * 0.85f else 0f,
-                stretchNorm = 0f,
+                pose = neckPose,
+                wall = root.wall,
+                motionScale = range,
             )
         }
 

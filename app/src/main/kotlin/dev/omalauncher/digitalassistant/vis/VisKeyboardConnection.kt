@@ -36,7 +36,7 @@ internal fun VisKeyboardConnection(
     hide: () -> Unit,
     hidden: () -> Boolean,
     hideTimeoutMillis: Long = VisKeyboardPolicy.HIDE_TIMEOUT_MILLIS,
-) {
+): Boolean {
     var connected by remember { mutableStateOf(false) }
     val currentConnect by rememberUpdatedState(connect)
     DisposableEffect(Unit) {
@@ -57,4 +57,5 @@ internal fun VisKeyboardConnection(
             connected = false
         }
     }
+    return requested || connected
 }

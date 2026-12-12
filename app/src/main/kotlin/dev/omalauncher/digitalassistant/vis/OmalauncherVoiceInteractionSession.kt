@@ -29,12 +29,9 @@ import dev.omalauncher.R
 import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
 import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.state.ActivationTrigger
-import dev.omalauncher.digitalassistant.state.DockEdge
-import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.ui.GooseAssistantStage
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.voice.Speech
-import kotlinx.coroutines.flow.MutableStateFlow
 
 internal class OmalauncherVoiceInteractionSession(
     context: Context,
@@ -44,7 +41,6 @@ internal class OmalauncherVoiceInteractionSession(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val screenContext = ScreenContextCapture()
     private val touchRegion = VisTouchRegion(::onTouchRegionChanged)
-    private val dismissRequestSeq = MutableStateFlow(0L)
     private var composeHost: VisComposeHost? = null
     private var bridge: AssistantAgentBridge? = null
 
@@ -105,7 +101,6 @@ internal class OmalauncherVoiceInteractionSession(
                 controller = controller,
                 runtime = runtime,
                 touchRegion = touchRegion,
-                dismissRequestSeq = dismissRequestSeq,
                 cornerRadiiProvider = ::currentCornerRadii,
                 onConnectKeyboard = ::setKeyboardFocus,
                 onHideKeyboard = ::hideKeyboard,
@@ -113,6 +108,7 @@ internal class OmalauncherVoiceInteractionSession(
                 onAskPrompt = activeBridge::submitPrompt,
                 onStartListening = activeBridge::startVoiceCapture,
                 onStopAction = activeBridge::stopActiveTurn,
+                onStopListening = { activeBridge.stopListening() },
                 onApprove = activeBridge::answerApproval,
                 onChoiceSelected = activeBridge::selectChoice,
                 onSendQueuedNow = activeBridge::sendQueuedNow,
@@ -266,15 +262,10 @@ internal class OmalauncherVoiceInteractionSession(
         WindowCompat.setDecorFitsSystemWindows(hostWindow, false)
         hostWindow.decorView.setOnTouchListener(
             outsideTouchListener {
-                val cur = controller.state.value
-                when {
-                    cur.inputRequested -> {
-                        controller.requestTextInput(false)
-                        hideKeyboard()
-                    }
-                    cur.dock == DockEdge.Bottom && cur.mode != PresentationMode.Approval -> {
-                        dismissRequestSeq.value = dismissRequestSeq.value + 1L
-                    }
+                val state = controller.state.value
+                if (windowShown && (state.showsBottomBlackSpace || state.showsSidePocket)) {
+                    controller.onOutsideTouch()
+                    bridge?.stopListening()
                 }
             },
         )
@@ -283,11 +274,10 @@ internal class OmalauncherVoiceInteractionSession(
     private fun onTouchRegionChanged(
         hasRegion: Boolean,
         focusable: Boolean,
-        watchOutsideTouch: Boolean,
     ) {
         if (!windowShown) return
         val hostWindow = hostWindow() ?: return
-        val flags = VisTouchPolicy.sessionWindowFlags(hasRegion, focusable, watchOutsideTouch)
+        val flags = VisTouchPolicy.sessionWindowFlags(hasRegion, focusable)
         val mask = VisTouchPolicy.SESSION_WINDOW_FLAGS
         if ((hostWindow.attributes.flags and mask) != flags) hostWindow.setFlags(flags, mask)
         composeHost?.requestLayout()
@@ -296,12 +286,10 @@ internal class OmalauncherVoiceInteractionSession(
     private fun setKeyboardFocus(focusable: Boolean) {
         if (!windowShown) return
         val hostWindow = hostWindow() ?: return
-        val watchOutside = controller.state.value.dock == DockEdge.Bottom
         hostWindow.setFlags(
             VisTouchPolicy.sessionWindowFlags(
                 hasRegion = true,
                 focusable = focusable,
-                watchOutsideTouch = watchOutside,
             ),
             VisTouchPolicy.SESSION_WINDOW_FLAGS,
         )

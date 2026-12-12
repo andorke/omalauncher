@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.MainThread
+import androidx.annotation.WorkerThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -172,20 +173,28 @@ class VoiceSession(
     ) {
         attaching++
         scope.launch {
-            val file =
-                withContext(Dispatchers.IO) {
-                    pictures.dir.listFiles()?.sortedBy { it.lastModified() }?.dropLast(MAX_PICTURES - 1)?.forEach { it.delete() }
-                    pictures.save(uri, mime).also { Reference.reachabilityFence(keep) }
-                }
+            val picture = withContext(Dispatchers.IO) {
+                savePicture(uri, mime).also { Reference.reachabilityFence(keep) }
+            }
             attaching--
-            val guest = file?.let(pictures::guestPath)
-            if (file == null || guest == null) {
-                file?.delete()
+            if (picture == null) {
                 notice = str(R.string.voice_attach_failed)
                 return@launch
             }
-            attached += Attachment.Picture(file, guest)
+            attached += picture
         }
+    }
+
+    @WorkerThread
+    internal fun savePicture(uri: Uri, mime: String?): Attachment.Picture? {
+        pictures.dir.listFiles()?.sortedBy { it.lastModified() }?.dropLast(MAX_PICTURES - 1)?.forEach { it.delete() }
+        val file = pictures.save(uri, mime) ?: return null
+        val guest = pictures.guestPath(file)
+        if (guest == null) {
+            file.delete()
+            return null
+        }
+        return Attachment.Picture(file, guest)
     }
 
     fun attachText(text: String) {
@@ -508,9 +517,33 @@ class VoiceSession(
         tryAsk(text)
     }
 
-    internal fun tryAsk(text: String): Boolean {
+    internal class AssistantTarget(val tab: AgentTab) {
+        private val epoch = tab.chat.epoch
+        private val approval = tab.approvals.firstOrNull()
+
+        fun isCurrent(hub: AgentHub): Boolean =
+            hub.activeTab === tab && tab.chat.epoch == epoch && tab.approvals.firstOrNull() === approval
+
+        fun resolve(hub: AgentHub, installed: List<Agent>): Agent? {
+            if (!isCurrent(hub)) return null
+            return installed.firstOrNull { it.bin == tab.bin }
+        }
+    }
+
+    internal fun tryAsk(
+        text: String,
+        target: AssistantTarget? = null,
+        screen: List<Attachment> = emptyList(),
+    ): Boolean {
         val said = text.trim()
-        if (said.isEmpty() && (attached.isEmpty() || approvals.isNotEmpty())) return false
+        if (said.isEmpty() && (target != null || attached.isEmpty() || approvals.isNotEmpty())) return false
+        if (target != null) {
+            val selected = target.resolve(hub ?: return false, voiceAgents) ?: return false
+            if (agent != selected) {
+                buffer = ""
+                agent = selected
+            }
+        }
         val currentAgent = agent ?: return false
         notice = null
         hushed = false
@@ -538,7 +571,7 @@ class VoiceSession(
                 return true
             }
             if (turns == 0) since = System.currentTimeMillis()
-            val parts = attached.toList()
+            val parts = if (target == null) attached.toList() else screen
             val extra =
                 parts.map { a ->
                     when (a) {
@@ -558,7 +591,7 @@ class VoiceSession(
             if (accepted) {
                 sent++
                 toldTyping = typing
-                attached.clear()
+                if (target == null) attached.clear()
                 about?.let { aboutSent = it }
                 about = null
             }
@@ -919,7 +952,7 @@ class VoiceSession(
             }
         process = p
         to = p
-        (l as? CodexLink)?.watchRequests(main) { method ->
+        (l as? RpcLink)?.watchRequests(main) { method ->
             if (process === p) events(listOf(LinkEvent.Failed("$method timed out")))
         }
         val opening = l.open(session)

@@ -5,11 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,7 +41,7 @@ import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.ModelStage
 
 @Composable
-internal fun DeckModelPicker(hub: AgentHub, tab: AgentTab, modifier: Modifier = Modifier) {
+internal fun DeckModelPicker(hub: AgentHub, tab: AgentTab) {
     val model = tab.model ?: return
     val menu = tab.modelMenu
     val change = tab.modelChange
@@ -60,22 +62,27 @@ internal fun DeckModelPicker(hub: AgentHub, tab: AgentTab, modifier: Modifier = 
     val pendingName = menu?.options?.firstOrNull { it.id == change?.id }?.name
     val currentLabel = if (pendingName == null) model else stringResource(R.string.priliv_switch, model, pendingName)
     val description = stringResource(status)
-    Box(modifier.widthIn(max = 192.dp)) {
+    Box(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.clip(CircleShape).semantics { if (change != null) stateDescription = description }
+            Modifier.clip(RoundedCornerShape(12.dp)).semantics { if (change != null) stateDescription = description }
                 .background(scheme.onSurface.copy(alpha = 0.075f))
                 .then(if (menu != null) Modifier.clickable(role = Role.Button, onClickLabel = label) { expanded = true } else Modifier)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BasicText(
-                text = currentLabel,
-                modifier = Modifier.weight(1f, fill = false),
-                style = Mono.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 14.sp, color = tint),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(Modifier.weight(1f)) {
+                BasicText(
+                    description,
+                    style = MaterialTheme.typography.labelSmall.copy(color = if (failed) tint else scheme.onSurfaceVariant),
+                )
+                BasicText(
+                    text = currentLabel,
+                    style = Mono.copy(fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 17.sp, color = tint),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (menu != null) {
                 if (change != null) Box(Modifier.size(5.dp).background(tint, CircleShape))
                 ChevronDownGlyph(color = tint, flipped = expanded)

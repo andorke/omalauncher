@@ -228,6 +228,24 @@ class VirtualDisplayContractTest {
         }
 
     @Test
+    fun observationRefreshesAnUnwatchedDisplayAndKeepsTheLastStillFrame() =
+        runBlocking {
+            val next = AtomicReference<String?>("clock")
+            val engine =
+                FramePumpEngine(
+                    readerProvider = { "reader" },
+                    captureFrame = { next.getAndSet(null) },
+                    scope = this,
+                    pauseWhenUnwatched = true,
+                )
+            assertEquals("clock", engine.latest())
+            next.set("stopwatch")
+            assertEquals("stopwatch", engine.latest())
+            assertEquals("stopwatch", engine.latest())
+            assertEquals("stopwatch", engine.frames.value)
+        }
+
+    @Test
     fun framePumpStopPreventsInFlightCaptureFromRepopulatingFrames() =
         runBlocking {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

@@ -220,6 +220,40 @@ class AgentLinkTest {
         assertEquals(listOf(LinkEvent.Text("I created it.")), chunk("I created it."))
     }
 
+    @Test fun acpStartupDeadlineReleasesQueuedQuestionsButNeverExpiresAnActiveTurn() {
+        for (resume in listOf(null, "prior")) {
+            val link = AcpLink(write, "agy --acp")
+            val deadlines = RequestDeadlines(link)
+            link.open(resume)
+            link.prompt("queued")
+            assertEquals(1, deadlines.pending.size)
+            link.read("""{"id":1,"result":{}}""")
+            deadlines.expire()
+            assertEquals(listOf(if (resume == null) "session/new" else "session/load"), deadlines.timedOut)
+            assertTrue(link.read("""{"id":2,"result":{"sessionId":"late"}}""").isEmpty())
+            assertFalse(written.any { it.getString("method") == "session/prompt" })
+        }
+        val link = AcpLink(write, "agy --acp")
+        val deadlines = RequestDeadlines(link)
+        link.open(null)
+        link.prompt("long running")
+        link.read("""{"id":1,"result":{}}""")
+        link.read("""{"id":2,"result":{"sessionId":"ok"}}""")
+        assertTrue(deadlines.pending.isEmpty())
+        assertEquals("session/prompt", written.last().getString("method"))
+    }
+
+    @Test fun acpInitializeCanTimeOutOrBeClosed() {
+        val link = AcpLink(write, "agy --acp")
+        val deadlines = RequestDeadlines(link)
+        link.open(null)
+        deadlines.expire()
+        assertEquals(listOf("initialize"), deadlines.timedOut)
+        link.open(null)
+        link.stopPendingRequests()
+        assertTrue(deadlines.pending.isEmpty())
+    }
+
     @Test fun acpResumesOrStartsOver() {
         val link = AcpLink(write, "grok agent stdio")
         link.open("old")

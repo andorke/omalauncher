@@ -277,7 +277,11 @@ class AgentStore(
     fun load() {
         preferred = runCatching { preferredFile.readText().trim() }.getOrNull()
         refresh()
+        loaded = true
     }
+
+    var loaded by mutableStateOf(false)
+        private set
 
     var installed by mutableStateOf<List<Agent>>(emptyList())
         private set

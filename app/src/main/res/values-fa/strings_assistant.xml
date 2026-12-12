@@ -29,6 +29,7 @@
     <string name="digital_assistant_ready">انجام شد</string>
     <string name="digital_assistant_no_agent">یک عامل صوتی در Omalauncher تنظیم کنید</string>
     <string name="digital_assistant_open_agents">باز کردن عامل‌ها</string>
+    <string name="digital_assistant_timeout">%1$s به‌موقع پاسخ نداد. پرسش خود را دوباره بفرستید.</string>
     <string name="digital_assistant_mic_denied">میکروفون خاموش است — درخواستت را پایین بنویس</string>
     <string name="digital_assistant_device_control">کنترل صفحه</string>
     <string name="digital_assistant_you">شما</string>

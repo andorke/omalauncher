@@ -1,10 +1,13 @@
 package dev.omalauncher.digitalassistant.bridge
 
+import dev.omalauncher.digitalassistant.state.AssistantFailure
 import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
 import dev.omalauncher.system.devicecontrol.overlay.OverlayHostPlanner
+import dev.omalauncher.ui.home.GooseState
+import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.VoiceSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +16,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DigitalAssistantBridgeTest {
+    @Test
+    fun editingDictationKeepsTheDraftAndOnlyAppendsRecognizedWords() {
+        assertEquals("набросок  ", AssistantBridgeMapper.editDictation("набросок  ", " "))
+        assertEquals("подготовь встречу", AssistantBridgeMapper.editDictation("подготовь ", " встречу "))
+        assertEquals("встреча", AssistantBridgeMapper.editDictation("", "встреча"))
+    }
+
+    @Test
+    fun terminalFailureBelongsToTheCurrentTurnEvenWithAnOlderReply() {
+        val tab = AgentTab("agy", "agy", "ACP", "/root")
+        tab.chat.onUserPrompt("first")
+        tab.chat.onText("one")
+        tab.chat.onDone(null, false)
+        tab.gooseState = GooseState.Done
+        assertEquals(null, AssistantBridgeMapper.failureFor(tab))
+        tab.chat.onUserPrompt("second")
+        tab.chat.onDone(null, false)
+        assertEquals(AssistantFailure.EmptyAnswer("agy"), AssistantBridgeMapper.failureFor(tab))
+        tab.chat.onUserPrompt("third")
+        tab.chat.onFailed("session/load timed out")
+        tab.gooseState = GooseState.Failed
+        assertEquals(AssistantFailure.TimedOut("agy"), AssistantBridgeMapper.failureFor(tab))
+        tab.chat.onUserPrompt("fourth")
+        tab.chat.onDone("rejected", false)
+        assertEquals(AssistantFailure.Detail("rejected"), AssistantBridgeMapper.failureFor(tab))
+        tab.chat.onUserPrompt("fifth")
+        tab.chat.onText("five")
+        tab.chat.onDone(null, false)
+        tab.gooseState = GooseState.Done
+        assertEquals(null, AssistantBridgeMapper.failureFor(tab))
+    }
+
     @Test
     fun bridgeMapperResolvesModesAcrossAgentPhases() {
         assertEquals(
@@ -46,14 +81,25 @@ class DigitalAssistantBridgeTest {
     }
 
     @Test
-    fun bridgeMapperSplitsKaraokeWordsAndExtractsCodeBlock() {
+    fun readingKeepsTheSidePanelOpenAfterSpeechWithoutReopeningACollapsedPanel() {
+        fun after(mode: PresentationMode, history: Boolean) = AssistantBridgeMapper.modeFor(
+            VoiceSession.Phase.Idle, false, false, false, false, false, mode, history,
+        )
+        assertEquals(PresentationMode.Dialog, after(PresentationMode.Speaking, true))
+        assertEquals(PresentationMode.Dialog, after(PresentationMode.Working, true))
+        assertEquals(PresentationMode.Dialog, after(PresentationMode.Dialog, true))
+        assertEquals(PresentationMode.Idle, after(PresentationMode.Idle, true))
+        assertEquals(PresentationMode.Idle, after(PresentationMode.Listening, false))
+    }
+
+    @Test
+    fun bridgeMapperExtractsCodeBlock() {
         val md = "Готово:\n```kotlin\nval x = 1\nval y = 2\n```"
         val block = AssistantBridgeMapper.extractCodeBlock(md)
         assertNotNull(block)
         assertEquals("kotlin", block!!.title)
         assertEquals(listOf("val x = 1", "val y = 2"), block.lines)
         assertEquals("Готово:", AssistantBridgeMapper.stripCodeBlocks(md))
-        assertEquals(listOf("Тесты", "42/42", "зелёные"), AssistantBridgeMapper.splitSpokenWords("  Тесты   42/42 зелёные "))
     }
 
     @Test

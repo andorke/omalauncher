@@ -8,13 +8,43 @@ internal object PrilivMotion {
 
     data class BottomPose(val headX: Float, val lift: Float, val cell: Float, val rootX: Float)
 
-    fun bottomPose(bodyDp: Float, badgeBottomDp: Float, keyboard: Boolean): BottomPose {
-        if (keyboard) return BottomPose(40f, 35f, 2.85f, 24f)
-        val room = (bodyDp - 49f).coerceIn(0f, badgeBottomDp)
+    data class KeyboardFrame(val offsetPx: Int, val progress: Float) {
+        fun blend(rest: Float, typing: Float) = rest + (typing - rest) * progress
+    }
+
+    fun keyboardFrame(bottom: Int, source: Int, target: Int, navigation: Int): KeyboardFrame {
+        val lift = (bottom - navigation).coerceAtLeast(0)
+        val travel = (maxOf(source, target, bottom) - navigation).coerceAtLeast(1)
+        return KeyboardFrame(-lift, lift.toFloat() / travel)
+    }
+
+    fun sideCenter(
+        fraction: Float,
+        available: Float,
+        keyboard: Float,
+        top: Float,
+        bottom: Float,
+        panelHeight: Float,
+        density: Float,
+    ): Float {
+        val margin = maxOf(90f * density, panelHeight * 0.5f + 8f * density)
+        val minY = top + margin
+        val maxY = available - bottom - margin
+        if (minY > maxY) return (top + available - bottom) * 0.5f
+        return (fraction * (available + keyboard)).coerceIn(minY, maxY)
+    }
+
+    fun bottomPose(bodyDp: Float, actionsBottomDp: Float, keyboard: KeyboardFrame): BottomPose {
+        val room = (bodyDp - 23f).coerceIn(0f, actionsBottomDp)
         val fullness = smooth((room - 75f) / 126f)
         val cell = 3.65f + 1.15f * fullness
         val lift = (room - 7.8f * cell - 11f).coerceAtLeast(0f)
-        return BottomPose(41f - 3f * fullness, lift, cell, 30f + 7f * fullness)
+        return BottomPose(
+            keyboard.blend(41f - 3f * fullness, 40f),
+            keyboard.blend(lift, 35f),
+            keyboard.blend(cell, 2.85f),
+            keyboard.blend(30f + 7f * fullness, 24f),
+        )
     }
 
     fun progress(age: Float) = smooth((age - 0.045f) / 0.335f)

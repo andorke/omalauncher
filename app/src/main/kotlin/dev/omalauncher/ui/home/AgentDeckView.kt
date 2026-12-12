@@ -185,6 +185,7 @@ import dev.omalauncher.ui.home.openui.OpenUiRevealRegistry
 import dev.omalauncher.ui.home.openui.OpenUiSessionPool
 import dev.omalauncher.ui.home.openui.isSystemReducedMotion
 import dev.omalauncher.ui.home.openui.openUiPressable
+import dev.omalauncher.ui.home.openui.rememberLazyAnimatedFloatState
 import dev.omalauncher.voice.AgentChatProjection
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
@@ -930,10 +931,11 @@ fun AgentDeckView(
                                 .height(DECK_TOP_FADE_HEIGHT)
                                 .background(
                                     Brush.verticalGradient(
-                                        0f to deckFill,
-                                        0.60f to deckFill,
-                                        0.78f to deckFill.copy(alpha = 0.86f),
-                                        1f to Color.Transparent,
+                                        0f to deckFill.copy(alpha = 0.97f),
+                                        0.20f to deckFill.copy(alpha = 0.78f),
+                                        0.44f to deckFill.copy(alpha = 0.44f),
+                                        0.75f to deckFill.copy(alpha = 0.10f),
+                                        1f to deckFill.copy(alpha = 0f),
                                     ),
                                 ),
                         )
@@ -1229,9 +1231,8 @@ fun AgentDeckView(
                     modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 42.dp, start = 8.dp).zIndex(6f),
                 ) {
                     AgentPickerPopover(
-                        tabs = hub.tabs,
+                        hub = hub,
                         active = active,
-                        activeBin = active.bin,
                         styleStore = runtime.style,
                         is3d = is3d,
                         approvalMode = hub.approvalMode,
@@ -1950,36 +1951,34 @@ private fun FloatingDeckOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(
-                        Modifier
-                            .height(if (tab.model == null) 28.dp else 22.dp)
-                            .clip(CircleShape)
-                            .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
-                            .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
-                            .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
-                        BasicText(
-                            tab.label.uppercase(),
-                            Modifier.weight(1f, fill = false),
-                            style =
-                                Display.copy(
-                                    color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
-                                    fontSize = 11.sp,
-                                ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        ChevronDownGlyph(
-                            color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
-                            flipped = popover == DeckPopover.AgentPicker,
-                        )
-                    }
-                    DeckModelPicker(runtime.agentHub, tab)
+                Row(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .height(28.dp)
+                        .clip(CircleShape)
+                        .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
+                        .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
+                        .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
+                    BasicText(
+                        tab.label.uppercase(),
+                        Modifier.weight(1f, fill = false),
+                        style =
+                            Display.copy(
+                                color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
+                                fontSize = 11.sp,
+                            ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    ChevronDownGlyph(
+                        color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
+                        flipped = popover == DeckPopover.AgentPicker,
+                    )
                 }
 
                 val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
@@ -2342,9 +2341,8 @@ private fun resolveMascotBanner(
 
 @Composable
 private fun AgentPickerPopover(
-    tabs: List<AgentTab>,
+    hub: AgentHub,
     active: AgentTab,
-    activeBin: String,
     styleStore: StyleStore,
     is3d: Boolean,
     approvalMode: ApprovalMode,
@@ -2368,8 +2366,8 @@ private fun AgentPickerPopover(
             Modifier.verticalScroll(rememberScrollState()).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            for (t in tabs) {
-                val selected = t.bin == activeBin
+            for (t in hub.tabs) {
+                val selected = t.bin == active.bin
                 val live = t.phase != VoiceSession.Phase.Off
                 val badge = AgentUsageTracker.formatCompactBadge(t.usageState)
                 Row(
@@ -2411,6 +2409,7 @@ private fun AgentPickerPopover(
                     }
                 }
             }
+            DeckModelPicker(hub, active)
             Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
             Row(
                 Modifier
@@ -3741,6 +3740,12 @@ private fun CleanConversation(
         }
         }
 
+        DeckBottomFade(
+            scrollController = scrollController,
+            imeOverlapPx = imeOverlapPx,
+            reducedMotion = reducedMotion,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
         androidx.compose.animation.AnimatedVisibility(
             visible = showJumpButton,
             enter = fadeIn(DeckOpenUiMotion.effectsFast(reduced)) + scaleIn(DeckOpenUiMotion.spatialSnappy(reduced), initialScale = 0.86f),
@@ -3776,6 +3781,36 @@ private fun CleanConversation(
             }
         }
     }
+}
+
+@Composable
+private fun DeckBottomFade(
+    scrollController: DeckScrollController,
+    imeOverlapPx: () -> Int,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val fill = LocalNothingSurfaceColors.current.deckFill
+    val opacity = animateFloatAsState(
+        targetValue = if (scrollController.canScrollTowardBottom) 1f else 0f,
+        animationSpec = DeckOpenUiMotion.effectsFast(reducedMotion),
+        label = "deckBottomFade",
+    )
+    Spacer(
+        modifier.fillMaxWidth().height(40.dp)
+            .graphicsLayer {
+                translationY = -imeOverlapPx().coerceAtLeast(0).toFloat()
+                alpha = opacity.value
+            }
+            .background(
+                Brush.verticalGradient(
+                    0f to fill.copy(alpha = 0f),
+                    0.38f to fill.copy(alpha = 0.20f),
+                    0.76f to fill.copy(alpha = 0.84f),
+                    1f to lerp(fill.copy(alpha = 1f), Color.Black, 0.10f),
+                ),
+            ),
+    )
 }
 
 @Composable
@@ -4201,13 +4236,9 @@ private fun Modifier.deckMessageEntry(
     key: String,
     animate: Boolean,
 ): Modifier {
-    val progress = remember(key) { Animatable(if (animate) 0f else 1f) }
-    LaunchedEffect(key, animate) {
-        if (animate && progress.value < 1f) {
-            progress.animateTo(1f, MotionSpecs.MessagePopSpring)
-        } else if (progress.value < 1f) {
-            progress.snapTo(1f)
-        }
+    val progress = remember(key) { if (animate) Animatable(0f) else null } ?: return this
+    LaunchedEffect(progress) {
+        progress.animateTo(1f, MotionSpecs.MessagePopSpring)
     }
     return graphicsLayer {
         val p = progress.value.coerceIn(0f, 1.04f)
@@ -4222,12 +4253,13 @@ private fun Modifier.deckMessageEntry(
 }
 
 @Composable
-private fun DeckUserBubble(
+internal fun DeckUserBubble(
     item: DeckFeedItem.UserTurn,
     resolveImageFile: (String) -> File?,
     onExpandGallery: (List<DeckImageItem>, Int) -> Unit,
     onMessageLongPress: (Message) -> Unit,
     modifier: Modifier = Modifier,
+    fillWidth: Boolean = true,
 ) {
     val surfaces = LocalNothingSurfaceColors.current
     val fill = surfaces.userBubbleFill
@@ -4250,7 +4282,7 @@ private fun DeckUserBubble(
     }
 
     Row(
-        modifier.fillMaxWidth(),
+        if (fillWidth) modifier.fillMaxWidth() else modifier,
         horizontalArrangement = Arrangement.End,
     ) {
         Column(
@@ -4361,10 +4393,10 @@ private fun DeckOpenUiFeedCard(
         )
         val label = stringResource(if (pinned) R.string.priliv_unpin else R.string.priliv_pin)
         val ink = if (pinned) surfaces.signal else MaterialTheme.colorScheme.onSurfaceVariant
-        val turn by animateFloatAsState(
-            if (pinned) 0f else 32f,
-            DeckOpenUiMotion.spatialSnappy(LocalOpenUiReducedMotion.current),
-            label = "pin",
+        val turn by rememberLazyAnimatedFloatState(
+            target = if (pinned) 0f else 32f,
+            reduced = LocalOpenUiReducedMotion.current,
+            spec = DeckOpenUiMotion.spatialSnappy(false),
         )
         Canvas(
             Modifier.size(40.dp).clip(CircleShape)
@@ -4443,14 +4475,15 @@ private fun DeckAssistantBubble(
                     Surface(
                         modifier =
                             Modifier
-                                .fillMaxWidth()
+                                .widthIn(max = 324.dp)
                                 .bubbleLongPress("${message.id}-md-$idx", onLongPress),
                         shape = shape,
-                        color = Color.Transparent,
+                        color = bubbleFill,
                         contentColor = scheme.onSurface,
+                        border = BorderStroke(1.dp, bubbleBorder),
                     ) {
                         DisableSelection {
-                            Box(Modifier.padding(horizontal = 6.dp, vertical = 9.dp)) {
+                            Box(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
                                 if (streamingThis) {
                                     val (frozenBlocks, liveTail) =
                                         remember(block.text) { splitFrozenMarkdownPrefix(block.text) }

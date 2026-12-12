@@ -67,6 +67,27 @@ class AgentHubTest {
         }
     }
 
+    @Test fun assistantBindsOnlyToTheVisibleInstalledSessionAfterStartup() {
+        val agents = dev.omalauncher.linux.AGENTS.filter { it.bin in setOf("agy", "codex") }
+        val hub = AgentHub(initialSpecs = AgentHub.specsFor(emptyList()), launcher = { _, _, _ -> null })
+        val cold = VoiceSession.AssistantTarget(hub.activeTab!!)
+        assertNull(cold.resolve(hub, emptyList()))
+        hub.syncInstalled(agents)
+        assertEquals("agy", cold.resolve(hub, agents)?.bin)
+        hub.selectTab("codex")
+        assertNull(cold.resolve(hub, agents))
+        val selected = VoiceSession.AssistantTarget(hub.activeTab!!)
+        assertEquals("codex", selected.resolve(hub, agents)?.bin)
+        selected.tab.approvals += VoiceSession.Approval("a", Act(Act.Verb.Read, "a"), "a", "", "", "a")
+        assertNull(selected.resolve(hub, agents))
+        val answering = VoiceSession.AssistantTarget(selected.tab)
+        assertEquals("codex", answering.resolve(hub, agents)?.bin)
+        selected.tab.approvals.clear()
+        assertNull(answering.resolve(hub, agents))
+        selected.tab.chat.reset()
+        assertNull(selected.resolve(hub, agents))
+    }
+
     @Test fun switchingTabsKeepsBackgroundSessionsAliveAndRoutesEventsToGooseState() {
         val sessions = LinkedHashMap<String, FakeSession>()
         val hub =

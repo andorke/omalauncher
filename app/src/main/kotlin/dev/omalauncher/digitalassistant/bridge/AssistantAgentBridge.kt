@@ -5,11 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.annotation.WorkerThread
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import dev.ai.elements.core.model.FilePart
 import dev.ai.elements.core.model.TextPart
 import dev.ai.elements.core.model.ToolPart
 import dev.omalauncher.ui.home.DeckFeedItem
 import dev.omalauncher.ui.home.DeckFeedProjector
+import dev.omalauncher.ui.settings.SettingsPage
 import dev.ai.elements.core.model.ToolState
 import dev.omalauncher.MainActivity
 import dev.omalauncher.R
@@ -20,6 +26,7 @@ import dev.omalauncher.digitalassistant.state.AssistantApprovalPrompt
 import dev.omalauncher.digitalassistant.state.AssistantChoice
 import dev.omalauncher.digitalassistant.state.AssistantCodeBlock
 import dev.omalauncher.digitalassistant.state.AssistantController
+import dev.omalauncher.digitalassistant.state.AssistantFailure
 import dev.omalauncher.digitalassistant.state.AssistantFeedRole
 import dev.omalauncher.digitalassistant.state.AssistantTaskBanner
 import dev.omalauncher.digitalassistant.state.AssistantToolStepSummary
@@ -30,6 +37,8 @@ import dev.omalauncher.system.hasPermission
 import dev.omalauncher.ui.home.extractOpenUiSources
 import dev.omalauncher.ui.home.stripOpenUiBlocks as stripDeckOpenUiBlocks
 import dev.omalauncher.ui.home.toolVerbRes
+import dev.omalauncher.ui.home.GooseState
+import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.QueuedPrompt
 import dev.omalauncher.voice.Speech
@@ -40,12 +49,35 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import java.io.File
 import java.io.FileOutputStream
 
 object AssistantBridgeMapper {
     private val fencedCodeRegex = Regex("```([a-zA-Z0-9_-]*)\\n([\\s\\S]*?)```")
+
+    internal fun editDictation(draft: String, spoken: String): String =
+        if (spoken.isBlank()) draft else listOf(draft.trimEnd(), spoken.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+
+    internal fun failureFor(tab: AgentTab): AssistantFailure? {
+        val error = tab.chat.state.error ?: tab.notice.takeIf { tab.gooseState == GooseState.Failed }
+        if (error != null) {
+            return if (error.endsWith(" timed out")) AssistantFailure.TimedOut(tab.label) else AssistantFailure.Detail(error)
+        }
+        if (tab.gooseState == GooseState.Failed) return AssistantFailure.Failed
+        if (tab.gooseState != GooseState.Done) return null
+        val last = tab.chat.state.messages.lastOrNull() ?: return null
+        if (last.role == dev.ai.elements.core.model.Role.USER ||
+            last.parts.none { it is FilePart || it is TextPart && it.text.isNotBlank() }
+        ) return AssistantFailure.EmptyAnswer(tab.label)
+        return null
+    }
 
     fun modeFor(
         phase: VoiceSession.Phase,
@@ -54,6 +86,8 @@ object AssistantBridgeMapper {
         hasApproval: Boolean,
         hasDeviceControl: Boolean,
         inputRequested: Boolean,
+        currentMode: PresentationMode = PresentationMode.Idle,
+        hasHistory: Boolean = false,
     ): PresentationMode =
         when {
             hasApproval || phase == VoiceSession.Phase.Approval -> PresentationMode.Approval
@@ -62,13 +96,10 @@ object AssistantBridgeMapper {
                 PresentationMode.Working
             speaking -> PresentationMode.Speaking
             inputRequested -> PresentationMode.Dialog
+            hasHistory && currentMode != PresentationMode.Idle && currentMode != PresentationMode.Stealth ->
+                PresentationMode.Dialog
             else -> PresentationMode.Idle
         }
-
-    fun splitSpokenWords(text: String): List<String> =
-        text.trim()
-            .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
 
     fun extractOpenUiBlock(markdown: String): String? =
         extractOpenUiSources(markdown).lastOrNull()
@@ -134,6 +165,7 @@ internal class AssistantAgentBridge(
     private val screenContext: ScreenContextCapture,
     private val onRequestRecapture: () -> Boolean,
 ) {
+    private val strings get() = context.applicationContext.resources
     private var scope: CoroutineScope? = null
     private var speech: Speech? = null
     private var voiceJob: Job? = null
@@ -142,8 +174,13 @@ internal class AssistantAgentBridge(
     private var deviceJob: Job? = null
     private var deliveredTaskKeys = HashSet<String>()
     private var sessionAttached = false
+    private var voiceOpened = false
+    private var pendingSend: Job? = null
+    private var preparing by mutableStateOf(false)
+    private var rejected by mutableStateOf<AgentTab?>(null)
+    private var shownApproval: VoiceSession.Approval? = null
     private var lastRecordedStep = ""
-    private var lastRecordedReply = ""
+    private var lastRecordedReply: String? = null
     private var wasTurnBusy = false
 
     fun attach() {
@@ -158,32 +195,53 @@ internal class AssistantAgentBridge(
         val tasks = runtime.assistantTasks
         val deviceControl = runtime.deviceControl
 
-        val hasAgent = voice.voiceAgents.isNotEmpty()
-        controller.updateContent { it.copy(agentUnavailable = !hasAgent) }
-        if (hasAgent) {
-            voice.opened()
+        activeScope.launch {
+            snapshotFlow { if (runtime.agents.loaded) voice.voiceAgents else null }.collectLatest { installed ->
+                if (installed == null) return@collectLatest
+                if (installed.isNotEmpty() && !voiceOpened) {
+                    voiceOpened = true
+                    voice.opened()
+                } else {
+                    runtime.agentHub.syncInstalled(installed)
+                }
+            }
         }
 
         voiceJob = activeScope.launch {
             snapshotFlow {
                 val activeTab = runtime.agentHub.activeTab
-                val lastTool = activeTab?.chat?.state?.messages
-                    ?.lastOrNull()
-                    ?.parts
+                val last = activeTab?.chat?.state?.messages?.lastOrNull()
+                val lastTool = last?.parts
                     ?.filterIsInstance<ToolPart>()
                     ?.lastOrNull()
                 VoiceSnapshot(
-                    phase = voice.phase,
-                    succeeded = activeTab?.gooseState == dev.omalauncher.ui.home.GooseState.Done,
-                    reply = activeTab?.chat?.state?.messages?.lastOrNull()
+                    tab = activeTab,
+                    phase = when {
+                        preparing -> VoiceSession.Phase.Starting
+                        activeTab == null -> VoiceSession.Phase.Off
+                        activeTab.phase == VoiceSession.Phase.Starting && !activeTab.busy -> VoiceSession.Phase.Idle
+                        else -> activeTab.phase
+                    },
+                    error = when {
+                        activeTab == null || preparing || activeTab.busy -> null
+                        rejected === activeTab && !runtime.bootstrap.rootfsReady && !runtime.linuxRunning ->
+                            AssistantFailure.LinuxMissing
+                        rejected === activeTab && runtime.linuxStopped -> AssistantFailure.LinuxStopped
+                        rejected === activeTab -> activeTab.notice?.let(AssistantFailure::Detail)
+                            ?: AssistantFailure.NoAnswer(activeTab.label)
+                        else -> AssistantBridgeMapper.failureFor(activeTab)
+                    },
+                    hasHistory = activeTab?.chat?.state?.messages?.isNotEmpty() == true,
+                    succeeded = activeTab?.gooseState == GooseState.Done,
+                    replyId = last?.id,
+                    reply = last
                         ?.takeIf { it.role == dev.ai.elements.core.model.Role.ASSISTANT }
                         ?.parts?.filterIsInstance<TextPart>()?.joinToString("\n") { it.text }
                         ?: if (activeTab == null) voice.reply else "",
-                    lastStep = voice.steps.lastOrNull().orEmpty(),
-                    approval = voice.approvals.firstOrNull(),
+                    lastStep = activeTab?.steps?.lastOrNull().orEmpty(),
+                    approval = activeTab?.approvals?.firstOrNull(),
                     speaking = speaker.speaking,
-                    spokenWordCount = speaker.words,
-                    hasAgent = voice.voiceAgents.isNotEmpty(),
+                    hasAgent = !runtime.agents.loaded || voice.voiceAgents.any { it.bin == activeTab?.bin },
                     planSteps = activeTab?.lastGoosePlan ?: emptyList(),
                     planRunning = activeTab?.busy == true,
                     queuedPrompts = activeTab?.queue?.toList() ?: emptyList(),
@@ -196,6 +254,8 @@ internal class AssistantAgentBridge(
                     lastToolError = lastTool?.state == ToolState.OUTPUT_ERROR,
                 )
             }.collectLatest { snap ->
+                if (rejected !== snap.tab || snap.planRunning) rejected = null
+                shownApproval = snap.approval
                 val cur = controller.state.value
                 val listening = speech?.listening == true
                 val hasDc = cur.content.deviceControlBanner?.active == true
@@ -206,17 +266,14 @@ internal class AssistantAgentBridge(
                     hasApproval = snap.approval != null,
                     hasDeviceControl = hasDc,
                     inputRequested = cur.inputRequested,
+                    currentMode = cur.mode,
+                    hasHistory = cur.isSideDocked && (snap.hasHistory || snap.error != null),
                 )
                 val rawBody = snap.reply
                 val openUiSpec = AssistantBridgeMapper.extractOpenUiBlock(rawBody)
                 val bodyWithoutOpenUi = if (openUiSpec != null) AssistantBridgeMapper.stripOpenUiBlocks(rawBody) else rawBody
                 val codeBlock = AssistantBridgeMapper.extractCodeBlock(bodyWithoutOpenUi)
                 val cleanBody = if (codeBlock != null) AssistantBridgeMapper.stripCodeBlocks(bodyWithoutOpenUi) else bodyWithoutOpenUi
-                val words = if (snap.speaking && cleanBody.isNotBlank()) {
-                    AssistantBridgeMapper.splitSpokenWords(cleanBody)
-                } else {
-                    emptyList()
-                }
                 val approvalPrompt = snap.approval?.let { a ->
                     AssistantApprovalPrompt(
                         id = a.id,
@@ -254,16 +311,16 @@ internal class AssistantAgentBridge(
                     lastRecordedStep = snap.lastStep
                     controller.appendFeed(
                         role = AssistantFeedRole.Step,
-                        tag = context.getString(R.string.digital_assistant_working),
+                        tag = strings.getString(R.string.digital_assistant_working),
                         text = snap.lastStep,
                     )
                 }
 
-                if (wasTurnBusy && !isBusy && snap.succeeded && snap.phase == VoiceSession.Phase.Idle && cleanBody.isNotBlank() && cleanBody != lastRecordedReply) {
-                    lastRecordedReply = cleanBody
+                if (wasTurnBusy && !isBusy && snap.succeeded && snap.phase == VoiceSession.Phase.Idle && cleanBody.isNotBlank() && snap.replyId != lastRecordedReply) {
+                    lastRecordedReply = snap.replyId
                     controller.appendFeed(
                         role = AssistantFeedRole.Answer,
-                        tag = context.getString(R.string.digital_assistant_ready),
+                        tag = strings.getString(R.string.digital_assistant_ready),
                         text = cleanBody,
                         codeLines = codeBlock?.lines ?: emptyList(),
                         ok = true,
@@ -286,13 +343,12 @@ internal class AssistantAgentBridge(
                     prev.copy(
                         headline = snap.lastStep,
                         body = cleanBody,
-                        spokenWords = words,
-                        activeWordIndex = if (words.isNotEmpty()) snap.spokenWordCount.coerceIn(0, words.lastIndex) else -1,
                         approval = approvalPrompt,
                         choices = choiceList,
                         codeBlock = codeBlock,
                         openUiSpec = openUiSpec,
                         agentUnavailable = !snap.hasAgent,
+                        agentError = snap.error,
                         planSteps = snap.planSteps,
                         planRunning = snap.planRunning && isBusy,
                         activeToolStep = if (isBusy || toolStep?.error == true) toolStep else null,
@@ -304,11 +360,17 @@ internal class AssistantAgentBridge(
             }
         }
 
+        activeScope.launch {
+            snapshotFlow { if (speaker.speaking) speaker.words else -1 }.collectLatest { index ->
+                controller.updateContent { it.copy(activeWordIndex = index) }
+            }
+        }
+
         speechJob = activeScope.launch {
             snapshotFlow {
                 Triple(activeSpeech.listening, activeSpeech.text, activeSpeech.level)
             }.collectLatest { (listening, transcript, level) ->
-                controller.updateVoiceAmplitude(if (listening) level.coerceIn(0f, 1f) else controller.state.value.voiceAmplitude)
+                controller.updateVoiceAmplitude(if (listening) level.coerceIn(0f, 1f) else if (speaker.speaking) 0.75f else 0f)
                 controller.updateContent { it.copy(liveTranscript = if (listening) transcript else "") }
             }
         }
@@ -343,6 +405,7 @@ internal class AssistantAgentBridge(
                         DeviceControlBanner(
                             stepLabel = label,
                             active = true,
+                            screenCount = dc.virtualSessions.size,
                         ),
                     )
                 } else {
@@ -370,88 +433,138 @@ internal class AssistantAgentBridge(
             onRequestRecapture()
         }
         controller.updateContent { it.copy(micDenied = false, liveTranscript = "") }
+        controller.requestTextInput(false)
         controller.setMode(PresentationMode.Listening)
         activeSpeech.start(hold = false, quietStop = 1800L, waitStop = 4500L) { spoken ->
             val trimmed = spoken.trim()
             if (trimmed.isNotEmpty()) {
                 submitPrompt(trimmed)
             } else {
-                controller.setMode(PresentationMode.Idle)
+                activeSpeech.error?.let { detail ->
+                    controller.updateContent { it.copy(agentError = AssistantFailure.Detail(detail)) }
+                }
+                val hasHistory = activeSpeech.error != null || controller.state.value.isSideDocked &&
+                    runtime.agentHub.activeTab?.chat?.state?.messages?.isNotEmpty() == true
+                controller.setMode(if (hasHistory) PresentationMode.Dialog else PresentationMode.Idle)
             }
         }
     }
 
     fun submitPrompt(text: String) {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
+        val activeScope = scope ?: return
+        if (trimmed.isEmpty() || preparing) return
         speech?.cancel()
-        if (runtime.voice.voiceAgents.isEmpty() || (!runtime.linuxRunning && !runtime.bootstrap.isInstalled)) {
-            controller.updateContent { it.copy(agentUnavailable = true) }
-            controller.setMode(PresentationMode.Dialog)
-            return
-        }
-        attachCapturedScreenContext()
-        controller.updateContent { it.copy(liveTranscript = "", body = "", spokenWords = emptyList()) }
-        controller.setAgentThinking(true)
+        val hub = runtime.agentHub
+        val tab = hub.activeTab ?: return
+        if (tab.approvals.firstOrNull() !== shownApproval) return
+        val target = VoiceSession.AssistantTarget(tab)
+        val draft = tab.draft
+        val capture = screenContext.current.takeIf { controller.state.value.prefs.attachScreenContext }
+        screenContext.clear()
+        rejected = null
+        preparing = true
+        controller.updateContent { it.copy(liveTranscript = "", agentError = null) }
         controller.setMode(PresentationMode.Working)
-        val tab = runtime.agentHub.activeTab
-        val draft = tab?.draft
-        val sent = runtime.voice.tryAsk(trimmed)
-        if (sent) {
-            controller.appendFeed(
-                role = AssistantFeedRole.User,
-                tag = context.getString(R.string.digital_assistant_you),
-                text = trimmed,
-            )
-        }
-        if (sent && tab != null && tab.draft == draft && draft?.trim() == trimmed) {
-            tab.draft = ""
-            controller.updateInputText("")
-        }
-        if (!sent) {
-            controller.updateContent { it.copy(agentUnavailable = true) }
-            controller.setAgentThinking(false)
-            controller.setMode(PresentationMode.Dialog)
+        pendingSend = activeScope.launch {
+            var sent = false
+            var picture: VoiceSession.Attachment.Picture? = null
+            try {
+                val ready = withTimeoutOrNull(VoiceSession.SILENT_MS) {
+                    snapshotFlow { runtime.agents.loaded }.first { it }
+                    if (target.resolve(hub, runtime.voice.voiceAgents) == null) return@withTimeoutOrNull false
+                    if (!runtime.linuxRunning && !runtime.bootstrap.rootfsReady) return@withTimeoutOrNull false
+                    suspendCancellableCoroutine { continuation ->
+                        runtime.runWhenLinuxReady {
+                            if (continuation.isActive) continuation.resume(true)
+                        }
+                    }
+                }
+                if (ready != true || target.resolve(hub, runtime.voice.voiceAgents) == null) return@launch
+                val attachments = mutableListOf<VoiceSession.Attachment>()
+                if (tab.approvals.isEmpty() && capture != null) {
+                    capture.formatPromptNote()?.let { attachments += VoiceSession.Attachment.Pasted(it) }
+                    capture.screenshot?.let { bitmap ->
+                        withContext(Dispatchers.IO) { picture = saveScreenshot(bitmap) }
+                        picture?.let { attachments += it }
+                    }
+                }
+                sent = runtime.voice.tryAsk(trimmed, target, attachments)
+                if (sent) {
+                    controller.appendFeed(
+                        role = AssistantFeedRole.User,
+                        tag = strings.getString(R.string.digital_assistant_you),
+                        text = trimmed,
+                    )
+                    if (tab.draft == draft && draft.trim() == trimmed) {
+                        tab.draft = ""
+                        controller.updateInputText("")
+                    }
+                }
+            } finally {
+                if (!sent) {
+                    picture?.file?.delete()
+                    if (isActive && target.isCurrent(hub)) {
+                        rejected = tab
+                        if (tab.draft.isBlank()) tab.draft = trimmed
+                        controller.setMode(PresentationMode.Dialog)
+                    }
+                }
+                preparing = false
+            }
         }
     }
 
+    fun stopListening(): Boolean {
+        if (speech?.listening != true) return false
+        speech?.cancel()
+        controller.updateVoiceAmplitude(0f)
+        controller.updateContent { it.copy(liveTranscript = "") }
+        controller.setMode(PresentationMode.Idle)
+        return true
+    }
+
     fun stopActiveTurn() {
+        if (stopListening()) return
         speech?.cancel()
         runtime.speaker.stop()
+        val waiting = preparing
+        pendingSend?.cancel()
         if (runtime.deviceControl.sessionsState.value.hasActiveSession) {
             runtime.deviceControl.cancelActiveSession()
         }
-        runtime.voice.stop()
+        if (!waiting) runtime.agentHub.cancel()
         controller.setAgentThinking(false)
         controller.setMode(PresentationMode.Idle)
     }
 
     fun answerApproval(allow: Boolean, always: Boolean) {
-        val approval = runtime.voice.approvals.firstOrNull() ?: return
+        val tab = runtime.agentHub.activeTab ?: return
+        val approval = tab.approvals.firstOrNull()?.takeIf { it === shownApproval } ?: return
         controller.appendFeed(
             role = if (allow) AssistantFeedRole.Step else AssistantFeedRole.Error,
-            tag = context.getString(
+            tag = strings.getString(
                 if (allow) R.string.digital_assistant_allow else R.string.digital_assistant_deny,
             ),
             text = approval.label,
             ok = allow,
         )
-        runtime.voice.answer(approval.id, allow = allow, always = always)
+        runtime.agentHub.approve(approval.id, allow = allow, always = always, bin = tab.bin)
     }
 
     fun selectChoice(choice: String) {
-        val approval = runtime.voice.approvals.firstOrNull()
-        if (approval != null && approval.choices != null) {
-            runtime.voice.reply(approval.id, choice)
-        } else {
-            submitPrompt(choice)
+        val tab = runtime.agentHub.activeTab ?: return
+        val approval = tab.approvals.firstOrNull()?.takeIf { it === shownApproval } ?: return
+        if (approval.choices?.contains(choice) == true) {
+            runtime.agentHub.answerQuestion(approval.id, choice, tab.bin)
         }
     }
 
     fun openAssistantOrAgentSettings() {
         runCatching {
+            val page = if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux
             context.startActivity(
-                Intent(context, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                SettingsActivity.intent(context, page, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }
     }
@@ -495,8 +608,9 @@ internal class AssistantAgentBridge(
         sessionAttached = false
         speech?.cancel()
         speech = null
-        if (runtime.voice.voiceAgents.isNotEmpty()) {
+        if (voiceOpened) {
             runtime.voice.closed()
+            voiceOpened = false
         }
         voiceJob?.cancel()
         speechJob?.cancel()
@@ -506,38 +620,34 @@ internal class AssistantAgentBridge(
         scope = null
     }
 
-    private fun attachCapturedScreenContext() {
-        if (!controller.state.value.prefs.attachScreenContext) return
-        val captured = screenContext.current ?: return
-        captured.formatPromptNote()?.let { note ->
-            runtime.voice.attachText(note)
+    @WorkerThread
+    private fun saveScreenshot(bitmap: Bitmap): VoiceSession.Attachment.Picture? {
+        if (bitmap.isRecycled) return null
+        val dir = File(context.cacheDir, "digital-assistant-shots").apply { mkdirs() }
+        val file = runCatching { File.createTempFile("screen-", ".png", dir) }.getOrNull() ?: return null
+        return try {
+            val saved = FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 90, it) }
+            if (saved) runtime.voice.savePicture(Uri.fromFile(file), "image/png") else null
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: IllegalStateException) {
+            null
+        } finally {
+            file.delete()
         }
-        captured.screenshot?.let { bitmap ->
-            persistScreenshotForVoice(bitmap)?.let { uri ->
-                runtime.voice.attachPicture(uri, mime = "image/png")
-            }
-        }
-        screenContext.clear()
     }
 
-    private fun persistScreenshotForVoice(bitmap: Bitmap): Uri? =
-        runCatching {
-            val dir = File(context.cacheDir, "digital-assistant-shots").apply { mkdirs() }
-            val outFile = File(dir, "screen-${System.currentTimeMillis()}.png")
-            FileOutputStream(outFile).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 90, stream)
-            }
-            Uri.fromFile(outFile)
-        }.getOrNull()
-
     private data class VoiceSnapshot(
+        val tab: AgentTab?,
+        val error: AssistantFailure?,
         val phase: VoiceSession.Phase,
+        val hasHistory: Boolean,
         val reply: String,
         val succeeded: Boolean,
+        val replyId: String?,
         val lastStep: String,
         val approval: VoiceSession.Approval?,
         val speaking: Boolean,
-        val spokenWordCount: Int,
         val hasAgent: Boolean,
         val planSteps: List<PlanStep>,
         val planRunning: Boolean,

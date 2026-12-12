@@ -41,6 +41,8 @@ class AssistantController(
             val nextInput = !micAvailable && trigger == ActivationTrigger.SystemAssist
             cur.copy(
                 visible = true,
+                sideMinimized = false,
+                dismissRequested = false,
                 mode = nextMode,
                 agentThinking = false,
                 inputRequested = nextInput,
@@ -48,6 +50,27 @@ class AssistantController(
                 lastTrigger = trigger,
                 content = cur.content.copy(micDenied = !micAvailable),
             )
+        }
+    }
+
+    fun onOutsideTouch() {
+        _state.update { cur ->
+            when {
+                !cur.visible || cur.dismissRequested -> cur
+                cur.isSideDocked -> cur.copy(sideMinimized = true, inputRequested = false)
+                else -> cur.copy(dismissRequested = true, inputRequested = false)
+            }
+        }
+    }
+
+    fun openSidePocket() {
+        _state.update { cur ->
+            if (!cur.isSideDocked) return@update cur
+            val mode = when (cur.mode) {
+                PresentationMode.Stealth, PresentationMode.Idle -> PresentationMode.Dialog
+                else -> cur.mode
+            }
+            cur.copy(sideMinimized = false, mode = mode)
         }
     }
 
@@ -74,6 +97,8 @@ class AssistantController(
             val restoredDock = cur.savedDockBeforeIme ?: cur.dock
             cur.copy(
                 visible = false,
+                sideMinimized = false,
+                dismissRequested = false,
                 dock = restoredDock,
                 savedDockBeforeIme = null,
                 mode = PresentationMode.Idle,
@@ -106,6 +131,7 @@ class AssistantController(
             }
             cur.copy(
                 dock = edge,
+                sideMinimized = cur.sideMinimized && edge != DockEdge.Bottom,
                 lastSideEdge = nextSide,
                 dockYFraction = clampedY,
                 savedDockBeforeIme = null,
@@ -213,12 +239,13 @@ class AssistantController(
         _state.update { cur ->
             val nextMode = when {
                 open -> PresentationMode.Dialog
-                cur.mode == PresentationMode.Dialog && cur.content.body.isBlank() && cur.content.approval == null ->
+                cur.dock == DockEdge.Bottom && cur.mode == PresentationMode.Dialog && cur.content.body.isBlank() && cur.content.approval == null ->
                     PresentationMode.Idle
                 else -> cur.mode
             }
             cur.copy(
                 inputRequested = open,
+                sideMinimized = cur.sideMinimized && !open,
                 mode = nextMode,
             )
         }
