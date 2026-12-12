@@ -576,7 +576,7 @@ internal fun PromptBar(
         val stopDeck: () -> Unit = {
             activeDeckTab?.let { runtime.agentHub.cancel(it.bin) }
         }
-        val latestSubmit by rememberUpdatedState(::submit)
+        val latestSubmit by rememberUpdatedState { submit() }
         val latestStopDeck by rememberUpdatedState(stopDeck)
         val shown = if (listening) speech.text else text
         val hint =
