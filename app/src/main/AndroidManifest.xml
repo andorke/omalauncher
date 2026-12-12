@@ -451,8 +451,12 @@
 
         <service
             android:name=".digitalassistant.vis.OmalauncherVoiceInteractionSessionService"
-            android:exported="false"
-            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionSessionService" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".digitalassistant.vis.OmalauncherRecognitionService"

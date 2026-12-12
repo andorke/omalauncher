@@ -6,6 +6,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.snapshotFlow
+import dev.ai.elements.core.model.ToolPart
+import dev.ai.elements.core.model.ToolState
+import dev.omalauncher.MainActivity
+import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.SettingsActivity
 import dev.omalauncher.assistant.TaskStatus
@@ -13,11 +17,18 @@ import dev.omalauncher.digitalassistant.state.AssistantApprovalPrompt
 import dev.omalauncher.digitalassistant.state.AssistantChoice
 import dev.omalauncher.digitalassistant.state.AssistantCodeBlock
 import dev.omalauncher.digitalassistant.state.AssistantController
+import dev.omalauncher.digitalassistant.state.AssistantFeedRole
 import dev.omalauncher.digitalassistant.state.AssistantTaskBanner
+import dev.omalauncher.digitalassistant.state.AssistantToolStepSummary
 import dev.omalauncher.digitalassistant.state.DeviceControlBanner
 import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.vis.ScreenContextCapture
 import dev.omalauncher.system.hasPermission
+import dev.omalauncher.ui.home.extractOpenUiSources
+import dev.omalauncher.ui.home.stripOpenUiBlocks as stripDeckOpenUiBlocks
+import dev.omalauncher.ui.home.toolVerbRes
+import dev.omalauncher.voice.PlanStep
+import dev.omalauncher.voice.QueuedPrompt
 import dev.omalauncher.voice.Speech
 import dev.omalauncher.voice.VoiceSession
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +66,12 @@ object AssistantBridgeMapper {
         text.trim()
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() }
+
+    fun extractOpenUiBlock(markdown: String): String? =
+        extractOpenUiSources(markdown).lastOrNull()
+
+    fun stripOpenUiBlocks(markdown: String): String =
+        stripDeckOpenUiBlocks(markdown)
 
     fun extractCodeBlock(markdown: String): AssistantCodeBlock? {
         val match = fencedCodeRegex.find(markdown) ?: return null
@@ -122,6 +139,9 @@ internal class AssistantAgentBridge(
     private var deviceJob: Job? = null
     private var deliveredTaskKeys = HashSet<String>()
     private var sessionAttached = false
+    private var lastRecordedStep = ""
+    private var lastRecordedReply = ""
+    private var wasTurnBusy = false
 
     fun attach() {
         if (sessionAttached) return
@@ -130,26 +150,44 @@ internal class AssistantAgentBridge(
         scope = activeScope
         val activeSpeech = Speech(context)
         speech = activeSpeech
+        val voice = runtime.voice
+        val speaker = runtime.speaker
+        val tasks = runtime.assistantTasks
+        val deviceControl = runtime.deviceControl
 
-        val hasAgent = runtime.voice.voiceAgents.isNotEmpty()
+        val hasAgent = voice.voiceAgents.isNotEmpty()
         controller.updateContent { it.copy(agentUnavailable = !hasAgent) }
         if (hasAgent) {
-            runtime.voice.opened()
+            voice.opened()
         }
 
         voiceJob = activeScope.launch {
             snapshotFlow {
-                val v = runtime.voice
-                val sp = runtime.speaker
+                val activeTab = runtime.agentHub.activeTab
+                val lastTool = activeTab?.chat?.state?.messages
+                    ?.lastOrNull()
+                    ?.parts
+                    ?.filterIsInstance<ToolPart>()
+                    ?.lastOrNull()
                 VoiceSnapshot(
-                    phase = v.phase,
-                    reply = v.reply,
-                    lastAgentEntry = v.transcript.lastOrNull { it.who == "agent" }?.text.orEmpty(),
-                    lastStep = v.steps.lastOrNull().orEmpty(),
-                    approval = v.approvals.firstOrNull(),
-                    speaking = sp.speaking,
-                    spokenWordCount = sp.words,
-                    hasAgent = v.voiceAgents.isNotEmpty(),
+                    phase = voice.phase,
+                    reply = voice.reply,
+                    lastAgentEntry = voice.transcript.lastOrNull { it.who == "agent" }?.text.orEmpty(),
+                    lastStep = voice.steps.lastOrNull().orEmpty(),
+                    approval = voice.approvals.firstOrNull(),
+                    speaking = speaker.speaking,
+                    spokenWordCount = speaker.words,
+                    hasAgent = voice.voiceAgents.isNotEmpty(),
+                    planSteps = activeTab?.lastGoosePlan ?: emptyList(),
+                    planRunning = activeTab?.busy == true,
+                    queuedPrompts = activeTab?.queue?.toList() ?: emptyList(),
+                    queuePaused = activeTab?.queuePaused == true,
+                    turnDurationMs = activeTab?.lastTurnDurationMs,
+                    lastToolName = lastTool?.name,
+                    lastToolTitle = lastTool?.title ?: lastTool?.location,
+                    lastToolOutput = lastTool?.output?.take(280),
+                    lastToolRunning = lastTool?.state == ToolState.INPUT_AVAILABLE || lastTool?.state == ToolState.INPUT_STREAMING,
+                    lastToolError = lastTool?.state == ToolState.OUTPUT_ERROR,
                 )
             }.collectLatest { snap ->
                 val cur = controller.state.value
@@ -164,8 +202,10 @@ internal class AssistantAgentBridge(
                     inputRequested = cur.inputRequested,
                 )
                 val rawBody = snap.reply.ifBlank { snap.lastAgentEntry }
-                val codeBlock = AssistantBridgeMapper.extractCodeBlock(rawBody)
-                val cleanBody = if (codeBlock != null) AssistantBridgeMapper.stripCodeBlocks(rawBody) else rawBody
+                val openUiSpec = AssistantBridgeMapper.extractOpenUiBlock(rawBody)
+                val bodyWithoutOpenUi = if (openUiSpec != null) AssistantBridgeMapper.stripOpenUiBlocks(rawBody) else rawBody
+                val codeBlock = AssistantBridgeMapper.extractCodeBlock(bodyWithoutOpenUi)
+                val cleanBody = if (codeBlock != null) AssistantBridgeMapper.stripCodeBlocks(bodyWithoutOpenUi) else bodyWithoutOpenUi
                 val words = if (snap.speaking && cleanBody.isNotBlank()) {
                     AssistantBridgeMapper.splitSpokenWords(cleanBody)
                 } else {
@@ -182,6 +222,49 @@ internal class AssistantAgentBridge(
                 val choiceList = snap.approval?.choices?.mapIndexed { idx, label ->
                     AssistantChoice(id = label, label = label, primary = idx == 0)
                 } ?: emptyList()
+
+                val toolStep = when {
+                    snap.lastToolName != null -> AssistantToolStepSummary(
+                        verbRes = toolVerbRes(snap.lastToolName),
+                        summary = snap.lastToolTitle?.takeIf { it.isNotBlank() } ?: snap.lastStep.ifBlank { snap.lastToolName },
+                        output = snap.lastToolOutput.orEmpty(),
+                        running = snap.lastToolRunning,
+                        error = snap.lastToolError,
+                    )
+                    snap.lastStep.isNotBlank() -> AssistantToolStepSummary(
+                        verbRes = R.string.deck_tool_verb_tool,
+                        summary = snap.lastStep,
+                        running = snap.phase == VoiceSession.Phase.Working || snap.phase == VoiceSession.Phase.Thinking,
+                    )
+                    else -> null
+                }
+
+                val isBusy = snap.phase == VoiceSession.Phase.Starting ||
+                    snap.phase == VoiceSession.Phase.Thinking ||
+                    snap.phase == VoiceSession.Phase.Working
+                controller.setAgentThinking(snap.phase == VoiceSession.Phase.Thinking)
+
+                if (snap.lastStep.isNotBlank() && snap.lastStep != lastRecordedStep) {
+                    lastRecordedStep = snap.lastStep
+                    controller.appendFeed(
+                        role = AssistantFeedRole.Step,
+                        tag = context.getString(R.string.digital_assistant_working),
+                        text = snap.lastStep,
+                    )
+                }
+
+                if (wasTurnBusy && !isBusy && snap.phase == VoiceSession.Phase.Idle && cleanBody.isNotBlank() && cleanBody != lastRecordedReply) {
+                    lastRecordedReply = cleanBody
+                    controller.appendFeed(
+                        role = AssistantFeedRole.Answer,
+                        tag = context.getString(R.string.digital_assistant_ready),
+                        text = cleanBody,
+                        codeLines = codeBlock?.lines ?: emptyList(),
+                        ok = true,
+                    )
+                    controller.markTurnDone()
+                }
+                wasTurnBusy = isBusy
 
                 if (cur.visible && cur.mode != PresentationMode.Stealth) {
                     if (nextMode != PresentationMode.Idle || cur.mode != PresentationMode.Idle) {
@@ -202,7 +285,14 @@ internal class AssistantAgentBridge(
                         approval = approvalPrompt,
                         choices = choiceList,
                         codeBlock = codeBlock,
+                        openUiSpec = openUiSpec ?: prev.openUiSpec,
                         agentUnavailable = !snap.hasAgent,
+                        planSteps = snap.planSteps,
+                        planRunning = snap.planRunning && isBusy,
+                        activeToolStep = if (isBusy || toolStep?.error == true) toolStep else null,
+                        queuedPrompts = snap.queuedPrompts,
+                        queuePaused = snap.queuePaused,
+                        turnDurationMs = snap.turnDurationMs,
                     )
                 }
             }
@@ -218,9 +308,9 @@ internal class AssistantAgentBridge(
         }
 
         tasksJob = activeScope.launch {
-            snapshotFlow { runtime.assistantTasks.uiState.tasks }
-                .collectLatest { tasks ->
-                    val ready = tasks.values.firstOrNull { task ->
+            snapshotFlow { tasks.uiState.tasks }
+                .collectLatest { taskMap ->
+                    val ready = taskMap.values.firstOrNull { task ->
                         task.status == TaskStatus.Completed && !task.result?.summary.isNullOrBlank()
                     } ?: return@collectLatest
                     val key = "${ready.taskId}:${ready.revision}"
@@ -237,7 +327,7 @@ internal class AssistantAgentBridge(
         }
 
         deviceJob = activeScope.launch {
-            runtime.deviceControl.sessionsState.collectLatest { dc ->
+            deviceControl.sessionsState.collectLatest { dc ->
                 val focused = dc.focused
                 if (dc.hasActiveSession) {
                     val label = focused.thought
@@ -289,6 +379,11 @@ internal class AssistantAgentBridge(
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         speech?.cancel()
+        controller.appendFeed(
+            role = AssistantFeedRole.User,
+            tag = context.getString(R.string.digital_assistant_you),
+            text = trimmed,
+        )
         if (runtime.voice.voiceAgents.isEmpty()) {
             controller.updateContent { it.copy(agentUnavailable = true) }
             controller.setMode(PresentationMode.Dialog)
@@ -296,6 +391,7 @@ internal class AssistantAgentBridge(
         }
         attachCapturedScreenContext()
         controller.updateContent { it.copy(liveTranscript = "", body = "", spokenWords = emptyList()) }
+        controller.setAgentThinking(true)
         controller.setMode(PresentationMode.Working)
         runtime.voice.ask(trimmed)
     }
@@ -307,11 +403,20 @@ internal class AssistantAgentBridge(
             runtime.deviceControl.cancelActiveSession()
         }
         runtime.voice.stop()
+        controller.setAgentThinking(false)
         controller.setMode(PresentationMode.Idle)
     }
 
     fun answerApproval(allow: Boolean, always: Boolean) {
         val approval = runtime.voice.approvals.firstOrNull() ?: return
+        controller.appendFeed(
+            role = if (allow) AssistantFeedRole.Step else AssistantFeedRole.Error,
+            tag = context.getString(
+                if (allow) R.string.digital_assistant_allow else R.string.digital_assistant_deny,
+            ),
+            text = approval.label,
+            ok = allow,
+        )
         runtime.voice.answer(approval.id, allow = allow, always = always)
     }
 
@@ -330,6 +435,28 @@ internal class AssistantAgentBridge(
                 Intent(context, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }
+    }
+
+    fun openFullAgentDeck() {
+        runCatching {
+            context.startActivity(
+                Intent(context, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                ),
+            )
+        }
+    }
+
+    fun sendQueuedNow(id: String) {
+        runtime.agentHub.sendQueuedNow(id)
+    }
+
+    fun removeQueued(id: String) {
+        runtime.agentHub.removeQueued(id)
+    }
+
+    fun resumeQueue() {
+        runtime.agentHub.resumeQueue()
     }
 
     fun onSessionHidden() {
@@ -386,5 +513,15 @@ internal class AssistantAgentBridge(
         val speaking: Boolean,
         val spokenWordCount: Int,
         val hasAgent: Boolean,
+        val planSteps: List<PlanStep>,
+        val planRunning: Boolean,
+        val queuedPrompts: List<QueuedPrompt>,
+        val queuePaused: Boolean,
+        val turnDurationMs: Long?,
+        val lastToolName: String?,
+        val lastToolTitle: String?,
+        val lastToolOutput: String?,
+        val lastToolRunning: Boolean,
+        val lastToolError: Boolean,
     )
 }

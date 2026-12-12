@@ -4784,7 +4784,7 @@ private fun ToolStepCard(
     }
 }
 
-private fun toolVerbRes(name: String): Int =
+internal fun toolVerbRes(name: String): Int =
     when (name.lowercase(Locale.ROOT)) {
         "run" -> R.string.deck_tool_verb_run
         "read" -> R.string.deck_tool_verb_read
@@ -4799,7 +4799,7 @@ private fun toolVerbRes(name: String): Int =
     }
 
 @Composable
-private fun AgentTypingMatrix(modifier: Modifier = Modifier) {
+internal fun AgentTypingMatrix(modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val reduced = LocalOpenUiReducedMotion.current
     val phaseValue =
@@ -4870,7 +4870,7 @@ private fun UsageRingGlyph(
 }
 
 @Composable
-private fun ChevronDownGlyph(
+internal fun ChevronDownGlyph(
     color: Color,
     flipped: Boolean,
 ) {

@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">abrir agentes</string>
     <string name="digital_assistant_mic_denied">microfone desativado — digite abaixo</string>
     <string name="digital_assistant_device_control">controlando tela</string>
+    <string name="digital_assistant_you">você</string>
+    <string name="digital_assistant_confirm">confirmar</string>
+    <string name="digital_assistant_mic_off">microfone desligado</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">Ganso Petr</string>
+    <string name="digital_assistant_open_chat">abrir</string>
+    <string name="digital_assistant_quick_weather">tempo</string>
+    <string name="digital_assistant_quick_remind">lembrar depois</string>
 </resources>

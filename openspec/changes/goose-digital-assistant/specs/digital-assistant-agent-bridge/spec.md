@@ -9,9 +9,9 @@
 ### Requirement: All assistant results and indicators live inside black space
 Система MUST отображать любые результаты ассистента строго внутри динамического чёрного (`#000000`) пространства и размещать индикатор речи или работы строго под силуэтом гуся.
 
-#### Scenario: Speaking and working indicators appear beneath the goose
-- **WHEN** ассистент слушает пользователя, думает, выполняет инструменты или озвучивает ответ
-- **THEN** анимированные полоски речи или точечный сканер отображаются строго снизу под гусём, а текст ответа, карточки, списки выбора, короткий код и кнопки действий полностью умещаются внутри чёрного пространства без всплывающих прозрачных окон поверх экрана
+#### Scenario: Clean adapted AgentDeck feed with Petr badge and non-overflowing bounds
+- **WHEN** ассистент пуст, слушает, думает (`Thinking`), выполняет шаги или план (`Working`), отвечает текстом или `OpenUI`, держит очередь запросов, запрашивает подтверждение (`Approval`) или показывает клавиатуру (`IME`)
+- **THEN** подпись «Гусь Пётр» и микро-статус отображаются слева рядом с гусём (тап открывает полный `AgentDeck`), а справа в строгом `clipToBounds` safe-zone без лишней верхней шапки рендерятся родные компоненты `AgentDeck` (`CleanEmptyStage`, пузыри `DeckBubbleShape 16/5dp`, `AgentTypingMatrix`, `DeckWorkflowStepperCard`, `ToolStepCard`, `DeckOpenUiBubble`, `PromptQueueStrip`, `FlowRow`-кнопки) и прибитый `PromptBar` + скругляющийся `ComposerOrb`, никогда не выходя за границы `#000` даже на длинных ссылках, `1.3×` шрифте и узком экране `310dp`
 
 ### Requirement: Full agent capabilities bridged from existing hub and voice session
 Система MUST подключать Digital Assistant к существующему хабу агентов и голосовой сессии Omalauncher, поддерживая запросы, стриминг ответов, подтверждения действий, вопросы агента и отмену хода.

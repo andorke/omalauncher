@@ -45,9 +45,10 @@
 ### 3. Проброс касаний, фокус, `backEdges` и удержание IME (`VisTouchRegion`, `VisKeyboardConnection`)
 - **Выбор:**
   - `onComputeInsets`: `contentInsets.setEmpty()`, `touchableInsets = TOUCHABLE_INSETS_REGION`, `touchableRegion` строится из того же `Path`, что рисует Пётр (+ touch-slop `14dp`).
-  - Флаги окна:
-    - Always-On без текстового ввода → `FLAG_NOT_FOCUSABLE`.
-    - Активный текстовый ввод → `FLAG_WATCH_OUTSIDE_TOUCH`, в `touchableRegion` через `Region.Op.UNION` подмешиваются полосы системного Back (`backEdges`), а `decorView` слушает `MotionEvent.ACTION_OUTSIDE` для мягкого закрытия клавиатуры.
+  - Флаги окна (`VisTouchPolicy.sessionWindowFlags(hasRegion, focusable, watchOutsideTouch)`):
+    - Side Always-On без текстового ввода → `FLAG_NOT_FOCUSABLE` (`watchOutsideTouch = false`, тапы в приложениях не закрывают Петра).
+    - Bottom без текстового ввода → `FLAG_NOT_FOCUSABLE or FLAG_WATCH_OUTSIDE_TOUCH` (`watchOutsideTouch = true`): тап выше чёрной волны закрывает сессию анимацией `0.18s` (кроме `Approval`, где тап мимо заблокирован).
+    - Активный текстовый ввод → `FLAG_WATCH_OUTSIDE_TOUCH` (окно в фокусе), в `touchableRegion` через `Region.Op.UNION` подмешиваются полосы системного Back (`backEdges`), а `decorView` слушает `MotionEvent.ACTION_OUTSIDE` для мягкого закрытия клавиатуры.
   - После каждого обновления флагов/региона вызываем `host.requestLayout()`. Во время активного драга (пока `pointerId` удерживается) `touchableRegion` временно расширяется, чтобы не вызывать `requestLayout()` на каждый кадр 120fps.
   - На боковом краю применяем `View.setSystemGestureExclusionRects` высотой `≤ 120dp` вокруг центра волны.
   - `VisKeyboardConnection`: при закрытии ввода удерживаем связь с IME и `focusable` до `ime.getBottom(density) == 0 && imeAnimationTarget.getBottom(density) == 0` с потолком `HIDE_TIMEOUT_MILLIS = 600ms` и сбросом в `onDispose`. Оконная анимация VIS отключается (`windowAnimations = 0`).
@@ -65,12 +66,14 @@
 - **Выбор:** весь расчёт формы выносится в чистый Kotlin-пакет `physics/`:
   - `Spring2D`: пружины 2-го порядка (`stiff`, `damp`, `isSettled`), причём покадровый `withFrameNanos` работает **только пока хотя бы одна пружина/волна/голос активна**, а в покое паркуется (редкое дыхание/моргание по отложенному тику).
   - `PerimeterTrack`: параметризация периметра `[0..2*(W+H))` со сглаживанием углов (`cr = 34dp`), `resolveAnchorWall` с боковой растяжкой до `40%` ширины до переката на верх/низ; при драге снизу корень читает актуальную позицию пальца (`tx, ty`) и мгновенно перещёлкивается на ближайший край при `ty <= H - 145dp`, `dy <= -115dp`, быстром рывке вверх (`dy <= -52dp`, `vy <= -320dp/s`) или боковом флике (`|dx| >= 36dp`, `|vx| >= 180dp/s`). При драге с края вниз (`ty > 0.75*H` или быстрый свайп вниз) — мгновенно перещёлкивается на нижнюю кромку. Детенты фиксируются на `pointerdown`.
-  - `GooseLiquidGeometry`:
-    - боковая и нижняя волны — истинная C²-огибающая `(0.5 + 0.5*cos(u*π))^2` (значение, наклон и кривизна `= 0` на концах → ноль ступенек);
-    - боковой карман — единый C¹/C² контур с касательными кубическими Безье (`k = 0.55228475`), без пересекающихся фигур и V-стыков;
-    - S-шея — касательный выход с борта + вторичная инерция середины (`midLagX/Y`) + velocity squash-and-stretch.
-  - **OLED Perimeter Activation Ripple:** при каждом системном вызове (`onShow` / повторной активации на текущем краю) по всему замкнутому периметру экрана (все 4 края) запускается двунаправленная бегущая затухающая волна `#000` толщиной `0..14dp` (фазовая скорость `~2.4 * P / s`, длительность `~520ms`), стартующая из текущей координаты Петра, с отскоком короны и серией лёгких тактильных импульсов (`HapticFeedbackConstants.CLOCK_TICK` / `LONG_PRESS`). Внутри `Home` дополнительно подаётся импульс в маятник домашнего экрана (`±6°` на точке камеры).
-  - На экране во время перетаскивания **не рисуется никаких линий, маяков, бейджей или тостов** — всё читается через физическое перещёлкивание корня и тактильный отклик.
+  - `GooseLiquidGeometry` (v3):
+    - `Side Idle 113%` (`depth = 62dp`, `halfSpan = 82dp`, `reach = 30.5dp`, `cell = 2.94dp`) — подушка `cos^2.2` с нулевым углом входа на концах, целиком вмещающая корону, клюв, `zZ` и белую шею (`≥ 6dp` запас);
+    - `buildSeamlessSideMorph` — равномерное arc-length смешивание (`N = 84`) подушки `cos^2.2` и `Side Pocket` (`276dp × 108dp`) с глубокими вогнутыми филлетами `34–38dp` (`fk = 0.62`, вертикальный `0°` стык со стеной, ноль пороговых скачков);
+    - `buildUnifiedObsidianDrop` + `sampleDropMidlineNeck` — единая вогнутая $C^2$-капля в полёте без отдельного `drawOval` головы; ось белой LED-шеи вычисляется строго как `M(u) = (LeftBank(u) + RightBank(u)) / 2` и сэмплируется от головы к стене с фиксированным шагом `0.96 * cell` и плавным `rowSpread` (без мерцания точек);
+    - `buildLocalLiquidAnchorPerimeter` (`E01`) — истинная $C^1$ дуговая параметризация по аппаратным `ScreenCornerRadii`, локальная Гауссова огибающая `exp(-(du / 0.20)^2)` (~38% периметра вокруг `sRoot / P`), 3-проходное круговое Гауссово сглаживание, монотонно интегрированная фаза `wavePhase += dt * speedMul` и асимметричный low-pass `pullEnergy` (`0dp` в спокойном `Side Sleep`).
+  - **2D LED Пётр (`GooseFacePainter` / `GooseEmotion`):** точная палитра `GooseKingMatrix` с батчингом `drawPoints(PointMode.Points)`, плавный поворот рожи `worldRotRad` по вектору тяги с затуханием около вертикали, плавный `liftRamp` над пальцем (`34dp * min(1, moved / 48dp)`), эмоциональная хореография белой шеи внутри Digital Assistant и жёсткий кап вылета клюва (`≤ 2.3 * cell`) для защиты `94dp` safe-zone.
+  - **Закрытие без экранного шума:** верхняя плавающая капсула `× Dismiss` и кнопка `×` в нижней панели удаляются; закрытие происходит тапом мимо снизу или выталкиванием Петра за любой край экрана (`Bottom`/`Left`/`Right`) с `0.18s` кубическим втягиванием.
+  - **Чистый адаптированный `AgentDeck` UI и бейдж «Гусь Пётр» у гуся:** `AssistantAgentBridge` прокидывает живое состояние `runtime.agentHub.activeTab` (план `PlanStep`, шаги, длительность хода, очередь `QueuedPrompt`, `OpenUI`-блок) вместе с `VoiceSession`. Подпись `● Гусь Пётр` + микро-статус живёт в левой зоне над Петром (тап сворачивает VIS и открывает `MainActivity` на этом же диалоге `AgentDeck`), а справа в чистой `clipToBounds`-ленте без верхней шапки переиспользуются токены и блоки `AgentDeckView.kt` (`NothingSurfaceColors`, `DeckBubbleShape 16/5dp`, `AgentTypingMatrix`, `DeckWorkflowStepperCard`, `ToolStepCard`, `DeckOpenUiBubble`, `PromptQueueStrip`, `FlowRow`-действия) и прибитый `PromptBar` + скругляющийся `ComposerOrb`.
 
 ### 6. Мост к агенту (`AssistantAgentBridge`), фокус ввода и `DeviceControlHost`
 - **Выбор:**

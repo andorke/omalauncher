@@ -32,13 +32,20 @@ object VisTouchPolicy {
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
 
-    const val MAX_SIDE_EXCLUSION_HEIGHT_DP = 120f
-    const val SIDE_EXCLUSION_WIDTH_DP = 48f
+    const val MAX_SIDE_EXCLUSION_HEIGHT_DP = 160f
+    const val SIDE_EXCLUSION_WIDTH_DP = 56f
 
-    fun sessionWindowFlags(hasRegion: Boolean, focusable: Boolean): Int =
+    fun sessionWindowFlags(
+        hasRegion: Boolean,
+        focusable: Boolean,
+        watchOutsideTouch: Boolean = false,
+    ): Int =
         when {
             !hasRegion -> 0
             focusable -> WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            watchOutsideTouch ->
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
             else -> WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
 
@@ -105,10 +112,11 @@ internal fun outsideTouchListener(onOutside: () -> Unit): View.OnTouchListener =
     }
 
 internal class VisTouchRegion(
-    private val onChanged: (hasRegion: Boolean, focusable: Boolean) -> Unit,
+    private val onChanged: (hasRegion: Boolean, focusable: Boolean, watchOutsideTouch: Boolean) -> Unit,
 ) {
     private var region: Region? = null
     private var focusable: Boolean = false
+    private var watchOutsideTouch: Boolean = false
 
     fun updateFromOps(
         ops: List<ContourOp>,
@@ -116,6 +124,7 @@ internal class VisTouchRegion(
         height: Int,
         marginPx: Float,
         focusable: Boolean,
+        watchOutsideTouch: Boolean = false,
     ) {
         if (ops.isEmpty() || width <= 0 || height <= 0) {
             clear()
@@ -145,20 +154,28 @@ internal class VisTouchRegion(
         }
         region = finalRegion
         this.focusable = focusable
-        onChanged(true, focusable)
+        this.watchOutsideTouch = watchOutsideTouch
+        onChanged(true, focusable, watchOutsideTouch)
     }
 
-    fun expandFullScreen(width: Int, height: Int, focusable: Boolean) {
+    fun expandFullScreen(
+        width: Int,
+        height: Int,
+        focusable: Boolean,
+        watchOutsideTouch: Boolean = false,
+    ) {
         if (width <= 0 || height <= 0) return
         region = Region(0, 0, width, height)
         this.focusable = focusable
-        onChanged(true, focusable)
+        this.watchOutsideTouch = watchOutsideTouch
+        onChanged(true, focusable, watchOutsideTouch)
     }
 
     fun clear() {
         region = null
         focusable = false
-        onChanged(false, false)
+        watchOutsideTouch = false
+        onChanged(false, false, false)
     }
 
     fun applyTo(

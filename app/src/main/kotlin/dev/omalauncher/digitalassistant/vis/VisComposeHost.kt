@@ -33,16 +33,17 @@ internal class VisComposeHost(
         get() = savedStateRegistryController.savedStateRegistry
     override val onBackPressedDispatcher: OnBackPressedDispatcher = OnBackPressedDispatcher()
 
-    fun createView(content: @Composable () -> Unit): View {
+    fun createView(
+        decorView: View? = null,
+        content: @Composable () -> Unit,
+    ): View {
         if (!created) {
             savedStateRegistryController.performRestore(null)
             created = true
         }
+        decorView?.let(::attachViewTreeOwners)
         val view = ComposeView(context).apply {
-            setViewTreeLifecycleOwner(this@VisComposeHost)
-            setViewTreeViewModelStoreOwner(this@VisComposeHost)
-            setViewTreeSavedStateRegistryOwner(this@VisComposeHost)
-            setViewTreeOnBackPressedDispatcherOwner(this@VisComposeHost)
+            attachViewTreeOwners(this)
             setContent(content)
         }
         composeView = view
@@ -51,6 +52,13 @@ internal class VisComposeHost(
             lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         }
         return view
+    }
+
+    fun attachViewTreeOwners(target: View) {
+        target.setViewTreeLifecycleOwner(this)
+        target.setViewTreeViewModelStoreOwner(this)
+        target.setViewTreeSavedStateRegistryOwner(this)
+        target.setViewTreeOnBackPressedDispatcherOwner(this)
     }
 
     fun setContent(content: @Composable () -> Unit) {

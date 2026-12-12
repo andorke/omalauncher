@@ -10,23 +10,31 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.service.voice.VoiceInteractionSession
+import android.view.RoundedCorner
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.omalauncher.App
+import dev.omalauncher.R
 import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
+import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.state.ActivationTrigger
+import dev.omalauncher.digitalassistant.state.DockEdge
+import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.ui.GooseAssistantStage
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.voice.Speech
+import kotlinx.coroutines.flow.MutableStateFlow
 
 internal class OmalauncherVoiceInteractionSession(
     context: Context,
@@ -36,6 +44,7 @@ internal class OmalauncherVoiceInteractionSession(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val screenContext = ScreenContextCapture()
     private val touchRegion = VisTouchRegion(::onTouchRegionChanged)
+    private val dismissRequestSeq = MutableStateFlow(0L)
     private var composeHost: VisComposeHost? = null
     private var bridge: AssistantAgentBridge? = null
 
@@ -44,6 +53,10 @@ internal class OmalauncherVoiceInteractionSession(
     private var shownAtUptimeMs = 0L
     private var launchSeq = 0L
     private var screenOffRegistered = false
+
+    init {
+        setTheme(R.style.Theme_Omalauncher_AssistantWindow)
+    }
 
     private val screenOffReceiver =
         object : BroadcastReceiver() {
@@ -57,6 +70,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onCreate() {
         super.onCreate()
+        runtime.start()
         ContextCompat.registerReceiver(
             context,
             screenOffReceiver,
@@ -74,7 +88,9 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     override fun onCreateContentView(): View {
-        val host = composeHost ?: VisComposeHost(context).also { composeHost = it }
+        val hostContext = runCatching { window.context }.getOrDefault(context)
+        val decor = hostWindow()?.decorView
+        val host = composeHost ?: VisComposeHost(hostContext).also { composeHost = it }
         val activeBridge = bridge ?: AssistantAgentBridge(
             context = context,
             runtime = runtime,
@@ -83,11 +99,14 @@ internal class OmalauncherVoiceInteractionSession(
             onRequestRecapture = { OmalauncherVoiceInteractionService.current()?.requestRecaptureScreenContext() == true },
         ).also { bridge = it }
 
-        return host.createView {
+        decor?.viewTreeObserver?.addOnWindowFocusChangeListener { host.requestLayout() }
+        return host.createView(decorView = decor) {
             GooseAssistantStage(
                 controller = controller,
                 runtime = runtime,
                 touchRegion = touchRegion,
+                dismissRequestSeq = dismissRequestSeq,
+                cornerRadiiProvider = ::currentCornerRadii,
                 onConnectKeyboard = ::setKeyboardFocus,
                 onHideKeyboard = ::hideKeyboard,
                 onUpdateSideExclusion = ::updateSideGestureExclusion,
@@ -96,6 +115,10 @@ internal class OmalauncherVoiceInteractionSession(
                 onStopAction = activeBridge::stopActiveTurn,
                 onApprove = activeBridge::answerApproval,
                 onChoiceSelected = activeBridge::selectChoice,
+                onSendQueuedNow = activeBridge::sendQueuedNow,
+                onRemoveQueued = activeBridge::removeQueued,
+                onResumeQueue = activeBridge::resumeQueue,
+                onOpenFullDeck = activeBridge::openFullAgentDeck,
                 onOpenSettings = activeBridge::openAssistantOrAgentSettings,
                 onDismissOverlay = { hide() },
             )
@@ -215,26 +238,57 @@ internal class OmalauncherVoiceInteractionSession(
         super.onDestroy()
     }
 
+    private fun hostWindow(): Window? = runCatching { window?.window }.getOrNull()
+
+    private fun currentCornerRadii(): ScreenCornerRadii {
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val fallback = 36f * density
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return ScreenCornerRadii.uniform(fallback)
+        }
+        val insets = hostWindow()?.decorView?.rootWindowInsets ?: return ScreenCornerRadii.uniform(fallback)
+        fun cornerPx(pos: Int): Float =
+            insets.getRoundedCorner(pos)?.radius?.toFloat()?.coerceAtLeast(0f) ?: 0f
+        return ScreenCornerRadii(
+            topLeft = cornerPx(RoundedCorner.POSITION_TOP_LEFT),
+            topRight = cornerPx(RoundedCorner.POSITION_TOP_RIGHT),
+            bottomRight = cornerPx(RoundedCorner.POSITION_BOTTOM_RIGHT),
+            bottomLeft = cornerPx(RoundedCorner.POSITION_BOTTOM_LEFT),
+        )
+    }
+
     private fun configureHostWindow() {
-        val hostWindow = window?.window ?: return
+        val hostWindow = hostWindow() ?: return
+        composeHost?.attachViewTreeOwners(hostWindow.decorView)
         hostWindow.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         hostWindow.setWindowAnimations(0)
+        hostWindow.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         WindowCompat.setDecorFitsSystemWindows(hostWindow, false)
         hostWindow.decorView.setOnTouchListener(
             outsideTouchListener {
-                if (controller.state.value.inputRequested) {
-                    controller.requestTextInput(false)
-                    hideKeyboard()
+                val cur = controller.state.value
+                when {
+                    cur.inputRequested -> {
+                        controller.requestTextInput(false)
+                        hideKeyboard()
+                    }
+                    cur.dock == DockEdge.Bottom && cur.mode != PresentationMode.Approval -> {
+                        dismissRequestSeq.value = dismissRequestSeq.value + 1L
+                    }
                 }
             },
         )
     }
 
-    private fun onTouchRegionChanged(hasRegion: Boolean, focusable: Boolean) {
+    private fun onTouchRegionChanged(
+        hasRegion: Boolean,
+        focusable: Boolean,
+        watchOutsideTouch: Boolean,
+    ) {
         if (!windowShown) return
-        val hostWindow = window?.window ?: return
+        val hostWindow = hostWindow() ?: return
         hostWindow.setFlags(
-            VisTouchPolicy.sessionWindowFlags(hasRegion, focusable),
+            VisTouchPolicy.sessionWindowFlags(hasRegion, focusable, watchOutsideTouch),
             VisTouchPolicy.SESSION_WINDOW_FLAGS,
         )
         composeHost?.requestLayout()
@@ -242,22 +296,27 @@ internal class OmalauncherVoiceInteractionSession(
 
     private fun setKeyboardFocus(focusable: Boolean) {
         if (!windowShown) return
-        val hostWindow = window?.window ?: return
+        val hostWindow = hostWindow() ?: return
+        val watchOutside = controller.state.value.dock == DockEdge.Bottom
         hostWindow.setFlags(
-            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = focusable),
+            VisTouchPolicy.sessionWindowFlags(
+                hasRegion = true,
+                focusable = focusable,
+                watchOutsideTouch = watchOutside,
+            ),
             VisTouchPolicy.SESSION_WINDOW_FLAGS,
         )
         composeHost?.requestLayout()
     }
 
     private fun hideKeyboard() {
-        val hostWindow = window?.window ?: return
+        val hostWindow = hostWindow() ?: return
         WindowInsetsControllerCompat(hostWindow, hostWindow.decorView)
             .hide(WindowInsetsCompat.Type.ime())
     }
 
     private fun currentBackEdges(): List<Rect> {
-        val decor = window?.window?.decorView ?: return emptyList()
+        val decor = hostWindow()?.decorView ?: return emptyList()
         val rootInsets = decor.rootWindowInsets ?: return emptyList()
         return backGestureEdges(
             insets = WindowInsetsCompat.toWindowInsetsCompat(rootInsets, decor),
@@ -268,7 +327,7 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     private fun updateSideGestureExclusion(rect: IntRectBounds?) {
-        val decor = window?.window?.decorView ?: return
+        val decor = hostWindow()?.decorView ?: return
         decor.systemGestureExclusionRects = rect?.let { listOf(it.toAndroidRect()) } ?: emptyList()
     }
 

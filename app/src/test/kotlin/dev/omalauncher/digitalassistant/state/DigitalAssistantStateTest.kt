@@ -115,4 +115,31 @@ class DigitalAssistantStateTest {
         controller.onFullscreenMediaChanged(false)
         assertEquals(PresentationMode.Idle, controller.state.value.mode)
     }
+
+    @Test
+    fun bottomDockAlwaysShowsFullBlackSpaceAndFeedAppendsWithCap() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "prefs5.json")))
+        controller.onDockChanged(DockEdge.Bottom)
+        controller.onSystemActivate()
+        controller.setMode(PresentationMode.Idle)
+        assertTrue(controller.state.value.showsBottomBlackSpace)
+
+        controller.appendFeed(AssistantFeedRole.User, "you", "run tests")
+        controller.appendFeed(AssistantFeedRole.User, "you", "run tests")
+        assertEquals(1, controller.state.value.content.feed.size)
+
+        controller.setAgentThinking(true)
+        assertTrue(controller.state.value.agentThinking)
+        controller.markTurnDone()
+        assertFalse(controller.state.value.agentThinking)
+        assertEquals(1L, controller.state.value.turnDoneSeq)
+
+        for (i in 1..40) {
+            controller.appendFeed(AssistantFeedRole.Step, "step", "item $i")
+        }
+        assertEquals(AssistantController.MAX_FEED_ENTRIES, controller.state.value.content.feed.size)
+
+        controller.onDockChanged(DockEdge.Right, 0.45f)
+        assertFalse(controller.state.value.showsBottomBlackSpace)
+    }
 }

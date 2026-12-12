@@ -89,4 +89,11 @@ class DigitalAssistantBridgeTest {
         val withAssistant = planner.plan(running, suppressBubbleForAssistant = true)
         assertFalse(withAssistant.mountBubble)
     }
+
+    @Test
+    fun bridgeMapperExtractsAndStripsOpenUiBlocks() {
+        val md = "Вечерний план:\n```openui\nCard(title=\"19:00\")\n```\nГотово!"
+        assertEquals("Card(title=\"19:00\")", AssistantBridgeMapper.extractOpenUiBlock(md))
+        assertEquals("Вечерний план:\nГотово!", AssistantBridgeMapper.stripOpenUiBlocks(md))
+    }
 }

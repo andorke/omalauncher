@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">buka agen</string>
     <string name="digital_assistant_mic_denied">mikrofon mati — ketik permintaan di bawah</string>
     <string name="digital_assistant_device_control">mengontrol layar</string>
+    <string name="digital_assistant_you">kamu</string>
+    <string name="digital_assistant_confirm">konfirmasi</string>
+    <string name="digital_assistant_mic_off">mikrofon mati</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">Angsa Petr</string>
+    <string name="digital_assistant_open_chat">buka</string>
+    <string name="digital_assistant_quick_weather">cuaca</string>
+    <string name="digital_assistant_quick_remind">ingatkan nanti</string>
 </resources>

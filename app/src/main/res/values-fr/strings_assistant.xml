@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">ouvrir les agents</string>
     <string name="digital_assistant_mic_denied">micro coupé — écris ta demande ci-dessous</string>
     <string name="digital_assistant_device_control">contrôle de l\'écran</string>
+    <string name="digital_assistant_you">toi</string>
+    <string name="digital_assistant_confirm">confirmer</string>
+    <string name="digital_assistant_mic_off">micro coupé</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">Oie Petr</string>
+    <string name="digital_assistant_open_chat">ouvrir</string>
+    <string name="digital_assistant_quick_weather">météo</string>
+    <string name="digital_assistant_quick_remind">rappelle-moi</string>
 </resources>

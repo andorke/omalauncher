@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">відкрити агентів</string>
     <string name="digital_assistant_mic_denied">мікрофон вимкнено — введи запит нижче</string>
     <string name="digital_assistant_device_control">керування екраном</string>
+    <string name="digital_assistant_you">ти</string>
+    <string name="digital_assistant_confirm">підтвердити</string>
+    <string name="digital_assistant_mic_off">мікрофон вимк</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">Гусак Петро</string>
+    <string name="digital_assistant_open_chat">відкрити</string>
+    <string name="digital_assistant_quick_weather">погода</string>
+    <string name="digital_assistant_quick_remind">нагадай пізніше</string>
 </resources>

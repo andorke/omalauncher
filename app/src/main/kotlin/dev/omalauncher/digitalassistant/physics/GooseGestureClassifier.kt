@@ -2,6 +2,7 @@ package dev.omalauncher.digitalassistant.physics
 
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 
 data class DragSnapshot(
     val pointerId: Long,
@@ -15,6 +16,7 @@ data class DragSnapshot(
     val pullSnapY: Float = height - 145f * density,
     val bottomDockY: Float = height * 0.75f,
     val sideEdgeZoneX: Float = width * 0.24f,
+    val topInsetPx: Float = 0f,
 )
 
 sealed interface GestureOutcome {
@@ -23,9 +25,37 @@ sealed interface GestureOutcome {
     data class SnapToSide(val edge: PerimeterWall, val targetY: Float) : GestureOutcome
     data object SnapToBottom : GestureOutcome
     data class StayOnSide(val edge: PerimeterWall, val targetY: Float) : GestureOutcome
+    data object Dismiss : GestureOutcome
 }
 
 object GooseGestureClassifier {
+    fun outwardDismissProgress(
+        snapshot: DragSnapshot,
+        x: Float,
+        y: Float,
+    ): Float {
+        val d = snapshot.density.coerceAtLeast(1f)
+        val dx = x - snapshot.startX
+        val dy = y - snapshot.startY
+        val w = snapshot.width
+        return when (snapshot.originWall) {
+            PerimeterWall.Bottom -> {
+                if (dy <= 18f * d) 0f else ((dy - 18f * d) / (44f * d)).coerceIn(0f, 1f)
+            }
+            PerimeterWall.Right -> {
+                val pushDx = (dx - 14f * d) / (30f * d)
+                val edgeHug = if (dx > 4f * d) (16f * d - (w - x)) / (16f * d) else 0f
+                max(pushDx, edgeHug).coerceIn(0f, 1f)
+            }
+            PerimeterWall.Left -> {
+                val pushDx = (-dx - 14f * d) / (30f * d)
+                val edgeHug = if (dx < -4f * d) (16f * d - x) / (16f * d) else 0f
+                max(pushDx, edgeHug).coerceIn(0f, 1f)
+            }
+            PerimeterWall.Top -> 0f
+        }
+    }
+
     fun classifyRelease(
         snapshot: DragSnapshot,
         endX: Float,
@@ -44,11 +74,14 @@ object GooseGestureClassifier {
         val dragDist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
         val w = snapshot.width
         val h = snapshot.height
-        val minDockY = 104f * d
-        val maxDockY = if (kbOpen) (kbTopY - 44f * d).coerceAtLeast(minDockY) else (h - 115f * d).coerceAtLeast(minDockY)
+        val minDockY = (snapshot.topInsetPx + 104f * d).coerceAtLeast(104f * d)
+        val maxDockY = if (kbOpen) (kbTopY - 44f * d).coerceAtLeast(minDockY) else (h - 125f * d).coerceAtLeast(minDockY)
 
         if (snapshot.originWall == PerimeterWall.Bottom) {
-            val strongPull = endY <= snapshot.pullSnapY || dy <= -115f * d
+            if (dy >= 42f * d || (dy >= 24f * d && vy >= 200f * d)) {
+                return GestureOutcome.Dismiss
+            }
+            val strongPull = endY <= snapshot.pullSnapY || dy <= -110f * d
             val fastFlickUp = dy <= -52f * d && vy <= -320f * d
             val sideFlick = abs(dx) >= 36f * d && abs(vx) >= 180f * d
             val nearSide = dragDist > 18f * d && (endX <= snapshot.sideEdgeZoneX || endX >= w - snapshot.sideEdgeZoneX)
@@ -70,6 +103,16 @@ object GooseGestureClassifier {
             if (dy < -38f * d) return GestureOutcome.OpenBottomDialog
             if (abs(dx) < 12f * d && abs(dy) < 12f * d) return GestureOutcome.TapToggle
             return GestureOutcome.SnapToBottom
+        }
+
+        val pushedOffRight = snapshot.originWall == PerimeterWall.Right &&
+            dragDist > 14f * d &&
+            (dx >= 22f * d || (dx >= 12f * d && vx >= 180f * d) || (endX >= w - 14f * d && dx > 6f * d))
+        val pushedOffLeft = snapshot.originWall == PerimeterWall.Left &&
+            dragDist > 14f * d &&
+            (dx <= -22f * d || (dx <= -12f * d && vx <= -180f * d) || (endX <= 14f * d && dx < -6f * d))
+        if (pushedOffRight || pushedOffLeft) {
+            return GestureOutcome.Dismiss
         }
 
         val inBottomDockZone = !kbOpen &&

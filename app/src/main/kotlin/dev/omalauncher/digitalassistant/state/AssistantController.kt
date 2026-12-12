@@ -4,11 +4,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicLong
 
 class AssistantController(
     private val prefsStore: AssistantPrefsStore,
 ) {
     private val initialPrefs = prefsStore.load()
+    private val nextFeedId = AtomicLong(1L)
 
     private val _state = MutableStateFlow(
         AssistantOverlayState(
@@ -40,9 +42,9 @@ class AssistantController(
             cur.copy(
                 visible = true,
                 mode = nextMode,
+                agentThinking = false,
                 inputRequested = nextInput,
                 activationSeq = if (cur.prefs.activationRipple) cur.activationSeq + 1L else cur.activationSeq,
-                homeSwaySeq = if (cur.dock == DockEdge.Bottom) cur.homeSwaySeq + 1L else cur.homeSwaySeq,
                 lastTrigger = trigger,
                 content = cur.content.copy(micDenied = !micAvailable),
             )
@@ -75,6 +77,7 @@ class AssistantController(
                 dock = restoredDock,
                 savedDockBeforeIme = null,
                 mode = PresentationMode.Idle,
+                agentThinking = false,
                 inputRequested = false,
                 voiceAmplitude = 0f,
             )
@@ -155,12 +158,54 @@ class AssistantController(
 
     fun setMode(mode: PresentationMode) {
         _state.update { cur ->
-            val shouldSway = mode == PresentationMode.Dialog && cur.mode != PresentationMode.Dialog && cur.dock == DockEdge.Bottom
             cur.copy(
                 mode = mode,
+                agentThinking = if (mode == PresentationMode.Working) cur.agentThinking else false,
                 inputRequested = if (mode == PresentationMode.Idle || mode == PresentationMode.Stealth) false else cur.inputRequested,
-                homeSwaySeq = if (shouldSway) cur.homeSwaySeq + 1L else cur.homeSwaySeq,
             )
+        }
+    }
+
+    fun setAgentThinking(thinking: Boolean) {
+        _state.update { cur ->
+            if (cur.agentThinking == thinking) cur else cur.copy(agentThinking = thinking)
+        }
+    }
+
+    fun markTurnDone() {
+        _state.update { cur ->
+            cur.copy(
+                agentThinking = false,
+                turnDoneSeq = cur.turnDoneSeq + 1L,
+            )
+        }
+    }
+
+    fun appendFeed(
+        role: AssistantFeedRole,
+        tag: String,
+        text: String,
+        codeLines: List<String> = emptyList(),
+        ok: Boolean = false,
+    ) {
+        val trimmedText = text.trim()
+        if (trimmedText.isEmpty() && codeLines.isEmpty()) return
+        _state.update { cur ->
+            val existing = cur.content.feed
+            val last = existing.lastOrNull()
+            if (last != null && last.role == role && last.text == trimmedText && last.codeLines == codeLines) {
+                return@update cur
+            }
+            val entry = AssistantFeedEntry(
+                id = nextFeedId.getAndIncrement(),
+                role = role,
+                tag = tag,
+                text = trimmedText,
+                codeLines = codeLines.take(4),
+                ok = ok,
+            )
+            val nextFeed = (existing + entry).takeLast(MAX_FEED_ENTRIES)
+            cur.copy(content = cur.content.copy(feed = nextFeed))
         }
     }
 
@@ -175,7 +220,6 @@ class AssistantController(
             cur.copy(
                 inputRequested = open,
                 mode = nextMode,
-                homeSwaySeq = if (open && cur.dock == DockEdge.Bottom) cur.homeSwaySeq + 1L else cur.homeSwaySeq,
             )
         }
     }
@@ -193,6 +237,12 @@ class AssistantController(
     }
 
     fun deliverTaskBanner(banner: AssistantTaskBanner) {
+        appendFeed(
+            role = AssistantFeedRole.Answer,
+            tag = banner.title,
+            text = banner.summary,
+            ok = true,
+        )
         _state.update { cur ->
             if (!cur.visible) return@update cur
             cur.copy(
@@ -201,6 +251,7 @@ class AssistantController(
                 } else {
                     cur.mode
                 },
+                turnDoneSeq = cur.turnDoneSeq + 1L,
                 lastTrigger = ActivationTrigger.TaskAlert,
                 content = cur.content.copy(
                     headline = banner.title,
@@ -212,6 +263,13 @@ class AssistantController(
     }
 
     fun updateDeviceControlBanner(banner: DeviceControlBanner?) {
+        if (banner != null && banner.active && banner.stepLabel.isNotBlank()) {
+            appendFeed(
+                role = AssistantFeedRole.Step,
+                tag = DEVICE_STEP_TAG,
+                text = banner.stepLabel,
+            )
+        }
         _state.update { cur ->
             val nextMode = when {
                 banner != null && banner.active && cur.visible -> PresentationMode.Working
@@ -231,5 +289,10 @@ class AssistantController(
         val next = transform(_state.value.prefs)
         prefsStore.save(next)
         _state.update { it.copy(prefs = next) }
+    }
+
+    companion object {
+        const val MAX_FEED_ENTRIES = 30
+        private const val DEVICE_STEP_TAG = "CONTROL"
     }
 }

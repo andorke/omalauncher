@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">باز کردن عامل‌ها</string>
     <string name="digital_assistant_mic_denied">میکروفون خاموش است — درخواستت را پایین بنویس</string>
     <string name="digital_assistant_device_control">کنترل صفحه</string>
+    <string name="digital_assistant_you">شما</string>
+    <string name="digital_assistant_confirm">تأیید</string>
+    <string name="digital_assistant_mic_off">میکروفون خاموش</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">غاز پیتر</string>
+    <string name="digital_assistant_open_chat">باز کردن</string>
+    <string name="digital_assistant_quick_weather">آب‌وهوا</string>
+    <string name="digital_assistant_quick_remind">یادم بینداز</string>
 </resources>

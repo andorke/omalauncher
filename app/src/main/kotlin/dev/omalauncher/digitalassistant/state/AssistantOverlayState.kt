@@ -1,6 +1,8 @@
 package dev.omalauncher.digitalassistant.state
 
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
+import dev.omalauncher.voice.PlanStep
+import dev.omalauncher.voice.QueuedPrompt
 
 enum class DockEdge(val id: String) {
     Bottom("bottom"),
@@ -46,6 +48,23 @@ enum class ActivationTrigger {
     DeviceControl,
 }
 
+enum class AssistantFeedRole {
+    User,
+    Step,
+    Answer,
+    Approval,
+    Error,
+}
+
+data class AssistantFeedEntry(
+    val id: Long,
+    val role: AssistantFeedRole,
+    val tag: String,
+    val text: String,
+    val codeLines: List<String> = emptyList(),
+    val ok: Boolean = false,
+)
+
 data class AssistantChoice(
     val id: String,
     val label: String,
@@ -75,6 +94,14 @@ data class DeviceControlBanner(
     val active: Boolean,
 )
 
+data class AssistantToolStepSummary(
+    val verbRes: Int,
+    val summary: String,
+    val output: String = "",
+    val running: Boolean = false,
+    val error: Boolean = false,
+)
+
 data class AssistantContent(
     val headline: String = "",
     val body: String = "",
@@ -89,6 +116,13 @@ data class AssistantContent(
     val openUiSpec: String? = null,
     val micDenied: Boolean = false,
     val agentUnavailable: Boolean = false,
+    val feed: List<AssistantFeedEntry> = emptyList(),
+    val planSteps: List<PlanStep> = emptyList(),
+    val planRunning: Boolean = false,
+    val activeToolStep: AssistantToolStepSummary? = null,
+    val queuedPrompts: List<QueuedPrompt> = emptyList(),
+    val queuePaused: Boolean = false,
+    val turnDurationMs: Long? = null,
 )
 
 data class AssistantPrefs(
@@ -107,6 +141,7 @@ data class AssistantOverlayState(
     val lastSideEdge: DockEdge = DockEdge.Right,
     val dockYFraction: Float = 0.42f,
     val mode: PresentationMode = PresentationMode.Idle,
+    val agentThinking: Boolean = false,
     val inputRequested: Boolean = false,
     val inputText: String = "",
     val voiceAmplitude: Float = 0f,
@@ -114,7 +149,7 @@ data class AssistantOverlayState(
     val savedDockBeforeIme: DockEdge? = null,
     val fullscreenMedia: Boolean = false,
     val activationSeq: Long = 0L,
-    val homeSwaySeq: Long = 0L,
+    val turnDoneSeq: Long = 0L,
     val lastTrigger: ActivationTrigger = ActivationTrigger.SystemAssist,
     val prefs: AssistantPrefs = AssistantPrefs(),
     val content: AssistantContent = AssistantContent(),
@@ -122,19 +157,18 @@ data class AssistantOverlayState(
     val isSideDocked: Boolean get() = dock == DockEdge.Left || dock == DockEdge.Right
 
     val showsSidePocket: Boolean
-        get() = isSideDocked && mode in setOf(
-            PresentationMode.Listening,
-            PresentationMode.Speaking,
-            PresentationMode.Dialog,
-            PresentationMode.Approval,
-        )
+        get() = isSideDocked && (
+            mode in setOf(
+                PresentationMode.Listening,
+                PresentationMode.Speaking,
+                PresentationMode.Dialog,
+                PresentationMode.Approval,
+            ) || (
+                mode == PresentationMode.Working &&
+                    (content.deviceControlBanner?.active == true || content.headline.isNotBlank() || content.feed.isNotEmpty())
+                )
+            )
 
     val showsBottomBlackSpace: Boolean
-        get() = dock == DockEdge.Bottom && mode in setOf(
-            PresentationMode.Listening,
-            PresentationMode.Working,
-            PresentationMode.Speaking,
-            PresentationMode.Dialog,
-            PresentationMode.Approval,
-        )
+        get() = dock == DockEdge.Bottom
 }

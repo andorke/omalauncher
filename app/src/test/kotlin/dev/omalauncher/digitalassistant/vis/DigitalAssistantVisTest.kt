@@ -11,15 +11,19 @@ import org.junit.Test
 
 class DigitalAssistantVisTest {
     @Test
-    fun sessionWindowFlagsSwitchCleanlyBetweenPassThroughAndInput() {
+    fun sessionWindowFlagsSwitchCleanlyBetweenSidePassThroughBottomOutsideDismissAndInput() {
         assertEquals(0, VisTouchPolicy.sessionWindowFlags(hasRegion = false, focusable = false))
         assertEquals(
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = false),
+            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = false, watchOutsideTouch = false),
+        )
+        assertEquals(
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = false, watchOutsideTouch = true),
         )
         assertEquals(
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = true),
+            VisTouchPolicy.sessionWindowFlags(hasRegion = true, focusable = true, watchOutsideTouch = true),
         )
     }
 
@@ -111,5 +115,19 @@ class DigitalAssistantVisTest {
         capture.onSurfaceShown(launchId = 2L)
         assertFalse(capture.checkWatchdog(launchId = 2L))
         assertNotNull(capture.current)
+    }
+
+    @Test
+    fun manifestExportsVoiceInteractionSessionServiceWithSystemPermission() {
+        val manifestFile = listOf(
+            java.io.File("src/main/AndroidManifest.xml"),
+            java.io.File("app/src/main/AndroidManifest.xml"),
+        ).first { it.exists() }
+        val xml = manifestFile.readText()
+        val sessionBlock = xml.substringAfter(".digitalassistant.vis.OmalauncherVoiceInteractionSessionService")
+            .substringBefore("</service>")
+        assertTrue(sessionBlock.contains("""android:exported="true""""))
+        assertTrue(sessionBlock.contains("""android:permission="android.permission.BIND_VOICE_INTERACTION""""))
+        assertTrue(sessionBlock.contains("android.service.voice.VoiceInteractionSessionService"))
     }
 }

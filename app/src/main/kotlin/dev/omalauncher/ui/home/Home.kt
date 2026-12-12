@@ -42,10 +42,6 @@ import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.imeAnimationSource
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -388,21 +384,6 @@ fun HomeScreen(
             onRelease = { if (terminals.keyboard === it) terminals.keyboard = null },
             modifier = Modifier.size(1.dp),
         )
-    val assistantState by runtime.digitalAssistant.state.collectAsState()
-    val homeSwayDeg = remember { Animatable(0f) }
-    LaunchedEffect(assistantState.homeSwaySeq) {
-        if (assistantState.homeSwaySeq > 0L) {
-            homeSwayDeg.snapTo(0f)
-            homeSwayDeg.animateTo(
-                targetValue = 5.5f,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            )
-            homeSwayDeg.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.45f, stiffness = 180f),
-            )
-        }
-    }
     CompositionLocalProvider(LocalHomeTiles provides terminals) {
     Column(
         Modifier
@@ -412,11 +393,6 @@ fun HomeScreen(
                 val overlay = overlayWorkspaceTransform(state.overlayProgress, size.width)
                 translationX = overlay.translationX
                 alpha = overlay.alpha
-                val sway = homeSwayDeg.value
-                if (sway != 0f) {
-                    transformOrigin = TransformOrigin(0.5f, 0.03f)
-                    rotationZ = sway
-                }
                 if (terminals.active == null) {
                     translationY = 0f
                     return@graphicsLayer

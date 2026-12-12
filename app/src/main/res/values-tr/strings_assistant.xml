@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">ajanları aç</string>
     <string name="digital_assistant_mic_denied">mikrofon kapalı — isteğini aşağıya yaz</string>
     <string name="digital_assistant_device_control">ekran kontrol ediliyor</string>
+    <string name="digital_assistant_you">sen</string>
+    <string name="digital_assistant_confirm">onayla</string>
+    <string name="digital_assistant_mic_off">mikrofon kapalı</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">Kaz Petr</string>
+    <string name="digital_assistant_open_chat">aç</string>
+    <string name="digital_assistant_quick_weather">hava durumu</string>
+    <string name="digital_assistant_quick_remind">sonra hatırlat</string>
 </resources>

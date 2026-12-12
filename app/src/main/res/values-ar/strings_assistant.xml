@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">فتح الوكلاء</string>
     <string name="digital_assistant_mic_denied">الميكروفون متوقف — اكتب طلبك بالأسفل</string>
     <string name="digital_assistant_device_control">التحكم بالشاشة</string>
+    <string name="digital_assistant_you">أنت</string>
+    <string name="digital_assistant_confirm">تأكيد</string>
+    <string name="digital_assistant_mic_off">الميكروفون مغلق</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">الإوزة بيتر</string>
+    <string name="digital_assistant_open_chat">فتح</string>
+    <string name="digital_assistant_quick_weather">الطقس</string>
+    <string name="digital_assistant_quick_remind">ذكّرني لاحقاً</string>
 </resources>

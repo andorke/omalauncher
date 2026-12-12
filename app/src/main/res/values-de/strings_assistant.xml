@@ -31,4 +31,12 @@
     <string name="digital_assistant_open_agents">agenten öffnen</string>
     <string name="digital_assistant_mic_denied">mikrofon ist aus — tippe deine anfrage unten ein</string>
     <string name="digital_assistant_device_control">steuert bildschirm</string>
+    <string name="digital_assistant_you">du</string>
+    <string name="digital_assistant_confirm">bestätigen</string>
+    <string name="digital_assistant_mic_off">mikro aus</string>
+    <string name="digital_assistant_action_bracket">[ %1$s ]</string>
+    <string name="digital_assistant_petr_name">gans petr</string>
+    <string name="digital_assistant_open_chat">öffnen</string>
+    <string name="digital_assistant_quick_weather">wetter</string>
+    <string name="digital_assistant_quick_remind">erinnere mich</string>
 </resources>
