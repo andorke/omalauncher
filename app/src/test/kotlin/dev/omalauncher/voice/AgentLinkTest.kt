@@ -76,6 +76,35 @@ class AgentLinkTest {
         )
     }
 
+    @Test fun acpModelChangeRequiresAnExplicitSelectAndConfirmation() {
+        val link = AcpLink(write, "agy acp")
+        val plain = acpSessionTelemetry(JSONObject("""{"model":"Alpha"}"""))!!
+        assertEquals("Alpha", plain.model)
+        assertNull(plain.modelMenu)
+        val options = """{"type":"select","id":"engine","category":"model","currentValue":"a","options":[{"value":"a","name":"Alpha"},{"value":"b","name":"Beta"}]}"""
+        val result = """{"sessionId":"sid","configOptions":[$options,{"id":"effort","currentValue":"low"}]}"""
+        assertNull(acpSessionTelemetry(JSONObject(result.replace("select", "text")))!!.modelMenu)
+        assertNull(acpSessionTelemetry(JSONObject(result.replace("name", "missing")))!!.modelMenu)
+        link.open(null)
+        link.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+        val info = link.read("""{"jsonrpc":"2.0","id":2,"result":$result}""").filterIsInstance<LinkEvent.Telemetry>().single()
+        assertEquals(listOf("Alpha", "Beta"), info.modelMenu!!.options.map { it.name })
+        assertEquals("low", info.effort)
+        assertTrue(link.setModel("engine", "b", 34L))
+        val request = written.last()
+        assertEquals("session/set_config_option", request.getString("method"))
+        assertEquals("engine", request.getJSONObject("params").getString("configId"))
+        assertEquals("b", request.getJSONObject("params").getString("value"))
+        val denied = link.read("""{"jsonrpc":"2.0","id":${request.getInt("id")},"error":{"message":"unavailable"}}""")
+        assertEquals(listOf(LinkEvent.Telemetry(modelRequest = 34L)), denied)
+        assertTrue(link.setModel("engine", "b", 35L))
+        val update = result.replace(""""currentValue":"a"""", """"currentValue":"b"""")
+        val reply = link.read("""{"jsonrpc":"2.0","id":${written.last().getInt("id")},"result":$update}""").single() as LinkEvent.Telemetry
+        assertEquals("Beta", reply.model)
+        assertEquals(35L, reply.modelRequest)
+        assertEquals("low", reply.effort)
+    }
+
     @Test fun acpOpensPromptsAndAsks() {
         val link = AcpLink(write, "grok agent stdio")
         link.open(null)

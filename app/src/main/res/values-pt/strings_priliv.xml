@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Na próxima mensagem</string>
+    <string name="priliv_pending">Alterando…</string>
+    <string name="priliv_failed">Alteração não confirmada. Escolha um modelo</string>
+    <string name="priliv_pin">Fixar cartão</string>
+    <string name="priliv_unpin">Desafixar cartão</string>
+    <string name="priliv_missing">Esta resposta não está mais disponível</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Dal prossimo turno</string>
+    <string name="priliv_pending">Cambio…</string>
+    <string name="priliv_failed">Cambio non confermato. Scegli un modello</string>
+    <string name="priliv_pin">Fissa scheda</string>
+    <string name="priliv_unpin">Sblocca scheda</string>
+    <string name="priliv_missing">Risposta non più disponibile</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

@@ -162,6 +162,9 @@ class AgentConnectionFactory(
                 runCatching { link.cancel() }.onFailure { Log.w(TAG, "cancel failed for $bin", it) }
             }
 
+            override fun sendModel(configId: String, value: String, request: Long): Boolean =
+                runCatching { link.setModel(configId, value, request) }.getOrDefault(false)
+
             override fun sendEffort(effort: String?): Boolean =
                 runCatching { link.setEffort(effort) }.getOrDefault(false)
 

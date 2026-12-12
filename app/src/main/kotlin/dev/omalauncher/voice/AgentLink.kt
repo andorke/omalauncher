@@ -22,6 +22,10 @@ data class PlanStep(
     val detail: String? = null,
 )
 
+data class AgentModel(val id: String, val name: String)
+
+data class AgentModelMenu(val configId: String, val current: String, val options: List<AgentModel>)
+
 sealed interface LinkEvent {
     data class Session(
         val id: String,
@@ -114,6 +118,9 @@ sealed interface LinkEvent {
         val fiveHourResetAtMs: Long? = null,
         val sessionTitle: String? = null,
         val cwd: String? = null,
+        val modelMenu: AgentModelMenu? = null,
+        val modelRequest: Long? = null,
+        val modelUnconfirmed: Boolean = false,
     ) : LinkEvent
 }
 
@@ -130,6 +137,8 @@ abstract class AgentLink(
     open fun open(resume: String?): List<LinkEvent> = emptyList()
 
     open fun markPromptUpdated() {}
+
+    open fun setModel(configId: String, value: String, request: Long): Boolean = false
 
     open fun setEffort(effort: String?): Boolean = false
 
@@ -834,6 +843,20 @@ class AcpLink(
             effortOptions.firstOrNull { it.equals("high", ignoreCase = true) }?.let { return it }
         }
         return null
+    }
+
+    override fun setModel(configId: String, value: String, request: Long): Boolean {
+        val sid = session ?: return false
+        call("session/set_config_option", json("sessionId" to sid, "configId" to configId, "value" to value)) { result, error ->
+            val update = if (error == null) acpSessionTelemetry(result) else null
+            listOf(
+                (update ?: LinkEvent.Telemetry()).copy(
+                    modelRequest = request,
+                    modelUnconfirmed = error == null && update?.modelMenu == null,
+                ),
+            )
+        }
+        return true
     }
 
     private fun sendEffortConfig(value: String): Boolean {
@@ -1819,7 +1842,21 @@ internal fun parseModelAndEffort(
     return cleanRaw to effort
 }
 
-private fun acpSessionTelemetry(result: JSONObject?): LinkEvent.Telemetry? {
+private fun modelMenu(config: JSONObject, current: String?): AgentModelMenu? {
+    val id = (config.opt("id") as? String)?.takeIf(String::isNotBlank) ?: return null
+    if (config.optString("type") != "select" || current.isNullOrBlank()) return null
+    val options = config.optJSONArray("options") ?: return null
+    val models = options.objects().map { item ->
+        val value = (item.opt("value") as? String)?.takeIf(String::isNotBlank) ?: return null
+        val name = (item.opt("name") as? String)?.takeIf(String::isNotBlank) ?: return null
+        AgentModel(value, name)
+    }
+    if (models.size < 2 || options.length() != models.size || models.distinctBy { it.id }.size != models.size) return null
+    if (models.none { it.id == current }) return null
+    return AgentModelMenu(id, current, models)
+}
+
+internal fun acpSessionTelemetry(result: JSONObject?): LinkEvent.Telemetry? {
     if (result == null) return null
     val modelsObj = result.optJSONObject("models")
     val currentId = modelsObj?.optString("currentModelId")?.takeIf { it.isNotEmpty() }
@@ -1831,6 +1868,7 @@ private fun acpSessionTelemetry(result: JSONObject?): LinkEvent.Telemetry? {
         } else {
             null
         }
+    var menu: AgentModelMenu? = null
     var configModelName: String? = null
     var configEffort: String? = null
     var effortOptions: List<String>? = null
@@ -1846,6 +1884,7 @@ private fun acpSessionTelemetry(result: JSONObject?): LinkEvent.Telemetry? {
                         ?.firstOrNull { it.optString("value") == v }
                         ?.optString("name")?.takeIf { it.isNotEmpty() }
                 }
+            menu = modelMenu(cfg, cur)
             configModelName = optName ?: cur
         } else if ("effort" in id || "thought" in id || "reasoning" in id || "effort" in cat || "thought" in cat) {
             if (cur != null) configEffort = cur
@@ -1853,12 +1892,12 @@ private fun acpSessionTelemetry(result: JSONObject?): LinkEvent.Telemetry? {
             if (opts.isNotEmpty()) effortOptions = opts
         }
     }
-    val rawModel = displayFromList ?: configModelName ?: currentId ?: result.optString("model").takeIf { it.isNotEmpty() }
+    val rawModel = configModelName ?: displayFromList ?: currentId ?: result.optString("model").takeIf { it.isNotEmpty() }
     val (parsedModel, parsedEffort) = parseModelAndEffort(rawModel, configEffort ?: result.optString("effort").takeIf { it.isNotEmpty() })
     val fallbackEffort =
         parsedEffort ?: currentId?.let { parseModelAndEffort(it).second }
     if (parsedModel == null && fallbackEffort == null && effortOptions == null) return null
-    return LinkEvent.Telemetry(model = parsedModel, effort = fallbackEffort, effortOptions = effortOptions)
+    return LinkEvent.Telemetry(model = parsedModel, modelMenu = menu, effort = fallbackEffort, effortOptions = effortOptions)
 }
 
 private fun acpSessionInfo(u: JSONObject): LinkEvent.Telemetry? {

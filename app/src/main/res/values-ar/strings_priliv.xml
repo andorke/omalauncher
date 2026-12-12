@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">في الطلب التالي</string>
+    <string name="priliv_pending">جارٍ التبديل…</string>
+    <string name="priliv_failed">لم يتم تأكيد التغيير. اختر نموذجًا</string>
+    <string name="priliv_pin">تثبيت البطاقة</string>
+    <string name="priliv_unpin">إلغاء تثبيت البطاقة</string>
+    <string name="priliv_missing">لم تعد هذه الإجابة متاحة</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

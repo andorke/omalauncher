@@ -233,11 +233,16 @@ internal fun PromptBar(
             attachStore.lastError = null
         }
     }
-    val text = state.query
     var focused by remember { mutableStateOf(false) }
     var drawerOwnsInput by remember { mutableStateOf(false) }
     val panelShown = state.drawerBarActive
     val deckDirect = state.agentDeckActive && !panelShown
+    val draftOwner = runtime.agentHub.activeTab.takeIf { deckDirect }
+    fun promptText() = draftOwner?.draft ?: state.query
+    fun updatePrompt(value: String) {
+        if (draftOwner == null) state.query = value else draftOwner.draft = value
+    }
+    val text = promptText()
     val agent = runtime.agents.default
     val deckAgent =
         if (deckDirect) {
@@ -266,20 +271,20 @@ internal fun PromptBar(
         if (isDeckDirect) {
             val activeTab = runtime.agentHub.activeTab
             if (activeTab == null || runtime.agents.installed.none { it.bin == activeTab.bin }) {
-                state.query = p
+                updatePrompt(p)
                 state.show(SettingsPage.Agents)
                 return
             }
             val stagedAttachments = attachStore.items.toList()
-            val willQueue = activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.isNotEmpty() && !activeTab.queuePaused)
+            val willQueue = activeTab.modelChange != null || activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.isNotEmpty() && !activeTab.queuePaused)
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
             }
             if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin, attachments = stagedAttachments)) {
-                state.query = ""
+                if (promptText().trim() == p.trim()) updatePrompt("")
                 attachStore.clear(deleteOwned = false)
             } else {
-                state.query = p
+                updatePrompt(p)
             }
             if (willQueue) return
             keyboard?.hide()
@@ -400,7 +405,7 @@ internal fun PromptBar(
     fun drawer() = if (state.drawerShown) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
 
     fun submit() {
-        val current = state.query
+        val current = promptText()
         val useOneSearch = panelShown && LauncherStyle.isNothing && LauncherStyle.style[Style.SWIPE_UP] == WidgetEngine.DRAWER
         if (useOneSearch) {
             val trimmed = current.trim()
@@ -432,11 +437,11 @@ internal fun PromptBar(
         focusManager.clearFocus()
         keyboard?.hide()
         sendWhenDone = hold
-        val typed = state.query
+        val typed = promptText()
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         speech.start(hold) { heard ->
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
-            if (sendWhenDone && heard.isNotEmpty()) send(full) else state.query = full
+            if (sendWhenDone && heard.isNotEmpty()) send(full) else updatePrompt(full)
         }
     }
 
@@ -467,7 +472,7 @@ internal fun PromptBar(
                 focus.requestFocus()
                 keyboard?.show()
             }
-            PromptRequest.Send -> send(state.query)
+            PromptRequest.Send -> send(promptText())
             PromptRequest.Listen -> tapMic()
             PromptRequest.Release -> {
                 focusManager.clearFocus()
@@ -545,7 +550,7 @@ internal fun PromptBar(
                 onRemove = { runtime.agentHub.removeQueued(it, queueTab.bin) },
                 onEdit = { id ->
                     runtime.agentHub.takeQueuedForEdit(id, queueTab.bin)?.let { item ->
-                        state.query = item.text
+                        updatePrompt(item.text)
                         attachStore.items.addAll(item.attachments)
                         focus.requestFocus()
                         keyboard?.show()
@@ -695,7 +700,7 @@ internal fun PromptBar(
                         BasicTextField(
                             value = shown,
                             onValueChange = {
-                                if (!listening) state.query = it
+                                if (!listening) updatePrompt(it)
                                 speech.error = null
                             },
                             readOnly = listening,
@@ -724,7 +729,7 @@ internal fun PromptBar(
                                     .size(32.dp)
                                     .clip(CircleShape)
                                     .background(scheme.surfaceContainerHighest)
-                                    .tactilePress(onTap = { state.query = "" }, hapticOnTap = true),
+                                    .tactilePress(onTap = { updatePrompt("") }, hapticOnTap = true),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Symbol(Glyph.Close, scheme.onSurfaceVariant, fontSize = 14.sp)
@@ -787,7 +792,7 @@ internal fun PromptBar(
                     BasicTextField(
                         value = shown,
                         onValueChange = {
-                            if (!listening) state.query = it
+                            if (!listening) updatePrompt(it)
                             speech.error = null
                         },
                         readOnly = listening,
@@ -842,8 +847,8 @@ internal fun PromptBar(
                 PromptAttachSheet(
                     store = attachStore,
                     prootHome = runtime.proot.home,
-                    initialCaption = state.query,
-                    onCaptionChange = { state.query = it },
+                    initialCaption = promptText(),
+                    onCaptionChange = { updatePrompt(it) },
                     onPickGallery = {
                         attachSheetOpen = false
                         runCatching {
@@ -864,7 +869,7 @@ internal fun PromptBar(
                     onPasteClipboard = ::pasteFromClipboard,
                     onSendNow = {
                         attachSheetOpen = false
-                        send(state.query, preferDeck = true)
+                        send(promptText(), preferDeck = true)
                     },
                     onDismiss = { attachSheetOpen = false },
                 )

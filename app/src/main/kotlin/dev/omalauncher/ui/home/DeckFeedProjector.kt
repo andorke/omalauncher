@@ -256,6 +256,15 @@ private fun normalizeUnixPath(path: String): String {
     return if (parts.isEmpty()) "/" else "/" + parts.joinToString("/")
 }
 
+internal fun List<DeckFeedItem>.indexOfResult(target: dev.omalauncher.voice.DeckTarget): Int =
+    indexOfLast {
+        when (it) {
+            is DeckFeedItem.OpenUiCard -> it.message.id == target.messageId && it.blockIndex == target.blockIndex
+            is DeckFeedItem.AssistantBubble -> target.blockIndex == null && it.message.id == target.messageId
+            else -> false
+        }
+    }
+
 internal class DeckFeedProjector {
     private class CachedSlice(
         val msg: Message,
@@ -661,6 +670,13 @@ internal class DeckFeedProjector {
             }
         }
         return out
+    }
+
+    fun compactResult(msg: Message?, cwd: String, busy: Boolean): List<DeckFeedItem> {
+        if (msg == null || msg.role != Role.ASSISTANT) return emptyList()
+        return buildAssistantSlice(
+            msg, true, busy, false, null, emptyList(), emptyList(), false, false, emptyMap(), null, cwd,
+        )
     }
 
     private fun buildAssistantSlice(

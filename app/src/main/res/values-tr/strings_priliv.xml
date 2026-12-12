@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Sonraki istekte</string>
+    <string name="priliv_pending">Geçiş yapılıyor…</string>
+    <string name="priliv_failed">Değişiklik onaylanmadı. Model seç</string>
+    <string name="priliv_pin">Kartı sabitle</string>
+    <string name="priliv_unpin">Sabitlemeyi kaldır</string>
+    <string name="priliv_missing">Bu yanıt artık mevcut değil</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

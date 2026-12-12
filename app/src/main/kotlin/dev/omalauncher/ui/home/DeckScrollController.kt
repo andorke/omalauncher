@@ -170,6 +170,11 @@ internal class DeckScrollController(
         }
     }
 
+    fun browseResult() {
+        cancelActiveJump()
+        mode = DeckScrollMode.UserBrowsing
+    }
+
     fun onUserSubmittedPrompt() {
         cancelActiveJump()
         hasUnreadBelow = false

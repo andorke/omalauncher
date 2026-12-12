@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Próximo turno</string>
+    <string name="priliv_pending">Cambiando…</string>
+    <string name="priliv_failed">Cambio sin confirmar. Elige un modelo</string>
+    <string name="priliv_pin">Fijar tarjeta</string>
+    <string name="priliv_unpin">Soltar tarjeta</string>
+    <string name="priliv_missing">Esta respuesta ya no está disponible</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

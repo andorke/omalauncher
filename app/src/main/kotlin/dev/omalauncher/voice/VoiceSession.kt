@@ -57,6 +57,7 @@ class VoiceSession(
     data class Entry(
         val who: String,
         val text: String,
+        val model: String? = null,
     )
 
     data class Approval(
@@ -504,9 +505,13 @@ class VoiceSession(
     }
 
     fun ask(text: String) {
+        tryAsk(text)
+    }
+
+    internal fun tryAsk(text: String): Boolean {
         val said = text.trim()
-        if (said.isEmpty() && (attached.isEmpty() || approvals.isNotEmpty())) return
-        val currentAgent = agent ?: return
+        if (said.isEmpty() && (attached.isEmpty() || approvals.isNotEmpty())) return false
+        val currentAgent = agent ?: return false
         notice = null
         hushed = false
         if (hub != null) {
@@ -530,11 +535,10 @@ class VoiceSession(
                         hub.approve(a.id, allow = false, instead = said, bin = currentAgent.bin)
                     }
                 }
-                return
+                return true
             }
             if (turns == 0) since = System.currentTimeMillis()
             val parts = attached.toList()
-            attached.clear()
             val extra =
                 parts.map { a ->
                     when (a) {
@@ -544,16 +548,21 @@ class VoiceSession(
                 }
             val message = withAttachments(said, parts)
             val payload = about?.let { "${it.prompt}\n\n$message" } ?: message
-            about?.let { aboutSent = it }
-            about = null
-            hub.sendPrompt(
-                text = withNote(payload),
+            val accepted = hub.sendPrompt(
+                text = notedMessage(payload),
                 speakReplies = !typing && !hushed,
                 bin = currentAgent.bin,
                 displayText = said,
                 extraEntries = extra,
             )
-            return
+            if (accepted) {
+                sent++
+                toldTyping = typing
+                attached.clear()
+                about?.let { aboutSent = it }
+                about = null
+            }
+            return accepted
         }
         val kept = localReply.isNotBlank()
         keepReply()
@@ -568,10 +577,10 @@ class VoiceSession(
                 NO.matches(said) -> answer(a.id, false)
                 else -> answer(a.id, false, instead = said)
             }
-            return
+            return true
         }
         if (process?.isAlive != true) start()
-        if (process == null) return
+        if (process == null) return false
         val fresh = localTurns == 0
         keptEarly = !fresh && (keptEarly || kept)
         if (fresh) {
@@ -601,7 +610,9 @@ class VoiceSession(
         val text = about?.let { "${it.prompt}\n\n$message" } ?: message
         about?.let { aboutSent = it }
         about = null
-        link?.prompt(withNote(text))
+        val connection = link ?: return false
+        connection.prompt(withNote(text))
+        return true
     }
 
     private fun noteAbout() {
@@ -618,14 +629,19 @@ class VoiceSession(
     }
 
     private fun withNote(said: String): String {
+        val message = notedMessage(said)
         sent++
+        toldTyping = typing
+        return message
+    }
+
+    private fun notedMessage(said: String): String {
         val note =
             when {
                 typing != toldTyping -> if (typing) TYPING_NOTE else TALKING_NOTE
-                !typing && link?.instructed == false && sent % REMIND_EVERY == 0 -> VOICE_REMINDER
+                !typing && link?.instructed == false && (sent + 1) % REMIND_EVERY == 0 -> VOICE_REMINDER
                 else -> null
             }
-        toldTyping = typing
         return if (note == null) said else "($note)\n\n$said"
     }
 

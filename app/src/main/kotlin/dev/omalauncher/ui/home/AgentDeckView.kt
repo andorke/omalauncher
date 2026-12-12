@@ -931,7 +931,8 @@ fun AgentDeckView(
                                 .background(
                                     Brush.verticalGradient(
                                         0f to deckFill,
-                                        0.50f to deckFill.copy(alpha = 0.88f),
+                                        0.60f to deckFill,
+                                        0.78f to deckFill.copy(alpha = 0.86f),
                                         1f to Color.Transparent,
                                     ),
                                 ),
@@ -1949,34 +1950,36 @@ private fun FloatingDeckOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    Modifier
-                        .weight(1f, fill = false)
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
-                        .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
-                        .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
-                    BasicText(
-                        tab.label.uppercase(),
-                        Modifier.weight(1f, fill = false),
-                        style =
-                            Display.copy(
-                                color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
-                                fontSize = 11.sp,
-                            ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    ChevronDownGlyph(
-                        color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
-                        flipped = popover == DeckPopover.AgentPicker,
-                    )
+                Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        Modifier
+                            .height(if (tab.model == null) 28.dp else 22.dp)
+                            .clip(CircleShape)
+                            .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
+                            .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
+                            .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
+                        BasicText(
+                            tab.label.uppercase(),
+                            Modifier.weight(1f, fill = false),
+                            style =
+                                Display.copy(
+                                    color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
+                                    fontSize = 11.sp,
+                                ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        ChevronDownGlyph(
+                            color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
+                            flipped = popover == DeckPopover.AgentPicker,
+                        )
+                    }
+                    DeckModelPicker(runtime.agentHub, tab)
                 }
 
                 val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
@@ -2056,6 +2059,15 @@ private fun FloatingDeckOverlay(
             }
         }
 
+        val nod = remember(tab) { Animatable(0f) }
+        var previousArrival by remember(tab) { mutableLongStateOf(tab.arrival) }
+        LaunchedEffect(tab.arrival, reduceMotion) {
+            if (previousArrival == tab.arrival || reduceMotion) return@LaunchedEffect
+            previousArrival = tab.arrival
+            nod.snapTo(0f)
+            nod.animateTo(1f, tween(86))
+            nod.animateTo(0f, spring(dampingRatio = 0.53f, stiffness = 420f))
+        }
         CenterGooseCluster(
             tab = tab,
             deckFill = deckFill,
@@ -2076,7 +2088,10 @@ private fun FloatingDeckOverlay(
             onGooseBoundsChanged = onGooseBoundsChanged,
             onPoke = onPoke,
             onLongPress = onLongPressMascot,
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier.align(Alignment.TopCenter).graphicsLayer {
+                translationY = nod.value * 4.dp.toPx()
+                rotationZ = -4f * nod.value
+            },
         )
     }
 }
@@ -3171,15 +3186,15 @@ private fun AgentTabFeed(
             }
         }
     val handleOpenUiContinue =
-        remember(hub, tab.bin) {
+        remember(hub, tab, onOpenAgents) {
             { submission: OpenUiContinueSubmission ->
-                hub.sendPrompt(
+                val sent = hub.activeTab === tab && hub.sendPrompt(
                     text = submission.agentPrompt,
                     speakReplies = false,
                     bin = tab.bin,
                     displayText = submission.displayText.ifBlank { null },
                 )
-                Unit
+                if (!sent && hub.activeTab === tab) onOpenAgents()
             }
         }
     val feedActions =
@@ -3232,6 +3247,8 @@ private fun AgentTabFeed(
         } else {
             CleanConversation(
                 tabBin = tab.bin,
+                onArrival = { tab.arrival++ },
+                activeModel = tab.model,
                 tabCwd = tab.activeCwd,
                 chatProjection = tab.chat,
                 approvalMode = hub.approvalMode,
@@ -3335,6 +3352,8 @@ private fun EmptyDeckNotice(onOpenAgents: () -> Unit) {
 @Composable
 private fun CleanConversation(
     tabBin: String,
+    onArrival: () -> Unit,
+    activeModel: String?,
     tabCwd: String,
     chatProjection: AgentChatProjection,
     approvalMode: ApprovalMode,
@@ -3361,7 +3380,7 @@ private fun CleanConversation(
     val showAllToolGroups = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val expandedToolCards = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
     val planExpandedOverrides = remember(tabBin) { mutableStateMapOf<String, Boolean>() }
-    val openUiSessionPool = remember(tabBin) { OpenUiSessionPool() }
+    val openUiSessionPool = remember(tabBin, chatProjection, chatProjection.epoch) { OpenUiSessionPool() }
     val openUiRevealRegistry = remember(tabBin) { OpenUiRevealRegistry() }
     DisposableEffect(openUiSessionPool, openUiRevealRegistry) {
         onDispose {
@@ -3436,7 +3455,58 @@ private fun CleanConversation(
         feedSeeded[0] = true
     }
 
-    Box(modifier) {
+    val appContext = LocalContext.current
+    val request = chatProjection.handoff
+    var arriving by remember(chatProjection) { mutableStateOf<String?>(null) }
+    val pinned = chatProjection.pinnedCard
+    val hasIme by remember(imeOverlapPx) { derivedStateOf { imeOverlapPx() > 0 } }
+    val fixed = if (pinned == null || hasIme) null else feedItems
+        .filterIsInstance<DeckFeedItem.OpenUiCard>()
+        .firstOrNull { it.message.id == pinned.messageId && it.blockIndex == pinned.blockIndex }
+    LaunchedEffect(request, reverseLayout) {
+        if (request == null) return@LaunchedEffect
+        try {
+            if (request.epoch != chatProjection.epoch) return@LaunchedEffect
+            val index = feedItems.indexOfResult(request)
+            if (index < 0) {
+                android.widget.Toast.makeText(appContext, R.string.priliv_missing, android.widget.Toast.LENGTH_SHORT).show()
+                return@LaunchedEffect
+            }
+            val item = feedItems[index]
+            val layout = listState.layoutInfo
+            val visible = layout.visibleItemsInfo.any { info ->
+                info.key == item.key &&
+                    info.offset >= layout.viewportStartOffset + layout.beforeContentPadding &&
+                    info.offset + info.size <= layout.viewportEndOffset - layout.afterContentPadding
+            }
+            if (!visible && fixed?.key != item.key) {
+                val atTail = index == feedLastIndex && reverseLayout
+                val slot = if (atTail) 0 else if (reverseLayout) feedLastIndex - index + 1 else index
+                scrollController.browseResult()
+                val distance = kotlin.math.abs(listState.firstVisibleItemIndex - slot)
+                if (reducedMotion || distance > 6) listState.scrollToItem(slot)
+                else listState.animateScrollToItem(slot)
+                scrollController.onScrollSettled(scrollController.canScrollTowardBottom)
+            }
+            if (!reducedMotion) {
+                arriving = item.key
+                onArrival()
+            }
+        } finally {
+            if (chatProjection.handoff === request) chatProjection.handoff = null
+        }
+    }
+    LaunchedEffect(chatProjection) {
+        snapshotFlow { arriving }.collectLatest { key ->
+            if (key != null) {
+                delay(600)
+                arriving = null
+            }
+        }
+    }
+
+    Column(modifier) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         CompositionLocalProvider(
             LocalOpenUiSessionPool provides openUiSessionPool,
             LocalOpenUiRevealRegistry provides openUiRevealRegistry,
@@ -3468,6 +3538,29 @@ private fun CleanConversation(
                 contentType = { idx -> feedItems[if (reverseLayout) feedLastIndex - idx else idx].contentType },
             ) { idx ->
                 val item = feedItems[if (reverseLayout) feedLastIndex - idx else idx]
+                val reply = when (item) {
+                    is DeckFeedItem.AssistantBubble -> item.message
+                    is DeckFeedItem.OpenUiCard -> item.message
+                    else -> null
+                }
+                if (reply != null && item.key != fixed?.key) {
+                    val above = feedItems.getOrNull((if (reverseLayout) feedLastIndex - idx else idx) - 1)
+                    val previousId = when (above) {
+                        is DeckFeedItem.AssistantBubble -> above.message.id
+                        is DeckFeedItem.OpenUiCard -> above.message.id
+                        else -> null
+                    }
+                    val model = chatProjection.messageModels[reply.id]
+                    if (model != null && previousId != reply.id && model != activeModel) {
+                        BasicText(
+                            model,
+                            Modifier.padding(start = 6.dp, top = 6.dp),
+                            style = MonoCode.copy(fontSize = 10.sp, color = scheme.onSurfaceVariant),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 when (item) {
                     is DeckFeedItem.UserTurn -> {
                         val isNew = seenFeedKeys.add(item.key)
@@ -3553,7 +3646,7 @@ private fun CleanConversation(
                             open = item.open,
                             onToggle = onToggle,
                             onCopyText = actions.onCopyText,
-                            modifier = Modifier.widthIn(max = 324.dp).padding(start = 2.dp),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     is DeckFeedItem.InterimNote -> {
@@ -3582,19 +3675,25 @@ private fun CleanConversation(
                             chatProjection = chatProjection,
                             approvalMode = approvalMode,
                             actions = actions,
-                            modifier = turnGap.deckMessageEntry(item.key, animate = isNew && !item.isStreaming && !reducedMotion && imeOverlapPx() == 0),
+                            modifier = turnGap.arrivalLight(arriving == item.key, scheme.primary).deckMessageEntry(item.key, animate = isNew && !item.isStreaming && !reducedMotion && imeOverlapPx() == 0),
                         )
                     }
                     is DeckFeedItem.OpenUiCard -> {
                         val isNew = seenFeedKeys.add(item.key)
                         val turnGap = if (item.topGap) Modifier.padding(top = 7.dp) else Modifier
-                        DeckOpenUiFeedCard(
-                            item = item,
-                            chatProjection = chatProjection,
-                            approvalMode = approvalMode,
-                            actions = actions,
-                            modifier = turnGap.deckMessageEntry(item.key, animate = isNew && !item.isStreaming && !reducedMotion && imeOverlapPx() == 0),
-                        )
+                        if (fixed?.key == item.key) {
+                            Spacer(Modifier.height(2.dp))
+                        } else {
+                            DeckOpenUiFeedCard(
+                                item = item,
+                                chatProjection = chatProjection,
+                                approvalMode = approvalMode,
+                                actions = actions,
+                                modifier = turnGap
+                                    .arrivalLight(arriving == item.key, scheme.primary)
+                                    .deckMessageEntry(item.key, animate = isNew && !item.isStreaming && !reducedMotion && imeOverlapPx() == 0),
+                            )
+                        }
                     }
                     DeckFeedItem.TrailingThinking -> {
                         DeckTurnHeaderPill(
@@ -3656,6 +3755,39 @@ private fun CleanConversation(
                 hasActivity = scrollController.hasUnreadBelow || tabBusy,
                 onClick = { scrollController.launchJumpToBottom(scope, reduced) },
             )
+        }
+        }
+        if (fixed != null) {
+            CompositionLocalProvider(
+                LocalOpenUiSessionPool provides openUiSessionPool,
+                LocalOpenUiRevealRegistry provides openUiRevealRegistry,
+            ) {
+                DeckOpenUiFeedCard(
+                    item = fixed,
+                    chatProjection = chatProjection,
+                    approvalMode = approvalMode,
+                    actions = actions,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                        .heightIn(max = 156.dp)
+                        .arrivalLight(arriving == fixed.key, scheme.primary),
+                    anchored = true,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.arrivalLight(active: Boolean, color: Color): Modifier {
+    if (!active) return this
+    val light = remember { Animatable(0.26f) }
+    LaunchedEffect(Unit) { light.animateTo(0f, tween(560)) }
+    return drawWithCache {
+        val corner = androidx.compose.ui.geometry.CornerRadius(18.dp.toPx())
+        onDrawWithContent {
+            drawContent()
+            drawRoundRect(color.copy(alpha = light.value), cornerRadius = corner)
         }
     }
 }
@@ -4181,6 +4313,7 @@ private fun DeckUserBubble(
 @Composable
 private fun DeckOpenUiFeedCard(
     item: DeckFeedItem.OpenUiCard,
+    anchored: Boolean = false,
     chatProjection: AgentChatProjection,
     approvalMode: ApprovalMode,
     actions: DeckFeedActions,
@@ -4204,11 +4337,13 @@ private fun DeckOpenUiFeedCard(
     val onLongPress = remember(actions, item.message, item.hasCopyableText) {
         { if (item.hasCopyableText) actions.onMessageLongPress(item.message) }
     }
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+    val pinned = chatProjection.pinnedCard == blockKey
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         DeckOpenUiBubble(
             blockKey = blockKey,
             source = item.source,
             isStreaming = item.isStreaming,
+            interaction = chatProjection.interaction(blockKey),
             savedStateJson = chatProjection.openUiState(blockKey),
             collapsedSummary = chatProjection.openUiCollapsed[blockKey],
             approvalMode = approvalMode,
@@ -4220,8 +4355,35 @@ private fun DeckOpenUiFeedCard(
             onExpand = onExpand,
             onContinueConversation = actions.onOpenUiContinue,
             onRunPhone = actions.onOpenUiRunPhone,
-            modifier = Modifier.bubbleLongPress("${item.message.id}-oui-${item.blockIndex}", onLongPress),
+            modifier = Modifier.weight(1f)
+                .then(if (anchored) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .bubbleLongPress("${item.message.id}-oui-${item.blockIndex}", onLongPress),
         )
+        val label = stringResource(if (pinned) R.string.priliv_unpin else R.string.priliv_pin)
+        val ink = if (pinned) surfaces.signal else MaterialTheme.colorScheme.onSurfaceVariant
+        val turn by animateFloatAsState(
+            if (pinned) 0f else 32f,
+            DeckOpenUiMotion.spatialSnappy(LocalOpenUiReducedMotion.current),
+            label = "pin",
+        )
+        Canvas(
+            Modifier.size(40.dp).clip(CircleShape)
+                .semantics { contentDescription = label }
+                .clickable(onClickLabel = label) { chatProjection.pinnedCard = if (pinned) null else blockKey }
+                .padding(11.dp).graphicsLayer { rotationZ = turn },
+        ) {
+            val w = size.width
+            val stroke = 1.55.dp.toPx()
+            fun segment(x: Float, y: Float, u: Float, v: Float) =
+                drawLine(ink, Offset(x * w, y * w), Offset(u * w, v * w), stroke, StrokeCap.Round)
+            segment(.24f, .12f, .76f, .12f)
+            segment(.33f, .12f, .30f, .48f)
+            segment(.67f, .12f, .70f, .48f)
+            segment(.30f, .48f, .16f, .62f)
+            segment(.70f, .48f, .84f, .62f)
+            segment(.16f, .62f, .84f, .62f)
+            segment(.5f, .62f, .5f, .92f)
+        }
     }
 }
 
@@ -4281,15 +4443,14 @@ private fun DeckAssistantBubble(
                     Surface(
                         modifier =
                             Modifier
-                                .widthIn(max = 324.dp)
+                                .fillMaxWidth()
                                 .bubbleLongPress("${message.id}-md-$idx", onLongPress),
                         shape = shape,
-                        color = bubbleFill,
+                        color = Color.Transparent,
                         contentColor = scheme.onSurface,
-                        border = BorderStroke(1.dp, bubbleBorder),
                     ) {
                         DisableSelection {
-                            Box(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
+                            Box(Modifier.padding(horizontal = 6.dp, vertical = 9.dp)) {
                                 if (streamingThis) {
                                     val (frozenBlocks, liveTail) =
                                         remember(block.text) { splitFrozenMarkdownPrefix(block.text) }
@@ -4340,6 +4501,7 @@ private fun DeckAssistantBubble(
                             blockKey = blockKey,
                             source = block.source,
                             isStreaming = isStreamingAny && !block.closed,
+                            interaction = chatProjection.interaction(blockKey),
                             savedStateJson = chatProjection.openUiState(blockKey),
                             collapsedSummary = chatProjection.openUiCollapsed[blockKey],
                             approvalMode = approvalMode,
@@ -4569,6 +4731,15 @@ private fun ToolStepCard(
     Column(
         modifier
             .fillMaxWidth()
+            .drawWithCache {
+                val x = 6.dp.toPx()
+                val rail = scheme.outlineVariant
+                onDrawBehind {
+                    drawLine(rail, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    drawCircle(statusColor, 3.2.dp.toPx(), Offset(x, 17.dp.toPx()))
+                }
+            }
+            .padding(start = 16.dp)
             .clip(cardShape)
             .background(cardBg)
             .border(1.dp, borderCol, cardShape),

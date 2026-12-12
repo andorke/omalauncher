@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,12 +50,16 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +79,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -90,8 +97,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.R
-import dev.omalauncher.digitalassistant.state.AssistantFeedEntry
-import dev.omalauncher.digitalassistant.state.AssistantFeedRole
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.AssistantToolStepSummary
 import dev.omalauncher.digitalassistant.state.DockEdge
@@ -109,7 +114,15 @@ import dev.omalauncher.ui.home.DeckWorkflowStepperCard
 import dev.omalauncher.ui.home.PromptQueueStrip
 import dev.omalauncher.ui.home.formatWorkDuration
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
-import dev.omalauncher.voice.ApprovalMode
+import dev.omalauncher.Runtime
+import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.home.DeckFeedItem
+import dev.omalauncher.ui.home.DeckFeedProjector
+import dev.omalauncher.ui.home.DeckImagePeekCarousel
+import dev.omalauncher.ui.home.DeckModelPicker
+import dev.omalauncher.ui.home.DeckRenderBlock
+import dev.omalauncher.ui.home.resolveDeckImageFile
+import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
 import dev.omalauncher.voice.OpenUiBlockKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filter
@@ -156,7 +169,7 @@ class DictationFieldTapGate {
 
 @Composable
 internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
-    val signal = Palette.accent
+    val signal = Palette.accent.takeIf { it.luminance() > 0.42f && it != Color.White } ?: Color(0xFFC5B5FF)
     val scheme = remember(signal) {
         darkColorScheme(
             primary = signal,
@@ -169,7 +182,7 @@ internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
             onTertiary = Color(0xFF0A0B0F),
             background = Color.Black,
             onBackground = AssistantUserBubbleFg,
-            surface = Color.Black,
+            surface = Color(0xFF18181D),
             onSurface = AssistantUserBubbleFg,
             onSurfaceVariant = Color(0xFF9EA6B8),
             surfaceContainerLowest = Color.Black,
@@ -208,7 +221,11 @@ internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
         )
     }
     MaterialTheme(colorScheme = scheme) {
-        CompositionLocalProvider(LocalNothingSurfaceColors provides surfaces) {
+        CompositionLocalProvider(
+            LocalLayoutDirection provides if (LocalResources.current.getBoolean(R.bool.rtl)) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            LocalNothingSurfaceColors provides surfaces,
+            LocalOpenUiReducedMotion provides LocalReduceMotion.current,
+        ) {
             content()
         }
     }
@@ -253,9 +270,9 @@ internal fun GooseIdentityBadge(
         ) {
             StatusDot(dotColor, sizeDp = 5.5f, pulsing = pulseDot)
             BasicText(
-                text = stringResource(R.string.digital_assistant_petr_name),
+                text = dev.omalauncher.ui.LauncherStyle.mascotName,
+                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 11.sp, stepSize = 0.5.sp),
                 style = MonoCode.copy(
-                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xE8FFFFFF),
                 ),
@@ -276,9 +293,9 @@ internal fun GooseIdentityBadge(
                 BasicText(
                     text = label,
                     style = MonoCode.copy(
-                        fontSize = 8.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0x73FFFFFF),
+                        color = Color(0xB3FFFFFF),
                     ),
                     maxLines = 1,
                     softWrap = false,
@@ -412,6 +429,9 @@ internal fun SidePocketContent(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BottomBlackSpaceContent(
+    runtime: Runtime,
+    onOpenFullDeck: () -> Unit,
+    onImpulse: (String?, Boolean) -> Unit,
     state: AssistantOverlayState,
     compactIme: Boolean,
     onInputChanged: (String) -> Unit,
@@ -449,16 +469,35 @@ internal fun BottomBlackSpaceContent(
             }
         }
 
-        val feed = state.content.feed
-        val liveKey = state.content.liveTranscript.length +
-            state.content.body.length +
-            state.content.spokenWords.size +
-            state.content.planSteps.size +
-            (state.content.openUiSpec?.length ?: 0)
-        LaunchedEffect(feed.size, liveKey, state.content.approval?.id, state.agentThinking) {
-            if (!compactIme) {
-                scrollState.animateScrollTo(scrollState.maxValue)
+        val tab = runtime.agentHub.activeTab
+        val chat = tab?.chat
+        val message = chat?.state?.messages?.lastOrNull()
+        val projector = remember(tab) { DeckFeedProjector() }
+        val items = remember(message, tab?.activeCwd, tab?.busy) {
+            if (tab == null) emptyList() else projector.compactResult(message, tab.activeCwd, tab.busy)
+        }
+        val card = items.filterIsInstance<DeckFeedItem.OpenUiCard>().lastOrNull()
+        val blocks = items.filterIsInstance<DeckFeedItem.AssistantBubble>().flatMap { it.renderBlocks }
+        val pictures = blocks.filterIsInstance<DeckRenderBlock.Images>().flatMap { it.items }
+        val answer = blocks.filterIsInstance<DeckRenderBlock.Markdown>().joinToString("\n") { it.text }
+            .ifBlank { if (card == null && pictures.isEmpty()) state.content.body else "" }
+        val reduced = LocalReduceMotion.current
+        val resultKey = message?.let { "${tab?.bin}:${chat?.epoch}:${card?.key ?: it.id}" }
+        val ready = card != null || pictures.isNotEmpty() || answer.isNotBlank()
+        val reveal = remember(resultKey) { Animatable(if (reduced || card == null && pictures.isEmpty()) 1f else 0f) }
+        LaunchedEffect(resultKey, ready, reduced) {
+            if (!ready) return@LaunchedEffect
+            if (reduced) reveal.snapTo(1f)
+            else {
+                onImpulse(resultKey, false)
+                if (reveal.value == 1f) return@LaunchedEffect
+                reveal.animateTo(1f, tween(200, easing = FastOutSlowInEasing))
             }
+        }
+        LaunchedEffect(message?.id, card?.key, state.content.approval?.id) {
+            scrollState.scrollTo(0)
+            planExpanded = false
+            toolExpanded = false
         }
 
         Column(
@@ -468,21 +507,36 @@ internal fun BottomBlackSpaceContent(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (!compactIme) {
-                val visibleHistory = remember(feed, state.content.body) {
-                    val filtered = feed.filter { it.role != AssistantFeedRole.Step }
-                    if (state.content.body.isNotBlank() && filtered.lastOrNull()?.text == state.content.body) {
-                        filtered.dropLast(1)
-                    } else {
-                        filtered
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (tab != null && !state.content.agentUnavailable) DeckModelPicker(runtime.agentHub, tab)
+                    Spacer(Modifier.weight(1f))
+                    val openLabel = stringResource(R.string.digital_assistant_open_chat)
+                    Canvas(
+                        Modifier.size(32.dp).clip(CircleShape).background(AssistantHeaderPillFill)
+                            .clickable(onClickLabel = openLabel, role = Role.Button, onClick = onOpenFullDeck)
+                            .padding(8.dp),
+                    ) {
+                        val u = size.width / 16f
+                        fun line(x: Float, y: Float, a: Float, b: Float) =
+                            drawLine(AssistantUserBubbleFg, Offset(x * u, y * u), Offset(a * u, b * u), 1.4f * u, StrokeCap.Round)
+                        line(1f, 7f, 8f, 1.5f)
+                        line(8f, 1.5f, 15f, 7f)
+                        line(3f, 6f, 3f, 14f)
+                        line(13f, 6f, 13f, 14f)
+                        line(3f, 14f, 13f, 14f)
+                        line(8f, 14f, 8f, 10.5f)
                     }
                 }
-                val hasActiveSurface = visibleHistory.isNotEmpty() ||
+                val hasActiveSurface = ready ||
                     state.content.agentUnavailable ||
                     state.content.approval != null ||
                     state.agentThinking ||
                     state.content.planSteps.isNotEmpty() ||
                     state.content.activeToolStep != null ||
-                    state.content.openUiSpec != null ||
                     state.content.spokenWords.isNotEmpty() ||
                     state.content.liveTranscript.isNotBlank() ||
                     state.content.body.isNotBlank() ||
@@ -502,9 +556,6 @@ internal fun BottomBlackSpaceContent(
                     if (!hasActiveSurface) {
                         CompactEmptyStage(onQuickSend = onSubmitInput)
                     } else {
-                        visibleHistory.takeLast(8).forEach { entry ->
-                            AssistantDeckFeedBubble(entry = entry)
-                        }
 
                         if (state.content.agentUnavailable) {
                             AssistantBubbleSurface {
@@ -547,28 +598,62 @@ internal fun BottomBlackSpaceContent(
                                     onToggle = { toolExpanded = !toolExpanded },
                                 )
                             }
-                            state.content.openUiSpec?.let { spec ->
-                                val key = remember(spec) { OpenUiBlockKey("vis", spec.hashCode()) }
-                                DeckOpenUiBubble(
-                                    blockKey = key,
-                                    source = spec,
-                                    isStreaming = isBusy,
-                                    savedStateJson = null,
-                                    collapsedSummary = null,
-                                    approvalMode = ApprovalMode.Safe,
-                                    bubbleShape = DeckBubbleShape.shape(isUser = false, connectTop = false, connectBottom = false),
-                                    bubbleFill = AssistantCardFill,
-                                    bubbleBorder = AssistantBorder,
-                                    onSaveState = {},
-                                    onCollapse = {},
-                                    onExpand = {},
-                                    onContinueConversation = { sub ->
-                                        val msg = sub.agentPrompt.trim().ifEmpty { sub.displayText.trim() }
-                                        if (msg.isNotEmpty()) onSubmitInput(msg)
+                            if (ready && tab != null && message != null) {
+                                Column(
+                                    Modifier.fillMaxWidth().graphicsLayer {
+                                        val progress = reveal.value
+                                        translationY = (1f - progress) * 10.dp.toPx()
+                                        alpha = 0.6f + 0.4f * progress
                                     },
-                                    onRunPhone = { _, _ -> false },
-                                    modifier = Modifier.fillMaxWidth().clipToBounds(),
-                                )
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                ) {
+                                    if (pictures.isNotEmpty()) {
+                                        DeckImagePeekCarousel(
+                                            items = pictures,
+                                            resolveLocalFile = { resolveDeckImageFile(runtime, it, tab.activeCwd) },
+                                            onOpenGallery = { _, _ -> onOpenFullDeck() },
+                                        )
+                                    }
+                                    if (card != null) {
+                                        val key = OpenUiBlockKey(card.message.id, card.blockIndex)
+                                        val interaction = tab.chat.interaction(key)
+                                        androidx.compose.runtime.key(tab.chat, key) {
+                                            DeckOpenUiBubble(
+                                                blockKey = key,
+                                                interaction = interaction,
+                                                source = card.source,
+                                                isStreaming = card.isStreaming,
+                                                savedStateJson = interaction.snapshot,
+                                                collapsedSummary = tab.chat.openUiCollapsed[key],
+                                                approvalMode = runtime.agentHub.approvalMode,
+                                                bubbleShape = DeckBubbleShape.shape(false, false, false),
+                                                bubbleFill = AssistantCardFill,
+                                                bubbleBorder = AssistantBorder,
+                                                onSaveState = { json ->
+                                                    if (interaction.snapshot != json && !reduced) onImpulse(resultKey, true)
+                                                    interaction.save(json)
+                                                },
+                                                onCollapse = { tab.chat.collapseOpenUi(key, it) },
+                                                onExpand = { tab.chat.expandOpenUi(key) },
+                                                onContinueConversation = { sub ->
+                                                    if (runtime.agentHub.activeTab === tab && interaction.valid) {
+                                                        val sent = runtime.agentHub.sendPrompt(
+                                                            sub.agentPrompt.ifBlank { sub.displayText },
+                                                            bin = tab.bin,
+                                                            displayText = sub.displayText,
+                                                        )
+                                                        if (!sent) onOpenSettings()
+                                                    }
+                                                },
+                                                onRunPhone = { command, args ->
+                                                    runtime.agentHub.activeTab === tab && interaction.valid &&
+                                                        runtime.phoneBridge.runOpenUiCommand(command, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
+                                                },
+                                                modifier = Modifier.fillMaxWidth().clipToBounds(),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             if (state.content.spokenWords.isNotEmpty()) {
                                 AssistantBubbleSurface {
@@ -590,15 +675,24 @@ internal fun BottomBlackSpaceContent(
                                     maxLines = 4,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                            } else if (state.content.body.isNotBlank()) {
-                                AssistantBubbleSurface {
+                            } else if (answer.isNotBlank()) {
+                                if (card != null || pictures.isNotEmpty()) {
+                                    val summary = remember(answer) {
+                                        answer.lineSequence().map { it.trim().trimStart('#').trim().replace("**", "") }
+                                            .firstOrNull { it.isNotBlank() }.orEmpty()
+                                    }
                                     BasicText(
-                                        text = state.content.body,
-                                        style = TextStyle(
-                                            fontSize = 12.sp,
-                                            lineHeight = 16.sp,
-                                            color = AssistantUserBubbleFg,
-                                        ),
+                                        text = summary,
+                                        modifier = Modifier.clickable(onClick = onOpenFullDeck).padding(vertical = 3.dp),
+                                        style = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, color = AssistantUserBubbleFg, fontWeight = FontWeight.Medium),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                } else {
+                                    dev.ai.elements.ui.markdown.MarkdownContent(
+                                        markdown = answer,
+                                        citations = emptyList(),
+                                        streaming = tab?.busy == true,
                                     )
                                 }
                             } else if (state.content.micDenied) {
@@ -700,79 +794,6 @@ private fun CompactEmptyStage(onQuickSend: (String) -> Unit) {
                     tone = PillTone.Neutral,
                     onClick = { onQuickSend(prompt) },
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AssistantDeckFeedBubble(entry: AssistantFeedEntry) {
-    val reveal = remember(entry.id) { Animatable(0f) }
-    LaunchedEffect(entry.id) {
-        reveal.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 460f))
-    }
-    val entryMod = Modifier.graphicsLayer {
-        val p = reveal.value.coerceIn(0f, 1.04f)
-        alpha = p.coerceIn(0f, 1f)
-        translationY = (1f - p) * 10.dp.toPx()
-        val s = 0.94f + 0.06f * p
-        scaleX = s
-        scaleY = s
-    }
-    when (entry.role) {
-        AssistantFeedRole.User -> {
-            Row(
-                modifier = entryMod.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Surface(
-                    shape = DeckBubbleShape.shape(isUser = true, connectTop = false, connectBottom = false),
-                    color = AssistantUserBubbleFill,
-                    contentColor = AssistantUserBubbleFg,
-                    modifier = Modifier.widthIn(max = 260.dp),
-                ) {
-                    BasicText(
-                        text = entry.text,
-                        style = TextStyle(
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.5.sp,
-                            color = AssistantUserBubbleFg,
-                        ),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
-            }
-        }
-        AssistantFeedRole.Error -> {
-            Surface(
-                shape = DeckBubbleShape.shape(isUser = false, connectTop = false, connectBottom = false),
-                color = Color(0xFF1D1416),
-                border = BorderStroke(1.dp, AssistantErrColor.copy(alpha = 0.50f)),
-                modifier = entryMod.fillMaxWidth(),
-            ) {
-                BasicText(
-                    text = entry.text,
-                    style = TextStyle(
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.5.sp,
-                        color = Color(0xFFFFD0D0),
-                    ),
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                )
-            }
-        }
-        else -> {
-            Box(modifier = entryMod) {
-                AssistantBubbleSurface {
-                    BasicText(
-                        text = entry.text,
-                        style = TextStyle(
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.5.sp,
-                            color = AssistantUserBubbleFg,
-                        ),
-                    )
-                }
             }
         }
     }
@@ -1229,7 +1250,7 @@ private fun StatusDot(
     sizeDp: Float = 5f,
     pulsing: Boolean = false,
 ) {
-    val pulseScale = if (pulsing) {
+    val pulseScale = if (pulsing && !LocalReduceMotion.current) {
         val transition = rememberInfiniteTransition(label = "assistantDotPulse")
         transition.animateFloat(
             initialValue = 0.84f,

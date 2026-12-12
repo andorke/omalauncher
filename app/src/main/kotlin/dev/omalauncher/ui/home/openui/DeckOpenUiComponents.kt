@@ -54,6 +54,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected as optionSelected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -245,11 +247,10 @@ fun MetricTile(
             if (statusTone != null && indicatorColor != null) {
                 OpenUiStatusShape(status = statusTone, color = indicatorColor)
             }
-            BasicText(
-                value,
-                style = Mono.copy(color = scheme.onSurface, fontSize = 13.8.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            OpenUiOdometerText(
+                text = value,
+                direction = 1,
+                style = MonoCode.copy(color = scheme.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold),
             )
         }
     }
@@ -768,6 +769,7 @@ fun BarChart(
                         Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(7.dp))
+                            .semantics { optionSelected = isSelected }
                             .clickable(enabled = !streaming) {
                                 if (selected.value != idx) {
                                     runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
@@ -833,6 +835,11 @@ fun BarChart(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(surfaceSub)
+                        .clickable(enabled = !streaming && bars.size > 1) {
+                            selected.value = (activeIdx + 1) % bars.size
+                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+                        }
+                        .heightIn(min = 44.dp)
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -846,7 +853,7 @@ fun BarChart(
                 )
                 BasicText(
                     "${formatOpenUiNumber(current.value)}${suffix.orEmpty()}",
-                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
+                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
                     maxLines = 1,
                 )
             }
@@ -1180,7 +1187,7 @@ fun ActionFooter(
                 OpenUiOdometerText(
                     text = value,
                     direction = rollDir,
-                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold),
+                    style = MonoCode.copy(color = scheme.onSurface, fontSize = 17.sp, fontWeight = FontWeight.Bold),
                 )
             }
             Box(

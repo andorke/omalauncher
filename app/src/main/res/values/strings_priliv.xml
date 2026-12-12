@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Next turn</string>
+    <string name="priliv_pending">Switching…</string>
+    <string name="priliv_failed">Change unconfirmed. Choose a model</string>
+    <string name="priliv_pin">Pin card</string>
+    <string name="priliv_unpin">Unpin card</string>
+    <string name="priliv_missing">This result is no longer available</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

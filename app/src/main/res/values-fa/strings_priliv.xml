@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">در درخواست بعدی</string>
+    <string name="priliv_pending">در حال تغییر…</string>
+    <string name="priliv_failed">تغییر تأیید نشد. مدلی انتخاب کنید</string>
+    <string name="priliv_pin">سنجاق کردن کارت</string>
+    <string name="priliv_unpin">برداشتن سنجاق کارت</string>
+    <string name="priliv_missing">این پاسخ دیگر در دسترس نیست</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

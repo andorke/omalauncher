@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.omalauncher.ui.home.openui.CardInteraction
 import dev.ai.elements.core.chat.ChatEvent
 import dev.ai.elements.core.chat.ChatState
 import dev.ai.elements.core.chat.InputRequest
@@ -45,6 +46,8 @@ data class OpenUiBlockKey(
     val blockIndex: Int,
 )
 
+internal class DeckTarget(val messageId: String, val blockIndex: Int?, val epoch: Long)
+
 @Stable
 class AgentChatProjection(
     private val clock: () -> Long = System::currentTimeMillis,
@@ -52,12 +55,33 @@ class AgentChatProjection(
     var state by mutableStateOf(ChatState())
         private set
 
+    val messageModels = mutableStateMapOf<String, String>()
     val messageDurationsMs = mutableStateMapOf<String, Long>()
     val messagePlans = mutableStateMapOf<String, List<PlanStep>>()
     val messageChronology = mutableStateMapOf<String, List<DeckTurnLogEntry>>()
     val systemNoteMessageIds = mutableStateMapOf<String, Boolean>()
     val openUiCollapsed = mutableStateMapOf<OpenUiBlockKey, String>()
-    private val openUiStateJson = HashMap<OpenUiBlockKey, String>()
+    private val interactions = HashMap<OpenUiBlockKey, CardInteraction>()
+    internal var pinnedCard by mutableStateOf<OpenUiBlockKey?>(null)
+    internal var handoff by mutableStateOf<DeckTarget?>(null)
+    internal var epoch by mutableStateOf(0L)
+        private set
+
+    internal fun interaction(key: OpenUiBlockKey) = interactions.getOrPut(key) { CardInteraction() }
+
+    internal fun clearConfirmations() {
+        interactions.values.forEach { it.dismiss() }
+    }
+
+    private fun resetCards() {
+        interactions.values.forEach { it.invalidate() }
+        interactions.clear()
+        openUiCollapsed.clear()
+        messageModels.clear()
+        pinnedCard = null
+        handoff = null
+        epoch++
+    }
 
     private var seq = 0
     private var activeAssistantId: String? = null
@@ -80,6 +104,8 @@ class AgentChatProjection(
         val pendingAssistantChronology = ArrayList<DeckTurnLogEntry>()
         var pendingAssistantPlan: List<PlanStep> = emptyList()
         var pendingAssistantAt = 0L
+        var knownModel: String? = null
+        val models = HashMap<String, String>()
         val hydratedPlans = HashMap<String, List<PlanStep>>()
         val hydratedChronology = HashMap<String, List<DeckTurnLogEntry>>()
         val hydratedSystemNotes = HashMap<String, Boolean>()
@@ -96,6 +122,8 @@ class AgentChatProjection(
             if (pendingAssistantParts.isEmpty() && pendingAssistantPlan.isEmpty()) return
             val id = nextId("a")
             built += Message(id, Role.ASSISTANT, pendingAssistantParts.toList(), createdAt = pendingAssistantAt)
+            knownModel?.let { models[id] = it }
+            knownModel = null
             if (pendingAssistantPlan.isNotEmpty()) {
                 hydratedPlans[id] = pendingAssistantPlan
             }
@@ -185,6 +213,7 @@ class AgentChatProjection(
                     if (e.text.isNotBlank()) {
                         flushPendingUser()
                         if (pendingAssistantParts.isEmpty() && pendingAssistantPlan.isEmpty()) pendingAssistantAt = t
+                        if (e.model != null) knownModel = e.model
                         pendingAssistantParts += TextPart(nextId("p"), e.text)
                     }
                 }
@@ -205,8 +234,8 @@ class AgentChatProjection(
         messageChronology.putAll(hydratedChronology)
         systemNoteMessageIds.clear()
         systemNoteMessageIds.putAll(hydratedSystemNotes)
-        openUiCollapsed.clear()
-        openUiStateJson.clear()
+        resetCards()
+        messageModels.putAll(models)
         state = ChatState(messages = built, status = ChatStatus.READY)
     }
 
@@ -215,7 +244,9 @@ class AgentChatProjection(
         imagePaths: List<String> = emptyList(),
         attachments: List<DeckAttachment> = emptyList(),
         now: Long = clock(),
+        model: String? = null,
     ) {
+        clearConfirmations()
         if (activeAssistantId != null) finishActive(now, error = null, markRunningAsError = false)
         val seenUrls = HashSet<String>()
         val parts =
@@ -242,6 +273,7 @@ class AgentChatProjection(
             }
         val userMsg = Message(nextId("u"), Role.USER, parts, createdAt = now)
         val assistantId = nextId("a")
+        if (model != null) messageModels[assistantId] = model
         val assistantMsg = Message(assistantId, Role.ASSISTANT, emptyList(), createdAt = now + 1)
         activeAssistantId = assistantId
         activeTextId = null
@@ -597,24 +629,24 @@ class AgentChatProjection(
         messagePlans.clear()
         messageChronology.clear()
         systemNoteMessageIds.clear()
-        openUiCollapsed.clear()
-        openUiStateJson.clear()
+        resetCards()
         state = ChatState()
     }
 
-    fun openUiState(key: OpenUiBlockKey): String? = openUiStateJson[key]
+    fun openUiState(key: OpenUiBlockKey): String? = interaction(key).snapshot
 
     fun saveOpenUiState(
         key: OpenUiBlockKey,
         json: String,
     ) {
-        openUiStateJson[key] = json
+        interaction(key).save(json)
     }
 
     fun collapseOpenUi(
         key: OpenUiBlockKey,
         summary: String,
     ) {
+        interaction(key).dismiss()
         openUiCollapsed[key] = summary
     }
 

@@ -763,6 +763,16 @@ class DeckOpenUiTest {
                 assertEquals(5, ProbeHooks.lastCounterValues["milk"])
                 comp2.dispose()
 
+                val other = OpenUiSessionPool(library = ProbeLibrary, sessionContext = Dispatchers.Unconfined)
+                val sibling = other.acquire(k2, source, false, null, {}, {}, {})
+                other.acquire(k1, source, false, null, {}, {}, {})
+                val synced = other.acquire(k1, source, false, savedJson, {}, {}, {})
+                assertEquals(3, other.createCount)
+                assertTrue(sibling === other.acquire(k2, source, false, null, {}, {}, {}))
+                assertTrue(synced === other.acquire(k1, source, false, savedJson, {}, {}, {}))
+                assertEquals(3, other.updateCount)
+                other.clear()
+
                 pool.acquire(k2, source, false, null, {}, {}, {})
                 pool.acquire(k3, source, false, null, {}, {}, {})
                 assertEquals(2, pool.size)

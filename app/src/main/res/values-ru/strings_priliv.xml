@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Со следующего запроса</string>
+    <string name="priliv_pending">Переключаю…</string>
+    <string name="priliv_failed">Смена не подтверждена. Выбери модель</string>
+    <string name="priliv_pin">Закрепить карточку</string>
+    <string name="priliv_unpin">Открепить карточку</string>
+    <string name="priliv_missing">Этот ответ больше недоступен</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

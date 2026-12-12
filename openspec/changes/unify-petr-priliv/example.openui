@@ -1,0 +1,6 @@
+$slot = 0
+root = Stack([trains])
+trains = TabPanel(["07:10", "08:00", "09:20"], $slot, [early, main, late])
+early = ActionFooter("Прибытие в 11:00", "4 150 ₽", "Выбрать", Action([@Collapse("07:10 → 11:00 · 4 150 ₽")]))
+main = ActionFooter("Прибытие в 11:50", "3 890 ₽", "Выбрать", Action([@Collapse("08:00 → 11:50 · 3 890 ₽")]))
+late = ActionFooter("Прибытие в 13:15", "4 690 ₽", "Выбрать", Action([@Collapse("09:20 → 13:15 · 4 690 ₽")]))

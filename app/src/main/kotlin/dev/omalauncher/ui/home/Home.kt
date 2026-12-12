@@ -369,6 +369,20 @@ fun HomeScreen(
     val side = homeSide()
     val focusManager = LocalFocusManager.current
     val turned = homeTurned()
+    LaunchedEffect(pager, engine.loaded, turned, per, homePageNum, LauncherStyle.agentDeck) {
+        if (!engine.loaded) return@LaunchedEffect
+        snapshotFlow { runtime.agentHub.activeTab?.chat?.handoff }.collect { destination ->
+            if (destination == null) return@collect
+            if (LauncherStyle.agentDeck && !turned && per == 1) {
+                if (state.folders.hasOpen) state.folders.closeImmediately()
+                if (homePageNum !in currentSlots.getOrNull(pager.currentPage).orEmpty() || pager.currentPageOffsetFraction != 0f) {
+                    showPage = homePageNum
+                }
+            } else {
+                runtime.agentHub.activeTab?.chat?.handoff = null
+            }
+        }
+    }
     val sideRoom = sideWidth(runtime)
     val barRoom = with(density) { state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + HomeGap + EdgeGap) }
     LaunchedEffect(extraKeys) { if (!extraKeys) terminals.extraKeys = null }

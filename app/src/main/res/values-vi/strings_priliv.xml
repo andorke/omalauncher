@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Lượt tiếp theo</string>
+    <string name="priliv_pending">Đang đổi…</string>
+    <string name="priliv_failed">Chưa xác nhận thay đổi. Chọn mô hình</string>
+    <string name="priliv_pin">Ghim thẻ</string>
+    <string name="priliv_unpin">Bỏ ghim thẻ</string>
+    <string name="priliv_missing">Kết quả này không còn khả dụng</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

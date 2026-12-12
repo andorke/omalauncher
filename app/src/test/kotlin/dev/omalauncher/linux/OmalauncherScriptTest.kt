@@ -235,7 +235,7 @@ class OmalauncherScriptTest {
     @Test fun commandsAgree() {
         val bridge = File("src/main/kotlin/dev/omalauncher/linux/PhoneBridge.kt").readText()
         val listed = Regex("""val COMMANDS =\s*listOf\((.*?)\)""", RegexOption.DOT_MATCHES_ALL).find(bridge)!!.groupValues[1].let { l -> Regex("\"(\\w+)\"").findAll(l).map { it.groupValues[1] }.toSet() }
-        val answered = Regex("""^\s+"(\w+)" -> """, RegexOption.MULTILINE).findAll(bridge.substringAfter("when (args[0])").substringBefore("else ->")).map { it.groupValues[1] }.toSet()
+        val answered = Regex("""^\s+"(\w+)" -> """, RegexOption.MULTILINE).findAll(bridge.substringAfter("fun executeCommand(").substringAfter("when (args[0])").substringBefore("else ->")).map { it.groupValues[1] }.toSet()
         val text = script.readText()
         val cases = text.substring(text.lastIndexOf("\ncase \$1 in\n")).substringBefore("\nesac")
         val cased = Regex("""^  ([\w |]+)\)""", RegexOption.MULTILINE).findAll(cases).flatMap { it.groupValues[1].split('|').map(String::trim) }.toSet()

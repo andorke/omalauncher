@@ -11,6 +11,7 @@ import androidx.core.view.WindowInsetsCompat
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.min
@@ -25,6 +26,10 @@ data class IntRectBounds(
     val isEmpty: Boolean get() = left >= right || top >= bottom
 
     fun toAndroidRect(): Rect = Rect(left, top, right, bottom)
+
+    internal fun near(other: IntRectBounds, tolerance: Float): Boolean =
+        abs(left - other.left) <= tolerance && abs(top - other.top) <= tolerance &&
+            abs(right - other.right) <= tolerance && abs(bottom - other.bottom) <= tolerance
 }
 
 object VisTouchPolicy {
@@ -115,6 +120,7 @@ internal class VisTouchRegion(
     private val onChanged: (hasRegion: Boolean, focusable: Boolean, watchOutsideTouch: Boolean) -> Unit,
 ) {
     private var region: Region? = null
+    private var published: IntRectBounds? = null
     private var focusable: Boolean = false
     private var watchOutsideTouch: Boolean = false
 
@@ -131,28 +137,30 @@ internal class VisTouchRegion(
             return
         }
         val bounds = GooseLiquidGeometry.contourBounds(ops, marginPx)
-        val clip = Region(
+        val next = IntRectBounds(
             floor(bounds.left).toInt().coerceIn(0, width),
             floor(bounds.top).toInt().coerceIn(0, height),
             ceil(bounds.right).toInt().coerceIn(0, width),
             ceil(bounds.bottom).toInt().coerceIn(0, height),
         )
-        val path = Path()
-        for (op in ops) {
-            when (op) {
-                is ContourOp.Move -> path.moveTo(op.p.x, op.p.y)
-                is ContourOp.Line -> path.lineTo(op.p.x, op.p.y)
-                is ContourOp.Cubic -> path.cubicTo(op.c1.x, op.c1.y, op.c2.x, op.c2.y, op.end.x, op.end.y)
-                ContourOp.Close -> path.close()
+        val padded = marginPx > 0.5f
+        if (padded && focusable == this.focusable && watchOutsideTouch == this.watchOutsideTouch &&
+            published?.near(next, marginPx * 0.4f) == true
+        ) return
+        val clip = Region(next.left, next.top, next.right, next.bottom)
+        published = next.takeIf { padded }
+        region = if (padded) clip else {
+            val path = Path()
+            for (op in ops) {
+                when (op) {
+                    is ContourOp.Move -> path.moveTo(op.p.x, op.p.y)
+                    is ContourOp.Line -> path.lineTo(op.p.x, op.p.y)
+                    is ContourOp.Cubic -> path.cubicTo(op.c1.x, op.c1.y, op.c2.x, op.c2.y, op.end.x, op.end.y)
+                    ContourOp.Close -> path.close()
+                }
             }
+            Region().takeIf { it.setPath(path, clip) && !it.isEmpty } ?: clip
         }
-        val exact = Region()
-        val ok = exact.setPath(path, clip)
-        val finalRegion = if (ok && !exact.isEmpty) exact else clip
-        if (marginPx > 0.5f) {
-            finalRegion.op(clip, Region.Op.UNION)
-        }
-        region = finalRegion
         this.focusable = focusable
         this.watchOutsideTouch = watchOutsideTouch
         onChanged(true, focusable, watchOutsideTouch)
@@ -165,6 +173,7 @@ internal class VisTouchRegion(
         watchOutsideTouch: Boolean = false,
     ) {
         if (width <= 0 || height <= 0) return
+        published = null
         region = Region(0, 0, width, height)
         this.focusable = focusable
         this.watchOutsideTouch = watchOutsideTouch
@@ -173,6 +182,7 @@ internal class VisTouchRegion(
 
     fun clear() {
         region = null
+        published = null
         focusable = false
         watchOutsideTouch = false
         onChanged(false, false, false)

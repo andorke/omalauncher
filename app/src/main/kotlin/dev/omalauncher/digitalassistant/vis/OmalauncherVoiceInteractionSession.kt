@@ -287,10 +287,9 @@ internal class OmalauncherVoiceInteractionSession(
     ) {
         if (!windowShown) return
         val hostWindow = hostWindow() ?: return
-        hostWindow.setFlags(
-            VisTouchPolicy.sessionWindowFlags(hasRegion, focusable, watchOutsideTouch),
-            VisTouchPolicy.SESSION_WINDOW_FLAGS,
-        )
+        val flags = VisTouchPolicy.sessionWindowFlags(hasRegion, focusable, watchOutsideTouch)
+        val mask = VisTouchPolicy.SESSION_WINDOW_FLAGS
+        if ((hostWindow.attributes.flags and mask) != flags) hostWindow.setFlags(flags, mask)
         composeHost?.requestLayout()
     }
 
@@ -334,6 +333,7 @@ internal class OmalauncherVoiceInteractionSession(
     private fun cleanupActiveResources() {
         closing = true
         windowShown = false
+        touchRegion.clear()
         mainHandler.removeCallbacksAndMessages(null)
         hideKeyboard()
         Speech.cancelActive()

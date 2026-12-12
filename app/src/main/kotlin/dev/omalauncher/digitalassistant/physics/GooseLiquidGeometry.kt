@@ -344,9 +344,14 @@ object GooseLiquidGeometry {
         active: Boolean,
         impactWave: Float = 0f,
         steps: Int = 64,
+        catchSec: Float = 1f,
+        catchStrength: Float = 0f,
     ): List<ContourOp> {
         val ops = ArrayList<ContourOp>(steps + 4)
         ops.add(ContourOp.Move(PointF2(-4f, height + 4f)))
+        val crest = PrilivMotion.progress(catchSec)
+        val center = gooseX + (width * 0.92f - gooseX) * crest
+        val lift = sin(crest * PI.toFloat()).coerceAtLeast(0f) * catchStrength * 8.5f * scale
         val sigma = max(width * 0.145f, 38f * scale)
         val domeHeight = 9.5f * scale
         val invScale = 1f / scale.coerceAtLeast(1f)
@@ -354,8 +359,10 @@ object GooseLiquidGeometry {
             val x = (i.toFloat() / steps) * width
             val d = (x - gooseX) / sigma
             val env = exp(-(d * d))
-            val dome = env * domeHeight
-            val imp = impactWave * sin(d * d * 3.5f - timeSec * 14f) * exp(-d * d * 0.35f)
+            val distance = (x - center) / sigma
+            val wave = if (lift > 0f) lift * (1f - 2f * distance * distance) * exp(-distance * distance) else 0f
+            val dome = env * domeHeight + wave
+            val imp = if (abs(impactWave) < 0.01f) 0f else impactWave * sin(d * d * 3.5f - timeSec * 14f) * exp(-d * d * 0.35f)
             val rip = if (active) {
                 (sin(x * 0.026f * invScale - timeSec * 2.4f) * (1.8f + 1.2f * voiceLevel) +
                     cos(x * 0.048f * invScale + timeSec * 1.6f) * 1.0f) * scale
@@ -922,13 +929,14 @@ object GooseLiquidGeometry {
         val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(1f)
         val p0 = PointF2(root.x - root.nx * 1.8f * cell, root.y - root.ny * 1.8f * cell)
         if (inBlackBg && root.wall == PerimeterWall.Bottom) {
+            val reach = ((dist / cell.coerceAtLeast(1f) - 19f) / 14f).coerceIn(0f, 1f)
             val p1 = PointF2(
-                root.x - dir * 1.2f * cell + (midLagX + eMidX) * 0.40f,
-                root.y - dist * 0.54f + (midLagY + eMidY) * 0.35f,
+                root.x + dir * (8.5f * reach - 1.2f) * cell + (midLagX + eMidX) * 0.40f,
+                root.y - dist * 0.47f + (midLagY + eMidY) * 0.35f,
             )
             val p2 = PointF2(
-                endX - dir * 3.4f * cell + midLagX + eMidX,
-                endY + dist * 0.24f + midLagY + eMidY,
+                endX - dir * (3.4f + 5.2f * reach) * cell + midLagX + eMidX,
+                endY + dist * 0.20f + midLagY + eMidY,
             )
             return arrayOf(p0, p1, p2, PointF2(endX, endY))
         }

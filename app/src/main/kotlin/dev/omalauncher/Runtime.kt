@@ -206,6 +206,7 @@ class Runtime(
                 proot = proot,
                 agents = agents,
                 proxyBridge = proxyBridge,
+                canLaunch = { linuxRunning || (bootstrap.isInstalled && !linuxStopped && !proot.stopped) },
                 deviceControlAvailable = deviceControl.available,
                 onCancelDeviceControl = { deviceControl.cancelActiveSession() },
                 onUserPromptStarted = { if (deviceControlLazy.isInitialized()) deviceControl.clearUserStopGuard() },

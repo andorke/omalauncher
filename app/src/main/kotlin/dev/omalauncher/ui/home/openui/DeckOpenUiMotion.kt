@@ -67,6 +67,10 @@ import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -331,42 +335,38 @@ internal fun OpenUiOdometerText(
     modifier: Modifier = Modifier,
 ) {
     val reduced = LocalOpenUiReducedMotion.current
+    val tabular = style.copy(fontFeatureSettings = "tnum")
     val initial = remember { text }
-    val engaged = remember { BooleanArray(1) }
-    if (!engaged[0] && text != initial) engaged[0] = true
-    if (reduced || !engaged[0]) {
-        BasicText(
-            text = text,
-            modifier = modifier,
-            style = style,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    val numeric = text.length <= 12 && text.any(Char::isDigit) && text.none(Char::isLetter)
+    if (reduced || !numeric || initial.length != text.length ||
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    ) {
+        BasicText(text, modifier, style = tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }
-    val transitionState = remember { MutableTransitionState(initial) }
-    transitionState.targetState = text
-    val transition = rememberTransition(transitionState, label = "openUiOdometer")
-    transition.AnimatedContent(
-        modifier = modifier,
-        transitionSpec = {
-            val dir = if (direction >= 0) 1 else -1
-            ContentTransform(
-                targetContentEnter =
-                    slideInVertically(DeckOpenUiMotion.offsetStandard(false)) { h -> (h * 0.65f * dir).toInt() } +
-                        fadeIn(DeckOpenUiMotion.effectsFast(false)),
-                initialContentExit =
-                    slideOutVertically(DeckOpenUiMotion.offsetStandard(false)) { h -> (-h * 0.55f * dir).toInt() } +
-                        fadeOut(DeckOpenUiMotion.effectsFast(false)),
-            )
-        },
-    ) { shown ->
-        BasicText(
-            text = shown,
-            style = style,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    Row(modifier.clearAndSetSemantics { contentDescription = text }) {
+        text.forEachIndexed { index, symbol ->
+            if (!symbol.isDigit() || !initial[index].isDigit()) {
+                BasicText(symbol.toString(), style = tabular, maxLines = 1)
+            } else {
+                AnimatedContent(
+                    targetState = symbol,
+                    transitionSpec = {
+                        val dir = if (direction >= 0) 1 else -1
+                        ContentTransform(
+                            targetContentEnter = slideInVertically(DeckOpenUiMotion.offsetStandard(false)) { it * dir } +
+                                fadeIn(DeckOpenUiMotion.effectsFast(false)),
+                            initialContentExit = slideOutVertically(DeckOpenUiMotion.offsetStandard(false)) { -it * dir } +
+                                fadeOut(DeckOpenUiMotion.effectsFast(false)),
+                            sizeTransform = null,
+                        )
+                    },
+                    label = "priceDigit",
+                ) { digit ->
+                    BasicText(digit.toString(), style = tabular, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
@@ -411,7 +411,10 @@ internal fun OpenUiSlidingTabBar(
                     val slotW = ((size.width - gapPx * (count - 1)) / count).coerceAtLeast(0f)
                     if (slotW > 0f) {
                         val radius = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                        val topLeft = Offset(pillIndexState.value * (slotW + gapPx), 0f)
+                        val position = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
+                        count - 1f - pillIndexState.value
+                    } else pillIndexState.value
+                    val topLeft = Offset(position * (slotW + gapPx), 0f)
                         val sz = Size(slotW, size.height)
                         drawRoundRect(color = pillFill, topLeft = topLeft, size = sz, cornerRadius = radius)
                         drawRoundRect(
@@ -441,6 +444,7 @@ internal fun OpenUiSlidingTabBar(
                         .heightIn(min = 36.dp)
                         .openUiPressable(interaction, enabled = enabled)
                         .clip(SlidingBarInnerShape)
+                        .semantics { selected = isSelected }
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
@@ -456,7 +460,7 @@ internal fun OpenUiSlidingTabBar(
             ) {
                 BasicText(
                     text = opt,
-                    style = Mono.copy(color = fg, fontSize = 11.4.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center),
+                    style = Mono.copy(color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, fontFeatureSettings = "tnum"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

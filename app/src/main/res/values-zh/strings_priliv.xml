@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">下次请求生效</string>
+    <string name="priliv_pending">正在切换…</string>
+    <string name="priliv_failed">更改未确认，请选择模型</string>
+    <string name="priliv_pin">固定卡片</string>
+    <string name="priliv_unpin">取消固定卡片</string>
+    <string name="priliv_missing">此回复已不可用</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

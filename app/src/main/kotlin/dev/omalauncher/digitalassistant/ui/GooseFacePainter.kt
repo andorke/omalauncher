@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
 import dev.omalauncher.digitalassistant.physics.PerimeterSample
+import dev.omalauncher.digitalassistant.physics.PerimeterWall
 import dev.omalauncher.digitalassistant.state.PresentationMode
 import kotlin.math.PI
 import kotlin.math.abs
@@ -305,6 +306,7 @@ object GooseFacePainter {
         val cosR = cos(rotRad)
         val sinR = sin(rotRad)
 
+        val bottom = inBlackBg && root.wall == PerimeterWall.Bottom && !compact
         val neckSamples = if (!inBlackBg) {
             val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(
                 root = root,
@@ -347,7 +349,7 @@ object GooseFacePainter {
                 p2 = cp[2],
                 p3 = cp[3],
                 cell = cell,
-                startFromHeadPx = 0f,
+                startFromHeadPx = if (bottom) cell * 0.85f else 0f,
                 stretchNorm = 0f,
             )
         }
@@ -373,12 +375,37 @@ object GooseFacePainter {
             addDot(hx + rx, hy + ry, code, glow = true, small = small)
         }
 
-        for (k in neckSamples.indices) {
-            val s = neckSamples[k]
-            for (idx in NeckOffsets.indices) {
-                val off = NeckOffsets[idx] * s.widthScale
-                val code = if (idx == 3 && s.u > 0.16f && s.u < 0.85f) DIM else FG
-                addDot(s.x + s.nx * off * cell, s.y + s.ny * off * cell, code, glow = false)
+        val chest = if (bottom) ((size.height - headY) / cell * 0.36f).coerceIn(0f, 14f) else 0f
+        for (s in neckSamples) {
+            val row = (size.height - s.y) / cell
+            if (chest >= 4f && row < chest) {
+                val v = (1f - row / chest).coerceIn(0f, 1f)
+                val width = (chest / 12f).coerceAtMost(1f)
+                val back = (6f * width * sin(v * 1.65f)).roundToInt()
+                val front = (4f * width * sin(v * 1.9f)).roundToInt()
+                val fold = (-1f - (v - 0.54f) * (v - 0.54f) * 14f).roundToInt()
+                for (col in -2 - back..1 + front) {
+                    val offset = (col + 0.5f) * cell
+                    val code = when {
+                        col == front + 1 -> DIM
+                        col == fold && v > 0.23f -> DIM
+                        col < fold - 1 && (col + row.roundToInt()) % 4 == 0 -> DIM
+                        else -> FG
+                    }
+                    val align = (v * 3f).coerceAtMost(1f)
+                    addDot(
+                        s.x + offset * (s.nx + (1f - s.nx) * align),
+                        s.y + offset * s.ny * (1f - align),
+                        code,
+                        glow = false,
+                    )
+                }
+            } else {
+                for (idx in NeckOffsets.indices) {
+                    val off = NeckOffsets[idx] * s.widthScale
+                    val code = if (idx == 3 && s.u > 0.16f && s.u < 0.85f) DIM else FG
+                    addDot(s.x + s.nx * off * cell, s.y + s.ny * off * cell, code, glow = false)
+                }
             }
         }
 
@@ -419,9 +446,9 @@ object GooseFacePainter {
                     if (sx != 0) put(sx.toFloat(), 0f, OFF)
                 }
                 if (sweep < 4) {
-                    put(-2f + sweep, -1f, FG, small = true)
+                    put(-2f + sweep, -1f, if (bottom) SIGNAL else FG, small = true)
                     val s2 = -1 + sweep
-                    if (s2 <= 2 && s2 != 0) put(s2.toFloat(), 0f, FG, small = true)
+                    if (s2 <= 2 && s2 != 0) put(s2.toFloat(), 0f, if (bottom) SIGNAL else FG, small = true)
                 }
                 if (!compact) {
                     val tw = sin(t * 6f) > 0f
@@ -681,7 +708,7 @@ object GooseFacePainter {
 
         val dot = cell * 0.84f
         val palette = arrayOf(
-            ObsidianFill,
+            if (bottom && emotion == GooseEmotion.Cool) Color(0xFF454C62) else ObsidianFill,
             ColorFg,
             ColorDim,
             accentColor,

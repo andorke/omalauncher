@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">ab der nächsten Anfrage</string>
+    <string name="priliv_pending">wechsle…</string>
+    <string name="priliv_failed">Wechsel nicht bestätigt. Modell wählen</string>
+    <string name="priliv_pin">Karte anheften</string>
+    <string name="priliv_unpin">Karte lösen</string>
+    <string name="priliv_missing">diese Antwort ist nicht mehr verfügbar</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

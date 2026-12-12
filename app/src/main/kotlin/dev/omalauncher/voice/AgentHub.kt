@@ -173,6 +173,8 @@ interface AgentSessionHandle {
 
     fun sendCancel()
 
+    fun sendModel(configId: String, value: String, request: Long): Boolean = false
+
     fun sendEffort(effort: String?): Boolean = false
 
     fun sendSteer(text: String): Boolean = false
@@ -256,6 +258,10 @@ internal class DeckStreamCoalescer(
     }
 }
 
+internal enum class ModelStage { Waiting, Sending, Rejected, Uncertain }
+
+internal data class ModelChange(val id: String, val request: Long, val stage: ModelStage)
+
 @Stable
 class AgentTab(
     val bin: String,
@@ -281,6 +287,17 @@ class AgentTab(
 
     var gitBranch by mutableStateOf<String?>(null)
         internal set
+
+    internal var modelMenu by mutableStateOf<AgentModelMenu?>(null)
+    internal var modelChange by mutableStateOf<ModelChange?>(null)
+    internal var cancelModelTimeout: (() -> Unit)? = null
+
+    internal fun resetModelChoice() {
+        cancelModelTimeout?.invoke()
+        cancelModelTimeout = null
+        modelMenu = null
+        modelChange = null
+    }
 
     var model by mutableStateOf<String?>(null)
         internal set
@@ -327,6 +344,8 @@ class AgentTab(
     val transcript = mutableStateListOf<VoiceSession.Entry>()
 
     val chat = AgentChatProjection()
+    internal var draft by mutableStateOf("")
+    internal var arrival by mutableStateOf(0L)
 
     val steps = mutableStateListOf<String>()
 
@@ -398,6 +417,7 @@ class AgentHub(
     private val quotaReader: (bin: String, modelHint: String?, sessionId: String?) -> LinkEvent.Telemetry? = { _, _, _ -> null },
     private val promptHashProvider: () -> String? = { null },
     private val guestFileResolver: (String) -> File? = { null },
+    private val canLaunch: () -> Boolean = { true },
     private val proxyFastReady: (bin: String) -> Boolean = { true },
     private val awaitProxyReady: suspend (bin: String) -> ProxyReadiness = { ProxyReadiness.NotRequired },
     private val proxyScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
@@ -472,6 +492,29 @@ class AgentHub(
 
     fun tab(bin: String?): AgentTab? = bin?.let { b -> tabs.firstOrNull { it.bin == b } }
 
+    private data class DeckTransfer(val token: String, val tab: AgentTab, val target: DeckTarget)
+
+    private var transfer: DeckTransfer? = null
+
+    internal fun prepareDeckTransfer(messageId: String, block: Int?): String? {
+        val tab = activeTab ?: return null
+        if (tab.chat.state.messages.none { it.id == messageId }) return null
+        val token = java.util.UUID.randomUUID().toString()
+        transfer = DeckTransfer(token, tab, DeckTarget(messageId, block, tab.chat.epoch))
+        return token
+    }
+
+    internal fun acceptDeckTransfer(token: String?): Boolean {
+        val request = transfer ?: return false
+        if (token != request.token) return false
+        transfer = null
+        val (_, tab, target) = request
+        if (activeTab !== tab || tab.chat.epoch != target.epoch) return false
+        if (tab.chat.state.messages.none { it.id == target.messageId }) return false
+        tab.chat.handoff = target
+        return true
+    }
+
     fun syncInstalled(installed: List<Agent>) {
         val specs = specsFor(installed)
         val byBin = tabs.associateBy { it.bin }
@@ -497,6 +540,13 @@ class AgentHub(
 
     fun selectTab(bin: String) {
         val target = tabs.firstOrNull { it.bin == bin } ?: return
+        if (activeBin != target.bin) {
+            transfer = null
+            activeTab?.chat?.apply {
+                clearConfirmations()
+                handoff = null
+            }
+        }
         userPickedTab = true
         activeBin = target.bin
         refreshBranch(target)
@@ -514,7 +564,7 @@ class AgentHub(
         force: Boolean = false,
     ) {
         val t = tab(bin) ?: return
-        if (t.refreshingQuota) return
+        if (t.refreshingQuota || !canLaunch()) return
         val now = System.currentTimeMillis()
         val hasQuota = t.usageState is UsageQuotaState.QuotaWindow
         val minInterval = if (hasQuota) QUOTA_REFRESH_MIN_MS else QUOTA_RETRY_MIN_MS
@@ -535,6 +585,7 @@ class AgentHub(
     fun ensureStarted(bin: String = activeBin): AgentTab? {
         val t = tab(bin) ?: return null
         if (t.handle != null) return t
+        if (!canLaunch()) return null
         loadPersistedIfEmpty(t)
         refreshBranch(t)
         t.phase = VoiceSession.Phase.Starting
@@ -585,11 +636,11 @@ class AgentHub(
             } else {
                 text.trim()
             }
-        if (effectivePrompt.isEmpty()) return false
+        if (effectivePrompt.isEmpty() || !canLaunch()) return false
         if (!fromQueue) {
             val existing = tab(bin)
             if (existing != null &&
-                resolveQueueDispatch(existing.busy, existing.approvals.isNotEmpty(), existing.queue.isNotEmpty() && !existing.queuePaused) == QueueDispatch.Enqueue
+                resolveQueueDispatch(existing.busy || existing.modelChange != null, existing.approvals.isNotEmpty(), existing.queue.isNotEmpty() && !existing.queuePaused) == QueueDispatch.Enqueue
             ) {
                 existing.queue +=
                     QueuedPrompt(
@@ -652,7 +703,7 @@ class AgentHub(
         t.notice = null
         flushPendingText(t)
         if (t.hasReplyText()) {
-            t.transcript += VoiceSession.Entry("agent", t.currentReplyText().trim())
+            t.transcript += VoiceSession.Entry("agent", t.currentReplyText().trim(), t.model)
             t.clearReply()
             if (t.turns > 0) t.keptEarly = true
         } else {
@@ -680,7 +731,7 @@ class AgentHub(
             t.sessionTitle = attachments.first().displayName.take(52)
         }
         val imgs = extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
-        t.chat.onUserPrompt(shown, imgs, attachments)
+        t.chat.onUserPrompt(shown, imgs, attachments, model = t.model)
         saveTranscript(t)
         saveSession(t, busy = true)
         t.statusDetail = shown.ifEmpty { attachments.firstOrNull()?.displayName.orEmpty() }.take(64)
@@ -825,6 +876,7 @@ class AgentHub(
         val t = tab(bin) ?: return
         val idx = t.queue.indexOfFirst { it.id == id }
         if (idx < 0) return
+        if (t.modelChange != null) return
         val item = t.queue[idx]
         t.queuePaused = false
         if (!t.busy && t.approvals.isEmpty()) {
@@ -845,7 +897,7 @@ class AgentHub(
             val shown = (item.displayText ?: item.text).trim()
             if (shown.isNotEmpty()) t.transcript += VoiceSession.Entry("you", shown)
             val imgs = item.extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
-            t.chat.onUserPrompt(shown, imgs, item.attachments)
+            t.chat.onUserPrompt(shown, imgs, item.attachments, model = t.model)
             saveTranscript(t)
             return
         }
@@ -855,7 +907,42 @@ class AgentHub(
         cancel(bin)
     }
 
+    private var nextModelRequest = 0L
+
+    internal fun chooseModel(t: AgentTab, id: String) {
+        val menu = t.modelMenu ?: return
+        if (tab(t.bin) !== t || menu.options.none { it.id == id }) return
+        val previous = t.modelChange
+        if (previous?.stage == ModelStage.Sending || t.pendingEffortReconnect) return
+        if (previous?.stage == ModelStage.Waiting && previous.id == id) return
+        if (previous == null && id == menu.current) return
+        t.modelChange =
+            if (id == menu.current && previous?.stage != ModelStage.Uncertain) null
+            else ModelChange(id, ++nextModelRequest, ModelStage.Waiting)
+        drainNext(t)
+    }
+
+    private fun dispatchModelChange(t: AgentTab, change: ModelChange) {
+        if (change.stage != ModelStage.Waiting || t.busy || t.approvals.isNotEmpty()) return
+        val menu = t.modelMenu ?: return
+        val sending = change.copy(stage = ModelStage.Sending)
+        t.modelChange = sending
+        if (t.handle?.sendModel(menu.configId, change.id, change.request) != true) {
+            t.modelChange = change.copy(stage = ModelStage.Rejected)
+            return
+        }
+        if (t.modelChange == sending) {
+            t.cancelModelTimeout = scheduleMainDelayed(12_000) {
+                if (t.modelChange == sending) t.modelChange = change.copy(stage = ModelStage.Uncertain)
+            }
+        }
+    }
+
     private fun drainNext(t: AgentTab) {
+        t.modelChange?.let {
+            dispatchModelChange(t, it)
+            return
+        }
         if (t.queuePaused || t.busy || t.approvals.isNotEmpty() || t.queue.isEmpty()) return
         val next = t.queue.removeAt(0)
         saveQueue(t)
@@ -938,6 +1025,7 @@ class AgentHub(
         bin: String = activeBin,
     ) {
         val t = tab(bin) ?: return
+        if (t.modelChange != null) return
         val normalized = effort?.trim()?.lowercase()?.takeIf { it.isNotEmpty() && it != "auto" }
         t.effortExplicitlySet = true
         t.preferredEffort = normalized
@@ -950,6 +1038,7 @@ class AgentHub(
             if (!appliedLive) {
                 if (!t.busy) {
                     t.pendingEffortReconnect = false
+                    t.resetModelChoice()
                     t.generation++
                     t.handle = null
                     handle.close()
@@ -972,6 +1061,8 @@ class AgentHub(
         t.textCoalescer?.clear()
         t.transcript.clear()
         t.chat.reset()
+        t.draft = ""
+        t.model = null
         t.steps.clear()
         t.approvals.clear()
         t.clearReply()
@@ -1026,6 +1117,11 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         closeTab(t)
+        if (id != t.sessionId) {
+            t.draft = ""
+            t.model = null
+
+        }
         t.sessionId = id
         if (lines != null) {
             t.transcript.clear()
@@ -1093,6 +1189,9 @@ class AgentHub(
         t: AgentTab,
         notifyDeviceCancel: Boolean = true,
     ) {
+        t.chat.clearConfirmations()
+        if (t.modelChange != null && t.queue.isNotEmpty()) t.queuePaused = true
+        t.resetModelChoice()
         t.generation++
         t.proxyWaitJob?.cancel()
         t.proxyWaitJob = null
@@ -1286,6 +1385,7 @@ class AgentHub(
                         if (t.pendingEffortReconnect) {
                             t.pendingEffortReconnect = false
                             val stale = t.handle
+                            t.resetModelChoice()
                             t.generation++
                             t.handle = null
                             stale?.close()
@@ -1299,8 +1399,9 @@ class AgentHub(
                     if (t.turns == 0) {
                         onUserTurnCompleted?.invoke(t.bin)
                     }
-                    if (t.turns == 0 && t.queue.isNotEmpty()) {
-                        if (e.error != null) t.queuePaused = true else drainNext(t)
+                    if (t.turns == 0) {
+                        if (e.error != null && t.queue.isNotEmpty()) t.queuePaused = true
+                        drainNext(t)
                     }
                 }
                 is LinkEvent.SteerFailed -> {
@@ -1315,12 +1416,15 @@ class AgentHub(
                     markRetrying(t)
                 }
                 is LinkEvent.Failed -> {
+                    val interrupted = t.busy || t.approvals.isNotEmpty()
                     if (t.queue.isNotEmpty()) t.queuePaused = true
                     closeTab(t)
                     val msg = e.message.ifEmpty { "failed" }
-                    markTurnPlanFailed(t)
                     t.notice = msg
-                    t.chat.onFailed(msg)
+                    if (interrupted) {
+                        markTurnPlanFailed(t)
+                        t.chat.onFailed(msg)
+                    }
                     t.gooseState = GooseState.Failed
                     return
                 }
@@ -1337,8 +1441,20 @@ class AgentHub(
         t: AgentTab,
         e: LinkEvent.Telemetry,
     ) {
+        val pending = t.modelChange
+        if (e.modelRequest != null) {
+            if (pending == null || pending.request != e.modelRequest) return
+            t.cancelModelTimeout?.invoke()
+            t.cancelModelTimeout = null
+            if (e.modelMenu?.current != pending.id || e.modelMenu.configId != t.modelMenu?.configId) {
+                t.modelChange = pending.copy(stage = if (e.modelUnconfirmed) ModelStage.Uncertain else ModelStage.Rejected)
+                return
+            }
+            t.modelChange = null
+        }
         var metaChanged = false
-        e.model?.takeIf { it.isNotBlank() }?.let {
+        if (t.modelChange == null && e.modelMenu != null) t.modelMenu = e.modelMenu
+        e.model?.takeIf { it.isNotBlank() && t.modelChange == null && (t.modelMenu == null || e.modelMenu != null) }?.let {
             if (t.model != it) {
                 t.model = it
                 metaChanged = true
@@ -1397,6 +1513,7 @@ class AgentHub(
             saveUsage()
         }
         if (metaChanged) saveSession(t, busy = t.busy)
+        if (e.modelRequest != null) drainNext(t)
     }
 
     private fun settle(t: AgentTab) {
@@ -1433,7 +1550,7 @@ class AgentHub(
     private fun flushReply(t: AgentTab) {
         flushPendingText(t)
         if (t.hasReplyText()) {
-            t.transcript += VoiceSession.Entry("agent", t.currentReplyText().trim())
+            t.transcript += VoiceSession.Entry("agent", t.currentReplyText().trim(), t.model)
             saveTranscript(t)
         }
         t.clearReply()
@@ -1520,7 +1637,7 @@ class AgentHub(
             val lines =
                 runCatching {
                     JSONArray(File(dir, "transcript-${t.bin}.json").readText()).objects().map {
-                        VoiceSession.Entry(it.optString("who"), it.optString("text"))
+                        VoiceSession.Entry(it.optString("who"), it.optString("text"), it.optString("model").ifBlank { null })
                     }
                 }.getOrNull().orEmpty()
             t.transcript.clear()
@@ -1537,7 +1654,9 @@ class AgentHub(
         val snapshot = t.transcript.takeLast(200)
         val target = File(dir, "transcript-${t.bin}.json")
         files.execute {
-            val payload = JSONArray(snapshot.map { json("who" to it.who, "text" to it.text) }).toString()
+            val payload = JSONArray(snapshot.map { entry ->
+                json("who" to entry.who, "text" to entry.text).apply { entry.model?.let { put("model", it) } }
+            }).toString()
             writeAtomic(target, payload)
         }
         onTranscriptSaved?.invoke(t.bin, t.sessionId)
@@ -1745,6 +1864,7 @@ class AgentHub(
             onCancelDeviceControl: () -> Unit = {},
             onUserPromptStarted: () -> Unit = {},
             mascotNameProvider: () -> String? = { null },
+            canLaunch: () -> Boolean = { true },
         ): AgentHub {
             val main = Handler(Looper.getMainLooper())
             val factory = AgentConnectionFactory(proot, main = main, deviceControlAvailable = deviceControlAvailable)
@@ -1778,6 +1898,7 @@ class AgentHub(
                     promptDigest(composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider()))
                 },
                 guestFileResolver = { path -> proot.guestFile(path) },
+                canLaunch = canLaunch,
                 proxyFastReady = { bin -> proxyBridge?.isReadyOrNotRequired(bin) ?: true },
                 awaitProxyReady = { bin -> proxyBridge?.awaitReadyForBin(bin) ?: ProxyReadiness.NotRequired },
                 textCoalesceMs = STREAM_COALESCE_WINDOW_MS,

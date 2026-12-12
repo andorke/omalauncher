@@ -104,6 +104,7 @@ private class Grid(
     portraitRows: Int? = null,
     used: Int = 0,
     val per: Int = 1,
+    val splitDeck: Boolean = false,
 ) {
     val height = height
 
@@ -186,7 +187,36 @@ private fun WidgetLayout.placed(
     g: Grid,
 ): List<Pair<HomeItem, Cell>> {
     val owner = owner(items)?.key
-    return items.mapNotNull { item -> if (item.key == owner) item to Cell(0, 0, g.cols, g.rows) else cell(item.key)?.let { item to g.fit(it, item) } }
+    val fitted = items.mapNotNull { item -> if (item.key == owner) item to Cell(0, 0, g.cols, g.rows) else cell(item.key)?.let { item to g.fit(it, item) } }
+    return if (g.splitDeck && owner == null) fitSplitDeck(fitted, g.cols, g.rows) else fitted
+}
+
+internal fun fitSplitDeck(
+    fitted: List<Pair<HomeItem, Cell>>,
+    cols: Int,
+    rows: Int,
+): List<Pair<HomeItem, Cell>> {
+    val result = mutableListOf<Pair<HomeItem, Cell>>()
+    fun free(cell: Cell) = result.none { (_, used) -> used.overlaps(cell) }
+    val (icons, widgets) = fitted.partition { (item, _) -> item is Folder || item is Shortcut }
+    for (group in listOf(icons, widgets)) {
+        val displaced = mutableListOf<Pair<HomeItem, Cell>>()
+        for (entry in group) {
+            if (free(entry.second)) result += entry else displaced += entry
+        }
+        for ((item, cell) in displaced) {
+            outer@ for (y in 0..rows - cell.h) {
+                for (x in 0..cols - cell.w) {
+                    val slot = cell.copy(x = x, y = y)
+                    if (free(slot)) {
+                        result += item to slot
+                        break@outer
+                    }
+                }
+            }
+        }
+    }
+    return result
 }
 
 @Immutable
@@ -402,7 +432,7 @@ internal fun HomeGrid(
                 if (deckPage == null || per != 1 || turned) {
                     null
                 } else {
-                    Grid(width, height, gap, deckGridPad, cols, false, null, if (deckMode == AgentDeckMode.Split) splitFolderRows else 0, per)
+                    Grid(width, height, gap, deckGridPad, cols, false, null, if (deckMode == AgentDeckMode.Split) splitFolderRows else 0, per, splitDeck = deckMode == AgentDeckMode.Split)
                 }
             }
         val splitDeckHeight = (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)

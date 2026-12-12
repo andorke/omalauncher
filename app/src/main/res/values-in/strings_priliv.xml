@@ -1,0 +1,9 @@
+<resources>
+    <string name="priliv_next">Giliran berikutnya</string>
+    <string name="priliv_pending">Beralih…</string>
+    <string name="priliv_failed">Perubahan belum dikonfirmasi. Pilih model</string>
+    <string name="priliv_pin">Sematkan kartu</string>
+    <string name="priliv_unpin">Lepas kartu</string>
+    <string name="priliv_missing">Hasil ini tidak tersedia lagi</string>
+    <string name="priliv_switch">%1$s → %2$s</string>
+</resources>

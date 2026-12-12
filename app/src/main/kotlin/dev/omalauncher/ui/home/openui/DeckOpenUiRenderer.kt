@@ -28,6 +28,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -41,6 +42,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -100,6 +104,7 @@ internal class OpenUiSessionPool(
         var lastSource: String,
         var lastStreaming: Boolean,
         var lastErrors: List<OpenUIError>,
+        var snapshot: String?,
     )
 
     private val entries = LinkedHashMap<OpenUiBlockKey, Entry>(16, 0.75f, true)
@@ -122,7 +127,10 @@ internal class OpenUiSessionPool(
         onStateUpdate: (OpenUIStateSnapshot) -> Unit,
     ): Entry {
         val existing = entries[key]
-        if (existing != null) {
+        if (existing != null && existing.snapshot != savedStateJson) {
+            entries.remove(key)
+            existing.release()
+        } else if (existing != null) {
             existing.callbacks.onAction = onAction
             existing.callbacks.onError = onError
             existing.callbacks.onStateUpdate = onStateUpdate
@@ -156,7 +164,14 @@ internal class OpenUiSessionPool(
                     holder?.lastErrors = errs
                     callbacks.onError(errs)
                 },
-                onStateUpdate = { snap -> callbacks.onStateUpdate(snap) },
+                onStateUpdate = { snap ->
+                    val json = snap.toJson()
+                    val current = holder
+                    if (current != null && current.snapshot != json) {
+                        current.snapshot = json
+                        callbacks.onStateUpdate(snap)
+                    }
+                },
                 coroutineContext = sessionContext,
             )
         val entry =
@@ -167,6 +182,7 @@ internal class OpenUiSessionPool(
                 lastSource = source,
                 lastStreaming = isStreaming,
                 lastErrors = emptyList(),
+                snapshot = savedStateJson,
             )
         holder = entry
         session.update(source, isStreaming)
@@ -178,13 +194,20 @@ internal class OpenUiSessionPool(
         return entry
     }
 
+    private fun Entry.release() {
+        callbacks.onStateUpdate = {}
+        callbacks.onAction = {}
+        callbacks.onError = {}
+        runCatching { session.deactivate() }
+    }
+
     fun retainMessageIds(liveMessageIds: Set<String>) {
         if (entries.isEmpty()) return
         val it = entries.entries.iterator()
         while (it.hasNext()) {
             val e = it.next()
             if (e.key.messageId !in liveMessageIds) {
-                runCatching { e.value.session.deactivate() }
+                e.value.release()
                 it.remove()
             }
         }
@@ -192,7 +215,7 @@ internal class OpenUiSessionPool(
 
     fun clear() {
         for (entry in entries.values) {
-            runCatching { entry.session.deactivate() }
+            entry.release()
         }
         entries.clear()
     }
@@ -200,7 +223,7 @@ internal class OpenUiSessionPool(
     private fun evictOverflow() {
         while (entries.size > maxEntries) {
             val eldest = entries.entries.iterator().next()
-            runCatching { eldest.value.session.deactivate() }
+            eldest.value.release()
             entries.remove(eldest.key)
         }
     }
@@ -212,6 +235,7 @@ internal val LocalOpenUiSessionPool = compositionLocalOf<OpenUiSessionPool?> { n
 @Composable
 internal fun DeckOpenUiBubble(
     blockKey: OpenUiBlockKey,
+    interaction: CardInteraction,
     source: String,
     isStreaming: Boolean,
     savedStateJson: String?,
@@ -240,22 +264,22 @@ internal fun DeckOpenUiBubble(
         }
     }
     val pool = sharedPool ?: fallbackPool!!
-    var runningPhone by remember(blockKey) { mutableStateOf(false) }
-    var pendingConfirm by remember(blockKey) { mutableStateOf<RunPhone?>(null) }
-
-    fun executePhone(req: RunPhone) {
-        if (runningPhone) return
-        runningPhone = true
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun executePhone(req: RunPhone, confirmed: Boolean = false) {
+        if (!interaction.begin(req, confirmed)) return
         scope.launch {
             try {
-                onRunPhone(req.command, req.args)
+                if (interaction.valid && !onRunPhone(req.command, req.args)) {
+                    android.widget.Toast.makeText(context, R.string.deck_tool_failed, android.widget.Toast.LENGTH_SHORT).show()
+                }
             } finally {
-                runningPhone = false
+                interaction.finish()
             }
         }
     }
 
-    val handleAction: (OpenUIActionEvent) -> Unit = { event ->
+    val handleAction: (OpenUIActionEvent) -> Unit = action@{ event ->
+        if (!interaction.valid || interaction.running || interaction.pending != null) return@action
         when (event) {
             is OpenUIActionEvent.ContinueConversation -> {
                 DeckOpenUiActions.formatContinueSubmission(event)?.let(onContinueConversation)
@@ -272,8 +296,9 @@ internal fun DeckOpenUiBubble(
                         val act = decoded.request
                         when (DeckOpenUiActions.evaluatePhoneCommand(act.command, act.args, act.confirm, approvalMode)) {
                             OpenUiPhoneDecision.Allow -> executePhone(act)
-                            OpenUiPhoneDecision.RequireConfirm -> pendingConfirm = act
-                            OpenUiPhoneDecision.Deny -> Unit
+                            OpenUiPhoneDecision.RequireConfirm -> interaction.ask(act)
+                            OpenUiPhoneDecision.Deny ->
+                                android.widget.Toast.makeText(context, R.string.deck_tool_failed, android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
                     null -> Unit
@@ -288,6 +313,16 @@ internal fun DeckOpenUiBubble(
             reduced = reducedMotion,
             spec = DeckOpenUiMotion.effectsStandard(false),
         )
+    val changeGlow = remember(interaction) { androidx.compose.animation.core.Animatable(0f) }
+    var previousRevision by remember(interaction) { mutableStateOf(interaction.revision) }
+    LaunchedEffect(interaction.revision, reducedMotion) {
+        if (previousRevision == interaction.revision) return@LaunchedEffect
+        previousRevision = interaction.revision
+        if (!reducedMotion && !isStreaming) {
+            changeGlow.snapTo(0.52f)
+            changeGlow.animateTo(0f, androidx.compose.animation.core.tween(340))
+        }
+    }
 
     val initialSummary = remember(blockKey) { collapsedSummary }
     val collapseAnimated = remember(blockKey) { BooleanArray(1) }
@@ -310,7 +345,7 @@ internal fun DeckOpenUiBubble(
             val handleError: (List<OpenUIError>) -> Unit = { errs -> lastErrors = errs }
             val handleStateUpdate: (OpenUIStateSnapshot) -> Unit = { snap -> onSaveState(snap.toJson()) }
             val entry =
-                remember(pool, blockKey, source, isStreaming) {
+                remember(pool, blockKey, source, isStreaming, savedStateJson) {
                     pool.acquire(
                         key = blockKey,
                         source = source,
@@ -337,7 +372,15 @@ internal fun DeckOpenUiBubble(
                 border = BorderStroke(1.dp, borderColor),
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier.drawWithCache {
+                        val outline = bubbleShape.createOutline(size, layoutDirection, this)
+                        val stroke = Stroke(2.dp.toPx())
+                        onDrawWithContent {
+                            drawContent()
+                            val glow = changeGlow.value
+                            if (glow > 0f) drawOutline(outline, scheme.primary, alpha = glow, style = stroke)
+                        }
+                    }.padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     if (showFallback) {
@@ -349,14 +392,13 @@ internal fun DeckOpenUiBubble(
                         )
                     }
 
-                    pendingConfirm?.let { req ->
+                    interaction.pending?.let { req ->
                         DeckOpenUiConfirmBanner(
                             request = req,
-                            onDeny = { pendingConfirm = null },
+                            onDeny = { interaction.deny(req) },
                             onAllow = {
                                 runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                pendingConfirm = null
-                                executePhone(req)
+                                executePhone(req, confirmed = true)
                             },
                         )
                     }
@@ -366,7 +408,7 @@ internal fun DeckOpenUiBubble(
     }
 
     CompositionLocalProvider(
-        LocalDeckOpenUiBusy provides runningPhone,
+        LocalDeckOpenUiBusy provides interaction.running,
         LocalOpenUiBlockKey provides blockKeyTag,
     ) {
         if (!collapseAnimated[0]) {

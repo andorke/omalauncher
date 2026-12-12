@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
         reduceMotion = isAnimatorScaleZero(this)
         applySystemBars(this, Palette.effectiveIsLight)
         runtime.start()
+        intent.getStringExtra("dev.omalauncher.DECK_TRANSFER")?.let { runtime.agentHub.acceptDeckTransfer(it) }
         runtime.nativeWidgets.recover(savedInstanceState != null)
         val client =
             OverlayClient(this, runtime.overlay, BuildConfig.DEBUG) { snap ->
@@ -224,6 +225,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        intent.getStringExtra("dev.omalauncher.DECK_TRANSFER")?.let { runtime.agentHub.acceptDeckTransfer(it) }
         val folderOpen = state.folders.hasVisible
         val overlayWasOpen = state.overlayActive
         val nothingOpen =

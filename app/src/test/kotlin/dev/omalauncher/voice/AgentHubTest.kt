@@ -16,6 +16,12 @@ class AgentHubTest {
     private class FakeSession(
         val bin: String,
     ) : AgentSessionHandle {
+        val models = mutableListOf<Pair<String, Long>>()
+        override fun sendModel(configId: String, value: String, request: Long): Boolean {
+            models += value to request
+            return true
+        }
+
         val prompts = mutableListOf<String>()
         val answers = mutableListOf<Triple<String, Boolean, Boolean>>()
         val questionAnswers = mutableListOf<Pair<String, String?>>()
@@ -170,6 +176,38 @@ class AgentHubTest {
 
         second.emit(listOf(LinkEvent.Text("Alive!")))
         assertEquals("Alive!", tab.reply)
+    }
+
+    @Test fun openingHistoryDoesNotStartAnUnavailableAgentOrRetryAnOldPrompt() {
+        var online = false
+        val sessions = mutableListOf<FakeSession>()
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+            canLaunch = { online },
+            launcher = { spec, _, events ->
+                FakeSession(spec.bin).also { it.emit = events; sessions += it }
+            },
+        )
+        val tab = hub.activeTab!!
+        tab.draft = "later"
+        assertNull(hub.ensureStarted())
+        assertFalse(hub.sendPrompt(tab.draft))
+        assertTrue(sessions.isEmpty())
+        assertEquals("later", tab.draft)
+        online = true
+        assertTrue(hub.sendPrompt(tab.draft))
+        val session = sessions.single()
+        session.emit(listOf(LinkEvent.Text("answer"), LinkEvent.Done()))
+        val history = tab.chat.state.messages
+        session.emit(listOf(LinkEvent.Failed("EPIPE")))
+        assertTrue(session.closed)
+        assertEquals("EPIPE", tab.notice)
+        assertEquals(history, tab.chat.state.messages)
+        assertNull(tab.chat.state.error)
+        assertTrue(hub.sendPrompt("retry"))
+        sessions.last().emit(listOf(LinkEvent.Failed("interrupted")))
+        assertNotNull(tab.chat.state.error)
+        assertEquals(listOf("retry"), sessions.last().prompts)
     }
 
     @Test fun connectionFailureKeepsTheQuestionAndResumesTheSameSession() {
@@ -368,6 +406,69 @@ class AgentHubTest {
         postMain = { it() },
         storageDir = dir,
     )
+
+    @Test fun modelBoundaryDefersQueueAndIgnoresStaleResults() {
+        lateinit var timeout: () -> Unit
+        lateinit var session: FakeSession
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+            launcher = { spec, _, callback ->
+                FakeSession(spec.bin).also {
+                    session = it
+                    it.emit = callback
+                    callback(listOf(LinkEvent.Ready))
+                }
+            },
+            scheduleMainDelayed = { _, action -> timeout = action; { } },
+        )
+        val tab = hub.activeTab!!
+        val menu = AgentModelMenu("model", "a", listOf(AgentModel("a", "Alpha"), AgentModel("b", "Beta")))
+        hub.ensureStarted()
+        session.emit(listOf(LinkEvent.Telemetry(model = "Alpha", modelMenu = menu)))
+        tab.draft = "next"
+        assertTrue(hub.sendPrompt("one"))
+        val first = tab.chat.state.messages.last().id
+        hub.chooseModel(tab, "b")
+        assertEquals(ModelStage.Waiting, tab.modelChange?.stage)
+        hub.chooseModel(tab, "a")
+        assertNull(tab.modelChange)
+        hub.chooseModel(tab, "b")
+        hub.sendPrompt("two")
+        hub.sendQueuedNow(tab.queue.single().id)
+        assertTrue(session.models.isEmpty())
+        assertEquals(0, session.cancelled)
+        session.emit(listOf(LinkEvent.Text("first"), LinkEvent.Done()))
+        val request = session.models.single().second
+        hub.chooseModel(tab, "b")
+        assertEquals(1, session.models.size)
+        assertEquals(listOf("one"), session.prompts)
+        timeout()
+        assertEquals(ModelStage.Uncertain, tab.modelChange?.stage)
+        hub.chooseModel(tab, "b")
+        val accepted = LinkEvent.Telemetry(model = "Beta", modelMenu = menu.copy(current = "b"), modelRequest = request)
+        session.emit(listOf(accepted))
+        assertEquals("Alpha", tab.model)
+        assertEquals(1, tab.queue.size)
+        session.emit(listOf(accepted.copy(modelRequest = session.models.last().second)))
+        assertEquals("Beta", tab.model)
+        assertEquals(listOf("one", "two"), session.prompts)
+        assertEquals("Alpha", tab.chat.messageModels[first])
+        assertEquals("Beta", tab.chat.messageModels[tab.chat.state.messages.last().id])
+        assertEquals("next", tab.draft)
+        session.emit(listOf(LinkEvent.Done()))
+        hub.chooseModel(tab, "a")
+        hub.sendPrompt("three")
+        val denied = LinkEvent.Telemetry(modelRequest = session.models.last().second)
+        session.emit(listOf(denied))
+        assertEquals(ModelStage.Rejected, tab.modelChange?.stage)
+        assertEquals(listOf("one", "two"), session.prompts)
+        hub.chooseModel(tab, "b")
+        assertEquals(listOf("one", "two", "three"), session.prompts)
+        hub.newSession()
+        session.emit(listOf(accepted, denied))
+        assertNull(tab.modelMenu)
+        assertNull(tab.modelChange)
+    }
 
     @Test fun queuesPromptWhileBusyAndDrainsOnDone() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
