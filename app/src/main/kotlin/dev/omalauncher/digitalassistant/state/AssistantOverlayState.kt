@@ -174,6 +174,10 @@ data class AssistantOverlayState(
     val showsSidePocket: Boolean
         get() = isSideDocked && !sideMinimized && mode != PresentationMode.Idle && mode != PresentationMode.Stealth
 
+    val showsThinking: Boolean
+        get() = presentationMode == PresentationMode.Working && content.approval == null && content.agentError == null &&
+            (agentThinking || (content.planRunning && content.body.isBlank() && content.openUiSpec == null))
+
     val showsBottomBlackSpace: Boolean
         get() = dock == DockEdge.Bottom
 }

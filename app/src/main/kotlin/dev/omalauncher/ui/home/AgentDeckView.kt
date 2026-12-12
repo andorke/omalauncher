@@ -173,6 +173,7 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.NothingTokens
+import dev.omalauncher.ui.SpeechStopPill
 import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
@@ -888,40 +889,47 @@ fun AgentDeckView(
                     contentColor = scheme.onSurface,
                 ) {
                     Box(Modifier.fillMaxSize()) {
-                        AnimatedContent(
-                            targetState = active.bin,
-                            modifier = Modifier.fillMaxSize(),
-                            transitionSpec = {
-                                if (reducedMotion) {
-                                    fadeIn(DeckOpenUiMotion.effectsFast(true)) togetherWith fadeOut(DeckOpenUiMotion.effectsFast(true))
-                                } else {
-                                    (slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> direction * (w / 5) } + fadeIn(DeckOpenUiMotion.effectsFast(false))) togetherWith
-                                        (slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> -direction * (w / 5) } + fadeOut(DeckOpenUiMotion.effectsFast(false)))
+                        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            AnimatedContent(
+                                targetState = active.bin,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                transitionSpec = {
+                                    if (reducedMotion) {
+                                        fadeIn(DeckOpenUiMotion.effectsFast(true)) togetherWith fadeOut(DeckOpenUiMotion.effectsFast(true))
+                                    } else {
+                                        (slideInHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> direction * (w / 5) } + fadeIn(DeckOpenUiMotion.effectsFast(false))) togetherWith
+                                            (slideOutHorizontally(DeckOpenUiMotion.offsetStandard(false)) { w -> -direction * (w / 5) } + fadeOut(DeckOpenUiMotion.effectsFast(false)))
+                                    }
+                                },
+                                label = "agentTabFeed",
+                            ) { bin ->
+                                val tab = hub.tab(bin) ?: active
+                                val tabScrollController = remember(bin) { tabScrollControllers.getOrPut(bin) { DeckScrollController() } }
+                                CompositionLocalProvider(
+                                    LocalUriHandler provides deckUriHandler,
+                                    LocalOpenUiReducedMotion provides reducedMotion,
+                                ) {
+                                    AgentTabFeed(
+                                        tab = tab,
+                                        hub = hub,
+                                        scrollController = tabScrollController,
+                                        onOpenAgents = onOpenAgents,
+                                        hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
+                                        onSwipeDownShade = onSwipeDownShade,
+                                        resolveImageFile = resolveImage,
+                                        onExpandGallery = handleExpandGallery,
+                                        onCopyText = handleCopyText,
+                                        onMessageLongPress = handleMessageLongPress,
+                                        onOpenUiRunPhone = handleOpenUiRunPhone,
+                                        imeOverlapPx = imeOverlapPx,
+                                    )
                                 }
-                            },
-                            label = "agentTabFeed",
-                        ) { bin ->
-                            val tab = hub.tab(bin) ?: active
-                            val tabScrollController = remember(bin) { tabScrollControllers.getOrPut(bin) { DeckScrollController() } }
-                            CompositionLocalProvider(
-                                LocalUriHandler provides deckUriHandler,
-                                LocalOpenUiReducedMotion provides reducedMotion,
-                            ) {
-                                AgentTabFeed(
-                                    tab = tab,
-                                    hub = hub,
-                                    scrollController = tabScrollController,
-                                    onOpenAgents = onOpenAgents,
-                                    hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
-                                    onSwipeDownShade = onSwipeDownShade,
-                                    resolveImageFile = resolveImage,
-                                    onExpandGallery = handleExpandGallery,
-                                    onCopyText = handleCopyText,
-                                    onMessageLongPress = handleMessageLongPress,
-                                    onOpenUiRunPhone = handleOpenUiRunPhone,
-                                    imeOverlapPx = imeOverlapPx,
-                                )
                             }
+                            SpeechStopPill(
+                                visible = speech.speakingId != null,
+                                modifier = Modifier.offset { IntOffset(0, -imeOverlapPx().coerceAtLeast(0)) },
+                                onStop = { speech.stop() },
+                            )
                         }
 
                         Box(
@@ -1344,6 +1352,7 @@ fun AgentDeckView(
                             if (isSpeaking) {
                                 speech.stop()
                             } else if (spokenSource.isNotBlank()) {
+                                if (runtime.speaker.speaking) runtime.voice.stopReading()
                                 speech.speak(speakableText(spokenSource), selectedMsg.id)
                             }
                             contextMessage = null

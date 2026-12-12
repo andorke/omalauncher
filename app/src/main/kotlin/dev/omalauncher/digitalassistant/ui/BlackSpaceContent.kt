@@ -107,6 +107,7 @@ import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.NothingSurface
 import dev.omalauncher.ui.NothingSurfaceColors
 import dev.omalauncher.ui.Palette
+import dev.omalauncher.ui.SpeechStopPill
 import dev.omalauncher.ui.home.AgentTypingMatrix
 import dev.omalauncher.ui.home.ChevronDownGlyph
 import dev.omalauncher.ui.home.DeckBubbleShape
@@ -295,7 +296,6 @@ internal fun SidePocketContent(
         ) {
             if (reading) {
                 val last = history.entries.lastOrNull()
-                val thinking = isWorking && (state.agentThinking || last == null || last is DeckFeedItem.UserTurn)
                 val banner = state.content.deviceControlBanner?.takeIf { it.active }
                 val screens = banner?.screenCount ?: 0
                 val step = banner?.stepLabel?.takeIf { it.isNotBlank() }
@@ -306,13 +306,12 @@ internal fun SidePocketContent(
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.weight(1f, fill = false),
                     pocket = true,
-                    footer = if (last == null || thinking || step != null || screens > 0) ({
+                    footer = if (last == null || step != null || screens > 0) ({
                         when {
                             screens > 0 -> VirtualScreensBubble(screens, onOpenScreens)
                             step != null -> AssistantBubbleSurface(fillWidth = false) {
                                 BasicText(step, style = MaterialTheme.typography.bodySmall.copy(color = AssistantUserBubbleFg), maxLines = 2)
                             }
-                            thinking -> CompactThinkingPill()
                             state.content.body.isNotBlank() -> AssistantBubbleSurface(fillWidth = false) {
                                 MarkdownContent(state.content.body)
                             }
@@ -356,6 +355,8 @@ internal fun SidePocketContent(
                     }
                 }
             }
+            ThinkingIndicator(state.showsThinking)
+            SpeechStopPill(visible = runtime.speaker.speaking) { runtime.voice.stopReading() }
             CompactPromptComposerRow(
                 state = state,
                 fillPocket = reading,
@@ -580,7 +581,7 @@ internal fun BottomBlackSpaceContent(
             ) {
                 val content = state.content
                 val screens = content.deviceControlBanner?.takeIf { it.active }?.screenCount ?: 0
-                val hasStatus = state.agentThinking || screens > 0 || content.planSteps.isNotEmpty() ||
+                val hasStatus = screens > 0 || content.planSteps.isNotEmpty() ||
                     content.activeToolStep != null ||
                     content.choices.isNotEmpty()
                 val listModifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 24.dp)
@@ -604,7 +605,7 @@ internal fun BottomBlackSpaceContent(
                         }
                     }
                 } else if (last == null && !hasStatus && content.body.isBlank()) {
-                    if (!content.agentUnavailable && content.agentError == null) {
+                    if (!state.showsThinking && !content.agentUnavailable && content.agentError == null) {
                         CompactEmptyStage(onQuickSend = onSubmitInput)
                     }
                 } else {
@@ -619,8 +620,6 @@ internal fun BottomBlackSpaceContent(
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (screens > 0) {
                                     VirtualScreensBubble(screens, onOpenScreens)
-                                } else if (state.agentThinking) {
-                                    CompactThinkingPill()
                                 }
                                 if (state.content.planSteps.isNotEmpty()) {
                                     DeckWorkflowStepperCard(
@@ -684,15 +683,18 @@ internal fun BottomBlackSpaceContent(
                 }
             }
 
-            CompactPromptComposerRow(
-                state = state,
-                onHeightChanged = onComposerHeightChanged,
-                onInputChanged = onInputChanged,
-                onSubmitInput = onSubmitInput,
-                onRequestInput = onRequestInput,
-                onStartListening = onStartListening,
-                onStop = onStop,
-            )
+            Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
+                ThinkingIndicator(state.showsThinking)
+                SpeechStopPill(visible = runtime.speaker.speaking) { runtime.voice.stopReading() }
+                CompactPromptComposerRow(
+                    state = state,
+                    onInputChanged = onInputChanged,
+                    onSubmitInput = onSubmitInput,
+                    onRequestInput = onRequestInput,
+                    onStartListening = onStartListening,
+                    onStop = onStop,
+                )
+            }
         }
     }
 }
@@ -773,6 +775,33 @@ private fun VirtualScreensBubble(count: Int, onOpen: () -> Unit) {
         ) {
             BasicText(it, style = MaterialTheme.typography.bodyMedium.copy(color = color), maxLines = 2)
         }
+    }
+}
+
+@Composable
+internal fun PetrBadge(modifier: Modifier) {
+    val ink = Color(0xFFD8C8FF)
+    BasicText(
+        text = stringResource(R.string.digital_assistant_petr_name),
+        modifier = modifier
+            .background(Color(0xFF17131F), CircleShape)
+            .border(1.dp, ink.copy(alpha = 0.55f), CircleShape)
+            .padding(horizontal = 5.dp, vertical = 3.dp),
+        style = Mono.copy(fontWeight = FontWeight.SemiBold, fontSize = 9.sp, lineHeight = 12.sp, color = ink, textAlign = TextAlign.Center),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun ThinkingIndicator(visible: Boolean) {
+    val duration = if (LocalReduceMotion.current) 0 else 140
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically(tween(duration), Alignment.Bottom) + fadeIn(tween(duration)),
+        exit = shrinkVertically(tween(duration), Alignment.Bottom) + fadeOut(tween(duration)),
+    ) {
+        Box(Modifier.padding(bottom = 5.dp)) { CompactThinkingPill() }
     }
 }
 
@@ -963,7 +992,6 @@ private fun CompactPromptComposerRow(
     onRequestInput: (Boolean) -> Unit,
     onStartListening: () -> Unit,
     onStop: () -> Unit,
-    onHeightChanged: (Int) -> Unit = {},
     fillPocket: Boolean = false,
 ) {
     val inputText = state.inputText
@@ -1038,7 +1066,6 @@ private fun CompactPromptComposerRow(
     )
     Row(
         modifier = (if (pocket && !fillPocket) Modifier.width(186.dp) else Modifier.fillMaxWidth())
-            .onSizeChanged { onHeightChanged(it.height) }
             .clip(shape)
             .background(AssistantPromptFill)
             .border(1.dp, pillBorder, shape)

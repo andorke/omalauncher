@@ -305,7 +305,7 @@ internal class AssistantAgentBridge(
                 val isBusy = snap.phase == VoiceSession.Phase.Starting ||
                     snap.phase == VoiceSession.Phase.Thinking ||
                     snap.phase == VoiceSession.Phase.Working
-                controller.setAgentThinking(snap.phase == VoiceSession.Phase.Thinking)
+                controller.setAgentThinking(snap.phase == VoiceSession.Phase.Starting || snap.phase == VoiceSession.Phase.Thinking)
 
                 if (snap.lastStep.isNotBlank() && snap.lastStep != lastRecordedStep) {
                     lastRecordedStep = snap.lastStep

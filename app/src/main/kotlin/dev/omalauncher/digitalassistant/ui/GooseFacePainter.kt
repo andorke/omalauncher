@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
 import dev.omalauncher.digitalassistant.physics.NeckPose
@@ -426,20 +427,8 @@ object GooseFacePainter {
             }
         }
 
-        val blink = (emotion == GooseEmotion.Listen || emotion == GooseEmotion.Speak || emotion == GooseEmotion.Wake) &&
-            ((t % 3.8f) > 3.62f)
-
         when {
             emotion == GooseEmotion.Work -> {
-                val pos = (sin(t * 6.5f) * 2.4f).roundToInt()
-                for (vx in -3..2) {
-                    val dist = abs(vx - pos)
-                    put(vx.toFloat(), -0.5f, when (dist) {
-                        0 -> FG
-                        1 -> BEAK
-                        else -> SIGNAL
-                    })
-                }
                 if (!compact) {
                     val sp = ((t * 5f).toInt()) % 3
                     put(4.5f, -2.5f - sp * 0.7f, SIGNAL)
@@ -447,16 +436,6 @@ object GooseFacePainter {
                 }
             }
             emotion == GooseEmotion.Cool -> {
-                val sweep = ((t * 2.2f).toInt()) % 6
-                for (sx in -2..2) {
-                    put(sx.toFloat(), -1f, OFF)
-                    if (sx != 0) put(sx.toFloat(), 0f, OFF)
-                }
-                if (sweep < 4) {
-                    put(-2f + sweep, -1f, if (bottom) SIGNAL else FG, small = true)
-                    val s2 = -1 + sweep
-                    if (s2 <= 2 && s2 != 0) put(s2.toFloat(), 0f, if (bottom) SIGNAL else FG, small = true)
-                }
                 if (!compact) {
                     val tw = sin(t * 6f) > 0f
                     put(-4.2f, -3.5f, if (tw) CROWN else FG)
@@ -506,12 +485,6 @@ object GooseFacePainter {
                 }
             }
             emotion == GooseEmotion.Suspicious -> {
-                put(0f, 0f, OFF)
-                put(1f, 0f, OFF)
-                put(2f, 0f, OFF)
-                put(0f, -1f, DIM, small = true)
-                put(1f, -1f, SIGNAL)
-                put(2f, -1f, SIGNAL)
                 if (!compact && sin(t * 6.5f) > -0.45f) {
                     put(5.2f, -4.8f, SIGNAL)
                     put(5.2f, -3.8f, SIGNAL)
@@ -520,15 +493,6 @@ object GooseFacePainter {
                 }
             }
             emotion == GooseEmotion.Think -> {
-                val scan = sin(t * 2.8f)
-                val ex = when {
-                    scan > 0.35f -> 1f
-                    scan < -0.35f -> -1f
-                    else -> 0f
-                }
-                val ey = if (scan > 0.35f) -1f else 0f
-                put(ex, ey, OFF)
-                put(ex - 1f, -1f, DIM, small = true)
                 if (!compact) {
                     for (i in 0 until 3) {
                         val a = t * 3.6f + i * (2f * PI.toFloat() / 3f)
@@ -542,9 +506,6 @@ object GooseFacePainter {
                 }
             }
             emotion == GooseEmotion.Done -> {
-                put(0f, 0f, OFF)
-                put(1f, -1f, OFF)
-                put(2f, 0f, OFF)
                 put(-1f, 1f, SIGNAL, small = true)
                 if (!compact) {
                     val fw = ((t * 7f).toInt()) % 2
@@ -584,9 +545,6 @@ object GooseFacePainter {
                 }
             }
             emotion == GooseEmotion.Sleep -> {
-                put(0f, 0f, DIM)
-                put(1f, 0f, DIM)
-                put(2f, 0f, DIM)
                 val zDrift = (t * 1.15f) % 2.4f
                 val zx = if (compact) 1.5f + zDrift * 0.25f else 3.0f + zDrift * 0.35f
                 val zy = if (compact) -2.9f - zDrift * 0.55f else -3.4f - zDrift * 0.80f
@@ -597,11 +555,6 @@ object GooseFacePainter {
                 put(zx + 0.8f, zy + 1.4f, DIM, small = true)
             }
             emotion == GooseEmotion.Shock -> {
-                put(0f, -1f, OFF)
-                put(1f, -1f, OFF)
-                put(0f, 0f, OFF)
-                put(1f, 0f, OFF)
-                put(1f, -1f, FG, small = true)
                 if (!compact) {
                     val pulse = if (sin(t * 16f) > 0f) 0.4f else 0f
                     put(-4.4f - pulse, -3.0f, CROWN)
@@ -609,22 +562,10 @@ object GooseFacePainter {
                     put(4.8f + pulse, -4.2f, CROWN)
                 }
             }
-            blink -> {
-                put(0f, -0.5f, DIM)
-                put(1f, -0.5f, DIM)
-                put(2f, -0.5f, DIM)
-            }
-            else -> {
-                val ex = 1f + (gazeX * 0.55f).roundToInt().coerceIn(-1, 1)
-                val ey = -0.5f +
-                    (if (emotion == GooseEmotion.Listen && voiceLevel > 0.3f) -0.5f else 0f) +
-                    (gazeY * 0.45f).coerceIn(-0.5f, 0.5f)
-                put(ex, ey, OFF)
-                if (emotion == GooseEmotion.Wake && !compact) {
-                    put(-4.2f, -3.6f, SIGNAL)
-                    put(4.8f, -3.8f, CROWN)
-                    put(0f, -6.5f, SIGNAL)
-                }
+            emotion == GooseEmotion.Wake && !compact -> {
+                put(-4.2f, -3.6f, SIGNAL)
+                put(4.8f, -3.8f, CROWN)
+                put(0f, -6.5f, SIGNAL)
             }
         }
 
@@ -715,7 +656,7 @@ object GooseFacePainter {
 
         val dot = cell * 0.84f
         val palette = arrayOf(
-            if (bottom && emotion == GooseEmotion.Cool) Color(0xFF454C62) else ObsidianFill,
+            ObsidianFill,
             ColorFg,
             ColorDim,
             accentColor,
@@ -764,6 +705,56 @@ object GooseFacePainter {
                     cap = StrokeCap.Round,
                 )
             }
+        }
+        when (emotion) {
+            GooseEmotion.Party, GooseEmotion.Love, GooseEmotion.Rage, GooseEmotion.Error -> Unit
+            else -> withTransform({
+                translate(hx, hy)
+                rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
+                scale(dir * cell, cell, Offset.Zero)
+            }) {
+                drawProfileEye(emotion, t, gazeX, gazeY)
+            }
+        }
+    }
+
+    internal fun eyeOpenness(emotion: GooseEmotion, seconds: Float): Float = when (emotion) {
+        GooseEmotion.Sleep -> 0f
+        GooseEmotion.Shock, GooseEmotion.Done -> 1f
+        else -> {
+            val u = (abs(seconds % 3.8f - 3.6f) / 0.11f).coerceIn(0f, 1f)
+            u * u * (3f - 2f * u)
+        }
+    }
+
+    private fun DrawScope.drawProfileEye(emotion: GooseEmotion, t: Float, gazeX: Float, gazeY: Float) {
+        val center = Offset(0.52f, -0.46f)
+        val openness = eyeOpenness(emotion, t)
+        val scan = when (emotion) {
+            GooseEmotion.Think -> sin(t * 2.6f) * 0.27f
+            GooseEmotion.Work -> sin(t * 4f) * 0.17f
+            else -> 0f
+        }
+        val lift = when (emotion) {
+            GooseEmotion.Work -> 0.22f
+            GooseEmotion.Think, GooseEmotion.Listen -> -0.18f
+            else -> 0f
+        }
+        val pupil = center + Offset(
+            (scan + gazeX * 0.18f).coerceIn(-0.3f, 0.3f),
+            (lift + gazeY * 0.15f).coerceIn(-0.24f, 0.24f),
+        )
+        drawCircle(ColorFg, 1.24f, center)
+        if (openness < 0.18f) {
+            drawLine(ObsidianFill, center - Offset(0.76f, 0f), center + Offset(0.76f, 0f), 0.39f, StrokeCap.Round)
+            return
+        }
+        withTransform({ scale(1f, openness, center) }) {
+            drawCircle(ObsidianFill, if (emotion == GooseEmotion.Shock) 0.97f else 0.78f, pupil)
+            drawCircle(Color.White, 0.22f, pupil + Offset(0.23f, -0.29f))
+        }
+        if (emotion == GooseEmotion.Suspicious) {
+            drawLine(ObsidianFill, Offset(-0.42f, -1.72f), Offset(1.43f, -1.35f), 0.35f, StrokeCap.Round)
         }
     }
 }

@@ -15,6 +15,21 @@ class DigitalAssistantStateTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun thinkingStaysInTheOpenChatThroughToolWorkUntilTheReplyArrives() {
+        for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
+            val state = AssistantOverlayState(dock = edge, mode = PresentationMode.Working, agentThinking = true)
+            assertTrue(state.showsThinking)
+            val working = state.copy(agentThinking = false, content = AssistantContent(planRunning = true))
+            assertTrue(working.showsThinking)
+            assertFalse(working.copy(content = working.content.copy(body = "ответ")).showsThinking)
+            assertFalse(working.copy(content = working.content.copy(openUiSpec = "card")).showsThinking)
+            assertFalse(working.copy(mode = PresentationMode.Approval).showsThinking)
+            assertFalse(working.copy(mode = PresentationMode.Idle).showsThinking)
+            if (edge != DockEdge.Bottom) assertFalse(working.copy(sideMinimized = true).showsThinking)
+        }
+    }
+
+    @Test
     fun outsideTouchKeepsTheSideDraftAndBackgroundWorkUntilReopened() {
         val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "outside.json")))
         controller.onSystemActivate()

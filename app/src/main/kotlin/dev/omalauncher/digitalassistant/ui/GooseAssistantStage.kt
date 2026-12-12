@@ -468,7 +468,8 @@ internal fun GooseAssistantStage(
         val maxPocketHeight = min(248f * d, heightPx * 0.74f)
         var pocketSize by remember(state.dock) { mutableStateOf(IntSize.Zero) }
         val targetWidth = pocketSize.width.toFloat().coerceIn(min(148f * d, maxPocketWidth), maxPocketWidth)
-        val targetHeight = pocketSize.height.toFloat().coerceIn(min(92f * d, maxPocketHeight), maxPocketHeight)
+        val pocketMinDp = if (state.showsSidePocket && state.mode != PresentationMode.Listening) 124f else 92f
+        val targetHeight = pocketSize.height.toFloat().coerceIn(min(pocketMinDp * d, maxPocketHeight), maxPocketHeight)
         val pocketHeight by animateFloatAsState(
             targetValue = targetHeight,
             animationSpec = tween(if (reduceMotion) 0 else 180),
@@ -1423,13 +1424,26 @@ internal fun GooseAssistantStage(
                             )
                         }
                     }
+                    if (state.mode != PresentationMode.Listening) {
+                        PetrBadge(
+                            Modifier
+                                .align(align)
+                                .offset {
+                                    frameTick
+                                    IntOffset(0, (phys.hy - 58f * d).roundToInt())
+                                }
+                                .absolutePadding(left = 4.dp, right = 4.dp)
+                                .widthIn(max = 62.dp)
+                                .graphicsLayer { alpha = sidePocketReveal * bodyReveal.value },
+                        )
+                    }
                     if (state.showsSidePocket && pocketSize.height > 136f * d && state.mode != PresentationMode.Listening) {
                         SideExpandButton(
                             modifier = Modifier
                                 .align(align)
                                 .offset {
                                     frameTick
-                                    IntOffset(0, (phys.hy - pocketHeight * 0.5f + 2f * d).roundToInt())
+                                    IntOffset(0, (phys.hy + pocketHeight * 0.5f - 46f * d).roundToInt())
                                 }
                                 .absolutePadding(
                                     left = if (state.dock == DockEdge.Left) 11.dp else 0.dp,
@@ -1446,6 +1460,23 @@ internal fun GooseAssistantStage(
 
                 if (!state.isSideDocked && contentReveal > 0.02f) {
                     val navBottomDp = (navBarBottomPx / d).dp
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset {
+                                frameTick
+                                val pose = PrilivMotion.bottomPose(
+                                    (phys.botBarSp.value - latestNavBottom) / d, actionsBottomDp + extraLift, keyboard,
+                                )
+                                IntOffset(0, -(latestNavBottom + (pose.lift + pose.cell * 8.6f + 4f) * d).roundToInt())
+                            }
+                            .width(94.dp)
+                            .padding(horizontal = 5.dp)
+                            .graphicsLayer { alpha = contentReveal * bodyReveal.value },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PetrBadge(Modifier)
+                    }
                     val maxContentPx = (heightPx * 0.40f - navBarBottomPx - 24f * d).coerceAtLeast(72f * d)
                     val maxOverlayContentDp = (maxContentPx / d).dp
 

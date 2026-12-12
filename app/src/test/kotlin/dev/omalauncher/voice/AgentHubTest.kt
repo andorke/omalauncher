@@ -513,6 +513,30 @@ class AgentHubTest {
         }
     }
 
+    @Test fun mutingCurrentReplyKeepsStreamingAndPreservesSpeechForQueuedTurn() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.sendPrompt("A", speakReplies = true)
+            hub.sendPrompt("B", speakReplies = true)
+            val session = sessions.getValue("agy")
+            val tab = hub.tab("agy")!!
+            session.emit(listOf(LinkEvent.Text("начало ")))
+            assertTrue(tab.speakReplies)
+            tab.muteCurrentReply()
+            session.emit(listOf(LinkEvent.Text("конец")))
+            assertFalse(tab.speakReplies)
+            assertEquals(0, session.cancelled)
+            session.emit(listOf(LinkEvent.Done()))
+            assertTrue(tab.chat.state.messages.any { it.text.contains("конец") })
+            assertEquals(listOf("A", "B"), session.prompts)
+            assertTrue(tab.speakReplies)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun cancelKeepsQueueAndStartsNextAfterDone() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {

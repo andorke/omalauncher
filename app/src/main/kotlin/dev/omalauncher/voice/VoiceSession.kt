@@ -678,6 +678,13 @@ class VoiceSession(
         return if (note == null) said else "($note)\n\n$said"
     }
 
+    fun stopReading() {
+        buffer = ""
+        val tab = activeTab ?: return hush()
+        tab.muteCurrentReply()
+        speaker.stop()
+    }
+
     fun hush() {
         hushed = true
         backgroundedForDeviceControl = false

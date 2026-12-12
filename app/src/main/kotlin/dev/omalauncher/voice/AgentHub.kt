@@ -396,6 +396,10 @@ class AgentTab(
 
     val busy get() = turns > 0
 
+    internal fun muteCurrentReply() {
+        speakReplies = false
+    }
+
     internal fun resetTurnTracking() {
         turnHasDeviceControlStep = false
         turnHasNonDeviceControlStep = false

@@ -671,6 +671,18 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
+    fun eyeBlinksSmoothlyAndStaysClosedInSleep() {
+        for (mood in listOf(GooseEmotion.Cool, GooseEmotion.Think, GooseEmotion.Work, GooseEmotion.Speak)) {
+            assertEquals(1f, GooseFacePainter.eyeOpenness(mood, 0f), 0.001f)
+            assertEquals(0.5f, GooseFacePainter.eyeOpenness(mood, 3.545f), 0.001f)
+            assertEquals(0f, GooseFacePainter.eyeOpenness(mood, 3.6f), 0.001f)
+            assertEquals(1f, GooseFacePainter.eyeOpenness(mood, 3.75f), 0.001f)
+        }
+        assertEquals(0f, GooseFacePainter.eyeOpenness(GooseEmotion.Sleep, 0f), 0.001f)
+        assertEquals(1f, GooseFacePainter.eyeOpenness(GooseEmotion.Shock, 3.6f), 0.001f)
+    }
+
+    @Test
     fun dragHeadingSmoothsNearVerticalAndRageRespectsSafeZone() {
         val d = 3f
         val (sameFacing, nearVertRot) = GooseMotionController.computeDragHeading(
