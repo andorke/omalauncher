@@ -7,7 +7,6 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.withTransform
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
 import dev.omalauncher.digitalassistant.physics.NeckPose
@@ -569,6 +568,32 @@ object GooseFacePainter {
             }
         }
 
+        when (emotion) {
+            GooseEmotion.Party, GooseEmotion.Love, GooseEmotion.Rage, GooseEmotion.Error -> Unit
+            else -> {
+                val open = eyeOpenness(emotion, t)
+                val look = when (emotion) {
+                    GooseEmotion.Think -> sin(t * 2.6f)
+                    GooseEmotion.Work -> sin(t * 4f)
+                    else -> gazeX
+                }
+                val x = if (look < -0.75f) -1f else 0f
+                val y = if (emotion == GooseEmotion.Work || gazeY > 0.8f) 1f else 0f
+                put(x, y, OFF)
+                put(x + 1f, y, OFF)
+                if (open > 0.25f) {
+                    put(x, y - 1f, OFF, small = open < 0.75f)
+                    put(x + 1f, y - 1f, OFF, small = open < 0.75f)
+                } else {
+                    put(x - 1f, y, OFF)
+                }
+                if (emotion == GooseEmotion.Suspicious) {
+                    put(x - 1f, y - 2f, DIM)
+                    put(x, y - 2f, DIM)
+                }
+            }
+        }
+
         val bx0 = 3f
         val beakOpen = emotion == GooseEmotion.Rage ||
             emotion == GooseEmotion.Error ||
@@ -706,16 +731,6 @@ object GooseFacePainter {
                 )
             }
         }
-        when (emotion) {
-            GooseEmotion.Party, GooseEmotion.Love, GooseEmotion.Rage, GooseEmotion.Error -> Unit
-            else -> withTransform({
-                translate(hx, hy)
-                rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
-                scale(dir * cell, cell, Offset.Zero)
-            }) {
-                drawProfileEye(emotion, t, gazeX, gazeY)
-            }
-        }
     }
 
     internal fun eyeOpenness(emotion: GooseEmotion, seconds: Float): Float = when (emotion) {
@@ -724,37 +739,6 @@ object GooseFacePainter {
         else -> {
             val u = (abs(seconds % 3.8f - 3.6f) / 0.11f).coerceIn(0f, 1f)
             u * u * (3f - 2f * u)
-        }
-    }
-
-    private fun DrawScope.drawProfileEye(emotion: GooseEmotion, t: Float, gazeX: Float, gazeY: Float) {
-        val center = Offset(0.52f, -0.46f)
-        val openness = eyeOpenness(emotion, t)
-        val scan = when (emotion) {
-            GooseEmotion.Think -> sin(t * 2.6f) * 0.27f
-            GooseEmotion.Work -> sin(t * 4f) * 0.17f
-            else -> 0f
-        }
-        val lift = when (emotion) {
-            GooseEmotion.Work -> 0.22f
-            GooseEmotion.Think, GooseEmotion.Listen -> -0.18f
-            else -> 0f
-        }
-        val pupil = center + Offset(
-            (scan + gazeX * 0.18f).coerceIn(-0.3f, 0.3f),
-            (lift + gazeY * 0.15f).coerceIn(-0.24f, 0.24f),
-        )
-        drawCircle(ColorFg, 1.24f, center)
-        if (openness < 0.18f) {
-            drawLine(ObsidianFill, center - Offset(0.76f, 0f), center + Offset(0.76f, 0f), 0.39f, StrokeCap.Round)
-            return
-        }
-        withTransform({ scale(1f, openness, center) }) {
-            drawCircle(ObsidianFill, if (emotion == GooseEmotion.Shock) 0.97f else 0.78f, pupil)
-            drawCircle(Color.White, 0.22f, pupil + Offset(0.23f, -0.29f))
-        }
-        if (emotion == GooseEmotion.Suspicious) {
-            drawLine(ObsidianFill, Offset(-0.42f, -1.72f), Offset(1.43f, -1.35f), 0.35f, StrokeCap.Round)
         }
     }
 }

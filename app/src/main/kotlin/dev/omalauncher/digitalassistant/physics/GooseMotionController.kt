@@ -5,31 +5,40 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 object GooseMotionController {
-    const val DRAG_ABOVE_FINGER_DP = 34f
-    const val DRAG_LIFT_RAMP_DP = 48f
+    const val DRAG_ABOVE_FINGER_DP = 86f
+    const val DRAG_LIFT_RAMP_DP = 32f
     const val DISMISS_DURATION_SEC = 0.18f
     const val HEAD_SHAKE_DURATION_SEC = 0.28f
     const val LANDING_SQUASH_DURATION_SEC = 0.34f
     const val SIDE_IDLE_SLEEP_DELAY_SEC = 1.5f
     const val MAX_DRAG_ROT_RAD = 0.68f
 
-    fun dragHeadTargetY(
+    fun dragHeadTarget(
+        fingerX: Float,
         fingerY: Float,
-        topInsetPx: Float,
-        density: Float,
+        snapshot: DragSnapshot,
         dragMovedPx: Float = Float.POSITIVE_INFINITY,
-    ): Float {
-        val d = density.coerceAtLeast(1f)
-        val minY = topInsetPx + 34f * d
-        val blendStart = topInsetPx + 104f * d
-        val topFactor = ((fingerY - minY) / (blendStart - minY)).coerceIn(0f, 1f)
-        val smoothTop = topFactor * topFactor * (3f - 2f * topFactor)
-        val ramp = if (dragMovedPx.isFinite()) (dragMovedPx / (DRAG_LIFT_RAMP_DP * d)).coerceIn(0f, 1f) else 1f
-        val smoothRamp = ramp * ramp * (3f - 2f * ramp)
-        val lifted = fingerY - DRAG_ABOVE_FINGER_DP * d * smoothTop * smoothRamp
-        return lifted.coerceAtLeast(minY)
+        preferRight: Boolean = fingerX < snapshot.width / 2f,
+    ): PointF2 {
+        val d = snapshot.density.coerceAtLeast(1f)
+        val ramp = (dragMovedPx / (DRAG_LIFT_RAMP_DP * d)).coerceIn(0f, 1f)
+        val lift = DRAG_ABOVE_FINGER_DP * d * ramp * ramp * (3f - 2f * ramp)
+        val minY = snapshot.topInsetPx + 38f * d
+        val y = (fingerY - lift).coerceAtLeast(minY)
+        val edge = minOf(36f * d, snapshot.width / 2f)
+        val maxX = snapshot.width - edge
+        val up = (fingerY - minY).coerceIn(0f, lift)
+        val sideways = sqrt((lift * lift - up * up).coerceAtLeast(0f))
+        val right = when {
+            fingerX + sideways > maxX -> false
+            fingerX - sideways < edge -> true
+            else -> preferRight
+        }
+        val x = fingerX + if (right) sideways else -sideways
+        return PointF2(x.coerceIn(edge, maxX), y)
     }
 
     fun smoothPullEnergy(
@@ -70,16 +79,18 @@ object GooseMotionController {
         vy: Float,
         currentFacing: Float,
         density: Float,
+        neckDx: Float = 0f,
+        neckDy: Float = 0f,
     ): Pair<Float, Float> {
         val d = density.coerceAtLeast(1f)
         val vecX = dx * 0.35f + vx * 0.14f
         val vecY = dy * 0.35f + vy * 0.14f
         val absX = abs(vecX)
         val absY = abs(vecY)
-        val nextFacing = if (absX > 18f * d && absX > absY * 0.42f) {
-            if (vecX >= 0f) 1f else -1f
-        } else {
-            if (currentFacing >= 0f) 1f else -1f
+        val nextFacing = when {
+            abs(neckDx) > maxOf(8f * d, abs(neckDy) * 0.45f) -> if (neckDx > 0f) -1f else 1f
+            absX > 18f * d && absX > absY * 0.42f -> if (vecX >= 0f) 1f else -1f
+            else -> currentFacing
         }
         val horizConf = ((absX - 4f * d) / (28f * d)).coerceIn(0f, 1f)
         val rawAngle = atan2(vecY.toDouble(), absX.coerceAtLeast(1f).toDouble()).toFloat() * nextFacing

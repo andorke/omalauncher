@@ -100,6 +100,7 @@ import dev.omalauncher.ui.Palette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -136,6 +137,8 @@ private class GooseStagePhysics {
     var dismissProgress = 0f
     var dragOutwardProg = 0f
     var dragMovedPx = 0f
+    var fingerX = 0f
+    var fingerY = 0f
     var activeSnapshot: DragSnapshot? = null
 
     var voiceEnv = 0f
@@ -639,6 +642,7 @@ internal fun GooseAssistantStage(
                     }
                     phys.worldRotRad = GooseMotionController.approachAngle(phys.worldRotRad, 0f, dt, tauSec = 0.14f)
                 } else {
+                    val root = PerimeterTrack.sampleSmoothRoot(phys.sRoot, widthPx, heightPx, 36f * d)
                     val (nextFacing, targetRot) = GooseMotionController.computeDragHeading(
                         dx = phys.tx - phys.hx,
                         dy = phys.ty - phys.hy,
@@ -646,31 +650,39 @@ internal fun GooseAssistantStage(
                         vy = phys.vy,
                         currentFacing = phys.facing,
                         density = d,
+                        neckDx = root.x - phys.hx,
+                        neckDy = root.y - phys.hy,
                     )
                     phys.facing = nextFacing
                     phys.worldRotRad = GooseMotionController.approachAngle(phys.worldRotRad, targetRot, dt, tauSec = 0.10f)
                 }
 
-                val pStiff = when {
-                    curReduce -> 420f
-                    phys.dragging -> 290f
-                    phys.flyingToDock -> 225f
-                    else -> 165f
-                }
-                val pDamp = when {
-                    curReduce -> 42f
-                    phys.dragging -> 21f
-                    phys.flyingToDock -> 13.8f
-                    else -> 14.5f
-                }
-                phys.vx += ((phys.tx - phys.hx) * pStiff - phys.vx * pDamp) * dt
-                phys.hx += phys.vx * dt
-                if (cur.isSideDocked && !neckInFlight) {
-                    phys.vy = 0f
-                    phys.hy = phys.ty
-                } else {
-                    phys.vy += ((phys.ty - phys.hy) * pStiff - phys.vy * pDamp) * dt
+                if (phys.dragging) {
+                    val follow = if (curReduce) 1f else 1f - exp(-dt / 0.022f)
+                    phys.vx = (phys.tx - phys.hx) * follow / dt
+                    phys.vy = (phys.ty - phys.hy) * follow / dt
+                    phys.hx += phys.vx * dt
                     phys.hy += phys.vy * dt
+                } else {
+                    val pStiff = when {
+                        curReduce -> 420f
+                        phys.flyingToDock -> 225f
+                        else -> 165f
+                    }
+                    val pDamp = when {
+                        curReduce -> 42f
+                        phys.flyingToDock -> 13.8f
+                        else -> 14.5f
+                    }
+                    phys.vx += ((phys.tx - phys.hx) * pStiff - phys.vx * pDamp) * dt
+                    phys.hx += phys.vx * dt
+                    if (cur.isSideDocked && !neckInFlight) {
+                        phys.vy = 0f
+                        phys.hy = phys.ty
+                    } else {
+                        phys.vy += ((phys.ty - phys.hy) * pStiff - phys.vy * pDamp) * dt
+                        phys.hy += phys.vy * dt
+                    }
                 }
 
                 if (phys.flyingToDock) {
@@ -746,8 +758,8 @@ internal fun GooseAssistantStage(
                     phys.anchorWall = cur.dock.toPerimeterWall()
                 } else {
                     phys.anchorWall = PerimeterTrack.resolveAnchorWall(
-                        hx = phys.tx,
-                        hy = phys.ty,
+                        hx = phys.fingerX,
+                        hy = phys.fingerY,
                         width = widthPx,
                         height = heightPx,
                         currentWall = phys.anchorWall,
@@ -1014,8 +1026,6 @@ internal fun GooseAssistantStage(
                                     flyingUi = false
                                     motionImpulse++
                                     phys.crownYSp.impulse(-85f * d)
-                                    phys.tx = nx
-                                    phys.ty = GooseMotionController.dragHeadTargetY(ny, curTop, d, dragMovedPx = moved)
                                     touchRegion.expandFullScreen(
                                         width = widthPx.roundToInt(),
                                         height = heightPx.roundToInt(),
@@ -1032,10 +1042,16 @@ internal fun GooseAssistantStage(
                                 prevTimeMs = nowMs
 
                                 val moved = hypot((nx - snap.startX).toDouble(), (ny - snap.startY).toDouble()).toFloat()
-                                phys.dragMovedPx = moved
+                                phys.dragMovedPx = max(phys.dragMovedPx, moved)
                                 phys.dragOutwardProg = GooseGestureClassifier.outwardDismissProgress(snap, nx, ny)
-                                phys.tx = nx
-                                phys.ty = GooseMotionController.dragHeadTargetY(ny, curTop, d, dragMovedPx = moved)
+                                val target = GooseMotionController.dragHeadTarget(
+                                    nx, ny, snap, phys.dragMovedPx,
+                                    preferRight = if (phys.ty > snap.topInsetPx + 38f * d) nx < widthPx / 2f else phys.tx > phys.fingerX,
+                                )
+                                phys.fingerX = nx
+                                phys.fingerY = ny
+                                phys.tx = target.x
+                                phys.ty = target.y
                                 frameTick++
                             }
                             lastX = nx
@@ -1472,7 +1488,7 @@ internal fun GooseAssistantStage(
                             }
                             .width(94.dp)
                             .padding(horizontal = 5.dp)
-                            .graphicsLayer { alpha = contentReveal * bodyReveal.value },
+                            .graphicsLayer { alpha = if (voicePanel) 0f else contentReveal * bodyReveal.value },
                         contentAlignment = Alignment.Center,
                     ) {
                         PetrBadge(Modifier)

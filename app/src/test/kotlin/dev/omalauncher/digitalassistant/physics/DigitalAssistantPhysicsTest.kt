@@ -446,15 +446,21 @@ class DigitalAssistantPhysicsTest {
         val d = 3f
         val topInset = 90f
         val midFingerY = 1200f
-        val liftedMid = GooseMotionController.dragHeadTargetY(midFingerY, topInset, d)
-        assertEquals(midFingerY - GooseMotionController.DRAG_ABOVE_FINGER_DP * d, liftedMid, 0.5f)
-        val liftedStart = GooseMotionController.dragHeadTargetY(midFingerY, topInset, d, dragMovedPx = 0f)
-        assertEquals(midFingerY, liftedStart, 0.5f)
+        val snap = DragSnapshot(1L, PerimeterWall.Bottom, 80f, 2000f, 0L, 1080f, 2410f, d, topInsetPx = topInset)
+        val mid = GooseMotionController.dragHeadTarget(540f, midFingerY, snap)
+        assertEquals(540f, mid.x, 0.5f)
+        assertEquals(midFingerY - GooseMotionController.DRAG_ABOVE_FINGER_DP * d, mid.y, 0.5f)
+        val start = GooseMotionController.dragHeadTarget(540f, midFingerY, snap, dragMovedPx = 0f)
+        assertEquals(midFingerY, start.y, 0.5f)
 
         val nearTopFingerY = topInset + 40f * d
-        val liftedTop = GooseMotionController.dragHeadTargetY(nearTopFingerY, topInset, d)
-        assertTrue(liftedTop >= topInset + 34f * d)
-        assertTrue(liftedTop <= nearTopFingerY)
+        for (fingerX in listOf(30f, 540f, 1050f)) {
+            val head = GooseMotionController.dragHeadTarget(fingerX, nearTopFingerY, snap)
+            assertTrue(head.y >= topInset + 34f * d)
+            assertTrue(head.y <= nearTopFingerY)
+            assertTrue(head.x in 36f * d..snap.width - 36f * d)
+            assertTrue(hypot(head.x - fingerX, head.y - nearTopFingerY) >= 80f * d)
+        }
 
         val gazeRight = GooseMotionController.computeGazeOffset(vx = 2000f, vy = -1500f, density = d)
         assertTrue(gazeRight.x > 0f && gazeRight.y < 0f)
@@ -695,6 +701,20 @@ class DigitalAssistantPhysicsTest {
         )
         assertEquals(1f, sameFacing, 0.001f)
         assertTrue(abs(nearVertRot) < 0.05f)
+
+        for (neckSide in listOf(-1f, 1f)) {
+            val (facing, _) = GooseMotionController.computeDragHeading(
+                dx = neckSide * 30f * d,
+                dy = 0f,
+                vx = neckSide * 600f * d,
+                vy = 0f,
+                currentFacing = neckSide,
+                density = d,
+                neckDx = neckSide * 160f * d,
+                neckDy = 12f * d,
+            )
+            assertEquals(-neckSide, facing, 0.001f)
+        }
 
         val cell = 3.22f * d
         val rage = GooseFacePainter.emotionNeckChoreography(
