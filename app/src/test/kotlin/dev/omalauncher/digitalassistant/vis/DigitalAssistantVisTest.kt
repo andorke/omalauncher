@@ -76,47 +76,12 @@ class DigitalAssistantVisTest {
     }
 
     @Test
-    fun closeSystemDialogsRespectsGuardsAndAlwaysOnPolicy() {
-        assertEquals(
-            CloseDialogsAction.Ignore,
-            VisSessionLifecyclePolicy.decideCloseDialogs(
-                windowShown = false,
-                closing = false,
-                nowUptimeMs = 1000L,
-                shownAtUptimeMs = 100L,
-                alwaysOn = true,
-            ),
-        )
-        assertEquals(
-            CloseDialogsAction.Ignore,
-            VisSessionLifecyclePolicy.decideCloseDialogs(
-                windowShown = true,
-                closing = false,
-                nowUptimeMs = 1200L,
-                shownAtUptimeMs = 1000L,
-                alwaysOn = true,
-            ),
-        )
-        assertEquals(
-            CloseDialogsAction.CollapseInputOnly,
-            VisSessionLifecyclePolicy.decideCloseDialogs(
-                windowShown = true,
-                closing = false,
-                nowUptimeMs = 2000L,
-                shownAtUptimeMs = 1000L,
-                alwaysOn = true,
-            ),
-        )
-        assertEquals(
-            CloseDialogsAction.HideSession,
-            VisSessionLifecyclePolicy.decideCloseDialogs(
-                windowShown = true,
-                closing = false,
-                nowUptimeMs = 2000L,
-                shownAtUptimeMs = 1000L,
-                alwaysOn = false,
-            ),
-        )
+    fun closeSystemDialogsSkipsOnlyHiddenClosingOrSelfTriggeredEvents() {
+        val policy = VisSessionLifecyclePolicy
+        assertFalse(policy.shouldHandleCloseDialogs(false, false, 2000L, 1000L))
+        assertFalse(policy.shouldHandleCloseDialogs(true, true, 2000L, 1000L))
+        assertFalse(policy.shouldHandleCloseDialogs(true, false, 1349L, 1000L))
+        assertTrue(policy.shouldHandleCloseDialogs(true, false, 1350L, 1000L))
     }
 
     @Test

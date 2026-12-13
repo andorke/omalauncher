@@ -100,25 +100,14 @@ class ScreenContextCapture(
     }
 }
 
-enum class CloseDialogsAction {
-    Ignore,
-    CollapseInputOnly,
-    HideSession,
-}
-
 object VisSessionLifecyclePolicy {
     const val SELF_CLOSE_GUARD_MS = 350L
     const val EXTRA_RECAPTURE_CONTEXT = "dev.omalauncher.extra.RECAPTURE_CONTEXT"
 
-    fun decideCloseDialogs(
+    fun shouldHandleCloseDialogs(
         windowShown: Boolean,
         closing: Boolean,
         nowUptimeMs: Long,
         shownAtUptimeMs: Long,
-        alwaysOn: Boolean,
-    ): CloseDialogsAction {
-        if (!windowShown || closing) return CloseDialogsAction.Ignore
-        if (nowUptimeMs - shownAtUptimeMs < SELF_CLOSE_GUARD_MS) return CloseDialogsAction.Ignore
-        return if (alwaysOn) CloseDialogsAction.CollapseInputOnly else CloseDialogsAction.HideSession
-    }
+    ): Boolean = windowShown && !closing && nowUptimeMs - shownAtUptimeMs >= SELF_CLOSE_GUARD_MS
 }

@@ -49,6 +49,7 @@ internal class OmalauncherVoiceInteractionSession(
     private var shownAtUptimeMs = 0L
     private var launchSeq = 0L
     private var screenOffRegistered = false
+    private var stopWatchingActivities: (() -> Unit)? = null
 
     init {
         setTheme(R.style.Theme_Omalauncher_AssistantWindow)
@@ -143,6 +144,7 @@ internal class OmalauncherVoiceInteractionSession(
         windowShown = true
         closing = false
         shownAtUptimeMs = SystemClock.uptimeMillis()
+        watchActivityChanges()
         screenContext.onSurfaceShown(launchSeq)
         composeHost?.onShow()
         bridge?.attach()
@@ -186,32 +188,47 @@ internal class OmalauncherVoiceInteractionSession(
         touchRegion.applyTo(outInsets, currentBackEdges())
     }
 
+    private fun watchActivityChanges() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2 || stopWatchingActivities != null) return
+        val callback = object : VisibleActivityCallback {
+            override fun onInvisible(activityId: ActivityId) {
+                handleSystemNavigation()
+            }
+        }
+        registerVisibleActivityCallback(context.mainExecutor, callback)
+        stopWatchingActivities = { unregisterVisibleActivityCallback(callback) }
+    }
+
+    private fun handleSystemNavigation() {
+        if (!windowShown || closing) return
+        val state = controller.state.value
+        if (!state.visible || state.dismissRequested) return
+        screenContext.clear()
+        controller.onSystemNavigation()
+        bridge?.stopListening()
+        if (state.inputRequested) hideKeyboard()
+    }
+
     override fun onCloseSystemDialogs() {
-        val action = VisSessionLifecyclePolicy.decideCloseDialogs(
+        val handle = VisSessionLifecyclePolicy.shouldHandleCloseDialogs(
             windowShown = windowShown,
             closing = closing,
             nowUptimeMs = SystemClock.uptimeMillis(),
             shownAtUptimeMs = shownAtUptimeMs,
-            alwaysOn = controller.state.value.prefs.alwaysOn,
         )
-        when (action) {
-            CloseDialogsAction.Ignore -> Unit
-            CloseDialogsAction.CollapseInputOnly -> {
-                val hadInput = controller.state.value.inputRequested
-                val handled = controller.onSystemNavigation()
-                if (hadInput) hideKeyboard()
-                if (!handled) super.onCloseSystemDialogs()
-            }
-            CloseDialogsAction.HideSession -> super.onCloseSystemDialogs()
-        }
+        if (handle) handleSystemNavigation()
     }
+
+    override fun onTaskStarted(intent: Intent, taskId: Int) = handleSystemNavigation()
+
+    override fun onTaskFinished(intent: Intent, taskId: Int) = handleSystemNavigation()
 
     override fun onBackPressed() {
         val dispatcher = composeHost?.onBackPressedDispatcher
         if (dispatcher != null && dispatcher.hasEnabledCallbacks()) {
             dispatcher.onBackPressed()
         } else {
-            super.onBackPressed()
+            handleSystemNavigation()
         }
     }
 
@@ -321,6 +338,8 @@ internal class OmalauncherVoiceInteractionSession(
     private fun cleanupActiveResources() {
         closing = true
         windowShown = false
+        stopWatchingActivities?.invoke()
+        stopWatchingActivities = null
         touchRegion.clear()
         mainHandler.removeCallbacksAndMessages(null)
         hideKeyboard()

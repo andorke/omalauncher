@@ -53,11 +53,16 @@ class AssistantController(
         }
     }
 
-    fun onOutsideTouch() {
+    fun onOutsideTouch() = leaveSurface(systemNavigation = false)
+
+    fun onSystemNavigation() = leaveSurface(systemNavigation = true)
+
+    private fun leaveSurface(systemNavigation: Boolean) {
         _state.update { cur ->
             when {
                 !cur.visible || cur.dismissRequested -> cur
-                cur.isSideDocked -> cur.copy(sideMinimized = true, inputRequested = false)
+                cur.isSideDocked && (!systemNavigation || cur.prefs.alwaysOn) ->
+                    cur.copy(sideMinimized = true, inputRequested = false)
                 else -> cur.copy(dismissRequested = true, inputRequested = false)
             }
         }
@@ -72,24 +77,6 @@ class AssistantController(
             }
             cur.copy(sideMinimized = false, mode = mode)
         }
-    }
-
-    fun onSystemNavigation(): Boolean {
-        val cur = _state.value
-        if (!cur.visible) return false
-        if (!cur.prefs.alwaysOn) return false
-        _state.update { s ->
-            val collapsedMode = if (s.mode == PresentationMode.Dialog || s.inputRequested) {
-                PresentationMode.Idle
-            } else {
-                s.mode
-            }
-            s.copy(
-                mode = collapsedMode,
-                inputRequested = false,
-            )
-        }
-        return true
     }
 
     fun onSessionHidden() {
@@ -145,7 +132,8 @@ class AssistantController(
         _state.update { cur ->
             if (cur.imeOpenInHostApp == imeVisible) return@update cur
             if (imeVisible) {
-                val shouldHopToSide = cur.dock == DockEdge.Bottom && !cur.inputRequested && cur.mode == PresentationMode.Idle
+                val shouldHopToSide = cur.dock == DockEdge.Bottom && !cur.dismissRequested &&
+                    !cur.inputRequested && cur.mode == PresentationMode.Idle
                 if (shouldHopToSide) {
                     cur.copy(
                         imeOpenInHostApp = true,

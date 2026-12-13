@@ -279,7 +279,7 @@ internal fun GooseAssistantStage(
         if (state.inputRequested) {
             controller.requestTextInput(false)
         } else {
-            if (state.isSideDocked) controller.onOutsideTouch() else controller.setMode(PresentationMode.Idle)
+            controller.onOutsideTouch()
         }
     }
 

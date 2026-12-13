@@ -115,19 +115,53 @@ class DigitalAssistantStateTest {
     }
 
     @Test
-    fun systemNavigationCollapsesInputOnlyWhenAlwaysOn() {
-        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "prefs2.json")))
-        controller.onSystemActivate(ActivationTrigger.SystemAssist, micAvailable = false)
-        assertTrue(controller.state.value.inputRequested)
+    fun systemNavigationDismissesBottomEvenWhenAlwaysOnAndDoesNotReopenForHostIme() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "navigation.json")))
+        controller.onSystemActivate(micAvailable = false)
+        controller.updateInputText("draft")
+        controller.onSystemNavigation()
+        controller.onSystemNavigation()
+        controller.setMode(PresentationMode.Idle)
+        controller.onHostImeChanged(true)
+        with(controller.state.value) {
+            assertTrue(dismissRequested)
+            assertFalse(inputRequested)
+            assertEquals(DockEdge.Bottom, dock)
+            assertEquals("draft", inputText)
+        }
+        controller.onSessionHidden()
+        controller.onSystemNavigation()
+        assertFalse(controller.state.value.visible)
+        assertFalse(controller.state.value.dismissRequested)
+    }
 
-        assertTrue(controller.onSystemNavigation())
-        val afterNav = controller.state.value
-        assertTrue(afterNav.visible)
-        assertFalse(afterNav.inputRequested)
-        assertEquals(PresentationMode.Idle, afterNav.mode)
-
-        controller.updatePrefs { it.copy(alwaysOn = false) }
-        assertFalse(controller.onSystemNavigation())
+    @Test
+    fun systemNavigationMinimizesPinnedSidesWithoutLosingTheirTaskOrPosition() {
+        for (edge in listOf(DockEdge.Left, DockEdge.Right)) {
+            val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "$edge.json")))
+            controller.onSystemActivate()
+            controller.onDockChanged(edge, 0.71f)
+            controller.requestTextInput(true)
+            controller.updateInputText("draft")
+            controller.setMode(PresentationMode.Working)
+            controller.onSystemNavigation()
+            controller.onSystemNavigation()
+            with(controller.state.value) {
+                assertTrue(visible)
+                assertFalse(dismissRequested)
+                assertFalse(inputRequested)
+                assertFalse(showsSidePocket)
+                assertEquals(PresentationMode.Idle, presentationMode)
+                assertEquals(edge, dock)
+                assertEquals(0.71f, dockYFraction, 0f)
+            }
+            controller.openSidePocket()
+            assertEquals("draft", controller.state.value.inputText)
+            assertEquals(PresentationMode.Working, controller.state.value.presentationMode)
+            controller.updatePrefs { it.copy(alwaysOn = false) }
+            controller.onSystemNavigation()
+            assertTrue(controller.state.value.dismissRequested)
+        }
     }
 
     @Test
