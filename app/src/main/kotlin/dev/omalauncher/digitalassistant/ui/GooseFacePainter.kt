@@ -1,12 +1,15 @@
 package dev.omalauncher.digitalassistant.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
 import dev.omalauncher.digitalassistant.physics.NeckPose
@@ -568,32 +571,6 @@ object GooseFacePainter {
             }
         }
 
-        when (emotion) {
-            GooseEmotion.Party, GooseEmotion.Love, GooseEmotion.Rage, GooseEmotion.Error -> Unit
-            else -> {
-                val open = eyeOpenness(emotion, t)
-                val look = when (emotion) {
-                    GooseEmotion.Think -> sin(t * 2.6f)
-                    GooseEmotion.Work -> sin(t * 4f)
-                    else -> gazeX
-                }
-                val x = if (look < -0.75f) -1f else 0f
-                val y = if (emotion == GooseEmotion.Work || gazeY > 0.8f) 1f else 0f
-                put(x, y, OFF)
-                put(x + 1f, y, OFF)
-                if (open > 0.25f) {
-                    put(x, y - 1f, OFF, small = open < 0.75f)
-                    put(x + 1f, y - 1f, OFF, small = open < 0.75f)
-                } else {
-                    put(x - 1f, y, OFF)
-                }
-                if (emotion == GooseEmotion.Suspicious) {
-                    put(x - 1f, y - 2f, DIM)
-                    put(x, y - 2f, DIM)
-                }
-            }
-        }
-
         val bx0 = 3f
         val beakOpen = emotion == GooseEmotion.Rage ||
             emotion == GooseEmotion.Error ||
@@ -730,6 +707,45 @@ object GooseFacePainter {
                     cap = StrokeCap.Round,
                 )
             }
+        }
+        when (emotion) {
+            GooseEmotion.Party, GooseEmotion.Love, GooseEmotion.Rage, GooseEmotion.Error -> Unit
+            else -> withTransform({
+                translate(hx, hy)
+                rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
+                scale(dir * cell, cell, Offset.Zero)
+            }) {
+                drawEye(emotion, t, gazeX * dir, gazeY)
+            }
+        }
+    }
+
+    private fun DrawScope.drawEye(emotion: GooseEmotion, t: Float, gazeX: Float, gazeY: Float) {
+        val center = Offset(0.5f, -0.5f)
+        val ink = Color(0xFF15131B)
+        val open = eyeOpenness(emotion, t)
+        val look = when (emotion) {
+            GooseEmotion.Think -> Offset(0.19f * sin(t * 2.6f), -0.17f)
+            GooseEmotion.Work -> Offset(0.15f * sin(t * 3.2f), 0.18f)
+            GooseEmotion.Listen -> Offset(0.1f, -0.12f)
+            else -> Offset(gazeX.coerceIn(-1f, 1f) * 0.16f, gazeY.coerceIn(-1f, 1f) * 0.12f)
+        }
+        drawCircle(ColorFg, 1.15f, center)
+        if (open < 0.22f || emotion == GooseEmotion.Done) {
+            val sleeping = emotion == GooseEmotion.Sleep
+            drawArc(
+                color = ink,
+                startAngle = if (sleeping) 25f else 205f,
+                sweepAngle = 130f,
+                useCenter = false,
+                topLeft = center - Offset(0.7f, if (sleeping) 0.72f else 0.22f),
+                size = Size(1.4f, 0.96f),
+                style = Stroke(width = 0.39f, cap = StrokeCap.Round),
+            )
+        } else {
+            val height = if (emotion == GooseEmotion.Suspicious) 1.02f else 1.48f
+            val radius = Offset(0.52f, height * open / 2f)
+            drawOval(ink, center + look - radius, Size(2f * radius.x, 2f * radius.y))
         }
     }
 
