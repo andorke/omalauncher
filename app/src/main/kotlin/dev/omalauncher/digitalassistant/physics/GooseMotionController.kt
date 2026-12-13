@@ -22,6 +22,7 @@ object GooseMotionController {
         snapshot: DragSnapshot,
         dragMovedPx: Float = Float.POSITIVE_INFINITY,
         preferRight: Boolean = fingerX < snapshot.width / 2f,
+        arcAtTop: Boolean = false,
     ): PointF2 {
         val d = snapshot.density.coerceAtLeast(1f)
         val ramp = (dragMovedPx / (DRAG_LIFT_RAMP_DP * d)).coerceIn(0f, 1f)
@@ -32,6 +33,13 @@ object GooseMotionController {
         val maxX = snapshot.width - edge
         val up = (fingerY - minY).coerceIn(0f, lift)
         val sideways = sqrt((lift * lift - up * up).coerceAtLeast(0f))
+        if (arcAtTop && sideways > 0f) {
+            val position = ((fingerX - edge) / (maxX - edge).coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val x = fingerX + (1f - 2f * position) * sideways
+            val across = 4f * position * (1f - position)
+            val arc = (lift - abs(y - fingerY)).coerceAtLeast(0f)
+            return PointF2(x.coerceIn(edge, maxX), y + across * arc)
+        }
         val right = when {
             fingerX + sideways > maxX -> false
             fingerX - sideways < edge -> true

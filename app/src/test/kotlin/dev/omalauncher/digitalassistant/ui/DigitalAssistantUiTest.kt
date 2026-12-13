@@ -41,6 +41,22 @@ class DigitalAssistantUiTest {
     }
 
     @Test
+    fun coilTopIsIndependentOfSessionCountAndKeepsAWholeRowReachable() {
+        for (space in listOf(300f, 520f, 880f)) {
+            for (fraction in listOf(.1f, .5f, .95f)) {
+                val top = CoilLayout.top(fraction * 930f, 48f, space + 48f)
+                for (n in 1..6) {
+                    val h = minOf(CoilLayout.height(n, false).toFloat(), space + 48f - top)
+                    val center = top + h * .5f
+                    org.junit.Assert.assertEquals(top + 69f, center - CoilLayout.extension(h), .01f)
+                    org.junit.Assert.assertTrue(CoilLayout.stripHeight(n, h) >= 74f)
+                    org.junit.Assert.assertTrue(top >= 48f && top + h <= space + 48f)
+                }
+            }
+        }
+    }
+
+    @Test
     fun coilsOnlyGrowWithLiveTasksAndClipToWholeTouchTargets() {
         for (n in 1..6) {
             val height = CoilLayout.height(n, false)

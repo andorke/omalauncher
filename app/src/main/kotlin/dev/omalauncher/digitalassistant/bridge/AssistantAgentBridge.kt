@@ -104,10 +104,12 @@ object AssistantBridgeMapper {
         when {
             hasApproval || phase == VoiceSession.Phase.Approval -> PresentationMode.Approval
             listening -> PresentationMode.Listening
-            phase == VoiceSession.Phase.Starting || phase == VoiceSession.Phase.Thinking || phase == VoiceSession.Phase.Working || hasDeviceControl ->
+            phase == VoiceSession.Phase.Starting || phase == VoiceSession.Phase.Thinking || phase == VoiceSession.Phase.Working ->
                 PresentationMode.Working
             speaking -> PresentationMode.Speaking
-            inputRequested -> PresentationMode.Dialog
+            inputRequested || hasDeviceControl && currentMode == PresentationMode.Dialog -> PresentationMode.Dialog
+            hasDeviceControl && currentMode == PresentationMode.Stealth -> PresentationMode.Stealth
+            hasDeviceControl -> PresentationMode.Working
             hasHistory && currentMode != PresentationMode.Idle && currentMode != PresentationMode.Stealth ->
                 PresentationMode.Dialog
             else -> PresentationMode.Idle
@@ -289,7 +291,9 @@ internal class AssistantAgentBridge(
                 shownApproval = snap.approval
                 val cur = controller.state.value
                 val listening = speech?.listening == true
-                val hasDc = cur.content.deviceControlBanner?.active == true
+                val banner = cur.content.deviceControlBanner
+                val hasDc = banner?.active == true &&
+                    !(cur.isSideDocked && cur.mode == PresentationMode.Idle && banner.screenCount > 0)
                 val nextMode = AssistantBridgeMapper.modeFor(
                     phase = snap.phase,
                     listening = listening,

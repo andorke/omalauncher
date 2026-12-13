@@ -251,7 +251,9 @@ internal fun ScreenCoils(
     val dots = remember(density) { CoilDots(density) }
     val ids = screens.map { it.sessionId }
     val chosen = preview?.sessionId
-    LaunchedEffect(chosen, ids) {
+    val appeared = remember { mutableSetOf<String>() }
+    LaunchedEffect(ids) { appeared.retainAll(ids.toSet()) }
+    LaunchedEffect(chosen) {
         val i = ids.indexOf(chosen)
         if (i >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == i }) {
             if (reduced) scroll.scrollToItem(i) else scroll.animateScrollToItem(i)
@@ -265,11 +267,12 @@ internal fun ScreenCoils(
     ) {
         itemsIndexed(screens, key = { _, screen -> screen.sessionId }) { index, screen ->
             val id = screen.sessionId
-            val appear = remember { Animatable(if (reduced) 1f else 0f) }
+            val appear = remember(id) { Animatable(if (reduced || id in appeared) 1f else 0f) }
             val light = remember { Animatable(1f) }
             var held by remember { mutableStateOf(false) }
             LaunchedEffect(reduced) {
-                if (reduced) appear.snapTo(1f) else appear.animateTo(1f, tween(458, index * 38, FastOutSlowInEasing))
+                if (!appeared.add(id) || reduced) appear.snapTo(1f)
+                else appear.animateTo(1f, tween(360, index * 22, FastOutSlowInEasing))
             }
             LaunchedEffect(screen.step, screen.isPaused, screen.needsResponse, chosen == id, reduced) {
                 if (!reduced && !screen.isPaused) {
@@ -413,8 +416,8 @@ private val icons = android.util.LruCache<String, ScreenIcon>(12)
 
 @Composable
 internal fun ScreenStack(screens: List<DeviceSessionUiState>, waiting: Boolean) {
-    val step = if (screens.size > 4) 10.dp else 13.dp
-    Box(Modifier.width(30.dp + step * screens.size).height(30.dp)) {
+    val step = 10.dp
+    Box(Modifier.width(90.dp).height(30.dp)) {
         screens.forEachIndexed { index, screen ->
             key(screen.sessionId) {
                 val icon = rememberScreenIcon(screen.currentPackage)
@@ -482,6 +485,13 @@ internal fun AppMedallion(pkg: String, index: Int) {
 }
 
 internal object CoilLayout {
+    fun top(dock: Float, upper: Float, lower: Float, expanded: Boolean = true): Float {
+        val room = if (expanded) height(1, true) else compactHeight
+        return (dock - 60f).coerceIn(upper, maxOf(upper, lower - room))
+    }
+
+    fun extension(height: Float) = height * .5f - 69f
+
     const val pitch = 74
     const val railWidth = 110
     const val head = 90

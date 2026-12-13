@@ -129,7 +129,7 @@ internal fun AssistantVirtualScreens(
     Column(
         Modifier.clip(DeckBubbleShape.shape(false, false, false))
             .background(AssistantCardFill)
-            .animateContentSize(),
+            .then(if (showCoils == null) Modifier.animateContentSize() else Modifier),
     ) {
         Row(
             Modifier.clickable(role = Role.Button) {
@@ -138,8 +138,9 @@ internal fun AssistantVirtualScreens(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showCoils != null) ScreenStack(screens, waiting > 0)
-            else ScreenCounter(screens.size, waiting > 0)
+            if (showCoils != null && tabWidth >= 248.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f) {
+                ScreenStack(screens, waiting > 0)
+            } else ScreenCounter(screens.size, waiting > 0)
             BasicText(
                 label, Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.labelLarge.copy(color = accent),

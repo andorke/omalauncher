@@ -167,6 +167,14 @@ internal class VisTouchRegion(
         onChanged(true, focusable)
     }
 
+    fun followHead(x: Float, y: Float, radius: Float) {
+        published = null
+        publishedShape = null
+        region = Region((x - radius).toInt(), (y - radius).toInt(), (x + radius).toInt(), (y + radius).toInt())
+        focusable = false
+        onChanged(true, false)
+    }
+
     fun expandFullScreen(
         width: Int,
         height: Int,

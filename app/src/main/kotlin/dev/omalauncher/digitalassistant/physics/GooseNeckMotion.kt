@@ -84,10 +84,10 @@ internal class GooseNeckMotion {
         private set
     val active get() = elapsed < trick.seconds
 
-    fun playIdle(): Boolean {
+    fun playIdle(next: NeckTrick? = null): Boolean {
         if (active) return false
         idleIndex = (idleIndex + 2) % NeckTrick.entries.size
-        play(NeckTrick.entries[idleIndex])
+        play(next ?: NeckTrick.entries[idleIndex])
         idle = true
         return true
     }
@@ -99,11 +99,11 @@ internal class GooseNeckMotion {
         elapsed = 0f
     }
 
-    fun step(dt: Float, enabled: Boolean) {
+    fun step(dt: Float, enabled: Boolean, allowIdle: Boolean = true, sleeping: Boolean = false) {
         if (!active) return
-        elapsed = if (enabled) elapsed + dt * (if (idle) 0.79f else 1f) else trick.seconds
+        elapsed = if (enabled && (!idle || allowIdle)) elapsed + dt * (if (idle) 0.79f else 1f) else trick.seconds
         val t = (elapsed / 0.14f).coerceAtMost(1f)
         val target = trick.pose(elapsed / trick.seconds)
-        pose = start.blend(if (idle) NeckPose.Rest.blend(target, 0.78f) else target, t * t * (3f - 2f * t))
+        pose = start.blend(if (idle) NeckPose.Rest.blend(target, if (sleeping) .34f else .78f) else target, t * t * (3f - 2f * t))
     }
 }

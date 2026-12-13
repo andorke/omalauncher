@@ -820,6 +820,7 @@ object GooseLiquidGeometry {
         midLagY: Float,
         cell: Float,
         edgeInsetPx: Float = 0f,
+        camera: CameraCatch? = null,
     ): UnifiedDropGeometry {
         val cosR = cos(rotRad)
         val sinR = sin(rotRad)
@@ -894,9 +895,10 @@ object GooseLiquidGeometry {
             ContourOp.Close,
         )
 
-        val p0 = PointF2((bx1 + bx2) * 0.5f - rnx * 2.0f * cell, (by1 + by2) * 0.5f - rny * 2.0f * cell)
+        val edge = PointF2(ax - rnx * 2f * cell, ay - rny * 2f * cell)
+        val p0 = camera?.jump?.neckBase(edge) ?: edge
         val p1Lift = min(hDist * 0.16f, 4.5f * cell)
-        val p1 = PointF2((c1.x + c4.x) * 0.5f + rnx * p1Lift, (c1.y + c4.y) * 0.5f + rny * p1Lift)
+        val p1 = PointF2(p0.x + rnx * (p1Lift + 2f * cell), p0.y + rny * (p1Lift + 2f * cell))
         val p2 = PointF2((c2.x + c3.x) * 0.5f, (c2.y + c3.y) * 0.5f)
         val p3 = PointF2(headCx, headCy)
         return UnifiedDropGeometry(ops = ops, p0 = p0, p1 = p1, p2 = p2, p3 = p3, stretchNorm = stretchNorm)

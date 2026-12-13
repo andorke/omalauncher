@@ -239,6 +239,7 @@ internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
 @Composable
 internal fun SidePocketContent(
     onShowScreens: () -> Unit,
+    maxWidth: androidx.compose.ui.unit.Dp,
     history: AssistantHistory,
     runtime: Runtime,
     onOpenFullDeck: () -> Unit,
@@ -308,7 +309,7 @@ internal fun SidePocketContent(
                     pocket = true,
                     footer = if (last == null || step != null || controls) ({
                         when {
-                            controls -> AssistantVirtualScreens(runtime.deviceControl, onShowScreens)
+                            controls -> AssistantVirtualScreens(runtime.deviceControl, onShowScreens, tabWidth = maxWidth)
                             step != null -> AssistantBubbleSurface(fillWidth = false) {
                                 BasicText(step, style = MaterialTheme.typography.bodySmall.copy(color = AssistantUserBubbleFg), maxLines = 2)
                             }
@@ -319,7 +320,7 @@ internal fun SidePocketContent(
                     }) else null,
                 )
             } else if (state.content.deviceControlBanner?.active == true) {
-                AssistantVirtualScreens(runtime.deviceControl, onShowScreens)
+                AssistantVirtualScreens(runtime.deviceControl, onShowScreens, tabWidth = maxWidth)
             } else if (summary.isNotBlank()) {
                 BasicText(
                     text = summary,

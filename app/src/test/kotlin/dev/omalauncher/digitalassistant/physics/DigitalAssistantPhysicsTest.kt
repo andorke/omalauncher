@@ -4,10 +4,11 @@ import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.ui.GooseEmotion
 import dev.omalauncher.digitalassistant.ui.GooseEmotionResolver
 import dev.omalauncher.digitalassistant.ui.GooseFacePainter
-import dev.omalauncher.digitalassistant.ui.SideProp
-import dev.omalauncher.digitalassistant.ui.SidePropMotion
+import dev.omalauncher.digitalassistant.ui.PetrExpression
+import dev.omalauncher.digitalassistant.ui.IdleExpression
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,6 +16,74 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 class DigitalAssistantPhysicsTest {
+    @Test
+    fun neckEmergesFromTheEdgeAcrossAllCorners() {
+        val corners = ScreenCornerRadii(25f, 48f, 40f, 36f)
+        val points = (0..2480).map { PerimeterTrack.edgePoint(it.toFloat(), 400f, 840f, corners) }
+        assertEquals(0f, points[200].y, .01f)
+        assertEquals(400f, points[800].x, .01f)
+        assertEquals(840f, points[1440].y, .01f)
+        assertEquals(0f, points[2120].x, .01f)
+        assertTrue(points.zipWithNext().all { (a, b) -> hypot(a.x - b.x, a.y - b.y) <= 3f })
+        assertEquals(points.first(), points.last())
+    }
+
+    @Test
+    fun wideCutoutsAndReducedMotionKeepTheBodyHidden() {
+        for (lens in listOf(CameraCatch(200f, 27f, 65f, false, wide = true), CameraCatch(200f, 27f, 15f, true))) {
+            for (frame in 0..100) {
+                val s = frame * 4f
+                lens.followEdge(s, 400f, 2480f, 3f, frame / 60f)
+                assertNull(lens.jump)
+                assertEquals(0f, lens.contact, 0f)
+                assertEquals(0f, lens.flinch, 0f)
+            }
+        }
+    }
+
+    @Test
+    fun crossingOppositeTheCameraNeverTriggersTheBodyOrFlinch() {
+        val length = PerimeterTrack.length(400f, 840f)
+        for (dir in listOf(1f, -1f)) {
+            val camera = CameraCatch(200f, 27f, 15f, false)
+            for (frame in 0..60) {
+                val s = 200f + length / 2f + dir * (frame - 30) * 4f
+                camera.followEdge(s, s + dir * 110f, length, 3f, frame / 60f)
+                assertNull(camera.jump)
+                assertEquals(0f, camera.flinch, 0f)
+                assertEquals(0f, camera.contact, 0f)
+            }
+        }
+    }
+
+    @Test
+    fun throwsFollowBothTopCornersWithoutCuttingAcrossTheScreen() {
+        val w = 400f
+        val h = 840f
+        val length = PerimeterTrack.length(w, h)
+        for (dir in listOf(1f, -1f)) {
+            val start = if (dir > 0) length - 210f else w + 210f
+            val end = if (dir > 0) w + 200f else length - 200f
+            val glide = PerimeterGlide()
+            glide.begin(start)
+            val walls = mutableListOf<PerimeterWall>()
+            var previous = start
+            repeat(120) {
+                glide.advance(end, length, 1f, 1f / 60f, null)
+                val step = PerimeterTrack.shortestPerimDelta(previous, glide.tip, length)
+                assertTrue(step * dir >= -.01f && abs(step) < 44f)
+                val sample = PerimeterTrack.samplePerimeter(glide.tip, w, h)
+                if (walls.lastOrNull() != sample.wall) walls.add(sample.wall)
+                previous = glide.tip
+            }
+            assertEquals(listOf(PerimeterWall.Left, PerimeterWall.Top, PerimeterWall.Right),
+                if (dir > 0) walls else walls.reversed())
+            assertTrue(glide.arrived(end, length, 1f))
+            glide.advance(start, length, 1f, 1f / 60f, null)
+            assertTrue(PerimeterTrack.shortestPerimDelta(previous, glide.tip, length) * dir < 0f)
+        }
+    }
+
     @Test
     fun neckSlidesAroundTheActualCameraWithoutMovingTheHead() {
         val camera = CameraCatch(134f, 86f, 41f, reduceMotion = true)
@@ -76,17 +145,13 @@ class DigitalAssistantPhysicsTest {
     @Test
     fun bodyAppearsOnlyDuringACrossingAndTucksBackInEvenIfHeldOverTheLens() {
         val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
-        fun drag(x: Float, time: Float) {
-            GooseLiquidGeometry.sampleCubicNeckFromHead(
-                PointF2(x, 0f), PointF2(x, 80f), PointF2(x, 300f), PointF2(x, 424f), 8f,
-                camera = camera, timeSec = time,
-            )
-        }
+        fun drag(x: Float, time: Float) = camera.travel(x, 8f, time, committed = false)
         drag(420f, 0f)
         drag(520f, 0.03f)
         drag(462f, 0.08f)
         assertNull(camera.jump)
         drag(530f, 0.14f)
+        assertNull(camera.jump)
         drag(555f, 0.18f)
         drag(568f, 0.25f)
         val jump = requireNotNull(camera.jump)
@@ -102,15 +167,34 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
+    fun cameraRunEmergesAtTheNearEdgeAndFallsBehindTheFarEdge() {
+        for (dir in listOf(1f, -1f)) {
+            val camera = CameraCatch(540f, 86f, 41f, false)
+            val poses = (0..60).mapNotNull { frame ->
+                camera.travel(540f + dir * (frame - 30) * 4f, 8f, frame / 120f, true)
+                camera.jump
+            }
+            assertTrue(poses.size > 20)
+            val outside = PointF2(540f, -16f)
+            for (pose in poses.filter { it.reveal > .34f }) {
+                val root = pose.neckBase(outside)
+                assertEquals(pose.x, root.x, .01f)
+                assertEquals(pose.y, root.y, .01f)
+            }
+            assertTrue((poses.first().x - camera.cx) * dir < 0f)
+            assertTrue((poses.last().x - camera.cx) * dir > 0f)
+            assertTrue(poses.first().y < camera.cy && poses.last().y < camera.cy)
+            assertTrue(poses.zipWithNext().all { (a, b) -> b.phase > a.phase })
+            assertNull(camera.jump)
+        }
+    }
+
+    @Test
     fun cameraReactionFiresOnceEvenWhenAFastThrowSkipsTheHole() {
         for (direction in listOf(-1f, 1f)) {
             val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
             fun pass(offset: Float, time: Float) {
-                val x = 540f + offset * direction
-                GooseLiquidGeometry.sampleCubicNeckFromHead(
-                    PointF2(x, 0f), PointF2(x, 80f), PointF2(x, 300f), PointF2(x, 424f), 8f,
-                    camera = camera, timeSec = time,
-                )
+                camera.travel(540f + offset * direction, 8f, time, committed = true)
             }
             pass(-110f, 0f)
             pass(110f, 0.032f)
@@ -127,45 +211,36 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
-    fun sidePropsRetractBeforeSwitchingAndRespectReducedMotion() {
-        val prop = SidePropMotion()
-        prop.step(SideProp.Laptop, 0.3f, false)
-        assertEquals(1f, prop.reveal)
-        prop.step(SideProp.Lamp, 0.05f, false)
-        assertEquals(SideProp.Laptop, prop.shown)
-        assertTrue(prop.reveal in 0.01f..0.99f)
-        prop.step(SideProp.Lamp, 0.12f, false)
-        assertEquals(0f, prop.reveal)
-        prop.step(SideProp.Lamp, 0.1f, false)
-        assertEquals(SideProp.Lamp, prop.shown)
-        prop.step(null, 0.01f, true)
-        assertNull(prop.shown)
-        assertEquals(0f, prop.reveal)
-        assertEquals(SideProp.Laptop, SideProp.forState(PresentationMode.Working, false, false))
-        assertEquals(SideProp.Lamp, SideProp.forState(PresentationMode.Working, true, false))
-        assertEquals(SideProp.Microphone, SideProp.forState(PresentationMode.Listening, false, false))
-        assertEquals(SideProp.Question, SideProp.forState(PresentationMode.Approval, false, false))
-        assertEquals(SideProp.Envelope, SideProp.forState(PresentationMode.Dialog, false, true))
-        assertNull(SideProp.forState(PresentationMode.Idle, false, true))
+    fun idleFacesCycleWithoutRepeatsAndGiveWayToRealWork() {
+        val face = PetrExpression(kotlin.random.Random(42))
+        val scenes = List(48) { face.startIdle() }
+        assertEquals(12, IdleExpression.entries.size)
+        assertTrue(scenes.chunked(12).all { it.toSet() == IdleExpression.entries.toSet() })
+        assertTrue(scenes.zipWithNext().none { it.first == it.second })
+        assertEquals(NeckTrick.entries.toSet(), scenes.mapNotNull { it.trick }.toSet())
+        repeat(30) { face.step(GooseEmotion.Sleep, 1f / 60f, true, false, false, 1f) }
+        assertNotNull(face.idle)
+        face.step(GooseEmotion.Listen, .016f, false, false, false, 1f)
+        assertNull(face.idle)
+        assertEquals(GooseEmotion.Listen, face.emotion)
+        face.startIdle()
+        face.step(GooseEmotion.Work, .016f, true, true, false, 1f)
+        assertNull(face.idle)
+        assertTrue(face.openness < 1f)
     }
 
     @Test
-    fun propStaysBetweenTheLastDotAndTheSideActionEvenWhenRotated() {
+    fun neckKeepsTheActionClearWithoutReservingSpaceForProps() {
         for (d in listOf(1f, 2.625f, 3f)) {
             for (height in listOf(92f, 124f, 165f, 248f, 480f)) {
                 val lift = PrilivMotion.sideExtension(height * d, 1f, d)
-                val floor = (height * 0.5f - if (height > 136f) 48f else 0f) * d
-                val root = PrilivMotion.sideRoot(1f, lift, floor, 1f, d)
-                assertTrue(root + lift >= 7f * d - 0.001f)
-                val lastDot = root + 9f * d
-                val slot = SidePropMotion.slot(lastDot, floor, d)
-                assertTrue(slot.cell > 0f)
-                assertTrue(slot.center - 10f * slot.cell >= lastDot + 4f * d)
-                assertTrue(slot.center + 10f * slot.cell <= floor - 4f * d)
+                val floor = (height * .5f - if (height > 136f) 48f else 0f) * d
+                val root = PrilivMotion.sideRoot(1f, lift, floor, d)
+                assertTrue(root + lift >= 7f * d - .001f)
+                assertTrue(root + 12f * d <= floor)
             }
         }
-        assertEquals(0f, SidePropMotion.slot(30f, 29f, 1f).cell, 0f)
-        assertEquals(28f, PrilivMotion.sideRoot(0f, 0f, 0f, 1f, 1f), 0.001f)
+        assertEquals(28f, PrilivMotion.sideRoot(0f, 0f, 0f, 1f), .001f)
     }
 
     @Test
@@ -323,6 +398,35 @@ class DigitalAssistantPhysicsTest {
         )
         assertTrue(casing.first() is ContourOp.Move)
         assertTrue(casing.last() === ContourOp.Close)
+    }
+
+    @Test
+    fun diagonalThrowOnlyCrossesTheOffsetCameraOnce() {
+        for (dir in listOf(1f, -1f)) {
+            val width = 1080f
+            val h = 2280f
+            val len = PerimeterTrack.length(width, h)
+            val camera = CameraCatch(if (dir > 0) 996f else 84f, 83f, 41f, false)
+            val origin = if (dir > 0) PerimeterWall.Left else PerimeterWall.Right
+            val glide = PerimeterGlide()
+            glide.begin(if (dir > 0) len - 1098f else width + 1098f)
+            var seen = 0
+            var visible = false
+            for (frame in 0..140) {
+                val u = (frame / 81f).coerceAtMost(1f)
+                val x = width * .5f + dir * (959f * u - 484f)
+                val y = 1098f - 908f * u
+                val side = PerimeterTrack.samplePerimeter(glide.tip, width, h).wall
+                val wall = PerimeterTrack.resolveAnchorWall(x, y, width, h, side, origin, topBand = 308f, sideMargin = 99f)
+                val goal = PerimeterTrack.wallToPerimeterS(wall, x, y, width, h, 0f, 0f)
+                glide.advance(goal, len, 2.75f, 1f / 60f, camera)
+                camera.followEdge(glide.tip, goal, len, 8.66f, frame / 60f)
+                if (camera.jump != null && !visible) seen++
+                visible = camera.jump != null
+            }
+            assertEquals(1, seen)
+            assertFalse(visible)
+        }
     }
 
     @Test
@@ -608,6 +712,10 @@ class DigitalAssistantPhysicsTest {
             assertTrue(hypot(head.x - fingerX, head.y - nearTopFingerY) >= 80f * d)
         }
 
+        val track = (30..1050 step 5).map {
+            GooseMotionController.dragHeadTarget(it.toFloat(), nearTopFingerY, snap, arcAtTop = true)
+        }
+        assertTrue(track.zipWithNext().all { (a, b) -> b.x >= a.x && hypot(b.x - a.x, b.y - a.y) < 10f })
         val gazeRight = GooseMotionController.computeGazeOffset(vx = 2000f, vy = -1500f, density = d)
         assertTrue(gazeRight.x > 0f && gazeRight.y < 0f)
 

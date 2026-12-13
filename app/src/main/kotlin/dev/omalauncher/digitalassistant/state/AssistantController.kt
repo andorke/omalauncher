@@ -286,15 +286,19 @@ class AssistantController(
             )
         }
         _state.update { cur ->
+            if (banner == cur.content.deviceControlBanner) return@update cur
+            val start = banner?.active == true && cur.content.deviceControlBanner?.active != true &&
+                cur.visible && !cur.sideMinimized && !cur.inputRequested && cur.mode == PresentationMode.Idle &&
+                !(cur.isSideDocked && banner.screenCount > 0)
             val nextMode = when {
-                banner != null && banner.active && cur.visible -> PresentationMode.Working
+                start -> PresentationMode.Working
                 banner == null && cur.mode == PresentationMode.Working && cur.lastTrigger == ActivationTrigger.DeviceControl ->
                     PresentationMode.Idle
                 else -> cur.mode
             }
             cur.copy(
                 mode = nextMode,
-                lastTrigger = if (banner?.active == true) ActivationTrigger.DeviceControl else cur.lastTrigger,
+                lastTrigger = if (start) ActivationTrigger.DeviceControl else cur.lastTrigger,
                 content = cur.content.copy(deviceControlBanner = banner),
             )
         }

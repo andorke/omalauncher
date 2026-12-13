@@ -49,6 +49,52 @@ class DigitalAssistantStateTest {
     }
 
     @Test
+    fun idleEdgeShowsTheCounterWithoutOpeningTheChat() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "idle-edge.json")))
+        controller.onSystemActivate()
+        controller.onDockChanged(DockEdge.Right, .6f)
+        controller.setMode(PresentationMode.Idle)
+        for (n in 1..6) {
+            controller.updateDeviceControlBanner(DeviceControlBanner("step", true, n))
+            assertFalse(controller.state.value.showsSidePocket)
+            assertEquals(PresentationMode.Idle, controller.state.value.mode)
+        }
+    }
+
+    @Test
+    fun parallelScreensDoNotStealInputOrReactivateTheAssistant() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "screens.json")))
+        controller.onSystemActivate()
+        controller.onDockChanged(DockEdge.Left, .65f)
+        controller.requestTextInput(true)
+        controller.updateInputText("draft")
+        val initial = controller.state.value
+        for (n in 1..6) {
+            controller.updateDeviceControlBanner(DeviceControlBanner("step", true, n))
+            with(controller.state.value) {
+                assertEquals(initial.mode, mode)
+                assertEquals(initial.lastTrigger, lastTrigger)
+                assertEquals(initial.activationSeq, activationSeq)
+                assertEquals(initial.dockYFraction, dockYFraction)
+                assertEquals("draft", inputText)
+                assertTrue(inputRequested)
+                assertEquals(n, content.deviceControlBanner?.screenCount)
+            }
+        }
+        controller.onOutsideTouch()
+        controller.updateDeviceControlBanner(DeviceControlBanner("other", true, 3))
+        assertTrue(controller.state.value.sideMinimized)
+        controller.updateDeviceControlBanner(null)
+        assertFalse(controller.state.value.showsSidePocket)
+        for (mode in listOf(PresentationMode.Listening, PresentationMode.Approval, PresentationMode.Speaking)) {
+            controller.setMode(mode)
+            controller.updateDeviceControlBanner(DeviceControlBanner("step", true, 1))
+            assertEquals(mode, controller.state.value.mode)
+            controller.updateDeviceControlBanner(null)
+        }
+    }
+
+    @Test
     fun outsideTouchKeepsTheSideDraftAndBackgroundWorkUntilReopened() {
         val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "outside.json")))
         controller.onSystemActivate()

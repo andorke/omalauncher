@@ -103,10 +103,8 @@ class LedDotScratch {
     val casingPath: Path = Path()
     internal val jumpPath = Path()
     internal val jumpBuckets = Array(9) { ArrayList<Offset>() }
-    var lastDotBottom = Float.NEGATIVE_INFINITY
 
     fun clearDots() {
-        lastDotBottom = Float.NEGATIVE_INFINITY
         for (list in buckets) list.clear()
         for (list in glowBuckets) list.clear()
         for (list in smallBuckets) list.clear()
@@ -286,7 +284,7 @@ object GooseFacePainter {
         drawPath(scratch.liquid.join(scratch.casingPath, density, stretched), ObsidianFill)
     }
 
-    fun DrawScope.drawLedWhiteNeckPetr(
+    internal fun DrawScope.drawLedWhiteNeckPetr(
         root: PerimeterSample,
         headX: Float,
         headY: Float,
@@ -294,6 +292,7 @@ object GooseFacePainter {
         dir: Float,
         timeSec: Float,
         emotion: GooseEmotion,
+        expression: PetrExpression,
         accentColor: Color,
         inBlackBg: Boolean,
         compact: Boolean,
@@ -305,7 +304,6 @@ object GooseFacePainter {
         gazeY: Float,
         midLagX: Float,
         midLagY: Float,
-        honkStrength: Float,
         scratch: LedDotScratch,
         neckPose: NeckPose = NeckPose.Rest,
         coilJoin: Offset? = null,
@@ -331,7 +329,7 @@ object GooseFacePainter {
         val drop = choreo.headDy / cell + neckPose.drop * range
         val hx = headX + reach.coerceIn(-3.4f, MAX_FORWARD_HEAD_EXCURSION_CELLS) * dir * cell
         val hy = headY + drop.coerceAtLeast(-2.2f) * cell
-        val rotRad = worldRotRad + (choreo.pitchRad + neckPose.pitch * range) * dir
+        val rotRad = worldRotRad + (choreo.pitchRad + neckPose.pitch * range + expression.tilt) * dir
         val cosR = cos(rotRad)
         val sinR = sin(rotRad)
 
@@ -346,6 +344,7 @@ object GooseFacePainter {
                 midLagY = midLagY,
                 cell = cell,
                 edgeInsetPx = edgeInsetPx,
+                camera = camera,
             )
             fillPath(drop.ops, scratch.casingPath)
             GooseLiquidGeometry.sampleCubicNeckFromHead(
@@ -411,7 +410,6 @@ object GooseFacePainter {
         }
         scratch.clearDots()
         fun addDot(x: Float, y: Float, code: Int, glow: Boolean = true, small: Boolean = false) {
-            if (compact && inBlackBg) scratch.lastDotBottom = max(scratch.lastDotBottom, y + cell * 0.61f)
             val pt = Offset(x, y)
             if (small) {
                 scratch.smallBuckets[code].add(pt)
@@ -433,7 +431,6 @@ object GooseFacePainter {
 
         val chest = if (bottom) ((size.height - headY) / cell * 0.36f).coerceIn(0f, 14f) else 0f
         for (s in neckSamples) {
-            if (jump != null && s.y < jump.y + 1.75f * jump.cell) continue
             val row = (size.height - s.y) / cell
             if (chest >= 4f && row < chest) {
                 val v = (1f - row / chest).coerceIn(0f, 1f)
@@ -501,184 +498,10 @@ object GooseFacePainter {
             }
         }
 
-        when {
-            emotion == GooseEmotion.Work -> {
-                if (!compact) {
-                    val sp = ((t * 5f).toInt()) % 3
-                    put(4.5f, -2.5f - sp * 0.7f, SIGNAL)
-                    put(5.8f, -3.5f - ((sp + 1) % 3) * 0.6f, CROWN)
-                }
-            }
-            emotion == GooseEmotion.Cool -> {
-                if (!compact) {
-                    val tw = sin(t * 6f) > 0f
-                    put(-4.2f, -3.5f, if (tw) CROWN else FG)
-                    if (tw) {
-                        put(-4.2f, -4.5f, CROWN, small = true)
-                        put(-4.2f, -2.5f, CROWN, small = true)
-                        put(-5.2f, -3.5f, CROWN, small = true)
-                        put(-3.2f, -3.5f, CROWN, small = true)
-                    }
-                }
-            }
-            emotion == GooseEmotion.Party -> {
-                val pal = intArrayOf(CROWN, BEAK, SIGNAL, ERROR, OK)
-                val beat = (t * 11f).toInt()
-                for (sx in -2..2) {
-                    put(sx.toFloat(), -1f, pal[(beat + sx + 10) % pal.size])
-                    if (sx != 0) put(sx.toFloat(), 0f, pal[(beat + sx + 12) % pal.size])
-                }
-                if (!compact) {
-                    val pts = arrayOf(
-                        -4.5f to -3.5f,
-                        5.2f to -4.0f,
-                        -4.8f to 0.5f,
-                        5.8f to -1.5f,
-                        0f to -6.5f,
-                    )
-                    for (idx in pts.indices) {
-                        val (cx, cy) = pts[idx]
-                        put(cx, cy + sin(t * 9f + idx * 1.7f) * 0.9f, pal[(beat + idx) % pal.size])
-                    }
-                }
-            }
-            emotion == GooseEmotion.Love -> {
-                put(0f, -1f, ERROR)
-                put(2f, -1f, ERROR)
-                put(1f, 0f, ERROR)
-                put(-1f, 1f, CHEEK, small = true)
-                if (!compact) {
-                    val rise = (t * 2.2f) % 3.5f
-                    val hx2 = 4.6f + sin(t * 4f) * 0.5f
-                    val hy2 = -2.2f - rise * 1.1f
-                    put(hx2 - 0.8f, hy2, ERROR, small = true)
-                    put(hx2 + 0.8f, hy2, ERROR, small = true)
-                    put(hx2, hy2 + 0.8f, ERROR, small = true)
-                    val rise2 = (t * 2.2f + 1.7f) % 3.5f
-                    put(-4.2f, -1.8f - rise2, CHEEK, small = true)
-                }
-            }
-            emotion == GooseEmotion.Suspicious -> {
-                if (!compact && sin(t * 6.5f) > -0.45f) {
-                    put(5.2f, -4.8f, SIGNAL)
-                    put(5.2f, -3.8f, SIGNAL)
-                    put(5.2f, -2.8f, SIGNAL)
-                    put(5.2f, -1.4f, CROWN)
-                }
-            }
-            emotion == GooseEmotion.Think -> {
-                if (!compact) {
-                    for (i in 0 until 3) {
-                        val a = t * 3.6f + i * (2f * PI.toFloat() / 3f)
-                        val col = when (i) {
-                            0 -> SIGNAL
-                            1 -> CROWN
-                            else -> DIM
-                        }
-                        put(-0.4f + cos(a) * 4.4f, -5.6f + sin(a) * 1.1f, col, small = i != 0)
-                    }
-                }
-            }
-            emotion == GooseEmotion.Done -> {
-                put(-1f, 1f, SIGNAL, small = true)
-                if (!compact) {
-                    val fw = ((t * 7f).toInt()) % 2
-                    put(-4.6f, -3.2f + fw * 0.7f, CROWN)
-                    put(5.0f, -4.2f - fw * 0.6f, OK)
-                    put(-3.8f, -5.4f, SIGNAL)
-                    put(5.8f, -2.0f, CROWN)
-                    put(0.2f, -6.6f + fw * 0.4f, OK)
-                }
-            }
-            emotion == GooseEmotion.Rage -> {
-                put(0f, -1f, ERROR)
-                put(1f, -1f, ERROR)
-                put(1f, 0f, ERROR)
-                put(0f, 0f, OFF)
-                if (!compact) {
-                    if (sin(t * 10f) > -0.25f) {
-                        for (lx in 2..5) put(lx.toFloat(), 0f, if (lx % 2 == 0) ERROR else SIGNAL)
-                    }
-                    put(-4.2f, -3.2f, ERROR, small = true)
-                    put(-3.4f, -4.0f, ERROR, small = true)
-                    put(-4.2f, -4.0f, SIGNAL, small = true)
-                    put(-3.4f, -3.2f, ERROR, small = true)
-                }
-            }
-            emotion == GooseEmotion.Error -> {
-                put(0f, -1f, ERROR)
-                put(2f, -1f, ERROR)
-                put(1f, 0f, ERROR)
-                put(0f, 1f, ERROR)
-                put(2f, 1f, ERROR)
-                if (!compact && sin(t * 16f) > -0.25f) {
-                    put(-4.6f, -4.0f, ERROR)
-                    put(5.2f, -4.0f, ERROR)
-                    put(-4.2f, 1.8f, ERROR)
-                    put(5.6f, 1.6f, ERROR)
-                }
-            }
-            emotion == GooseEmotion.Sleep -> {
-                val zDrift = (t * 1.15f) % 2.4f
-                val zx = if (compact) 1.5f + zDrift * 0.25f else 3.0f + zDrift * 0.35f
-                val zy = if (compact) -2.9f - zDrift * 0.55f else -3.4f - zDrift * 0.80f
-                put(zx, zy, DIM, small = true)
-                put(zx + 0.8f, zy, DIM, small = true)
-                put(zx + 0.4f, zy + 0.7f, SIGNAL, small = true)
-                put(zx, zy + 1.4f, DIM, small = true)
-                put(zx + 0.8f, zy + 1.4f, DIM, small = true)
-            }
-            emotion == GooseEmotion.Shock -> {
-                if (!compact) {
-                    val pulse = if (sin(t * 16f) > 0f) 0.4f else 0f
-                    put(-4.4f - pulse, -3.0f, CROWN)
-                    put(-4.8f - pulse, -1.6f, SIGNAL)
-                    put(4.8f + pulse, -4.2f, CROWN)
-                }
-            }
-            emotion == GooseEmotion.Wake && !compact -> {
-                put(-4.2f, -3.6f, SIGNAL)
-                put(4.8f, -3.8f, CROWN)
-                put(0f, -6.5f, SIGNAL)
-            }
-        }
-
-        val bx0 = 3f
-        val beakOpen = emotion == GooseEmotion.Rage ||
-            emotion == GooseEmotion.Error ||
-            emotion == GooseEmotion.Shock ||
-            (emotion == GooseEmotion.Done && sin(t * 7.2f) > 0.25f) ||
-            (emotion == GooseEmotion.Party && sin(t * 13.6f) > 0.2f) ||
-            beakOpenAmount > 0.22f
-
-        if (beakOpen) {
-            put(bx0, -0.5f, BEAK)
-            put(bx0 + 1f, -1.5f, BEAK)
-            put(bx0 + 2f, -1.5f, BEAK)
-            put(bx0 + 3f, -1.5f, BEAK)
-            put(bx0, 0.5f, BEAK)
-            put(bx0 + 1f, 1.5f, BEAK)
-            put(bx0 + 2f, 1.5f, BEAK)
-        } else {
-            for (k in 0..3) put(bx0 + k, -0.5f, BEAK)
-            for (k in 0..2) put(bx0 + k, 0.5f, BEAK)
-        }
-
-        if (emotion == GooseEmotion.Listen && !compact) {
-            val cols = floatArrayOf(7.2f, 8.3f)
-            for (idx in cols.indices) {
-                val wave = abs(sin(t * (7.8f + idx * 2.3f) + idx))
-                val half = (0.4f + voiceLevel * 1.1f + wave * 0.8f).roundToInt().coerceIn(1, 2)
-                for (dy in -half..half) {
-                    put(cols[idx], -0.5f + dy, if (abs(dy) <= 1) SIGNAL else DIM, small = true)
-                }
-            }
-        } else if ((emotion == GooseEmotion.Speak && beakOpen) || honkStrength > 0.25f) {
-            val wp = (t * 5.2f) % 2.0f
-            val dist = 0.7f + wp * 0.85f
-            put(bx0 + 3.2f + dist * 0.7f, -1.6f, SIGNAL, small = true)
-            put(bx0 + 3.5f + dist * 0.85f, 0f, CROWN)
-            put(bx0 + 3.2f + dist * 0.7f, 1.6f, SIGNAL, small = true)
+        val openBill = max(expression.beak, beakOpenAmount).coerceIn(0f, 1f)
+        for (i in 0..3) {
+            put(3f + i, -.5f - openBill * i * .24f, BEAK)
+            if (i < 3) put(3f + i, .5f + openBill * i * .66f, BEAK)
         }
 
         val cColor = when (emotion) {
@@ -761,6 +584,9 @@ object GooseFacePainter {
                     cap = StrokeCap.Round,
                 )
             }
+        }
+        for (code in drawOrder) {
+            val color = palette[code]
             val glowPts = scratch.glowBuckets[code]
             if (glowPts.isNotEmpty()) {
                 drawPoints(
@@ -797,29 +623,26 @@ object GooseFacePainter {
                 )
             }
         }
-        when (emotion) {
-            GooseEmotion.Party, GooseEmotion.Love, GooseEmotion.Rage, GooseEmotion.Error -> Unit
-            else -> withTransform({
-                translate(hx, hy)
-                rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
-                scale(dir * cell, cell, Offset.Zero)
-            }) {
-                drawEye(emotion, t, gazeX * dir, gazeY, flinch)
-            }
+        withTransform({
+            translate(hx, hy)
+            rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
+            scale(dir * cell, cell, Offset.Zero)
+        }) {
+            drawEye(expression, t, gazeX * dir, gazeY, flinch)
         }
     }
 
     private fun drawJumpBody(camera: CameraCatch, jump: CameraJump, scratch: LedDotScratch) {
-        val beat = sin(jump.phase * PI.toFloat() * 2f)
+        val beat = sin(jump.phase * PI.toFloat() * 4f)
         val flap = sin(jump.phase * PI.toFloat())
         val tilt = 0.14f * beat
-        val clearance = camera.radius + 1.85f * jump.cell
+        val clearance = camera.radius + .64f * jump.cell
         fun dot(x: Float, y: Float, code: Int): Boolean {
             val point = Offset(
                 jump.x + (x - y * tilt) * jump.direction * jump.cell,
                 jump.y + (y + x * tilt) * jump.cell,
             )
-            if (point.y < jump.edge + max(0f, -x - 1f) * 0.42f * jump.cell) return false
+            if (point.y < 0f) return false
             val dx = point.x - camera.cx
             val dy = point.y - camera.cy
             if (dx * dx + dy * dy < clearance * clearance) return false
@@ -836,7 +659,7 @@ object GooseFacePainter {
         legs@ for (leg in -1..1 step 2) {
             val x = -4f + leg * 2.1f
             val kick = beat * leg
-            val stride = leg * 0.28f + beat * 0.22f
+            val stride = leg * (0.32f + cos(jump.phase * PI.toFloat() * 4f) * .54f)
             for (i in 1..3) {
                 if (!dot(x + stride * i, -3f - i * (0.87f + kick * 0.21f), BEAK)) continue@legs
             }
@@ -855,32 +678,27 @@ object GooseFacePainter {
         }
     }
 
-    private fun DrawScope.drawEye(emotion: GooseEmotion, t: Float, gazeX: Float, gazeY: Float, flinch: Float) {
-        val center = Offset(0.5f, -0.5f)
+    private fun DrawScope.drawEye(face: PetrExpression, t: Float, gazeX: Float, gazeY: Float, flinch: Float) {
+        val center = Offset(.5f, -.5f)
         val ink = Color(0xFF15131B)
-        val open = eyeOpenness(emotion, t) * (1f - flinch)
-        val look = when (emotion) {
-            GooseEmotion.Think -> Offset(0.19f * sin(t * 2.6f), -0.17f)
-            GooseEmotion.Work -> Offset(0.15f * sin(t * 3.2f), 0.18f)
-            GooseEmotion.Listen -> Offset(0.1f, -0.12f)
-            else -> Offset(gazeX.coerceIn(-1f, 1f) * 0.16f, gazeY.coerceIn(-1f, 1f) * 0.12f)
-        }
+        val blink = if (face.idle == null && face.emotion != GooseEmotion.Sleep) eyeOpenness(face.emotion, t) else 1f
+        val open = face.openness * blink * (1f - flinch)
+        val x = center.x + (face.lookX + gazeX * .13f).coerceIn(-.36f, .36f)
+        val y = center.y + (face.lookY + gazeY * .13f).coerceIn(-.28f, .28f)
         drawCircle(ColorFg, 1.15f, center)
-        if (open < 0.22f || emotion == GooseEmotion.Done) {
-            val sleeping = emotion == GooseEmotion.Sleep
-            drawArc(
-                color = ink,
-                startAngle = if (sleeping) 25f else 205f,
-                sweepAngle = 130f,
-                useCenter = false,
-                topLeft = center - Offset(0.7f, if (sleeping) 0.72f else 0.22f),
-                size = Size(1.4f, 0.96f),
-                style = Stroke(width = 0.39f, cap = StrokeCap.Round),
-            )
+        if (open < .22f) {
+            val happy = face.smile >= .32f
+            drawArc(ink, if (happy) 205f else 25f, 130f, false,
+                center - Offset(.72f, if (happy) .22f else .72f), Size(1.44f, .96f),
+                style = Stroke(width = .36f, cap = StrokeCap.Round))
         } else {
-            val height = if (emotion == GooseEmotion.Suspicious) 1.02f else 1.48f
-            val radius = Offset(0.52f, height * open / 2f)
-            drawOval(ink, center + look - radius, Size(2f * radius.x, 2f * radius.y))
+            val h = .72f * open
+            drawOval(ink, Offset(x - .49f, y - h), Size(.98f, h * 2f))
+            val slope = face.brow
+            if (abs(slope) > .04f) {
+                drawLine(ink, Offset(x - .56f, y - h - slope), Offset(x + .52f, y - h + slope),
+                    strokeWidth = .26f, cap = StrokeCap.Round)
+            }
         }
     }
 

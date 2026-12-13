@@ -56,6 +56,12 @@ class DigitalAssistantBridgeTest {
 
     @Test
     fun bridgeMapperResolvesModesAcrossAgentPhases() {
+        assertEquals(PresentationMode.Dialog, AssistantBridgeMapper.modeFor(
+            VoiceSession.Phase.Idle, false, false, false, true, true, PresentationMode.Dialog,
+        ))
+        assertEquals(PresentationMode.Speaking, AssistantBridgeMapper.modeFor(
+            VoiceSession.Phase.Idle, false, true, false, true, false,
+        ))
         assertEquals(
             PresentationMode.Approval,
             AssistantBridgeMapper.modeFor(VoiceSession.Phase.Working, false, false, hasApproval = true, false, false),

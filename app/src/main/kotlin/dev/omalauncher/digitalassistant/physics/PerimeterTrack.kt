@@ -1,5 +1,10 @@
 package dev.omalauncher.digitalassistant.physics
 
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.hypot
 
 enum class PerimeterWall {
@@ -103,6 +108,50 @@ object PerimeterTrack {
         )
     }
 
+    fun edgePoint(s: Float, width: Float, height: Float, corners: ScreenCornerRadii): PerimeterSample {
+        val length = length(width, height)
+        val k = wrap(s, length)
+        val corner = when {
+            k < width * .5f || k > length - height * .5f -> 0
+            k < width + height * .5f -> 1
+            k < width * 1.5f + height -> 2
+            else -> 3
+        }
+        val radius = when (corner) {
+            0 -> corners.topLeft
+            1 -> corners.topRight
+            2 -> corners.bottomRight
+            else -> corners.bottomLeft
+        }.coerceIn(0f, minOf(width, height) * .45f)
+        val pivot = when (corner) {
+            0 -> 0f
+            1 -> width
+            2 -> width + height
+            else -> width * 2f + height
+        }
+        val dist = shortestPerimDelta(pivot, s, length)
+        val point = samplePerimeter(s, width, height)
+        val nx: Float
+        val ny: Float
+        val x: Float
+        val y: Float
+        if (abs(dist) < radius) {
+            val theta = (corner - .5f + dist / (2f * radius)) * PI.toFloat() * .5f
+            nx = -sin(theta)
+            ny = cos(theta)
+            val cx = if (corner == 1 || corner == 2) width - radius else radius
+            val cy = if (corner >= 2) height - radius else radius
+            x = cx - nx * radius
+            y = cy - ny * radius
+        } else {
+            nx = point.nx
+            ny = point.ny
+            x = point.x
+            y = point.y
+        }
+        return PerimeterSample(x, y, nx, ny, -ny, nx, point.wall)
+    }
+
     fun resolveAnchorWall(
         hx: Float,
         hy: Float,
@@ -111,7 +160,11 @@ object PerimeterTrack {
         currentWall: PerimeterWall,
         dragOrigin: PerimeterWall? = null,
         pullSnapY: Float = height * 0.78f,
+        topBand: Float = 0f,
+        sideMargin: Float = width * SIDE_DOCK_CATCH_FRACTION,
     ): PerimeterWall {
+        val followingTop = currentWall == PerimeterWall.Top && hy < height * .5f
+        if ((hy <= topBand || followingTop) && hx in sideMargin..(width - sideMargin)) return PerimeterWall.Top
         if (dragOrigin == PerimeterWall.Bottom) {
             val sideEdgeZone = width * BOTTOM_SIDE_ZONE_FRACTION
             if (hy <= pullSnapY || hx <= sideEdgeZone || hx >= width - sideEdgeZone) {
@@ -180,4 +233,26 @@ object PerimeterTrack {
         if (d > perimLen * 0.5f) d -= perimLen
         return d
     }
+}
+
+internal class PerimeterGlide {
+    var tip = 0f
+        private set
+
+    fun begin(s: Float) {
+        tip = s
+    }
+
+    fun advance(target: Float, length: Float, density: Float, dt: Float, lens: CameraCatch?) {
+        val delta = PerimeterTrack.shortestPerimDelta(tip, target, length)
+        val speed = (delta * (1f - exp(-dt * 32f)) / dt).coerceIn(-2400f * density, 2400f * density)
+        val step = if (lens == null) speed else {
+            val gap = PerimeterTrack.shortestPerimDelta(lens.cx, tip, length)
+            lens.rootSpeed(gap, speed, dt)
+        }
+        tip = PerimeterTrack.wrap(tip + step * dt, length)
+    }
+
+    fun arrived(target: Float, length: Float, density: Float) =
+        abs(PerimeterTrack.shortestPerimDelta(tip, target, length)) < density
 }
