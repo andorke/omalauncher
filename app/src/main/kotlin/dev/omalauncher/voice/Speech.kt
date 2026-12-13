@@ -59,6 +59,13 @@ class Speech(
 
     private var recognizer: SpeechRecognizer? = null
 
+    private var edge: EdgeCapture? = null
+    internal var comparison: Double? = null
+        private set
+
+    var pausing by mutableStateOf(false)
+        private set
+
     private var parakeet: Parakeet? = null
     private var onDevice = onDeviceAvailable(context) && !pickedOther(context)
     private var finished = ""
@@ -86,25 +93,33 @@ class Speech(
 
     private val onDeviceAvailable get() = onDeviceAvailable(context)
 
-    val available get() = available(context)
+    val edgeAvailable get() = EdgePrefs.asr(context, wanted()) != null
+    val available get() = edgeAvailable || fallbackAvailable(context, wanted())
 
     fun start(
         hold: Boolean,
         quietStop: Long? = null,
         waitStop: Long? = quietStop,
+        dialogue: Boolean = false,
+        interrupt: (() -> Unit)? = null,
+        compare: Boolean = false,
         onDone: (String) -> Unit,
     ) {
         cancel()
+        WakeListening.stop()
+        training?.cancel()
         active?.takeIf { it !== this }?.cancel()
         active = this
         error = null
+        comparison = null
         if (!available) {
             error = context.getString(R.string.prompt_speech_no_recognizer)
             return
         }
         held = hold
-        this.quietStop = quietStop
-        this.waitStop = waitStop
+        val model = EdgePrefs.asr(context, wanted())
+        this.quietStop = if (model == null) quietStop else null
+        this.waitStop = if (model == null) waitStop else null
         this.onDone = onDone
         finished = ""
         partial = ""
@@ -113,6 +128,31 @@ class Speech(
         retried = false
         heard()
         when {
+            model != null -> {
+                preparing = true
+                lateinit var capture: EdgeCapture
+                capture = EdgeCapture(
+                    context.applicationContext, model, hold && !dialogue, EdgePrefs.enabled(context, "enhance"), interrupt, compare,
+                    onLevel = { volume, pause ->
+                        if (edge === capture) {
+                            preparing = false
+                            level = volume
+                            pausing = pause
+                        }
+                    },
+                    onText = { if (edge === capture) text = it },
+                    onEnd = { final, failure, score ->
+                        if (edge === capture) {
+                            comparison = score
+                            error = failure
+                            text = final
+                            finish()
+                        }
+                    },
+                )
+                edge = capture
+                capture.start()
+            }
             ParakeetModel.used(context, wanted()) -> listenWithParakeet()
             !onDeviceAvailable && regularService(context) == null -> speakNow()
             else -> listen()
@@ -184,6 +224,7 @@ class Speech(
 
     fun stop() {
         held = false
+        edge?.let { return it.stop() }
         parakeet?.let { return it.stop() }
         if (listening && recognizer == null && pending == null && speakingNow != null) return
         val r = recognizer?.takeIf { pending == null } ?: return finish()
@@ -196,6 +237,7 @@ class Speech(
         finished = ""
         partial = ""
         text = ""
+        edge?.let { return it.erase() }
         parakeet?.let { return it.erase() }
         val r = recognizer?.takeIf { pending == null } ?: return
         guarded {
@@ -212,6 +254,9 @@ class Speech(
         text = ""
         main.removeCallbacks(quiet)
         preparing = false
+        edge?.cancel()
+        edge = null
+        pausing = false
         parakeet?.cancel()
         parakeet = null
         recognizer?.destroy()
@@ -377,6 +422,8 @@ class Speech(
     }
 
     private fun finish() {
+        edge = null
+        pausing = false
         main.removeCallbacks(quiet)
         preparing = false
         parakeet = null
@@ -516,7 +563,10 @@ class Speech(
     companion object {
         private const val TAG = "speech"
 
-        fun available(context: Context) = ParakeetModel.used(context, Locale.getDefault()) || onDeviceAvailable(context) || regularService(context) != null || canSpeakNow(context)
+        fun available(context: Context) = EdgePrefs.asr(context, Locale.getDefault()) != null || fallbackAvailable(context, Locale.getDefault())
+
+        private fun fallbackAvailable(context: Context, locale: Locale) =
+            ParakeetModel.used(context, locale) || onDeviceAvailable(context) || regularService(context) != null || canSpeakNow(context)
 
         /**
          * Real recognizers say so with their android.speech meta-data; FUTO Voice Input has a stand-in without, that
@@ -589,8 +639,12 @@ class Speech(
         /** The phone has one microphone, and a second recognizer would get nothing. */
         private var active: Speech? = null
 
+        internal var training: kotlinx.coroutines.Job? = null
+
         @MainThread
         fun cancelActive() {
+            training?.cancel()
+            WakeListening.stop()
             active?.cancel()
             active = null
         }

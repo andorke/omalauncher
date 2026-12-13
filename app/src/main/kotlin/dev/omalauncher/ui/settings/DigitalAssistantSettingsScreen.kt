@@ -55,6 +55,7 @@ fun DigitalAssistantSettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            EdgeSettings(runtime.speaker)
             SectionLabel(stringResource(R.string.digital_assistant_role_section))
             Column(
                 modifier = Modifier

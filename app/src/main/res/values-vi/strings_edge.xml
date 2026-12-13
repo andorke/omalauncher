@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Lệnh ngoại tuyến (RU)</string>
+    <string name="edge_barge">Ngắt lời trong Voice</string>
+    <string name="edge_manual">Xác nhận thao tác thủ công</string>
+    <string name="edge_filter">Khử tiếng ồn</string>
+    <string name="edge_import_zip">Nhập ZIP</string>
+    <string name="edge_clarify">Nêu rõ tên hoặc số</string>
+    <string name="edge_failed">Thiết bị chưa xác nhận</string>
+    <string name="edge_wake">Từ đánh thức</string>
+    <string name="edge_quiet">Nói thầm</string>
+    <string name="edge_sample">Nói thành tiếng</string>
+    <string name="edge_profile">Chỉ so sánh giọng nói</string>
+    <string name="edge_test">Thử không thực thi</string>
+    <string name="edge_background">Nghe trên ứng dụng khác</string>
+</resources>

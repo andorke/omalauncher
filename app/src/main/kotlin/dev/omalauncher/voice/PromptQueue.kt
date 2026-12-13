@@ -12,6 +12,7 @@ data class QueuedPrompt(
     val extraEntries: List<VoiceSession.Entry> = emptyList(),
     val speakReplies: Boolean = false,
     val queuedAtMs: Long,
+    val guarded: Boolean = false,
 )
 
 enum class QueueDispatch { SendNow, Enqueue }
@@ -47,6 +48,7 @@ internal fun encodeQueue(items: List<QueuedPrompt>): String {
                 .put("speak", item.speakReplies)
                 .put("attachments", atts)
                 .put("entries", entries)
+        if (item.guarded) o.put("voiceGuard", 1)
         item.displayText?.let { o.put("display", it) }
         arr.put(o)
     }
@@ -87,6 +89,7 @@ internal fun decodeQueue(json: String): List<QueuedPrompt> {
                 extraEntries = entries,
                 speakReplies = o.optBoolean("speak"),
                 queuedAtMs = o.optLong("at"),
+                guarded = o.has("voiceGuard"),
             )
     }
     return out

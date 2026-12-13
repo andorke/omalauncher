@@ -1,6 +1,7 @@
 import com.android.build.api.artifact.SingleArtifact
 import java.security.MessageDigest
 import java.util.Properties
+import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.android.application)
@@ -15,9 +16,29 @@ val uploadKey = rootProject.file("keystore.properties").takeIf { it.exists() }
 val prootNdk = rootProject.file("scripts/fetch-proot.sh").readLines().first { it.startsWith("NDK_VERSION=") }.substringAfter('=')
 
 val sherpaAar = file("libs/sherpa-onnx.aar")
+val localEdge = providers.gradleProperty("localEdge").orNull == "true"
+val edgeDir = file("libs/edge")
+val edgeAars = listOf("giga-edge", "gigaedge-enhance-sdk", "gigaedge-enhance-model-quality48").map { edgeDir.resolve("$it-release.aar") }
+if (localEdge) {
+    for (key in listOf("asr", "voice_2", "voice_3", "archives")) {
+        check(edgeDir.resolve("assets/edge-$key.json").isFile) { "Run scripts/fetch-giga-edge.sh to prepare $key" }
+    }
+    for (aar in edgeAars) {
+        val digest = aar.takeIf { it.isFile }?.readBytes()?.let { MessageDigest.getInstance("SHA-256").digest(it) }?.joinToString("") { "%02x".format(it) }
+        val checksum = File(aar.path + ".sha256")
+        check(digest != null && checksum.isFile && checksum.readText().trim() == digest) { "Run scripts/fetch-giga-edge.sh to prepare $aar" }
+    }
+    ZipFile(edgeAars.first()).use {
+        check(it.getEntry("jni/arm64-v8a/libgiga_edge.so") != null) { "Missing arm64 GigaEdge. Run scripts/fetch-giga-edge.sh" }
+    }
+}
 
 android {
     namespace = "dev.omalauncher"
+    sourceSets.getByName("main") {
+        kotlin.srcDir(if (localEdge) "src/withEdge/kotlin" else "src/withoutEdge/kotlin")
+        if (localEdge) assets.srcDir(edgeDir.resolve("assets"))
+    }
     compileSdk {
         version = release(37) {
             minorApiLevel = 2
@@ -27,6 +48,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.omalauncher"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 29
         targetSdk = 37
         versionCode = 51
@@ -88,6 +110,7 @@ android {
         debug { isPseudoLocalesEnabled = true }
         release {
             isMinifyEnabled = true
+            if (localEdge) proguardFiles("proguard-edge.pro")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-sherpa.pro", "proguard-room.pro", "proguard-overlay.pro", "proguard-reproducible.pro")
             signingConfig = signingConfigs.getByName(if (uploadKey != null) "release" else "debug")
         }
@@ -221,11 +244,14 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(project(":owl"))
     implementation(files(sherpaAar))
+    if (localEdge) implementation(files(edgeAars))
     "playImplementation"(libs.play.app.update)
     // Play's library brings fragment 1.0.0, too old for registerForActivityResult.
     "playImplementation"(libs.androidx.fragment)
     "fossImplementation"(libs.shizuku.api)
     "fossImplementation"(libs.shizuku.provider)
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation(libs.junit)
     // android.jar only has stubs of org.json.
     testImplementation(libs.org.json)

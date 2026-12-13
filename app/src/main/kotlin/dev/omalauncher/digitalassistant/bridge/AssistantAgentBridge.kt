@@ -42,6 +42,8 @@ import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.QueuedPrompt
 import dev.omalauncher.voice.Speech
+import dev.omalauncher.voice.EdgePrefs
+import dev.omalauncher.voice.routeVoice
 import dev.omalauncher.voice.VoiceSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -335,7 +337,7 @@ internal class AssistantAgentBridge(
                     }
                 }
                 if (snap.speaking) {
-                    controller.updateVoiceAmplitude(0.75f)
+                    controller.updateVoiceAmplitude(if (speaker.edgeSpeaking) speaker.amplitude else 0.75f)
                 } else if (!listening) {
                     controller.updateVoiceAmplitude(0f)
                 }
@@ -368,9 +370,9 @@ internal class AssistantAgentBridge(
 
         speechJob = activeScope.launch {
             snapshotFlow {
-                Triple(activeSpeech.listening, activeSpeech.text, activeSpeech.level)
+                Triple(activeSpeech.listening, activeSpeech.text, if (activeSpeech.listening) activeSpeech.level else if (speaker.edgeSpeaking) speaker.amplitude else if (speaker.speaking) 0.75f else 0f)
             }.collectLatest { (listening, transcript, level) ->
-                controller.updateVoiceAmplitude(if (listening) level.coerceIn(0f, 1f) else if (speaker.speaking) 0.75f else 0f)
+                controller.updateVoiceAmplitude(level.coerceIn(0f, 1f))
                 controller.updateContent { it.copy(liveTranscript = if (listening) transcript else "") }
             }
         }
@@ -435,10 +437,22 @@ internal class AssistantAgentBridge(
         controller.updateContent { it.copy(micDenied = false, liveTranscript = "") }
         controller.requestTextInput(false)
         controller.setMode(PresentationMode.Listening)
-        activeSpeech.start(hold = false, quietStop = 1800L, waitStop = 4500L) { spoken ->
+        val tab = runtime.agentHub.activeTab
+        val target = tab?.let { VoiceSession.AssistantTarget(it) }
+        val local = activeSpeech.edgeAvailable && !controller.state.value.prefs.attachScreenContext && tab?.draft.isNullOrBlank()
+        val guarded = EdgePrefs.enabled(context, "guard")
+        val approval = tab?.approvals?.firstOrNull()
+        val compare = approval != null && approval.choices == null && (guarded || approval.guarded)
+        activeSpeech.start(hold = false, quietStop = 1800L, waitStop = 4500L, dialogue = true, compare = compare) { spoken ->
+            if (!controller.state.value.visible || tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false) return@start
             val trimmed = spoken.trim()
             if (trimmed.isNotEmpty()) {
-                submitPrompt(trimmed)
+                val activeScope = scope ?: return@start
+                if (local && tab?.draft.isNullOrBlank() && !controller.state.value.prefs.attachScreenContext && runtime.routeVoice(context, activeScope, trimmed)) {
+                    controller.setMode(PresentationMode.Idle)
+                } else {
+                    submitPrompt(trimmed, true, guarded)
+                }
             } else {
                 activeSpeech.error?.let { detail ->
                     controller.updateContent { it.copy(agentError = AssistantFailure.Detail(detail)) }
@@ -450,7 +464,9 @@ internal class AssistantAgentBridge(
         }
     }
 
-    fun submitPrompt(text: String) {
+    fun submitPrompt(text: String) = submitPrompt(text, false, false)
+
+    private fun submitPrompt(text: String, spoken: Boolean, guarded: Boolean) {
         val trimmed = text.trim()
         val activeScope = scope ?: return
         if (trimmed.isEmpty() || preparing) return
@@ -460,6 +476,13 @@ internal class AssistantAgentBridge(
         if (tab.approvals.firstOrNull() !== shownApproval) return
         val target = VoiceSession.AssistantTarget(tab)
         val draft = tab.draft
+        val pending = tab.approvals.firstOrNull()
+        if (spoken && pending != null && pending.choices == null && (pending.guarded || guarded)) {
+            runtime.voice.tryAsk(trimmed, target, spoken = true, guarded = guarded, comparison = speech?.comparison)
+            screenContext.clear()
+            controller.setMode(PresentationMode.Dialog)
+            return
+        }
         val capture = screenContext.current.takeIf { controller.state.value.prefs.attachScreenContext }
         screenContext.clear()
         rejected = null
@@ -489,7 +512,7 @@ internal class AssistantAgentBridge(
                         picture?.let { attachments += it }
                     }
                 }
-                sent = runtime.voice.tryAsk(trimmed, target, attachments)
+                sent = runtime.voice.tryAsk(trimmed, target, attachments, spoken, guarded)
                 if (sent) {
                     controller.appendFeed(
                         role = AssistantFeedRole.User,

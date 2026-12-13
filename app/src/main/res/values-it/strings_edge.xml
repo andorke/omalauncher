@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Comandi offline (RU)</string>
+    <string name="edge_barge">Interrompi la voce</string>
+    <string name="edge_manual">Conferma azioni a mano</string>
+    <string name="edge_filter">Riduzione del rumore</string>
+    <string name="edge_import_zip">Importa ZIP</string>
+    <string name="edge_clarify">Specifica il nome o il numero</string>
+    <string name="edge_failed">Nessuna conferma dal dispositivo</string>
+    <string name="edge_wake">Parola di attivazione</string>
+    <string name="edge_quiet">Sussurra</string>
+    <string name="edge_sample">Parla a voce alta</string>
+    <string name="edge_profile">Solo confronto vocale</string>
+    <string name="edge_test">Prova senza azioni</string>
+    <string name="edge_background">Ascolta sopra altre app</string>
+</resources>

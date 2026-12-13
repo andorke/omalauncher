@@ -142,6 +142,10 @@ class AgentConnectionFactory(
         deliver(opening)
 
         return object : AgentSessionHandle {
+            override fun guardVoiceTurn(on: Boolean) {
+                link.guarded = on
+            }
+
             override fun sendPrompt(text: String) {
                 runCatching { link.prompt(text) }.onFailure {
                     connectionFailed(processRef.get(), it.message ?: "agent input failed")

@@ -7,6 +7,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentLinkDeviceControlTest {
+    @Test fun protectedLinksNeedExplicitOneTimePermission() {
+        val sent = mutableListOf<String>()
+        val claude = ClaudeLink(sent::add, deviceControl = true)
+        claude.guarded = true
+        val request = """{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"mcp__omalauncher-device__device_tap","input":{}}}"""
+        assertTrue(claude.read(request).single() is LinkEvent.Ask)
+        val acp = AcpLink(sent::add, "agy acp", deviceControl = true)
+        acp.guarded = true
+        val permission = """{"jsonrpc":"2.0","id":10,"method":"session/request_permission","params":{"toolCall":{"name":"mcp__omalauncher-device__device_observe","kind":"other","title":"device_observe","rawInput":{}},"options":[{"optionId":"forever","kind":"allow_always"}]}}"""
+        val ask = acp.read(permission).single() as LinkEvent.Ask
+        assertTrue(sent.isEmpty())
+        acp.answer(ask.id, true, false, null)
+        assertTrue(sent.single().contains("cancelled"))
+        assertFalse(voiceGuardSupported("pi"))
+        assertFalse(voiceGuardSupported("unknown"))
+    }
+
     @Test
     fun claudeLinkAutoAllowsOnlyDeviceMcpAndAndroidOperatorSubagent() {
         val sent = mutableListOf<String>()

@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Çevrimdışı komutlar (RU)</string>
+    <string name="edge_barge">Sesi kes</string>
+    <string name="edge_manual">İşlemleri elle onayla</string>
+    <string name="edge_filter">Gürültü azaltma</string>
+    <string name="edge_import_zip">ZIP içe aktar</string>
+    <string name="edge_clarify">Adı veya sayıyı belirt</string>
+    <string name="edge_failed">Cihaz onayı yok</string>
+    <string name="edge_wake">Uyandırma sözcüğü</string>
+    <string name="edge_quiet">Fısılda</string>
+    <string name="edge_sample">Sesli söyle</string>
+    <string name="edge_profile">Yalnız ses karşılaştırması</string>
+    <string name="edge_test">İşlem yapmadan dene</string>
+    <string name="edge_background">Diğer uygulamaların üstünde dinle</string>
+</resources>

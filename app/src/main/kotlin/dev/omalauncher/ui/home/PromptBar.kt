@@ -141,6 +141,8 @@ import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.tile
 import dev.omalauncher.voice.Speech
+import dev.omalauncher.voice.EdgePrefs
+import dev.omalauncher.voice.routeVoice
 
 enum class PromptRequest { Type, Send, Listen, Release }
 
@@ -267,6 +269,7 @@ internal fun PromptBar(
     fun dispatchReadyPrompt(
         p: String,
         preferDeck: Boolean,
+        guarded: Boolean,
     ) {
         val isDeckDirect = preferDeck || (state.agentDeckActive && !state.drawerShown)
         if (isDeckDirect) {
@@ -281,7 +284,7 @@ internal fun PromptBar(
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
             }
-            if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin, attachments = stagedAttachments)) {
+            if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin, attachments = stagedAttachments, guarded = guarded)) {
                 if (promptText().trim() == p.trim()) updatePrompt("")
                 attachStore.clear(deleteOwned = false)
             } else {
@@ -311,6 +314,7 @@ internal fun PromptBar(
     fun send(
         prompt: String,
         preferDeck: Boolean = false,
+        guarded: Boolean = false,
     ) {
         val p = prompt.trim()
         val hasAttachments = (preferDeck || deckDirect) && attachStore.items.isNotEmpty()
@@ -320,16 +324,16 @@ internal fun PromptBar(
             if (runtime.bootstrap.rootfsReady && runtime.linuxStopped) {
                 focusManager.clearFocus()
                 keyboard?.hide()
-                runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck) }
+                runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck, guarded) }
                 return
             }
             return offerLinux()
         }
         if (runtime.bootstrap.rootfsReady && !linux) {
-            runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck) }
+            runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck, guarded) }
             return
         }
-        dispatchReadyPrompt(p, preferDeck)
+        dispatchReadyPrompt(p, preferDeck, guarded)
     }
 
     fun launchCamera() {
@@ -439,10 +443,19 @@ internal fun PromptBar(
         keyboard?.hide()
         sendWhenDone = hold
         val typed = promptText()
+        val tab = runtime.agentHub.activeTab
+        val target = tab?.let { dev.omalauncher.voice.VoiceSession.AssistantTarget(it) }
+        val standalone = typed.isBlank() && attachStore.items.isEmpty()
+        val edge = speech.edgeAvailable
+        val guarded = EdgePrefs.enabled(context, "guard")
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         speech.start(hold) { heard ->
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
-            if (sendWhenDone && heard.isNotEmpty()) send(full) else updatePrompt(full)
+            if (tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false || promptText() != typed) return@start
+            if (!sendWhenDone || heard.isEmpty()) return@start updatePrompt(full)
+            if (edge && standalone && attachStore.items.isEmpty() && runtime.routeVoice(context, attachScope, heard)) return@start
+            if (guarded && (!deckDirect || !linux || tab?.approvals?.isNotEmpty() == true)) return@start updatePrompt(full)
+            send(full, guarded = guarded)
         }
     }
 
@@ -453,7 +466,7 @@ internal fun PromptBar(
         }
 
     fun talk(hold: Boolean) {
-        if (!linux) return offerLinux()
+        if (!linux && !(speech.edgeAvailable && EdgePrefs.enabled(context, "commands"))) return offerLinux()
         if (context.hasPermission(Manifest.permission.RECORD_AUDIO)) {
             listen(hold)
         } else {

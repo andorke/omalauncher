@@ -491,6 +491,37 @@ class AgentHubTest {
         assertNull(tab.modelChange)
     }
 
+    @Test fun protectedVoiceSurvivesQueueAutoAndRepeatedApprovals() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            assertTrue(hub.sendPrompt("typed"))
+            assertTrue(hub.sendPrompt("spoken", guarded = true))
+            val s = sessions.getValue("agy")
+            val tab = hub.tab("agy")!!
+            s.emit(listOf(LinkEvent.Done()))
+            assertTrue(tab.guarded)
+            val ask = LinkEvent.Ask("a", Act(Act.Verb.Run, "sample"), "sample", "Bash:sample")
+            s.emit(listOf(ask, ask.copy(id = "b")))
+            hub.setApprovalMode(ApprovalMode.Ask)
+            hub.setApprovalMode(ApprovalMode.Auto)
+            assertTrue(s.answers.isEmpty())
+            assertEquals(2, tab.approvals.size)
+            hub.approve("a", allow = true, always = true)
+            assertEquals(listOf(Triple("a", true, false)), s.answers)
+            assertEquals("b", tab.approvals.single().id)
+            hub.approve("b", allow = false)
+            s.emit(listOf(LinkEvent.Done()))
+            assertTrue(hub.sendPrompt("typed"))
+            s.emit(listOf(ask))
+            assertEquals(Triple("a", true, false), s.answers.last())
+            assertTrue(tab.approvals.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun queuesPromptWhileBusyAndDrainsOnDone() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {

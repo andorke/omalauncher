@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Быстрые команды без сети</string>
+    <string name="edge_barge">Перебивать ответ в Voice</string>
+    <string name="edge_manual">Подтверждать действия вручную</string>
+    <string name="edge_filter">Шумоподавление</string>
+    <string name="edge_import_zip">Загрузить ZIP</string>
+    <string name="edge_clarify">Уточни название или число</string>
+    <string name="edge_failed">Нет подтверждения от устройства</string>
+    <string name="edge_wake">Позывной</string>
+    <string name="edge_quiet">Шёпотом</string>
+    <string name="edge_sample">Произнеси вслух</string>
+    <string name="edge_profile">Только сравнение голоса</string>
+    <string name="edge_test">Проверить без действий</string>
+    <string name="edge_background">Слушать поверх приложений</string>
+</resources>

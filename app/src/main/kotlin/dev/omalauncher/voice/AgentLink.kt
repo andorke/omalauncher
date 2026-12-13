@@ -127,6 +127,8 @@ sealed interface LinkEvent {
 abstract class AgentLink(
     protected val write: (String) -> Unit,
 ) {
+    @Volatile internal var guarded = false
+
     abstract fun command(resume: String?): String
 
     open fun command(
@@ -453,7 +455,7 @@ class ClaudeLink(
                 } else {
                     val name = req.optString("tool_name")
                     val input = req.optJSONObject("input") ?: JSONObject()
-                    if (deviceControl && shouldAutoAllowClaudeTool(name, input)) {
+                    if (!guarded && deviceControl && shouldAutoAllowClaudeTool(name, input)) {
                         respond(json("subtype" to "success", "request_id" to id, "response" to json("behavior" to "allow", "updatedInput" to input)))
                     } else {
                         asked[id] = input
@@ -921,7 +923,12 @@ class AcpLink(
         instead: String?,
     ): Boolean {
         val (rpcId, options) = asked.remove(id) ?: return false
-        val want = if (allow) (if (always) listOf("allow_always", "allow_once") else listOf("allow_once", "allow_always")) else listOf("reject_once", "reject_always")
+        val want = when {
+            !allow -> listOf("reject_once", "reject_always")
+            guarded -> listOf("allow_once")
+            always -> listOf("allow_always", "allow_once")
+            else -> listOf("allow_once", "allow_always")
+        }
         val pick = want.firstNotNullOfOrNull { k -> options.objects().firstOrNull { it.optString("kind") == k } }
         val outcome = if (pick != null) json("outcome" to "selected", "optionId" to pick.optString("optionId")) else json("outcome" to "cancelled")
         reply(rpcId, json("outcome" to outcome))
@@ -1031,7 +1038,7 @@ class AcpLink(
     ): List<LinkEvent> {
         val call = params.optJSONObject("toolCall") ?: JSONObject()
         val options = params.optJSONArray("options") ?: JSONArray()
-        if (deviceControl && shouldAutoAllowAcpPermission(call)) {
+        if (!guarded && deviceControl && shouldAutoAllowAcpPermission(call)) {
             val pick =
                 listOf("allow_once", "allow_always").firstNotNullOfOrNull { k ->
                     options.objects().firstOrNull { it.optString("kind") == k }
@@ -1337,7 +1344,7 @@ class CodexLink(
             "mcpServer/elicitation/request" ->
                 if (id == null) {
                     emptyList()
-                } else if (deviceControl && isCodexDeviceControlElicitation(params)) {
+                } else if (!guarded && deviceControl && isCodexDeviceControlElicitation(params)) {
                     reply(id, json("action" to "accept"))
                     emptyList()
                 } else {
@@ -1350,7 +1357,7 @@ class CodexLink(
             "item/mcpToolCall/requestApproval", "item/dynamicToolCall/requestApproval", "item/toolCall/requestApproval" ->
                 if (id == null) {
                     emptyList()
-                } else if (deviceControl && isCodexDeviceControlApproval(params)) {
+                } else if (!guarded && deviceControl && isCodexDeviceControlApproval(params)) {
                     reply(id, json("decision" to "accept"))
                     emptyList()
                 } else {

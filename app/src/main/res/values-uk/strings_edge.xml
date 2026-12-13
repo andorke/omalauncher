@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Команди офлайн (RU)</string>
+    <string name="edge_barge">Перебивати відповідь у Voice</string>
+    <string name="edge_manual">Підтверджувати дії вручну</string>
+    <string name="edge_filter">Заглушення шуму</string>
+    <string name="edge_import_zip">Імпортувати ZIP</string>
+    <string name="edge_clarify">Уточни назву або число</string>
+    <string name="edge_failed">Немає підтвердження від пристрою</string>
+    <string name="edge_wake">Позивний</string>
+    <string name="edge_quiet">Пошепки</string>
+    <string name="edge_sample">Вимов уголос</string>
+    <string name="edge_profile">Лише порівняння голосу</string>
+    <string name="edge_test">Перевірити без дій</string>
+    <string name="edge_background">Слухати поверх застосунків</string>
+</resources>

@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">أوامر بلا إنترنت (RU)</string>
+    <string name="edge_barge">مقاطعة الصوت</string>
+    <string name="edge_manual">تأكيد الإجراءات يدويًا</string>
+    <string name="edge_filter">تقليل الضوضاء</string>
+    <string name="edge_import_zip">استيراد ZIP</string>
+    <string name="edge_clarify">حدّد الاسم أو الرقم</string>
+    <string name="edge_failed">لم يؤكد الجهاز</string>
+    <string name="edge_wake">كلمة التنبيه</string>
+    <string name="edge_quiet">اهمس</string>
+    <string name="edge_sample">قلها بصوت عال</string>
+    <string name="edge_profile">مقارنة الصوت فقط</string>
+    <string name="edge_test">اختبار بلا إجراءات</string>
+    <string name="edge_background">الاستماع فوق التطبيقات الأخرى</string>
+</resources>

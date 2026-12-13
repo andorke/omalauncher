@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Perintah offline (RU)</string>
+    <string name="edge_barge">Sela suara</string>
+    <string name="edge_manual">Konfirmasi tindakan secara manual</string>
+    <string name="edge_filter">Peredam bising</string>
+    <string name="edge_import_zip">Impor ZIP</string>
+    <string name="edge_clarify">Perjelas nama atau angka</string>
+    <string name="edge_failed">Tidak ada konfirmasi perangkat</string>
+    <string name="edge_wake">Kata pemicu</string>
+    <string name="edge_quiet">Berbisik</string>
+    <string name="edge_sample">Ucapkan</string>
+    <string name="edge_profile">Hanya perbandingan suara</string>
+    <string name="edge_test">Tes tanpa tindakan</string>
+    <string name="edge_background">Dengarkan di atas aplikasi lain</string>
+</resources>

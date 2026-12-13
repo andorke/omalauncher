@@ -42,6 +42,27 @@ class Speaker(
     var problem by mutableStateOf<String?>(null)
         private set
 
+    var amplitude by mutableStateOf(0f)
+        private set
+
+    var edgeSpeaking by mutableStateOf(false)
+        private set
+
+    private val edge = EdgePlayback(
+        level = {
+            amplitude = it
+            words++
+        },
+        ended = { success ->
+            if (!success) problem = CANT_READ
+            finished()
+            if (!speaking) {
+                edgeSpeaking = false
+                amplitude = 0f
+            }
+        },
+    )
+
     private val supertonic =
         SherpaVoice(
             context,
@@ -55,7 +76,7 @@ class Speaker(
     fun supertonic(language: String) = SupertonicModel.used(context, AppLanguage.short(language))
 
     fun warmUp() {
-        if (supertonicLanguage() != null) supertonic.warmUp()
+        if (EdgePrefs.tts(context, locale) == null && supertonicLanguage() != null) supertonic.warmUp()
         followPick()
         start()
     }
@@ -88,6 +109,13 @@ class Speaker(
         if (text.isBlank()) return
         followPick()
         speaking = true
+        EdgePrefs.tts(context, locale)?.let {
+            problem = null
+            edgeSpeaking = true
+            queued++
+            edge.say(it, text, rate)
+            return
+        }
         supertonicLanguage()?.let {
             problem = null
             queued++
@@ -103,6 +131,9 @@ class Speaker(
     }
 
     fun stop() {
+        edge.stop()
+        edgeSpeaking = false
+        amplitude = 0f
         waiting.clear()
         queued = 0
         speaking = false
@@ -214,7 +245,7 @@ class Speaker(
             }.getOrNull()
         }
 
-    fun reads(locale: Locale) = supertonicLanguage(locale) != null || tts?.takeIf { ready }?.let { runCatching { it.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(true) } ?: true
+    fun reads(locale: Locale) = EdgePrefs.tts(context, locale) != null || supertonicLanguage(locale) != null || tts?.takeIf { ready }?.let { runCatching { it.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(true) } ?: true
 
     private var applied: Triple<Locale, String?, Float>? = null
 

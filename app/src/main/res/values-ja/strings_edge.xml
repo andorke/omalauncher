@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">オフラインコマンド (RU)</string>
+    <string name="edge_barge">音声に割り込む</string>
+    <string name="edge_manual">操作を手動で確認</string>
+    <string name="edge_filter">ノイズ抑制</string>
+    <string name="edge_import_zip">ZIP を読み込む</string>
+    <string name="edge_clarify">名前または数値を確認</string>
+    <string name="edge_failed">端末から確認できません</string>
+    <string name="edge_wake">ウェイクワード</string>
+    <string name="edge_quiet">ささやく</string>
+    <string name="edge_sample">声に出す</string>
+    <string name="edge_profile">音声比較のみ</string>
+    <string name="edge_test">動作なしでテスト</string>
+    <string name="edge_background">他のアプリの上で聴く</string>
+</resources>

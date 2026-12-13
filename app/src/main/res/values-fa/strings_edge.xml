@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">فرمان‌های آفلاین (RU)</string>
+    <string name="edge_barge">قطع پخش صدا</string>
+    <string name="edge_manual">تأیید دستی عملیات</string>
+    <string name="edge_filter">حذف نویز</string>
+    <string name="edge_import_zip">وارد کردن ZIP</string>
+    <string name="edge_clarify">نام یا عدد را مشخص کنید</string>
+    <string name="edge_failed">دستگاه تأیید نکرد</string>
+    <string name="edge_wake">کلمه بیدارباش</string>
+    <string name="edge_quiet">نجوا</string>
+    <string name="edge_sample">بلند بگویید</string>
+    <string name="edge_profile">فقط مقایسه صدا</string>
+    <string name="edge_test">آزمایش بدون اقدام</string>
+    <string name="edge_background">گوش دادن روی برنامه‌های دیگر</string>
+</resources>

@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Commandes hors ligne (RU)</string>
+    <string name="edge_barge">Interrompre la voix</string>
+    <string name="edge_manual">Confirmer les actions à la main</string>
+    <string name="edge_filter">Réduction du bruit</string>
+    <string name="edge_import_zip">Importer le ZIP</string>
+    <string name="edge_clarify">Précisez le nom ou le nombre</string>
+    <string name="edge_failed">Aucune confirmation de l’appareil</string>
+    <string name="edge_wake">Mot d’activation</string>
+    <string name="edge_quiet">Chuchotez</string>
+    <string name="edge_sample">Dites-le à voix haute</string>
+    <string name="edge_profile">Comparaison vocale uniquement</string>
+    <string name="edge_test">Tester sans action</string>
+    <string name="edge_background">Écouter sur les autres applis</string>
+</resources>

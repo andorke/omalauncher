@@ -1,0 +1,23 @@
+<resources>
+    <string name="edge_commands">Offline commands (RU)</string>
+    <string name="edge_barge">Interrupt speech in Voice</string>
+    <string name="edge_manual">Confirm actions by hand</string>
+    <string name="edge_filter">Noise suppression</string>
+    <string name="edge_import_zip">Import ZIP</string>
+    <string name="edge_clarify">Specify the name or number</string>
+    <string name="edge_failed">No confirmation from device</string>
+    <string name="edge_wake">Wake word</string>
+    <string name="edge_quiet">Whisper</string>
+    <string name="edge_sample">Say it aloud</string>
+    <string name="edge_profile">Voice comparison only</string>
+    <string name="edge_test">Test without actions</string>
+    <string name="edge_background">Listen over other apps</string>
+    <string name="edge_title" translatable="false">GigaEdge · arm64</string>
+    <string name="edge_asr" translatable="false">GigaAM v4 · EoU (RU, EN)</string>
+    <string name="edge_male" translatable="false">VITS · voice_2 (RU)</string>
+    <string name="edge_third" translatable="false">VITS · voice_3 (RU)</string>
+    <string name="edge_bio" translatable="false">WeSpeaker · CAM++</string>
+    <string name="edge_ns" translatable="false">NS</string>
+    <string name="edge_progress" translatable="false">%1$s · %2$d/%3$d</string>
+    <string name="edge_size" translatable="false">%1$s · %2$s</string>
+</resources>

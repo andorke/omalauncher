@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">offline-befehle (RU)</string>
+    <string name="edge_barge">sprachausgabe unterbrechen</string>
+    <string name="edge_manual">aktionen manuell bestätigen</string>
+    <string name="edge_filter">rauschunterdrückung</string>
+    <string name="edge_import_zip">ZIP importieren</string>
+    <string name="edge_clarify">name oder zahl präzisieren</string>
+    <string name="edge_failed">keine bestätigung vom gerät</string>
+    <string name="edge_wake">aktivierungswort</string>
+    <string name="edge_quiet">flüstern</string>
+    <string name="edge_sample">laut sagen</string>
+    <string name="edge_profile">nur stimmvergleich</string>
+    <string name="edge_test">ohne aktionen testen</string>
+    <string name="edge_background">über anderen apps zuhören</string>
+</resources>

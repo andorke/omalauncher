@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">Comandos sin conexión (RU)</string>
+    <string name="edge_barge">Interrumpir la voz</string>
+    <string name="edge_manual">Confirmar acciones a mano</string>
+    <string name="edge_filter">Supresión de ruido</string>
+    <string name="edge_import_zip">Importar ZIP</string>
+    <string name="edge_clarify">Especifica el nombre o número</string>
+    <string name="edge_failed">El dispositivo no confirmó</string>
+    <string name="edge_wake">Palabra de activación</string>
+    <string name="edge_quiet">Susurra</string>
+    <string name="edge_sample">Dilo en voz alta</string>
+    <string name="edge_profile">Solo comparación de voz</string>
+    <string name="edge_test">Probar sin ejecutar acciones</string>
+    <string name="edge_background">Escuchar sobre otras apps</string>
+</resources>

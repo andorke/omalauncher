@@ -1,0 +1,15 @@
+<resources>
+    <string name="edge_commands">离线指令 (RU)</string>
+    <string name="edge_barge">打断语音回复</string>
+    <string name="edge_manual">手动确认操作</string>
+    <string name="edge_filter">降噪</string>
+    <string name="edge_import_zip">导入 ZIP</string>
+    <string name="edge_clarify">请明确名称或数字</string>
+    <string name="edge_failed">设备未确认</string>
+    <string name="edge_wake">唤醒词</string>
+    <string name="edge_quiet">轻声说</string>
+    <string name="edge_sample">正常说话</string>
+    <string name="edge_profile">仅比较声音</string>
+    <string name="edge_test">仅测试</string>
+    <string name="edge_background">在其他应用上监听</string>
+</resources>

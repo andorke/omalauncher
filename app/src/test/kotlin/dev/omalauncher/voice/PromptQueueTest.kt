@@ -5,6 +5,15 @@ import org.junit.Test
 import java.io.File
 
 class PromptQueueTest {
+    @Test fun oldItemsAndMalformedGuard() {
+        val old = decodeQueue("""[{"id":"q","text":"old","at":1}]""").single()
+        assertEquals(false, old.guarded)
+        val guarded = old.copy(guarded = true)
+        assertEquals(guarded, decodeQueue(encodeQueue(listOf(guarded))).single())
+        assertEquals(true, decodeQueue("""[{"id":"q","voiceGuard":null}]""").single().guarded)
+        assertEquals(true, decodeQueue("""[{"id":"q","voiceGuard":"bad"}]""").single().guarded)
+    }
+
     @Test
     fun dispatchEnqueuesWhenBusyApprovalOrQueueNotEmpty() {
         assertEquals(QueueDispatch.SendNow, resolveQueueDispatch(busy = false, approvalsPending = false, queueNonEmpty = false))

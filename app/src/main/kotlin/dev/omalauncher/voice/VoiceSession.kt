@@ -69,6 +69,7 @@ class VoiceSession(
         val detail: String,
         val key: String,
         val choices: List<String>? = null,
+        val guarded: Boolean = false,
     )
 
     data class About(
@@ -534,6 +535,9 @@ class VoiceSession(
         text: String,
         target: AssistantTarget? = null,
         screen: List<Attachment> = emptyList(),
+        spoken: Boolean = false,
+        guarded: Boolean = false,
+        comparison: Double? = null,
     ): Boolean {
         val said = text.trim()
         if (said.isEmpty() && (target != null || attached.isEmpty() || approvals.isNotEmpty())) return false
@@ -545,6 +549,15 @@ class VoiceSession(
             }
         }
         val currentAgent = agent ?: return false
+        val pending = approvals.firstOrNull()
+        if (spoken && pending != null && pending.choices == null && (guarded || pending.guarded)) {
+            notice = str(R.string.edge_manual) + (comparison?.let { " · ≈ %.2f".format(it) } ?: "")
+            return false
+        }
+        if (guarded && pending == null && !voiceGuardSupported(currentAgent.bin)) {
+            notice = str(R.string.edge_manual)
+            return false
+        }
         notice = null
         hushed = false
         if (hub != null) {
@@ -587,6 +600,7 @@ class VoiceSession(
                 bin = currentAgent.bin,
                 displayText = said,
                 extraEntries = extra,
+                guarded = guarded,
             )
             if (accepted) {
                 sent++
@@ -644,6 +658,7 @@ class VoiceSession(
         about?.let { aboutSent = it }
         about = null
         val connection = link ?: return false
+        connection.guarded = guarded
         connection.prompt(withNote(text))
         return true
     }
@@ -726,18 +741,18 @@ class VoiceSession(
         }
         val a = localApprovals.firstOrNull { it.id == id } ?: return
         localApprovals.remove(a)
-        if (always) this.always += a.key
+        if (always && !a.guarded) this.always += a.key
         val what = if (a.act.verb == Act.Verb.Run) a.act.what else a.label
-        localTranscript += Entry("note", (if (allow) "✓ " else "✗ ") + what + if (always) " · " + str(R.string.voice_always) else "")
+        localTranscript += Entry("note", (if (allow) "✓ " else "✗ ") + what + if (always && !a.guarded) " · " + str(R.string.voice_always) else "")
         saveTranscript()
-        val took = link?.answer(id, allow, always, instead) ?: true
+        val took = link?.answer(id, allow, always && !a.guarded, instead) ?: true
         // ACP can't take what to do instead with the refusal.
         if (!took && instead != null) {
             localTurns++
             lastEvent = System.currentTimeMillis()
             link?.prompt(withNote(instead))
         }
-        for (other in localApprovals.toList()) if (other.choices == null && (approveAll || Steps.covered(other.key, this.always))) answer(other.id, true)
+        for (other in localApprovals.toList()) if (!other.guarded && other.choices == null && (approveAll || Steps.covered(other.key, this.always))) answer(other.id, true)
         settle()
         localApprovals.firstOrNull()?.let(::announce)
     }
@@ -769,12 +784,12 @@ class VoiceSession(
         if (hub != null) {
             val bin = agent?.bin ?: return
             hub.appendNote(bin, msg)
-            if (on) for (a in approvals.toList()) if (a.choices == null) hub.approve(a.id, allow = true, bin = bin)
+            if (on) for (a in approvals.toList()) if (!a.guarded && a.choices == null) hub.approve(a.id, allow = true, bin = bin)
             return
         }
         localTranscript += Entry("note", msg)
         saveTranscript()
-        if (on) for (a in localApprovals.toList()) if (a.choices == null) answer(a.id, true)
+        if (on) for (a in localApprovals.toList()) if (!a.guarded && a.choices == null) answer(a.id, true)
     }
 
     /** mise won't delete a running agent. */
@@ -1119,8 +1134,9 @@ class VoiceSession(
                 is LinkEvent.SteerFailed -> Unit
                 is LinkEvent.Ask -> {
                     heardBack = true
-                    val a = Approval(e.id, e.act, shown(e.act), said(e.act), e.detail.take(400), e.key)
-                    if (approveAll || Steps.covered(e.key, always)) {
+                    val protected = link?.guarded == true
+                    val a = Approval(e.id, e.act, guardedLabel(shown(e.act), protected), said(e.act), e.detail.take(400), e.key, guarded = protected)
+                    if (!a.guarded && (approveAll || Steps.covered(e.key, always))) {
                         link?.answer(e.id, true, false, null)
                     } else {
                         localApprovals += a

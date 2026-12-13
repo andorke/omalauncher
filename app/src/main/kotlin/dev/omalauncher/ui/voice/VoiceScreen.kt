@@ -153,6 +153,8 @@ import dev.omalauncher.voice.ParakeetModel
 import dev.omalauncher.voice.SupertonicModel
 import dev.omalauncher.voice.Speaker
 import dev.omalauncher.voice.Speech
+import dev.omalauncher.voice.EdgePrefs
+import dev.omalauncher.voice.routeVoice
 import dev.omalauncher.voice.VoiceSession
 import dev.omalauncher.voice.VoiceSession.Phase
 import kotlinx.coroutines.Dispatchers
@@ -215,9 +217,17 @@ fun VoiceScreen(
     val session = runtime.voice
     val speaker = runtime.speaker
     val speech = remember { Speech(context.applicationContext) { speaker.locale } }
-    LifecycleResumeEffect(Unit) {
-        Parakeet.keep(context, speaker.locale)
-        onPauseOrDispose { Parakeet.letGo() }
+    val edge = speech.edgeAvailable
+    val commandScope = rememberCoroutineScope()
+    var dialogue by remember { mutableStateOf(false) }
+    var monitoring by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(edge) {
+        if (!edge) Parakeet.keep(context, speaker.locale)
+        onPauseOrDispose {
+            if (!edge) Parakeet.letGo()
+            speech.cancel()
+            dialogue = false
+        }
     }
     val haptics = LocalHapticFeedback.current
     var viewing by remember { mutableStateOf<String?>(null) }
@@ -238,23 +248,65 @@ fun VoiceScreen(
         onPauseOrDispose {}
     }
     // A recognizer may have been installed or picked meanwhile.
-    val canHear = remember(shown) { speech.available }
-    LaunchedEffect(shown) { if (!shown) speech.cancel() }
+    val canHear = remember(shown, edge) { speech.available }
+    LaunchedEffect(shown) {
+        if (!shown) {
+            speech.cancel()
+            dialogue = false
+        }
+    }
     LaunchedEffect(session.sttPausedForDeviceControl) { if (session.sttPausedForDeviceControl) speech.cancel() }
     LaunchedEffect(session.voiceAgents.map { it.bin }) { session.wake() }
+
+    fun capture(interrupt: (() -> Unit)?, after: Long) {
+        val tab = session.activeTab
+        val epoch = tab?.chat?.epoch
+        val pending = session.approvals.firstOrNull()
+        val guarded = EdgePrefs.enabled(context, "guard")
+        val standalone = pending == null && session.attached.isEmpty() && draft.text.isBlank()
+        val compare = pending != null && pending.choices == null && (guarded || pending.guarded)
+        speech.start(hold = interrupt == null, quietStop = after, waitStop = QUIET_STOP_MS, dialogue = true, interrupt = interrupt, compare = compare) { heard ->
+            monitoring = false
+            if (heard.isBlank() || tab !== session.activeTab || epoch != tab?.chat?.epoch || pending !== session.approvals.firstOrNull()) return@start
+            if (edge && standalone && session.attached.isEmpty() && draft.text.isBlank() && runtime.routeVoice(context, commandScope, heard)) return@start
+            session.tryAsk(heard, spoken = true, guarded = guarded, comparison = speech.comparison)
+        }
+    }
+
+    val mayInterrupt = edge && dialogue && shown && !typing && !tuning && !session.sttPausedForDeviceControl &&
+        speaker.edgeSpeaking && EdgePrefs.enabled(context, "barge") && android.media.audiofx.AcousticEchoCanceler.isAvailable()
+    LaunchedEffect(mayInterrupt) {
+        if (mayInterrupt && !speech.listening && context.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            monitoring = true
+            capture({
+                monitoring = false
+                session.stopReading()
+            }, QUIET_STOP_MS)
+        } else if (!mayInterrupt && monitoring) {
+            monitoring = false
+            speech.cancel()
+        }
+    }
 
     fun listen() {
         // The reply still coming would be read aloud into the microphone.
         session.hush()
         // Android's recognizers' own end of speech cuts in at a breath.
         val after = session.sendAfter.takeIf { it > 0 } ?: QUIET_STOP_MS
-        speech.start(hold = true, quietStop = after, waitStop = QUIET_STOP_MS) { heard -> if (heard.isNotBlank()) session.ask(heard) }
+        dialogue = edge
+        capture(null, after)
     }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) listen() }
 
     fun talk() {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (monitoring) {
+            monitoring = false
+            speech.cancel()
+            session.stopReading()
+            return
+        }
         if (speech.listening) return speech.stop()
         if (context.hasPermission(Manifest.permission.RECORD_AUDIO)) listen() else permission.launch(Manifest.permission.RECORD_AUDIO)
     }
@@ -785,6 +837,21 @@ fun VoiceScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                if (speaker.edgeSpeaking || (edge && speech.listening)) {
+                                    val level = if (speaker.edgeSpeaking) speaker.amplitude else speech.level
+                                    Canvas(Modifier.size(24.dp)) {
+                                        repeat(5) { bar ->
+                                            val x = size.width * (bar + 1) / 6f
+                                            val h = size.height * (0.06f + level * (0.37f - 0.1f * kotlin.math.abs(2 - bar)))
+                                            drawLine(ctaFg, Offset(x, center.y - h), Offset(x, center.y + h), 2.dp.toPx(), StrokeCap.Round)
+                                        }
+                                        if (speech.listening) {
+                                            val dash = if (speech.pausing) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4f, 5f)) else null
+                                            drawCircle(ctaFg, style = Stroke(width = 1.dp.toPx(), pathEffect = dash))
+                                        }
+                                    }
+                                    if (speech.listening && EdgePrefs.enabled(context, "enhance")) BasicText(stringResource(R.string.edge_ns), style = Mono.copy(color = ctaFg))
+                                }
                                 if (!speech.listening && stoppable) {
                                     Box(Modifier.size(12.dp).clip(RoundedCornerShape(3.dp)).background(ctaFg))
                                     BasicText(
@@ -851,14 +918,14 @@ fun VoiceScreen(
                     } else {
                         a.said
                     }
-                BasicText(stringResource(R.string.voice_wants, agentName, what), style = Mono.copy(color = Palette.foreground, fontSize = TextSize.Item))
+                BasicText(stringResource(R.string.voice_wants, agentName, dev.omalauncher.voice.guardedLabel(what, a.guarded)), style = Mono.copy(color = Palette.foreground, fontSize = TextSize.Item))
                 if (showDetail) Box(Modifier.heightIn(max = 120.dp).verticalScroll(rememberScrollState())) { CodeBlock(a.detail) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Answer(stringResource(R.string.voice_allow), Palette.green, filled = true) { session.answer(a.id, true) }
-                    Answer(stringResource(R.string.voice_always), Palette.accent) { session.answer(a.id, true, always = true) }
+                    if (!a.guarded) Answer(stringResource(R.string.voice_always), Palette.accent) { session.answer(a.id, true, always = true) }
                     Answer(stringResource(R.string.voice_deny), Palette.red) { session.answer(a.id, false) }
                 }
-                BasicText(stringResource(if (typing) R.string.voice_or_type else R.string.voice_or_say), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+                BasicText(stringResource(if (a.guarded) R.string.edge_manual else if (typing) R.string.voice_or_type else R.string.voice_or_say), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
             }
         }
 
@@ -938,9 +1005,12 @@ private fun VoiceSettings(
             }
         }
 
-        Recognition(speaker.locale)
+        dev.omalauncher.ui.settings.EdgeSettings(speaker)
+        if (EdgePrefs.asr(LocalContext.current, speaker.locale) == null) {
+            Recognition(speaker.locale)
+        }
 
-        Setting(stringResource(R.string.voice_send_after)) {
+        if (EdgePrefs.asr(LocalContext.current, speaker.locale) == null) Setting(stringResource(R.string.voice_send_after)) {
             Row {
                 for (ms in VoiceSession.SEND_AFTER) {
                     val label = if (ms == 0L) stringResource(R.string.voice_send_after_off) else stringResource(R.string.voice_seconds, (ms / 1000).toInt())
@@ -1392,7 +1462,7 @@ private fun Orb(
     val level = remember { Animatable(0f) }
     LaunchedEffect(session, speech) {
         launch { snapshotFlow(sizeNow).collect { launch { size.animateTo(it, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)) } } }
-        snapshotFlow { if (speech.listening) speech.level else 0f }
+        snapshotFlow { if (speaker.edgeSpeaking) speaker.amplitude else if (speech.listening) speech.level else 0f }
             .collect { launch { level.animateTo(it, spring(stiffness = Spring.StiffnessMediumLow)) } }
     }
     // Not every text-to-speech engine says which word it's at.
@@ -1495,6 +1565,9 @@ private fun Orb(
                 Brush.linearGradient(listOf(lerp(color, Color.White, 0.25f), color.copy(alpha = 0.45f)), Offset(c.x, c.y - core), Offset(c.x, c.y + core)),
                 core, c, alpha = 1f - fill, style = Stroke(1.5.dp.toPx()),
             )
+        }
+        if (speech.pausing) {
+            drawCircle(accent, r * 0.94f, c, style = Stroke(2.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(5f, 7f))))
         }
         if (working) {
             val ring = r * 0.9f
@@ -1645,7 +1718,7 @@ private fun NothingVoiceHero(
             else -> session.gooseState
         }
     val level by animateFloatAsState(
-        targetValue = if (speech.listening) speech.level.coerceIn(0f, 1f) else if (speaker.speaking) 0.55f else 0f,
+        targetValue = if (speaker.edgeSpeaking) speaker.amplitude else if (speech.listening) speech.level.coerceIn(0f, 1f) else if (speaker.speaking) 0.55f else 0f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 420f),
         label = "voiceLevel",
     )

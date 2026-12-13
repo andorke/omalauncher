@@ -157,6 +157,7 @@ data class AgentTabSpec(
 )
 
 interface AgentSessionHandle {
+    fun guardVoiceTurn(on: Boolean) {}
     fun sendPrompt(text: String)
 
     fun sendAnswer(
@@ -377,6 +378,7 @@ class AgentTab(
         internal set
 
     internal val always = HashSet<String>()
+    internal var guarded: Boolean = false
     internal var speakReplies: Boolean = false
     internal var afterTool: Boolean = false
     internal var keptEarly: Boolean = false
@@ -478,7 +480,7 @@ class AgentHub(
         }
         for (t in tabs) {
             for (pending in t.approvals.toList()) {
-                if (pending.choices == null && (mode.allowsAutomatically(pending.act) || Steps.covered(pending.key, t.always))) {
+                if (!pending.guarded && pending.choices == null && (mode.allowsAutomatically(pending.act) || Steps.covered(pending.key, t.always))) {
                     approve(pending.id, allow = true, always = false, bin = t.bin)
                 }
             }
@@ -633,6 +635,7 @@ class AgentHub(
         extraEntries: List<VoiceSession.Entry> = emptyList(),
         attachments: List<DeckAttachment> = emptyList(),
         fromQueue: Boolean = false,
+        guarded: Boolean = false,
     ): Boolean {
         val effectivePrompt =
             if (attachments.isNotEmpty()) {
@@ -640,7 +643,7 @@ class AgentHub(
             } else {
                 text.trim()
             }
-        if (effectivePrompt.isEmpty() || !canLaunch()) return false
+        if (effectivePrompt.isEmpty() || !canLaunch() || (guarded && !voiceGuardSupported(bin))) return false
         if (!fromQueue) {
             val existing = tab(bin)
             if (existing != null &&
@@ -654,6 +657,7 @@ class AgentHub(
                         displayText = displayText,
                         extraEntries = extraEntries,
                         speakReplies = speakReplies,
+                        guarded = guarded,
                         queuedAtMs = System.currentTimeMillis(),
                     )
                 saveQueue(existing)
@@ -663,7 +667,7 @@ class AgentHub(
         if (!proxyFastReady(bin)) {
             val t = tab(bin) ?: return false
             if (t.handle == null) loadPersistedIfEmpty(t)
-            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments)
+            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded)
             t.phase = VoiceSession.Phase.Starting
             t.gooseState = GooseState.Starting
             t.proxyWaitJob?.cancel()
@@ -687,9 +691,10 @@ class AgentHub(
         }
         val t = ensureStarted(bin) ?: return false
         val h = t.handle ?: return false
-        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments)
+        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded)
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
+        h.guardVoiceTurn(t.guarded)
         h.sendPrompt(effectivePrompt)
         return true
     }
@@ -701,7 +706,9 @@ class AgentHub(
         displayText: String?,
         extraEntries: List<VoiceSession.Entry>,
         attachments: List<DeckAttachment>,
+        guarded: Boolean,
     ) {
+        t.guarded = guarded
         refreshBranch(t)
         t.speakReplies = speakReplies
         t.notice = null
@@ -761,6 +768,7 @@ class AgentHub(
         }
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
+        handle.guardVoiceTurn(t.guarded)
         handle.sendPrompt(effectivePrompt)
     }
 
@@ -791,18 +799,18 @@ class AgentHub(
             t.keptEarly = true
         }
         t.approvals.remove(a)
-        if (always && a.key.isNotEmpty()) t.always += a.key
+        if (always && !a.guarded && a.key.isNotEmpty()) t.always += a.key
         val what = if (a.act.verb == Act.Verb.Run) a.act.what else a.label
         t.transcript += VoiceSession.Entry("note", (if (allow) "✓ " else "✗ ") + what)
         t.chat.onApprovalResolved(id, allow, instead)
         saveTranscript(t)
-        val took = t.handle?.sendAnswer(id, allow, always, instead) ?: true
+        val took = t.handle?.sendAnswer(id, allow, always && !a.guarded, instead) ?: true
         if (!took && instead != null) {
             t.turns++
             t.handle?.sendPrompt(instead)
         }
         for (other in t.approvals.toList()) {
-            if (other.choices == null && (approvalMode.allowsAutomatically(other.act) || Steps.covered(other.key, t.always))) {
+            if (!other.guarded && other.choices == null && (approvalMode.allowsAutomatically(other.act) || Steps.covered(other.key, t.always))) {
                 approve(other.id, allow = true, always = false, bin = t.bin)
             }
         }
@@ -890,7 +898,7 @@ class AgentHub(
             return
         }
         val steerText = if (item.attachments.isNotEmpty()) formatPromptWithAttachments(item.text, item.attachments) else item.text.trim()
-        if (t.approvals.isEmpty() && steerText.isNotEmpty() && t.handle?.sendSteer(steerText) == true) {
+        if (!item.guarded && !t.guarded && t.approvals.isEmpty() && steerText.isNotEmpty() && t.handle?.sendSteer(steerText) == true) {
             t.queue.removeAt(idx)
             saveQueue(t)
             if (t.hasReplyText()) {
@@ -959,6 +967,7 @@ class AgentHub(
                 extraEntries = next.extraEntries,
                 attachments = next.attachments,
                 fromQueue = true,
+                guarded = next.guarded,
             )
         if (sent) {
             t.gooseActions.tryEmit(GooseAction.QueuePickup)
@@ -1329,8 +1338,8 @@ class AgentHub(
                     flushPendingText(t)
                     if (t.hasReplyText()) flushReply(t)
                     val label = stepFormatter(e.act)
-                    val a = VoiceSession.Approval(e.id, e.act, label, label, e.detail.take(400), e.key)
-                    if (approvalMode.allowsAutomatically(e.act) || Steps.covered(e.key, t.always)) {
+                    val a = VoiceSession.Approval(e.id, e.act, guardedLabel(label, t.guarded), label, e.detail.take(400), e.key, guarded = t.guarded)
+                    if (!a.guarded && (approvalMode.allowsAutomatically(e.act) || Steps.covered(e.key, t.always))) {
                         t.handle?.sendAnswer(e.id, true, false, null)
                         t.chat.onAutoApproved(e.act, label, e.detail, callId = e.callId)
                     } else {
