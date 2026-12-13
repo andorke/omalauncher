@@ -47,15 +47,26 @@ internal object PrilivMotion {
         return (fraction * (available + keyboard)).coerceIn(minY, maxY)
     }
 
+    private const val BOTTOM_CLEARANCE_DP = 40f
+
+    fun bottomContentLimitDp(screenDp: Float, navDp: Float) =
+        (screenDp * 0.62f - navDp - BOTTOM_CLEARANCE_DP).coerceIn(72f, 548f)
+
+    fun bottomBodyDp(screenDp: Float, navDp: Float, contentDp: Float): Float {
+        val opening = (screenDp * 0.22f).coerceIn(184f, 206f)
+        val limit = bottomContentLimitDp(screenDp, navDp) + BOTTOM_CLEARANCE_DP
+        return maxOf(opening, contentDp + BOTTOM_CLEARANCE_DP).coerceAtMost(limit)
+    }
+
     fun bottomPose(bodyDp: Float, actionsBottomDp: Float, keyboard: KeyboardFrame): BottomPose {
-        val room = (bodyDp - 23f).coerceIn(0f, actionsBottomDp)
+        val room = minOf(bodyDp - 23f, actionsBottomDp).coerceAtLeast(0f)
         val fullness = smooth((room - 75f) / 126f)
-        val cell = 3.65f + 1.15f * fullness
+        val cell = keyboard.blend(3.65f + 1.15f * fullness, 2.85f)
         val lift = (room - 7.8f * cell - 11f).coerceAtLeast(0f)
         return BottomPose(
             keyboard.blend(41f - 3f * fullness, 40f),
-            keyboard.blend(lift, 35f),
-            keyboard.blend(cell, 2.85f),
+            lift,
+            cell,
             keyboard.blend(30f + 7f * fullness, 24f),
         )
     }

@@ -542,7 +542,12 @@ internal fun BottomBlackSpaceContent(
 
         val isBusy = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
         if (state.mode == PresentationMode.Listening) {
-            VoiceInputPanel(state, onEditVoice, modifier.fillMaxWidth().heightIn(min = 132.dp).padding(horizontal = 8.dp))
+            val voice = modifier.fillMaxWidth().padding(horizontal = 8.dp).layout { measurable, constraints ->
+                val body = measurable.measure(constraints)
+                val height = minOf(constraints.maxHeight, body.height + 88.dp.roundToPx())
+                layout(body.width, height) { body.placeRelative(0, (height - body.height) / 2) }
+            }
+            VoiceInputPanel(state, onEditVoice, voice)
             return@AssistantBlackSpaceTheme
         }
         val tab = history.tab

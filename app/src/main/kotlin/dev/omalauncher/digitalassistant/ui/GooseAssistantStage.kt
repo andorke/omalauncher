@@ -161,7 +161,7 @@ private class GooseStagePhysics {
     val depthSp = Spring1D(0f, stiffness = 220f, damping = 14f)
     val spanSp = Spring1D(GooseLiquidGeometry.SIDE_IDLE_SPAN_DP, stiffness = 160f, damping = 14f)
     val pocketSp = Spring1D(0f, stiffness = 210f, damping = 14.5f)
-    val botBarSp = Spring1D(0f, stiffness = 240f, damping = 15.5f)
+    val botBarSp = Spring1D(0f, stiffness = 290f, damping = 26f)
     val crownRotSp = Spring1D(0f, stiffness = 130f, damping = 9.5f)
     val crownYSp = Spring1D(0f, stiffness = 200f, damping = 11.5f)
     val eyeOpenSp = Spring1D(1f, stiffness = 240f, damping = 13f)
@@ -174,6 +174,7 @@ private const val WAKE_BURST_SEC = 1.25f
 private const val DONE_BURST_SEC = 2.2f
 private const val POKE_BURST_SEC = 0.95f
 private const val SIDE_SLEEP_PARK_SEC = 5.0f
+private const val VOICE_ACTION_CLEARANCE_DP = 62f
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -360,14 +361,20 @@ internal fun GooseAssistantStage(
         val d = density.density.coerceAtLeast(1f)
         val perimLen = PerimeterTrack.length(widthPx, heightPx)
         val layoutDirection = LocalLayoutDirection.current
-        val actionsBottomDp by remember(d, ime, imeTarget, imeSource, navBarBottomPx) {
-            derivedStateOf { keyboard.blend(max(96f, bottomContentHeightPx / d - 23f), 66f) }
-        }
-        val extraLift by animateFloatAsState(
-            targetValue = if (state.mode == PresentationMode.Listening) 0f else 24f,
-            animationSpec = tween(if (reduceMotion) 0 else 240),
-            label = "bottomNeckRoom",
+        val headClearanceDp by animateFloatAsState(
+            targetValue = if (state.mode == PresentationMode.Listening) VOICE_ACTION_CLEARANCE_DP else 32f,
+            animationSpec = tween(if (reduceMotion) 0 else 200),
+            label = "bottomHeadClearance",
         )
+
+        fun bottomHeight(nav: Float, content: Int = 0) =
+            nav + PrilivMotion.bottomBodyDp(heightPx / d, nav / d, content / d) * d
+
+        fun bottomPose(barHeight: Float, nav: Float): PrilivMotion.BottomPose {
+            val body = (barHeight - nav) / d
+            return PrilivMotion.bottomPose(body, body - headClearanceDp, keyboard)
+        }
+
         val keyboardMoving by remember(ime, imeTarget, density) {
             derivedStateOf { imeBottomPx != imeTarget.getBottom(density) }
         }
@@ -394,8 +401,8 @@ internal fun GooseAssistantStage(
                 val minDockY = (statusBarTopPx + 104f * d).coerceAtLeast(104f * d)
                 val maxDockY = (heightPx - effectiveNav - 125f * d).coerceAtLeast(minDockY)
                 val dockY = (state.dockYFraction * heightPx).coerceIn(minDockY, maxDockY)
-                val baseBottomBar = compactBottomHeight(heightPx, effectiveNav, d)
-                val pose = PrilivMotion.bottomPose((baseBottomBar - effectiveNav) / d, 96f, keyboard)
+                val baseBottomBar = bottomHeight(effectiveNav)
+                val pose = bottomPose(baseBottomBar, effectiveNav)
                 phys.hx = when (initDock) {
                     DockEdge.Bottom -> pose.headX * d
                     DockEdge.Left -> GooseLiquidGeometry.SIDE_IDLE_REACH_DP * d
@@ -478,9 +485,10 @@ internal fun GooseAssistantStage(
         val readingAloud = runtime.speaker.speaking && !voicePanel
         val hasSideAction = !voicePanel && (readingAloud || pocketSize.height > 136f * d)
         val pocketMinDp = when {
-            !state.showsSidePocket || voicePanel -> 92f
-            hasSideAction && (readingAloud || state.mode == PresentationMode.Working || state.mode == PresentationMode.Approval) -> 164f
-            else -> 124f
+            !state.showsSidePocket -> 92f
+            voicePanel -> 158f
+            hasSideAction && (readingAloud || state.mode == PresentationMode.Working || state.mode == PresentationMode.Approval) -> 206f
+            else -> 164f
         }
         val targetHeight = pocketSize.height.toFloat().coerceIn(min(pocketMinDp * d, maxPocketHeight), maxPocketHeight)
         val animatedPocketHeight by animateFloatAsState(
@@ -622,15 +630,8 @@ internal fun GooseAssistantStage(
                     phys.wavePhase = GooseMotionController.integrateWavePhase(phys.wavePhase, frameSeconds, phys.smoothPull)
                 }
 
-                val minBotBar = compactBottomHeight(
-                    heightPx = heightPx,
-                    navBottomPx = curNavBottom,
-                    density = d,
-                    approvalOrDialog = cur.mode == PresentationMode.Approval,
-                )
-                val measuredBotBar = latestBottomContentHeight + 26f * d + curNavBottom
-                val restBar = max(minBotBar, measuredBotBar).coerceAtMost(heightPx * 0.40f)
-                val typingBar = max(98f * d, composerHeightPx + 32f * d) + curNavBottom
+                val restBar = bottomHeight(curNavBottom, latestBottomContentHeight)
+                val typingBar = max(112f * d, composerHeightPx + 36f * d) + curNavBottom
                 val tgtBotBar = when {
                     neckInFlight || cur.dock != DockEdge.Bottom || phys.dismissing -> 0f
                     else -> keyboard.blend(restBar, typingBar)
@@ -645,10 +646,12 @@ internal fun GooseAssistantStage(
                                 0f
                             }
                             val liveBobY = if (!curReduce && activeMotion) sin(phys.timeSec * 2.3f) * 1.1f * d else 0f
-                            val barRef = if (kbOpen) tgtBotBar else max(minBotBar, phys.botBarSp.value)
-                            val pose = PrilivMotion.bottomPose(
-                                (barRef - curNavBottom) / d, actionsBottomDp + extraLift, keyboard,
-                            )
+                            val barRef = when {
+                                neckInFlight -> bottomHeight(curNavBottom)
+                                keyboardMoving -> tgtBotBar
+                                else -> phys.botBarSp.value
+                            }
+                            val pose = bottomPose(barRef, curNavBottom)
                             phys.tx = pose.headX * d + liveBobX
                             phys.ty = heightPx - curNavBottom - pose.lift * d + liveBobY
                             phys.facing = 1f
@@ -841,7 +844,7 @@ internal fun GooseAssistantStage(
                     phys.depthSp.step(tgtDepth, dt)
                     phys.spanSp.step(tgtSpan, dt)
                     phys.pocketSp.step(tgtPocket, dt)
-                    if (kbOpen && cur.dock == DockEdge.Bottom && !neckInFlight) {
+                    if (keyboardMoving && cur.dock == DockEdge.Bottom && !neckInFlight) {
                         phys.botBarSp.snap(tgtBotBar)
                     } else {
                         phys.botBarSp.step(tgtBotBar, dt)
@@ -1168,8 +1171,8 @@ internal fun GooseAssistantStage(
                                 }
                             }
                             GestureOutcome.SnapToBottom -> {
-                                val barTarget = compactBottomHeight(heightPx, curNav, d)
-                                val pose = PrilivMotion.bottomPose((barTarget - curNav) / d, 96f, keyboard)
+                                val barTarget = bottomHeight(curNav)
+                                val pose = bottomPose(barTarget, curNav)
                                 phys.tx = pose.headX * d
                                 phys.ty = heightPx - curNav - pose.lift * d
                                 phys.vx = releaseVx * 0.55f
@@ -1305,9 +1308,7 @@ internal fun GooseAssistantStage(
                         edgeInsetPx = phys.smoothInten * 4.5f * d,
                     )
                 } else if (cur.dock == DockEdge.Bottom) {
-                    val pose = PrilivMotion.bottomPose(
-                        (phys.botBarSp.value - latestNavBottom) / d, actionsBottomDp + extraLift, keyboard,
-                    )
+                    val pose = bottomPose(phys.botBarSp.value, latestNavBottom)
                     val headY = heightPx - latestNavBottom - pose.lift * d
                     val cell = pose.cell * d * dismissScale
                     val root = PerimeterSample(
@@ -1436,8 +1437,9 @@ internal fun GooseAssistantStage(
                             .align(align)
                             .offset {
                                 frameTick
-                                val bodyHeight = max(pocketHeight, pocketSize.height.toFloat())
-                                IntOffset(0, (phys.hy + pocketHeight * 0.5f - bodyHeight).roundToInt())
+                                val bodyHeight = pocketSize.height.toFloat()
+                                val top = phys.hy + min(pocketHeight, bodyHeight) * 0.5f - bodyHeight
+                                IntOffset(0, top.roundToInt())
                             }
                             .graphicsLayer {
                                 val reveal = sidePocketReveal.coerceIn(0f, 1f)
@@ -1451,8 +1453,8 @@ internal fun GooseAssistantStage(
                             .absolutePadding(
                                 left = if (state.dock == DockEdge.Left) 70.dp else inset,
                                 right = if (state.dock == DockEdge.Right) 70.dp else inset,
-                                top = 6.dp,
-                                bottom = 6.dp,
+                                top = 14.dp,
+                                bottom = 10.dp,
                             )
                             .clipToBounds(),
                         contentAlignment = if (state.dock == DockEdge.Right) Alignment.CenterEnd else Alignment.CenterStart,
@@ -1533,9 +1535,7 @@ internal fun GooseAssistantStage(
                             .align(Alignment.BottomStart)
                             .offset {
                                 frameTick
-                                val pose = PrilivMotion.bottomPose(
-                                    (phys.botBarSp.value - latestNavBottom) / d, actionsBottomDp + extraLift, keyboard,
-                                )
+                                val pose = bottomPose(phys.botBarSp.value, latestNavBottom)
                                 IntOffset(0, -(latestNavBottom + (pose.lift + pose.cell * 8.6f + 4f) * d).roundToInt())
                             }
                             .width(94.dp)
@@ -1545,8 +1545,7 @@ internal fun GooseAssistantStage(
                     ) {
                         PetrBadge(Modifier)
                     }
-                    val maxContentPx = (heightPx * 0.40f - navBarBottomPx - 24f * d).coerceAtLeast(72f * d)
-                    val maxOverlayContentDp = (maxContentPx / d).dp
+                    val maxOverlayContentDp = PrilivMotion.bottomContentLimitDp(heightPx / d, navBarBottomPx / d).dp
 
                     val actionMillis = if (reduceMotion) 0 else 160
                     if (!voicePanel) {
@@ -1565,8 +1564,16 @@ internal fun GooseAssistantStage(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(start = 4.dp, bottom = navBottomDp)
-                            .offset { IntOffset(0, -(actionsBottomDp * d).roundToInt()) }
-                            .graphicsLayer { alpha = contentReveal },
+                            .offset {
+                                frameTick
+                                val lift = phys.botBarSp.value - latestNavBottom - VOICE_ACTION_CLEARANCE_DP * d
+                                IntOffset(0, -lift.coerceAtLeast(0f).roundToInt())
+                            }
+                            .graphicsLayer {
+                                frameTick
+                                val bodyDp = (phys.botBarSp.value - latestNavBottom) / d
+                                alpha = contentReveal * ((bodyDp - 108f) / 42f).coerceIn(0f, 1f)
+                            },
                     ) {
                         val spoken = state.content.liveTranscript.trim()
                         AssistantBlackSpaceTheme {
@@ -1641,17 +1648,6 @@ internal fun GooseAssistantStage(
             }
         }
     }
-}
-
-private fun compactBottomHeight(
-    heightPx: Float,
-    navBottomPx: Float,
-    density: Float,
-    approvalOrDialog: Boolean = false,
-): Float {
-    val targetBody = (heightPx * 0.165f).coerceIn(132f * density, 152f * density)
-    val base = if (approvalOrDialog) max(targetBody, 146f * density) else targetBody
-    return base + navBottomPx
 }
 
 private fun computeMainContourOps(

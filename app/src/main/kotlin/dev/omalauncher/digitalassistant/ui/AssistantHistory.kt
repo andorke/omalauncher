@@ -146,7 +146,7 @@ internal fun AssistantHistoryList(
         val spacing = 3.dp
         val inset = 5.dp
         val question = history.turnStart
-        val compact = pocket && question >= 0 && history.replyAnchor != null
+        val compact = question >= 0 && history.replyAnchor != null
         val heights = remember(history, entries.getOrNull(question)?.key) { mutableStateMapOf<String, Int>() }
         val listModifier = modifier.fillMaxWidth()
         val bounds = if (compact) {
@@ -181,14 +181,14 @@ internal fun AssistantHistoryList(
                         is DeckFeedItem.OpenUiCard -> entry.topGap
                         else -> false
                     }
-                    val measured = if (pocket) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier
+                    val measured = if (compact) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier
                     Box(if (newGroup) measured.padding(top = 5.dp) else measured) {
                         AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth)
                     }
                 }
             }
             if (footer != null) item(key = "assistant-status") {
-                Box(if (pocket) Modifier.onSizeChanged { heights["assistant-status"] = it.height } else Modifier) {
+                Box(if (compact) Modifier.onSizeChanged { heights["assistant-status"] = it.height } else Modifier) {
                     footer()
                 }
             }

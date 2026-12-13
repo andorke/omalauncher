@@ -46,6 +46,33 @@ class PrilivTest {
         }
     }
 
+    @Test fun bottomPanelAndNeckRiseFromListeningToALongReply() {
+        val keyboard = PrilivMotion.keyboardFrame(0, 0, 0, 64)
+        val heights = listOf(0f, 163f, 184f, 205f, 310f, 420f, 600f, 1200f).map {
+            PrilivMotion.bottomBodyDp(918f, 24f, it)
+        }
+        assertTrue(heights.first() >= 190f)
+        assertTrue(heights[2] > heights[1] && heights[3] > heights[2])
+        assertTrue(heights[5] > 420f)
+        assertEquals(heights[6], heights[7], 0.01f)
+        assertTrue(heights.last() + 24f <= 918f * 0.62f)
+        for ((a, b) in heights.zipWithNext()) {
+            val first = PrilivMotion.bottomPose(a, a - 62f, keyboard)
+            val second = PrilivMotion.bottomPose(b, b - 62f, keyboard)
+            assertTrue(first.lift + first.cell * 7.8f + 10f <= a - 62f)
+            assertTrue(second.lift - first.lift >= (b - a) * 0.8f)
+        }
+        assertTrue(PrilivMotion.bottomBodyDp(360f, 24f, 800f) <= 360f * 0.62f - 24f)
+    }
+
+    @Test fun multilineDraftRaisesTheHeadWithoutMovingTheKeyboard() {
+        val keyboard = PrilivMotion.keyboardFrame(800, 0, 800, 60)
+        val short = PrilivMotion.bottomPose(112f, 80f, keyboard)
+        val tall = PrilivMotion.bottomPose(196f, 164f, keyboard)
+        assertEquals(84f, tall.lift - short.lift, 0.01f)
+        assertEquals(short.cell, tall.cell, 0.01f)
+    }
+
     @Test fun sideNeckFollowsThePanelOnlyWhileOpen() {
         assertEquals(0f, PrilivMotion.sideExtension(124f, 1f, 1f), 0.01f)
         assertEquals(0f, PrilivMotion.sideExtension(480f, 0f, 1f), 0.01f)
