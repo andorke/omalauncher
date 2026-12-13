@@ -1,5 +1,8 @@
 package dev.omalauncher.digitalassistant.ui
 
+import android.graphics.RectF
+import android.os.Build
+import android.view.DisplayCutout
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -69,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import dev.omalauncher.Runtime
 import dev.omalauncher.digitalassistant.bridge.AssistantBridgeMapper
 import dev.omalauncher.digitalassistant.physics.ActivationRipple
+import dev.omalauncher.digitalassistant.physics.CameraCatch
 import dev.omalauncher.digitalassistant.physics.PrilivMotion
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.DragSnapshot
@@ -175,6 +179,25 @@ private const val DONE_BURST_SEC = 2.2f
 private const val POKE_BURST_SEC = 0.95f
 private const val SIDE_SLEEP_PARK_SEC = 5.0f
 private const val VOICE_ACTION_CLEARANCE_DP = 62f
+
+private fun DisplayCutout.topCamera(width: Float, density: Float, reduceMotion: Boolean): CameraCatch? {
+    val bounds = RectF(boundingRectTop)
+    if (bounds.isEmpty || bounds.width() > min(80f * density, width * 0.28f)) return null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        cutoutPath?.let { path ->
+            val shape = RectF()
+            path.computeBounds(shape, true)
+            if (shape.intersects(bounds.left, bounds.top, bounds.right, bounds.bottom) &&
+                shape.width() <= bounds.width() + density && shape.height() <= bounds.height() + density
+            ) {
+                bounds.set(shape)
+            }
+        }
+    }
+    val radius = min(bounds.width(), bounds.height()) * 0.5f
+    if (radius < 2f * density) return null
+    return CameraCatch(bounds.centerX(), bounds.centerY(), radius, reduceMotion)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -360,6 +383,11 @@ internal fun GooseAssistantStage(
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val d = density.density.coerceAtLeast(1f)
         val perimLen = PerimeterTrack.length(widthPx, heightPx)
+        val cutout = if (draggingUi || flyingUi) view.rootWindowInsets?.displayCutout else null
+        val camera = remember(cutout, widthPx, d, reduceMotion) {
+            cutout?.topCamera(widthPx, d, reduceMotion)
+        }
+        val latestCamera by rememberUpdatedState(camera)
         val layoutDirection = LocalLayoutDirection.current
         val headClearanceDp by animateFloatAsState(
             targetValue = if (state.mode == PresentationMode.Listening) VOICE_ACTION_CLEARANCE_DP else 32f,
@@ -690,7 +718,8 @@ internal fun GooseAssistantStage(
 
                 if (phys.dragging) {
                     val follow = if (curReduce) 1f else 1f - exp(-dt / 0.022f)
-                    phys.vx = (phys.tx - phys.hx) * follow / dt
+                    val dx = (phys.tx - phys.hx) * follow
+                    phys.vx = (latestCamera?.headStep(dx, phys.ty, d, dt) ?: dx) / dt
                     phys.vy = (phys.ty - phys.hy) * follow / dt
                     phys.hx += phys.vx * dt
                     phys.hy += phys.vy * dt
@@ -811,6 +840,10 @@ internal fun GooseAssistantStage(
                 val targetS = PerimeterTrack.wallToPerimeterS(phys.anchorWall, phys.hx, phys.hy, widthPx, heightPx)
                 val ds = PerimeterTrack.shortestPerimDelta(phys.sRoot, targetS, perimLen)
                 phys.sVel += (ds * 285f - phys.sVel * 21f) * dt
+                latestCamera?.let { lens ->
+                    val distance = PerimeterTrack.shortestPerimDelta(lens.cx, phys.sRoot, perimLen)
+                    phys.sVel = lens.rootSpeed(distance, phys.sVel, dt)
+                }
                 phys.sRoot = PerimeterTrack.wrap(phys.sRoot + phys.sVel * dt, perimLen)
 
                 val dismissScale = if (phys.dismissing) GooseMotionController.dismissRetractScale(phys.dismissProgress) else 1f
@@ -1025,6 +1058,10 @@ internal fun GooseAssistantStage(
                             pullSnapY = heightPx - (curNav + 150f * d),
                             topInsetPx = curTop,
                         )
+                        val lens = view.rootWindowInsets?.displayCutout?.topCamera(widthPx, d, latestReduceMotion)
+                        val headBounds = if (lens == null || latestReduceMotion) snap else {
+                            snap.copy(topInsetPx = max(curTop, lens.cy + lens.radius + 32f * d))
+                        }
                         val touchSlopPx = 10f * d
                         var startedDrag = false
                         var lastX = down.position.x.coerceIn(14f * d, widthPx - 14f * d)
@@ -1086,8 +1123,8 @@ internal fun GooseAssistantStage(
                                 phys.dragMovedPx = max(phys.dragMovedPx, moved)
                                 phys.dragOutwardProg = GooseGestureClassifier.outwardDismissProgress(snap, nx, ny)
                                 val target = GooseMotionController.dragHeadTarget(
-                                    nx, ny, snap, phys.dragMovedPx,
-                                    preferRight = if (phys.ty > snap.topInsetPx + 38f * d) nx < widthPx / 2f else phys.tx > phys.fingerX,
+                                    nx, ny, headBounds, phys.dragMovedPx,
+                                    preferRight = if (phys.ty > headBounds.topInsetPx + 38f * d) nx < widthPx / 2f else phys.tx > phys.fingerX,
                                 )
                                 phys.fingerX = nx
                                 phys.fingerY = ny
@@ -1306,6 +1343,7 @@ internal fun GooseAssistantStage(
                         scratch = ledScratch,
                         worldRotRad = phys.worldRotRad,
                         edgeInsetPx = phys.smoothInten * 4.5f * d,
+                        camera = camera,
                     )
                 } else if (cur.dock == DockEdge.Bottom) {
                     val pose = bottomPose(phys.botBarSp.value, latestNavBottom)

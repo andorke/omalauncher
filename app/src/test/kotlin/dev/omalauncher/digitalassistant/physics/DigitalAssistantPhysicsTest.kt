@@ -16,6 +16,117 @@ import kotlin.math.hypot
 
 class DigitalAssistantPhysicsTest {
     @Test
+    fun neckSlidesAroundTheActualCameraWithoutMovingTheHead() {
+        val camera = CameraCatch(134f, 86f, 41f, reduceMotion = true)
+        for (x in 34..234 step 2) {
+            val px = x.toFloat()
+            val raw = PointF2(px, -8f)
+            val head = PointF2(px, 318f)
+            val samples = GooseLiquidGeometry.sampleCubicNeckFromHead(
+                raw, PointF2(px, 42f), PointF2(px, 200f), head, 8f,
+                camera = camera, timeSec = x / 120f,
+            )
+            assertEquals(head.x, samples.first().x, 0.01f)
+            assertEquals(head.y, samples.first().y, 0.01f)
+            assertTrue(samples.zipWithNext().all { (a, b) -> a.y > b.y })
+            for (p in samples) {
+                assertTrue(hypot(p.x - 134f, p.y - 86f) >= 41f + 2.4f * 8f)
+            }
+            assertEquals(0f, camera.flinch, 0f)
+            assertNull(camera.jump)
+        }
+    }
+
+    @Test
+    fun cameraLeavesDistantNecksUnchangedAndClearsTheLensAtAnAngle() {
+        val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
+        fun neck(x: Float, dx: Float, lens: CameraCatch?) = GooseLiquidGeometry.sampleCubicNeckFromHead(
+            PointF2(x, -6f), PointF2(x, 38f),
+            PointF2(x + dx * 0.62f, 267f), PointF2(x + dx, 435f), 8f,
+            camera = lens,
+        )
+        assertEquals(neck(220f, 90f, null), neck(220f, 90f, camera))
+        for (dx in listOf(-280f, 280f)) {
+            for (x in 400..680 step 4) {
+                for (p in neck(x.toFloat(), dx, camera)) {
+                    assertTrue("root=$x shift=$dx dot=$p", hypot(p.x - 540f, p.y - 86f) >= 41f + 2.4f * 8f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cameraSlowsTheRootNearTheLensAndSoftensTheHeadSwitchAtTheTop() {
+        val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
+        val reduced = CameraCatch(540f, 86f, 41f, reduceMotion = true)
+        for (dt in listOf(1f / 30f, 1f / 60f, 1f / 120f)) {
+            val speed = 6000f
+            assertTrue(-110f + camera.rootSpeed(-110f, speed, dt) * dt < 0f)
+            assertTrue(110f + camera.rootSpeed(110f, -speed, dt) * dt > 0f)
+            assertEquals(speed, camera.rootSpeed(110f, speed, dt), 0f)
+            assertEquals(speed, camera.rootSpeed(-400f, speed, dt), 0f)
+            assertEquals(speed, reduced.rootSpeed(0f, speed, dt), 0f)
+            assertEquals(20f, camera.headStep(20f, 337f, 3f, dt), 0.01f)
+            assertEquals(-220f, camera.headStep(-220f, 650f, 3f, dt), 0.01f)
+            assertEquals(-220f, reduced.headStep(-220f, 337f, 3f, dt), 0.01f)
+            assertEquals(-1240f * 3f * dt, camera.headStep(-220f, 337f, 3f, dt), 0.01f)
+        }
+    }
+
+    @Test
+    fun bodyAppearsOnlyDuringACrossingAndTucksBackInEvenIfHeldOverTheLens() {
+        val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
+        fun drag(x: Float, time: Float) {
+            GooseLiquidGeometry.sampleCubicNeckFromHead(
+                PointF2(x, 0f), PointF2(x, 80f), PointF2(x, 300f), PointF2(x, 424f), 8f,
+                camera = camera, timeSec = time,
+            )
+        }
+        drag(420f, 0f)
+        drag(520f, 0.03f)
+        drag(462f, 0.08f)
+        assertNull(camera.jump)
+        drag(530f, 0.14f)
+        drag(555f, 0.18f)
+        drag(568f, 0.25f)
+        val jump = requireNotNull(camera.jump)
+        assertEquals(1f, jump.direction, 0f)
+        assertTrue(jump.y - jump.cell * 8f > 127f)
+        assertTrue(jump.y + jump.cell * 8f < 424f - 10f * 8f)
+        drag(568f, 0.7f)
+        assertNull(camera.jump)
+        drag(622f, 0.76f)
+        drag(490f, 0.81f)
+        drag(462f, 0.875f)
+        assertEquals(-1f, requireNotNull(camera.jump).direction, 0f)
+    }
+
+    @Test
+    fun cameraReactionFiresOnceEvenWhenAFastThrowSkipsTheHole() {
+        for (direction in listOf(-1f, 1f)) {
+            val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
+            fun pass(offset: Float, time: Float) {
+                val x = 540f + offset * direction
+                GooseLiquidGeometry.sampleCubicNeckFromHead(
+                    PointF2(x, 0f), PointF2(x, 80f), PointF2(x, 300f), PointF2(x, 424f), 8f,
+                    camera = camera, timeSec = time,
+                )
+            }
+            pass(-110f, 0f)
+            pass(110f, 0.032f)
+            pass(5f, 0.095f)
+            assertTrue(camera.flinch > 0.8f)
+            pass(2f, 0.42f)
+            pass(-2f, 0.47f)
+            assertEquals(0f, camera.flinch, 0f)
+            pass(-130f, 0.6f)
+            pass(0f, 0.633f)
+            pass(0f, 0.696f)
+            assertTrue(camera.flinch > 0.8f)
+        }
+    }
+
+    @Test
     fun sidePropsRetractBeforeSwitchingAndRespectReducedMotion() {
         val prop = SidePropMotion()
         prop.step(SideProp.Laptop, 0.3f, false)

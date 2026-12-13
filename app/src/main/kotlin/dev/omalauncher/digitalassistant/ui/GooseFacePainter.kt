@@ -1,15 +1,19 @@
 package dev.omalauncher.digitalassistant.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import dev.omalauncher.digitalassistant.physics.CameraCatch
+import dev.omalauncher.digitalassistant.physics.CameraJump
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
 import dev.omalauncher.digitalassistant.physics.NeckPose
@@ -97,6 +101,8 @@ class LedDotScratch {
     val smallBuckets: Array<ArrayList<Offset>> = Array(9) { ArrayList(24) }
     internal val liquid = LiquidOutline()
     val casingPath: Path = Path()
+    internal val jumpPath = Path()
+    internal val jumpBuckets = Array(9) { ArrayList<Offset>() }
     var lastDotBottom = Float.NEGATIVE_INFINITY
 
     fun clearDots() {
@@ -136,6 +142,15 @@ object GooseFacePainter {
     )
 
     private val NeckOffsets = floatArrayOf(-1.5f, -0.5f, 0.5f, 1.5f)
+    private val JumpBody = arrayOf(
+        "     WWWWWW",
+        "    WWWWWWWW",
+        "   WWWWWWWWWW",
+        "  WWWWDDDDWWWW",
+        " WWWWDDDDWWWWW",
+        "WW  WWWWWWWWWW",
+        "      WWWWWWW",
+    )
     const val MAX_FORWARD_HEAD_EXCURSION_CELLS = 2.3f
 
     fun emotionNeckChoreography(
@@ -295,6 +310,7 @@ object GooseFacePainter {
         neckPose: NeckPose = NeckPose.Rest,
         worldRotRad: Float = 0f,
         edgeInsetPx: Float = 0f,
+        camera: CameraCatch? = null,
     ) {
         if (cell <= 0.4f) return
         val t = timeSec
@@ -330,7 +346,6 @@ object GooseFacePainter {
                 edgeInsetPx = edgeInsetPx,
             )
             fillPath(drop.ops, scratch.casingPath)
-            drawObsidianPath(scratch, stretched = true)
             GooseLiquidGeometry.sampleCubicNeckFromHead(
                 p0 = drop.p0,
                 p1 = drop.p1,
@@ -339,6 +354,8 @@ object GooseFacePainter {
                 cell = cell,
                 startFromHeadPx = 2.0f * cell,
                 stretchNorm = drop.stretchNorm,
+                camera = camera,
+                timeSec = timeSec,
             )
         } else {
             val cp = GooseLiquidGeometry.neckControlPoints(
@@ -367,6 +384,16 @@ object GooseFacePainter {
             )
         }
 
+        val jump = camera?.jump
+        if (!inBlackBg) {
+            if (jump != null) {
+                val center = Offset(jump.x - 4.5f * jump.direction * jump.cell, jump.y)
+                scratch.jumpPath.reset()
+                scratch.jumpPath.addOval(Rect(center, 11.6f * jump.cell))
+                scratch.casingPath.op(scratch.casingPath, scratch.jumpPath, PathOperation.Union)
+            }
+            drawObsidianPath(scratch, stretched = true)
+        }
         scratch.clearDots()
         fun addDot(x: Float, y: Float, code: Int, glow: Boolean = true, small: Boolean = false) {
             if (compact && inBlackBg) scratch.lastDotBottom = max(scratch.lastDotBottom, y + cell * 0.61f)
@@ -391,6 +418,7 @@ object GooseFacePainter {
 
         val chest = if (bottom) ((size.height - headY) / cell * 0.36f).coerceIn(0f, 14f) else 0f
         for (s in neckSamples) {
+            if (jump != null && s.y < jump.y + 1.75f * jump.cell) continue
             val row = (size.height - s.y) / cell
             if (chest >= 4f && row < chest) {
                 val v = (1f - row / chest).coerceIn(0f, 1f)
@@ -420,6 +448,31 @@ object GooseFacePainter {
                     val code = if (idx == 3 && s.u > 0.16f && s.u < 0.85f) DIM else FG
                     addDot(s.x + s.nx * off * cell, s.y + s.ny * off * cell, code, glow = false)
                 }
+            }
+        }
+
+        if (jump != null) {
+            for (bucket in scratch.jumpBuckets) bucket.clear()
+            drawJumpBody(camera, jump, scratch)
+        }
+        val flinch = camera?.flinch ?: 0f
+        if (camera != null && camera.contact > 0f) {
+            val rim = camera.radius + cell * 0.94f
+            val half = (PI * rim / cell).roundToInt().coerceAtLeast(6)
+            for (i in -half until half) {
+                val angle = camera.angle + i * PI.toFloat() / half
+                val center = Offset(camera.cx + sin(angle) * rim, camera.cy + cos(angle) * rim)
+                val weight = (1f - 0.14f * abs(i)).coerceAtLeast(0.52f)
+                drawCircle(
+                    color = when (abs(i)) {
+                        0 -> ColorFg
+                        in 1..4 -> ColorCrown
+                        else -> ColorDim
+                    },
+                    radius = cell * (0.49f + 0.13f * flinch) * weight,
+                    center = center,
+                    alpha = camera.contact * weight,
+                )
             }
         }
 
@@ -649,7 +702,7 @@ object GooseFacePainter {
         } else {
             -1
         }
-        val cBaseY = -3.4f + (crownYOffsetPx / max(1f, cell)) * 0.35f + extraLift
+        val cBaseY = -3.4f + (crownYOffsetPx / max(1f, cell)) * 0.35f + extraLift - 1.65f * flinch
         for (cx in -2..2) {
             val ty = (if (cx < 0) -0.45f else if (cx > 0) 0.45f else 0f) * cTilt
             put(cx - 0.5f, cBaseY + ty, cColor)
@@ -676,6 +729,15 @@ object GooseFacePainter {
         val drawOrder = intArrayOf(FG, DIM, OFF, SIGNAL, ERROR, CROWN, BEAK, CHEEK, OK)
         for (code in drawOrder) {
             val color = palette[code]
+            if (jump != null && scratch.jumpBuckets[code].isNotEmpty()) {
+                drawPoints(
+                    points = scratch.jumpBuckets[code],
+                    pointMode = PointMode.Points,
+                    color = color,
+                    strokeWidth = jump.cell * 0.84f,
+                    cap = StrokeCap.Round,
+                )
+            }
             val glowPts = scratch.glowBuckets[code]
             if (glowPts.isNotEmpty()) {
                 drawPoints(
@@ -719,15 +781,61 @@ object GooseFacePainter {
                 rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
                 scale(dir * cell, cell, Offset.Zero)
             }) {
-                drawEye(emotion, t, gazeX * dir, gazeY)
+                drawEye(emotion, t, gazeX * dir, gazeY, flinch)
             }
         }
     }
 
-    private fun DrawScope.drawEye(emotion: GooseEmotion, t: Float, gazeX: Float, gazeY: Float) {
+    private fun drawJumpBody(camera: CameraCatch, jump: CameraJump, scratch: LedDotScratch) {
+        val beat = sin(jump.phase * PI.toFloat() * 2f)
+        val flap = sin(jump.phase * PI.toFloat())
+        val tilt = 0.14f * beat
+        val clearance = camera.radius + 1.85f * jump.cell
+        fun dot(x: Float, y: Float, code: Int): Boolean {
+            val point = Offset(
+                jump.x + (x - y * tilt) * jump.direction * jump.cell,
+                jump.y + (y + x * tilt) * jump.cell,
+            )
+            if (point.y < jump.edge + max(0f, -x - 1f) * 0.42f * jump.cell) return false
+            val dx = point.x - camera.cx
+            val dy = point.y - camera.cy
+            if (dx * dx + dy * dy < clearance * clearance) return false
+            scratch.jumpBuckets[code].add(point)
+            return true
+        }
+        for ((row, line) in JumpBody.withIndex()) {
+            for (col in line.indices) {
+                val pixel = line[col]
+                val tail = (3 - col).coerceAtLeast(0) * 0.31f * beat
+                if (pixel != ' ') dot(col - 11.5f, row - 3f + tail, if (pixel == 'D') DIM else FG)
+            }
+        }
+        legs@ for (leg in -1..1 step 2) {
+            val x = -4f + leg * 2.1f
+            val kick = beat * leg
+            val stride = leg * 0.28f + beat * 0.22f
+            for (i in 1..3) {
+                if (!dot(x + stride * i, -3f - i * (0.87f + kick * 0.21f), BEAK)) continue@legs
+            }
+            val footX = x + stride * 3f
+            val footY = -6.5f - kick * 0.72f
+            for (toe in 0..2) {
+                if (!dot(footX + toe * 0.92f, footY + toe * kick * 0.24f, BEAK)) break
+            }
+        }
+        for (i in 0..5) {
+            val feather = 2.4f + i * flap * 0.66f
+            val x = -5.5f - i + i * flap * 0.16f
+            dot(x, feather, if (i < 4) DIM else FG)
+            dot(x, feather + 1f, FG)
+            if (i in 1..4) dot(x, feather + 2f, FG)
+        }
+    }
+
+    private fun DrawScope.drawEye(emotion: GooseEmotion, t: Float, gazeX: Float, gazeY: Float, flinch: Float) {
         val center = Offset(0.5f, -0.5f)
         val ink = Color(0xFF15131B)
-        val open = eyeOpenness(emotion, t)
+        val open = eyeOpenness(emotion, t) * (1f - flinch)
         val look = when (emotion) {
             GooseEmotion.Think -> Offset(0.19f * sin(t * 2.6f), -0.17f)
             GooseEmotion.Work -> Offset(0.15f * sin(t * 3.2f), 0.18f)

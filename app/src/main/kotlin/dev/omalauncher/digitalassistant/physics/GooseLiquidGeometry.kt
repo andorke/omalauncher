@@ -867,6 +867,8 @@ object GooseLiquidGeometry {
         pose: NeckPose = NeckPose.Rest,
         wall: PerimeterWall = PerimeterWall.Bottom,
         motionScale: Float = 1f,
+        camera: CameraCatch? = null,
+        timeSec: Float = 0f,
     ): List<NeckSample> {
         val bottom = wall == PerimeterWall.Bottom
         val bendX = cell * motionScale * when (wall) {
@@ -896,7 +898,22 @@ object GooseLiquidGeometry {
                 rx[i] += if (bottom && dx < -0.5f * room) -room * (1f + room / (4f * dx)) else dx
                 ry[i] += bendY * offset
             }
-            if (pose === NeckPose.Rest || i == 0 || i == rawN) {
+        }
+        val caught = camera?.bend(rx, ry, cell, timeSec) == true
+        for (i in 0..rawN) {
+            if (caught || (pose !== NeckPose.Rest && i != 0 && i != rawN)) {
+                val before = (i - 1).coerceAtLeast(0)
+                val after = (i + 1).coerceAtMost(rawN)
+                val dx = rx[after] - rx[before]
+                val dy = ry[after] - ry[before]
+                val length = hypot(dx, dy).coerceAtLeast(1e-4f)
+                rnx[i] = -dy / length
+                rny[i] = dx / length
+            } else {
+                val u = i.toFloat() / rawN
+                val m = 1f - u
+                val m2 = m * m
+                val u2 = u * u
                 val tx = 3f * m2 * (p1.x - p0.x) + 6f * m * u * (p2.x - p1.x) + 3f * u2 * (p3.x - p2.x)
                 val ty = 3f * m2 * (p1.y - p0.y) + 6f * m * u * (p2.y - p1.y) + 3f * u2 * (p3.y - p2.y)
                 val tLen = hypot(tx, ty).coerceAtLeast(1e-4f)
@@ -909,18 +926,12 @@ object GooseLiquidGeometry {
             rs[i] = totalLen
         }
 
-        if (pose !== NeckPose.Rest) {
-            for (i in 1 until rawN) {
-                val dx = rx[i + 1] - rx[i - 1]
-                val dy = ry[i + 1] - ry[i - 1]
-                val length = hypot(dx, dy).coerceAtLeast(1e-4f)
-                rnx[i] = -dy / length
-                rny[i] = dx / length
-            }
-        }
-
-        val stepPx = max(1.4f, cell * 0.96f)
         val startS = startFromHeadPx.coerceAtLeast(0f)
+        val spacing = max(1.4f, cell * 0.96f)
+        val stepPx = if (caught && totalLen - startS > 2f * spacing) {
+            val span = totalLen - startS
+            span / (span / spacing).roundToInt()
+        } else spacing
         val estCount = (((totalLen - startS) / stepPx).toInt() + 2).coerceIn(2, 128)
         val out = ArrayList<NeckSample>(estCount)
         var sBack = startS
