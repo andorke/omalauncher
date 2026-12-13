@@ -33,6 +33,19 @@ class PrilivTest {
         }
     }
 
+    @Test fun sideChatHasRoomForTheWholeReplyAndStaysInsideTheVisibleScreen() {
+        for (inset in listOf(0, 330, 420)) {
+            val bottom = maxOf(24f, inset.toFloat())
+            val height = PrilivMotion.sideHeightLimit(840f, 24f, bottom, 1f)
+            if (inset == 0) assertTrue(height >= 440f)
+            for (fraction in listOf(0.1f, 0.5f, 0.9f)) {
+                val center = PrilivMotion.sideCenter(fraction, 840f - bottom, bottom, 24f, 0f, height, 1f)
+                assertTrue(center - height / 2f >= 32f)
+                assertTrue(center + height / 2f <= 840f - bottom - 8f)
+            }
+        }
+    }
+
     @Test fun touchBoundsFollowTheExpandingPanelAndReleaseTheOldEdge() {
         val open = IntRectBounds(0, 1518, 1080, 2410)
         val closed = open.copy(top = 2340)

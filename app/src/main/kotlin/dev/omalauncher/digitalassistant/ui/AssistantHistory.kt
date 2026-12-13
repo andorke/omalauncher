@@ -2,9 +2,11 @@ package dev.omalauncher.digitalassistant.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -16,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,6 +26,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.ai.elements.ui.markdown.MarkdownContent
 import dev.omalauncher.Runtime
@@ -78,7 +83,7 @@ internal class AssistantHistory(val tab: AgentTab?) {
             state.content.approval == null &&
             (hasEntries || state.content.body.isNotBlank() || state.mode == PresentationMode.Working)
 
-    private val lastQuestion by derivedStateOf { entries.indexOfLast { it is DeckFeedItem.UserTurn } }
+    val lastQuestion by derivedStateOf { entries.indexOfLast { it is DeckFeedItem.UserTurn } }
     private var readingQuestion by mutableStateOf<String?>(null)
     val replyAnchor by derivedStateOf {
         val question = lastQuestion
@@ -136,19 +141,46 @@ internal fun AssistantHistoryList(
         LocalOpenUiRevealRegistry provides reveals,
     ) {
         val fillWidth = !pocket || scroll.canScrollBackward || scroll.canScrollForward
+        val question = history.lastQuestion
+        val compact = pocket && question >= 0 && history.replyAnchor != null
+        val heights = remember(history, entries.getOrNull(question)?.key) { mutableStateMapOf<String, Int>() }
+        val listModifier = if (fillWidth) modifier.fillMaxWidth() else modifier
+        val bounds = if (compact) {
+            val current = entries.subList(question, entries.size)
+            val measured = current.all { it.key in heights } && (footer == null || "assistant-status" in heights)
+            if (measured) {
+                val count = current.size + if (footer == null) 0 else 1
+                val height = with(LocalDensity.current) {
+                    val body = current.sumOf { heights.getValue(it.key) }
+                    val status = if (footer == null) 0 else heights.getValue("assistant-status")
+                    (body + status + (count - 1) * 6.dp.roundToPx() + 2 * 5.dp.roundToPx()).toDp()
+                }
+                listModifier.heightIn(max = height)
+            } else {
+                listModifier
+            }
+        } else {
+            listModifier
+        }
         LazyColumn(
             state = scroll,
             cacheWindow = remember { LazyLayoutCacheWindow(ahead = 240.dp, behind = 160.dp) },
-            modifier = (if (fillWidth) modifier.fillMaxWidth() else modifier).verticalFadeMask(16f),
+            modifier = bounds.verticalFadeMask(16f),
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
             contentPadding = PaddingValues(vertical = 5.dp),
         ) {
             if (tab != null) {
                 items(entries, key = { it.key }, contentType = { it.contentType }) { entry ->
-                    AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth)
+                    Box(if (pocket) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier) {
+                        AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth)
+                    }
                 }
             }
-            if (footer != null) item(key = "assistant-status") { footer() }
+            if (footer != null) item(key = "assistant-status") {
+                Box(if (pocket) Modifier.onSizeChanged { heights["assistant-status"] = it.height } else Modifier) {
+                    footer()
+                }
+            }
         }
     }
 }

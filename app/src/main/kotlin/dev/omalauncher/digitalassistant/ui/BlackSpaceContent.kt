@@ -1075,7 +1075,7 @@ private fun CompactPromptComposerRow(
         BasicTextField(
             value = inputText,
             onValueChange = onInputChanged,
-            maxLines = if (pocket) 2 else 3,
+            maxLines = if (pocket) 5 else 3,
             textStyle = fieldStyle.copy(color = AssistantUserBubbleFg),
             cursorBrush = SolidColor(accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),

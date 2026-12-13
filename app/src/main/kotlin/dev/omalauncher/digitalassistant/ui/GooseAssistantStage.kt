@@ -468,16 +468,19 @@ internal fun GooseAssistantStage(
 
         val reading = history.showSideHistory(state)
         val maxPocketWidth = min(widthPx * 0.92f, 368f * d)
-        val maxPocketHeight = min(248f * d, heightPx * 0.74f)
+        val maxPocketHeight = PrilivMotion.sideHeightLimit(
+            heightPx, statusBarTopPx, max(navBarBottomPx, imeBottomPx.toFloat()), d,
+        )
         var pocketSize by remember(state.dock) { mutableStateOf(IntSize.Zero) }
         val targetWidth = pocketSize.width.toFloat().coerceIn(min(148f * d, maxPocketWidth), maxPocketWidth)
         val pocketMinDp = if (state.showsSidePocket && state.mode != PresentationMode.Listening) 124f else 92f
         val targetHeight = pocketSize.height.toFloat().coerceIn(min(pocketMinDp * d, maxPocketHeight), maxPocketHeight)
-        val pocketHeight by animateFloatAsState(
+        val animatedPocketHeight by animateFloatAsState(
             targetValue = targetHeight,
             animationSpec = tween(if (reduceMotion) 0 else 180),
             label = "pocketHeight",
         )
+        val pocketHeight by rememberUpdatedState(min(animatedPocketHeight, maxPocketHeight))
         val pocketWidth by animateFloatAsState(
             targetValue = targetWidth,
             animationSpec = tween(if (reduceMotion) 0 else 180),
