@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -65,13 +67,8 @@ internal fun DeckFeedProjector.assistantHistory(tab: AgentTab): List<DeckFeedIte
         showAllToolGroups = emptyMap(),
         expandedToolCards = emptyMap(),
         planExpandedOverrides = emptyMap(),
-    ).items.filter { item ->
-        when (item) {
-            is DeckFeedItem.UserTurn, is DeckFeedItem.OpenUiCard -> true
-            is DeckFeedItem.AssistantBubble -> item.renderBlocks.isNotEmpty() || item.docFiles.isNotEmpty()
-            else -> false
-        }
-    }
+        bubblesOnly = true,
+    ).items
 
 internal class AssistantHistory(val tab: AgentTab?) {
     private val projector = DeckFeedProjector()
@@ -83,7 +80,12 @@ internal class AssistantHistory(val tab: AgentTab?) {
             state.content.approval == null &&
             (hasEntries || state.content.body.isNotBlank() || state.mode == PresentationMode.Working)
 
-    val lastQuestion by derivedStateOf { entries.indexOfLast { it is DeckFeedItem.UserTurn } }
+    private val lastQuestion by derivedStateOf { entries.indexOfLast { it is DeckFeedItem.UserTurn } }
+    val turnStart by derivedStateOf {
+        var index = lastQuestion
+        while (index > 0 && entries[index - 1] is DeckFeedItem.UserTurn) index--
+        index
+    }
     private var readingQuestion by mutableStateOf<String?>(null)
     val replyAnchor by derivedStateOf {
         val question = lastQuestion
@@ -141,10 +143,12 @@ internal fun AssistantHistoryList(
         LocalOpenUiRevealRegistry provides reveals,
     ) {
         val fillWidth = !pocket || scroll.canScrollBackward || scroll.canScrollForward
-        val question = history.lastQuestion
+        val spacing = 3.dp
+        val inset = 5.dp
+        val question = history.turnStart
         val compact = pocket && question >= 0 && history.replyAnchor != null
         val heights = remember(history, entries.getOrNull(question)?.key) { mutableStateMapOf<String, Int>() }
-        val listModifier = if (fillWidth) modifier.fillMaxWidth() else modifier
+        val listModifier = modifier.fillMaxWidth()
         val bounds = if (compact) {
             val current = entries.subList(question, entries.size)
             val measured = current.all { it.key in heights } && (footer == null || "assistant-status" in heights)
@@ -153,7 +157,7 @@ internal fun AssistantHistoryList(
                 val height = with(LocalDensity.current) {
                     val body = current.sumOf { heights.getValue(it.key) }
                     val status = if (footer == null) 0 else heights.getValue("assistant-status")
-                    (body + status + (count - 1) * 6.dp.roundToPx() + 2 * 5.dp.roundToPx()).toDp()
+                    (body + status + (count - 1) * spacing.roundToPx() + 2 * inset.roundToPx()).toDp()
                 }
                 listModifier.heightIn(max = height)
             } else {
@@ -166,12 +170,19 @@ internal fun AssistantHistoryList(
             state = scroll,
             cacheWindow = remember { LazyLayoutCacheWindow(ahead = 240.dp, behind = 160.dp) },
             modifier = bounds.verticalFadeMask(16f),
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
-            contentPadding = PaddingValues(vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing, Alignment.Bottom),
+            contentPadding = PaddingValues(vertical = inset),
         ) {
             if (tab != null) {
                 items(entries, key = { it.key }, contentType = { it.contentType }) { entry ->
-                    Box(if (pocket) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier) {
+                    val newGroup = when (entry) {
+                        is DeckFeedItem.UserTurn -> entry.topGap
+                        is DeckFeedItem.AssistantBubble -> entry.topGap
+                        is DeckFeedItem.OpenUiCard -> entry.topGap
+                        else -> false
+                    }
+                    val measured = if (pocket) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier
+                    Box(if (newGroup) measured.padding(top = 5.dp) else measured) {
                         AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth)
                     }
                 }
@@ -202,18 +213,27 @@ private fun AssistantHistoryEntry(
     when (entry) {
         is DeckFeedItem.UserTurn -> DeckUserBubble(
             item = entry,
-            fillWidth = fillWidth,
             resolveImageFile = resolveFile,
             onExpandGallery = { _, _ -> onOpenFullDeck() },
             onMessageLongPress = { onOpenFullDeck() },
         )
-        is DeckFeedItem.AssistantBubble -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        is DeckFeedItem.AssistantBubble -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val slots = entry.docFiles.size + entry.renderBlocks.count { it !is DeckRenderBlock.OpenUi }
+            var slot = 0
+            fun nextShape(): RoundedCornerShape {
+                val index = slot++
+                return DeckBubbleShape.shape(
+                    isUser = false,
+                    connectTop = entry.connectTop || index > 0,
+                    connectBottom = entry.connectBottom || index < slots - 1,
+                )
+            }
             for (file in entry.docFiles) {
-                DeckFileAttachmentCard(file, resolveFile)
+                DeckFileAttachmentCard(file, resolveFile, shape = nextShape())
             }
             for (block in entry.renderBlocks) {
                 when (block) {
-                    is DeckRenderBlock.Markdown -> AssistantBubbleSurface(fillWidth) {
+                    is DeckRenderBlock.Markdown -> AssistantBubbleSurface(fillWidth, nextShape()) {
                         val (finished, tail) = remember(block.text) { splitFrozenMarkdownPrefix(block.text) }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             for (part in finished) {
@@ -224,6 +244,7 @@ private fun AssistantHistoryEntry(
                     }
                     is DeckRenderBlock.Images -> DeckImagePeekCarousel(
                         items = block.items,
+                        shape = nextShape(),
                         resolveLocalFile = resolveFile,
                         onOpenGallery = { _, _ -> onOpenFullDeck() },
                     )
@@ -244,7 +265,7 @@ private fun AssistantHistoryEntry(
                     savedStateJson = interaction.snapshot,
                     collapsedSummary = tab.chat.openUiCollapsed[key],
                     approvalMode = runtime.agentHub.approvalMode,
-                    bubbleShape = DeckBubbleShape.shape(false, false, false),
+                    bubbleShape = DeckBubbleShape.shape(false, entry.connectTop, entry.connectBottom),
                     bubbleFill = AssistantCardFill,
                     bubbleBorder = AssistantBorder,
                     onSaveState = { json ->

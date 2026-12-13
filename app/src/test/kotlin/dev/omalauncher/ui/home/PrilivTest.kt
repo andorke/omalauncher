@@ -46,6 +46,17 @@ class PrilivTest {
         }
     }
 
+    @Test fun sideNeckFollowsThePanelOnlyWhileOpen() {
+        assertEquals(0f, PrilivMotion.sideExtension(124f, 1f, 1f), 0.01f)
+        assertEquals(0f, PrilivMotion.sideExtension(480f, 0f, 1f), 0.01f)
+        val medium = PrilivMotion.sideExtension(248f, 1f, 1f)
+        val tall = PrilivMotion.sideExtension(480f, 1f, 1f)
+        assertTrue(medium > 40f && tall > medium * 2f)
+        assertTrue(tall + 58f <= 240f)
+        assertTrue(35f + tall - 24f < 240f - 46f)
+        assertEquals(tall * 1.5f, PrilivMotion.sideExtension(1440f, 0.5f, 3f), 0.01f)
+    }
+
     @Test fun touchBoundsFollowTheExpandingPanelAndReleaseTheOldEdge() {
         val open = IntRectBounds(0, 1518, 1080, 2410)
         val closed = open.copy(top = 2340)
@@ -94,6 +105,17 @@ class PrilivTest {
         assertEquals(5, history.replyAnchor)
         tab.chat.onText("ing")
         assertEquals(5, history.replyAnchor)
+        tab.chat.onDone(null, false)
+        tab.chat.onUserPrompt("third")
+        tab.chat.onUserPrompt("also")
+        assertEquals(6, history.turnStart)
+        val first = history.entries[6] as DeckFeedItem.UserTurn
+        val last = history.entries[7] as DeckFeedItem.UserTurn
+        assertTrue(first.topGap && !first.connectTop && first.connectBottom)
+        assertTrue(!last.topGap && last.connectTop && !last.connectBottom)
+        tab.chat.onText("answer")
+        assertEquals(8, history.replyAnchor)
+        assertEquals(6, history.turnStart)
     }
 
     @Test fun assistantKeepsAllMarkdownBubblesAroundWidgetsThroughCompletion() {
@@ -128,6 +150,12 @@ class PrilivTest {
         assertEquals(partial.last().key, done[3].key)
         assertTrue(partial[1] === done[1])
         assertEquals(listOf("assistant", "assistant-openui", "assistant"), done.takeLast(3).map { it.contentType })
+        val before = done[3] as DeckFeedItem.AssistantBubble
+        val widget = done[4] as DeckFeedItem.OpenUiCard
+        val after = done[5] as DeckFeedItem.AssistantBubble
+        assertTrue(!before.connectTop && before.connectBottom)
+        assertTrue(widget.connectTop && widget.connectBottom)
+        assertTrue(after.connectTop && !after.connectBottom)
         val answers = done.filterIsInstance<DeckFeedItem.AssistantBubble>().flatMap { it.renderBlocks }
         assertEquals(listOf(longAnswer, "**before**", "_after_"), answers.map { (it as DeckRenderBlock.Markdown).text })
         chat.reset()

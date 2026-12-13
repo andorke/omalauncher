@@ -317,6 +317,7 @@ internal class DeckFeedProjector {
         showAllToolGroups: Map<String, Boolean>,
         expandedToolCards: Map<String, Boolean>,
         planExpandedOverrides: Map<String, Boolean>,
+        bubblesOnly: Boolean = false,
     ): DeckFeedSnapshot {
         val messages = state.messages
         val lastMessage = messages.lastOrNull()
@@ -510,6 +511,15 @@ internal class DeckFeedProjector {
             cachedErrorItem = null
         }
 
+        if (bubblesOnly) {
+            out.removeAll { item ->
+                when (item) {
+                    is DeckFeedItem.UserTurn, is DeckFeedItem.OpenUiCard -> false
+                    is DeckFeedItem.AssistantBubble -> item.renderBlocks.isEmpty() && item.docFiles.isEmpty()
+                    else -> true
+                }
+            }
+        }
         linkConsecutiveBubbles(out)
 
         lastCacheHits = hits

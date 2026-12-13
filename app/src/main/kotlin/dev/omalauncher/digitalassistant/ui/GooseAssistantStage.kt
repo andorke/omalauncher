@@ -487,6 +487,14 @@ internal fun GooseAssistantStage(
             label = "pocketWidth",
         )
 
+        fun sideExtension() = PrilivMotion.sideExtension(pocketHeight, phys.pocketSp.value, d)
+
+        fun sideHeadLift() =
+            (GooseLiquidGeometry.SIDE_HEAD_LIFT_DP + phys.pocketSp.value.coerceIn(0f, 1f) * 4f) * d + sideExtension()
+
+        fun sideRootY() = phys.hy + (28f + phys.pocketSp.value.coerceIn(0f, 1f) * 7f) * d +
+            (sideExtension() - 24f * d).coerceAtLeast(0f)
+
         fun sideCenter(): Float {
             val inset = imeBottomPx.toFloat()
             return PrilivMotion.sideCenter(
@@ -896,7 +904,7 @@ internal fun GooseAssistantStage(
             if (!phys.initialized || phys.dragging || phys.flyingToDock || phys.dismissing) return@LaunchedEffect
             snapshotFlow {
                 frameTick
-                if (state.isSideDocked) phys.hy.roundToInt() else 0
+                if (state.isSideDocked) (phys.hy - sideExtension()).roundToInt() else 0
             }.collect { y ->
                 onUpdateSideExclusion(
                     VisTouchPolicy.computeSideExclusionRect(
@@ -1021,6 +1029,12 @@ internal fun GooseAssistantStage(
                                 if (moved >= touchSlopPx) {
                                     startedDrag = true
                                     phys.activeSnapshot = snap
+                                    if (cur.isSideDocked && !phys.flyingToDock) {
+                                        phys.sRoot = PerimeterTrack.wallToPerimeterS(
+                                            snap.originWall, phys.hx, sideRootY(), widthPx, heightPx,
+                                        )
+                                        phys.hy -= sideHeadLift()
+                                    }
                                     phys.dragging = true
                                     phys.flyingToDock = false
                                     phys.dragOutwardProg = 0f
@@ -1312,10 +1326,9 @@ internal fun GooseAssistantStage(
                         val right = cur.dock == DockEdge.Right
                         val dir = if (right) -1f else 1f
                         val opened = phys.pocketSp.value.coerceIn(0f, 1f)
-                        val rise = GooseLiquidGeometry.SIDE_HEAD_LIFT_DP + opened * 4f
                         val root = PerimeterSample(
                             x = if (right) widthPx + 5f * d else -5f * d,
-                            y = phys.hy + (28f + opened * 7f) * d,
+                            y = sideRootY(),
                             nx = dir,
                             ny = 0f,
                             tx = 0f,
@@ -1326,7 +1339,7 @@ internal fun GooseAssistantStage(
                         drawLedWhiteNeckPetr(
                             root = root,
                             headX = phys.hx + shakeX + (opened * 3f * d + nod * 3.5f) * dir,
-                            headY = phys.hy - (rise * d + nod * 2.8f) * dismissScale,
+                            headY = phys.hy - (sideHeadLift() + nod * 2.8f) * dismissScale,
                             cell = cell,
                             dir = dir,
                             timeSec = t,
@@ -1346,7 +1359,7 @@ internal fun GooseAssistantStage(
                             scratch = ledScratch,
                             neckPose = phys.neckMotion.pose,
                         )
-                        drawSideProp(phys.sideProp, dir, phys.hy, d, if (latestReduceMotion) 0f else t, voice, accent)
+                        drawSideProp(phys.sideProp, dir, phys.hy - sideExtension(), d, if (latestReduceMotion) 0f else t, voice, accent)
                     }
                 }
             }
@@ -1359,7 +1372,7 @@ internal fun GooseAssistantStage(
                         .align(if (state.dock == DockEdge.Right) Alignment.TopEnd else Alignment.TopStart)
                         .offset {
                             frameTick
-                            val topPx = (phys.hy - exclH * 0.5f * d).roundToInt()
+                            val topPx = (phys.hy - sideExtension() - exclH * 0.5f * d).roundToInt()
                             IntOffset(0, topPx.coerceIn(0, (heightPx - exclH * d).roundToInt().coerceAtLeast(0)))
                         }
                         .width(exclW.dp)
@@ -1449,7 +1462,7 @@ internal fun GooseAssistantStage(
                                 .align(align)
                                 .offset {
                                     frameTick
-                                    IntOffset(0, (phys.hy - 58f * d).roundToInt())
+                                    IntOffset(0, (phys.hy - sideExtension() - 58f * d).roundToInt())
                                 }
                                 .absolutePadding(left = 4.dp, right = 4.dp)
                                 .widthIn(max = 62.dp)

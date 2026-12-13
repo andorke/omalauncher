@@ -18,6 +18,9 @@ internal object PrilivMotion {
         return KeyboardFrame(-lift, lift.toFloat() / travel)
     }
 
+    fun sideExtension(heightPx: Float, opened: Float, density: Float): Float =
+        (heightPx * 0.5f - 62f * density).coerceAtLeast(0f) * 0.9f * opened.coerceIn(0f, 1f)
+
     fun sideHeightLimit(height: Float, top: Float, bottom: Float, density: Float): Float =
         minOf(480f * density, (height - top - bottom - 16f * density).coerceAtLeast(0f))
 

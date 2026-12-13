@@ -735,9 +735,13 @@ private fun CompactEmptyStage(onQuickSend: (String) -> Unit) {
 }
 
 @Composable
-internal fun AssistantBubbleSurface(fillWidth: Boolean = true, content: @Composable () -> Unit) {
+internal fun AssistantBubbleSurface(
+    fillWidth: Boolean = true,
+    shape: RoundedCornerShape = DeckBubbleShape.shape(isUser = false, connectTop = false, connectBottom = false),
+    content: @Composable () -> Unit,
+) {
     Surface(
-        shape = DeckBubbleShape.shape(isUser = false, connectTop = false, connectBottom = false),
+        shape = shape,
         color = AssistantCardFill,
         border = BorderStroke(1.dp, AssistantBorder),
         modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max),

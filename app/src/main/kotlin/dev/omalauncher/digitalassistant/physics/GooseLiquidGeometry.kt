@@ -1007,8 +1007,9 @@ object GooseLiquidGeometry {
             return arrayOf(p0, p1, p2, PointF2(endX, endY))
         }
         if (inBlackBg && (root.wall == PerimeterWall.Left || root.wall == PerimeterWall.Right)) {
-            val p1 = PointF2(root.x + dx * 0.96f + eMidX, root.y + midLagY)
-            val p2 = PointF2(endX - dir * cell * 3.1f + midLagX, endY - dy * 0.42f + eMidY)
+            val bend = ((-dy - 14f * cell) / 38f).coerceIn(0f, cell) * dir
+            val p1 = PointF2(root.x + dx * 0.96f + eMidX + bend * 6f, root.y + midLagY)
+            val p2 = PointF2(endX - dir * cell * 3.1f + midLagX - bend * 2f, endY - dy * 0.42f + eMidY)
             return arrayOf(p0, p1, p2, PointF2(endX, endY))
         }
         val pushOut = min(dist * 0.52f, (if (inBlackBg) 8.5f else 24f) * cell)
