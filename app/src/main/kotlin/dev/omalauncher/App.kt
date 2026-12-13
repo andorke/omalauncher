@@ -15,6 +15,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         MeshKernels.kernel = NativeMeshKernel
+        dev.omalauncher.voice.AssistantVoice.observeLock(this)
         Palette.refreshSystemConfig(baseContext)
     }
 

@@ -30,6 +30,25 @@ class DigitalAssistantStateTest {
     }
 
     @Test
+    fun wakeReopensExistingConversationAndKeepsAgentWork() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "wake.json")))
+        controller.onSystemActivate()
+        controller.onDockChanged(DockEdge.Right)
+        controller.updateInputText("draft")
+        controller.setAgentThinking(true)
+        controller.onOutsideTouch()
+        controller.onSystemActivate(ActivationTrigger.VoiceWake)
+        with(controller.state.value) {
+            assertEquals(ActivationTrigger.VoiceWake, lastTrigger)
+            assertFalse(sideMinimized)
+            assertEquals("draft", inputText)
+            assertTrue(agentThinking)
+            assertEquals(DockEdge.Right, dock)
+            assertEquals(PresentationMode.Listening, mode)
+        }
+    }
+
+    @Test
     fun outsideTouchKeepsTheSideDraftAndBackgroundWorkUntilReopened() {
         val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "outside.json")))
         controller.onSystemActivate()

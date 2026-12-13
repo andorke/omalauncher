@@ -31,6 +31,11 @@ class SettingsActivity : InstantActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        dev.omalauncher.voice.WakeListening.sync(this)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putStringArrayList(STATE_STACK, ArrayList(stack.map { it.name }))

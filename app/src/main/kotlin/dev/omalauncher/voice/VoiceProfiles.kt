@@ -4,8 +4,10 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import androidx.annotation.StringRes
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractor
 import com.k2fsa.sherpa.onnx.SpeakerEmbeddingExtractorConfig
+import dev.omalauncher.R
 import java.io.*
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -113,6 +115,36 @@ internal object OwnerVoice {
         }
     }
 
+    fun binding() = SHA + "/" + java.util.UUID.randomUUID()
+
+    fun matches(score: Double?) = score != null && score.isFinite() && score in 0.65..1.0
+
+    fun score(context: Context, pcm: FloatArray, binding: String): Double? = runCatching {
+        val profile = checkNotNull(Profile.Speaker.load(context))
+        if (binding.isNotEmpty()) require(binding.startsWith("$SHA/") && binding == profile.word)
+        val frames = pcm.size / 512
+        val voiced = (0 until frames).filter { i ->
+            var sum = 0f
+            for (j in i * 512 until (i + 1) * 512) sum += pcm[j] * pcm[j]
+            sum > 512f * 0.003f * 0.003f
+        }
+        require(voiced.size >= 16)
+        val first = voiced.first() * 512
+        val end = (voiced.last() + 1) * 512
+        require(end - first >= 16000)
+        var lowest = 1.0
+        var start = first
+        while (start < end) {
+            val stop = minOf(end, start + 48000)
+            val cut = pcm.copyOfRange(minOf(start, stop - 16000), stop)
+            val embedding = try { vector(context, cut) } finally { cut.fill(0f) }
+            require(profile.samples.none { ref -> ref.contentEquals(embedding) })
+            lowest = minOf(lowest, compare(profile, embedding))
+            start = stop
+        }
+        lowest
+    }.getOrNull()
+
     fun compare(profile: VoiceProfile, sample: FloatArray) = profile.samples.map { ref ->
         require(ref.size == sample.size)
         ref.indices.sumOf { (ref[it] * sample[it]).toDouble() }
@@ -141,6 +173,7 @@ internal object WakeTemplates {
             ln(max(1e-8f, last * last + older * older - c * last * older))
         }
         val mean = bands.average().toFloat()
+        if (bands.all { it == bands[0] }) return FloatArray(bands.size)
         return normalize(FloatArray(bands.size) { bands[it] - mean })
     }
 
@@ -178,26 +211,55 @@ internal object WakeTemplates {
     }
 }
 
-internal fun trainingSample(context: Context, cancelled: () -> Boolean): FloatArray {
-    val buffer = FloatArray(16000 * 6)
-    var size = 0
-    var quiet = 0
+internal class TrainingError(@StringRes val reason: Int) : Exception()
+
+internal fun trainingSample(
+    kind: Profile,
+    finish: () -> Boolean = { false },
+    onLevel: (Float) -> Unit = {},
+    capture: ((FloatArray) -> Boolean) -> Unit,
+): FloatArray {
+    val calibration = 16
+    val frameSize = 512
+    val levels = FloatArray(250)
+    val buffer = FloatArray(levels.size * frameSize)
+    var threshold = 0f
+    var start = -1
+    var end = 0
     var ticks = 0
-    recordVoice(context, false) { chunk ->
-        if (cancelled()) return@recordVoice false
-        ticks++
-        val sound = chunk.energy() > 0.003f
-        if (sound || size > 0) {
-            if (size + chunk.size > buffer.size) return@recordVoice false
-            chunk.copyInto(buffer, size)
-            size += chunk.size
-            quiet = if (sound) 0 else quiet + 1
+    var manual = false
+    capture { chunk ->
+        val energy = chunk.energy()
+        if (!energy.isFinite()) throw TrainingError(R.string.edge_mic)
+        chunk.copyInto(buffer, ticks * frameSize)
+        levels[ticks++] = energy
+        if (ticks < calibration) return@capture true
+        if (ticks == calibration) {
+            val ambient = levels.copyOf(calibration).sortedArray()[calibration / 4]
+            threshold = (ambient * 2.5f).coerceIn(0.0015f, 0.03f)
+            onLevel(0f)
         }
-        ticks < 250 && quiet < 18
+        if (ticks % 3 == 0) onLevel((energy * 12f).coerceAtMost(1f))
+        val first = if (ticks == calibration) 0 else ticks - 1
+        for (frame in first until ticks) {
+            if (levels[frame] > threshold) {
+                if (start < 0) start = frame
+                end = frame + 1
+            } else if (start >= 0 && end - start < 3) {
+                start = -1
+            }
+        }
+        manual = finish()
+        !manual && ticks < levels.size && (start < 0 || ticks - end < 18)
     }
-    check(!cancelled() && quiet >= 18)
-    val speech = buffer.copyOf(size - quiet * 512)
-    require(speech.size >= 3072 && speech.all { it.isFinite() } && speech.count { abs(it) > 0.99f } < speech.size / 20)
+    if (end == 0) throw TrainingError(R.string.edge_silent)
+    val minimum = if (kind == Profile.Wake) 6 else 32
+    val maximum = if (kind == Profile.Wake) 80 else 187
+    if (start < 0 || end - start < minimum) throw TrainingError(R.string.edge_short)
+    if ((!manual && ticks - end < 18) || end - start > maximum) throw TrainingError(R.string.edge_noise)
+    val speech = buffer.copyOfRange(start * frameSize, end * frameSize)
+    if (speech.count { abs(it) > 0.99f } >= speech.size / 20) throw TrainingError(R.string.edge_loud)
+    if (kind == Profile.Speaker && speech.energy() <= 0.002f) throw TrainingError(R.string.edge_silent)
     return speech
 }
 

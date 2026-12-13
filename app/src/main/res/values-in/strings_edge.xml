@@ -12,4 +12,19 @@
     <string name="edge_profile">Hanya perbandingan suara</string>
     <string name="edge_test">Tes tanpa tindakan</string>
     <string name="edge_background">Dengarkan di atas aplikasi lain</string>
+    <string name="edge_word_hint">Ketuk sekali dan ucapkan satu kata, misalnya “Oma”. Ulangi 6 kali dengan suara biasa dan 4 kali berbisik.</string>
+    <string name="edge_phrase_hint">Rekam 3 kalimat satu per satu. Bicara selama 2–3 detik, misalnya “Hari ini cuacanya cerah”.</string>
+    <string name="edge_repeat">Ucapkan lagi kata pemicu untuk memeriksa dan menyimpannya.</string>
+    <string name="edge_live">Bicara sekarang. Lalu diam sebentar selama satu detik atau ketuk Selesai.</string>
+    <string name="edge_finish">Selesai</string>
+    <string name="edge_checking">Memeriksa rekaman…</string>
+    <string name="edge_mic">Mikrofon tidak tersedia. Hentikan rekaman lain dan coba lagi.</string>
+    <string name="edge_silent">Suara tidak terdengar. Dekatkan mikrofon.</string>
+    <string name="edge_short">Terlalu singkat. Ucapkan kata atau kalimat sampai selesai.</string>
+    <string name="edge_noise">Jeda tidak terdeteksi. Cari tempat tenang atau ketuk Selesai setelah bicara.</string>
+    <string name="edge_loud">Suara terdistorsi. Jauhkan mikrofon sedikit.</string>
+    <string name="edge_one_word">Satu kata tidak dikenali. Ucapkan kata pemicu saja.</string>
+    <string name="edge_mismatch">Kata pemicu tidak cocok. Ulangi kata yang sama.</string>
+    <string name="edge_model">Model suara bermasalah. Periksa model dan coba lagi.</string>
+    <string name="edge_storage">Gagal membaca atau menyimpan profil suara.</string>
 </resources>

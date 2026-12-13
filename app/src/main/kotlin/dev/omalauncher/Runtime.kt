@@ -301,7 +301,8 @@ class Runtime(
     private var activeVoiceActivity = WeakReference<VoiceActivity>(null)
 
     @Volatile
-    private var mainDeviceControlActive = false
+    internal var mainDeviceControlActive = false
+        private set
 
     @MainThread
     fun attachVoiceActivity(activity: VoiceActivity) {
@@ -355,6 +356,7 @@ class Runtime(
                     scope.launch(Dispatchers.Main.immediate) {
                         mainDeviceControlActive = false
                         if (voiceSession.isInitialized()) voice.resumeSttAfterDeviceControl()
+                        dev.omalauncher.voice.WakeListening.sync(context)
                     }
                 },
                 onAllVirtualSessionsStoppedByUser = {

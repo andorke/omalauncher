@@ -12,4 +12,19 @@
     <string name="edge_profile">مقارنة الصوت فقط</string>
     <string name="edge_test">اختبار بلا إجراءات</string>
     <string name="edge_background">الاستماع فوق التطبيقات الأخرى</string>
+    <string name="edge_word_hint">اضغط مرة وقل كلمة واحدة مثل «أوما». كررها ٦ مرات بصوت عادي و٤ مرات همسًا.</string>
+    <string name="edge_phrase_hint">سجّل ٣ جمل منفصلة. تحدث لثانيتين أو ثلاث، مثل «الجو جميل اليوم».</string>
+    <string name="edge_repeat">كرر كلمة التنبيه للتحقق منها وحفظها.</string>
+    <string name="edge_live">تحدث الآن، ثم اصمت لثانية أو اضغط على «تم».</string>
+    <string name="edge_finish">تم</string>
+    <string name="edge_checking">جارٍ فحص التسجيل…</string>
+    <string name="edge_mic">الميكروفون غير متاح. أوقف أي تسجيل آخر وحاول مجددًا.</string>
+    <string name="edge_silent">صوتك غير مسموع. اقترب من الميكروفون.</string>
+    <string name="edge_short">التسجيل قصير جدًا. قل الكلمة أو الجملة كاملة.</string>
+    <string name="edge_noise">لم نرصد توقفًا. انتقل إلى مكان هادئ أو اضغط على «تم» بعد الكلام.</string>
+    <string name="edge_loud">الصوت مشوش. ابتعد قليلًا عن الميكروفون.</string>
+    <string name="edge_one_word">تعذّر تمييز كلمة واحدة. قل كلمة التنبيه فقط.</string>
+    <string name="edge_mismatch">كلمة التنبيه غير مطابقة. كرر الكلمة نفسها.</string>
+    <string name="edge_model">خطأ في نموذج الصوت. تحقق من النموذج وحاول مجددًا.</string>
+    <string name="edge_storage">تعذّرت قراءة الملف الصوتي الشخصي أو حفظه.</string>
 </resources>

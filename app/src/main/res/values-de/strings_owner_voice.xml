@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">stimme auf dem startbildschirm</string>
+    <string name="edge_engines">spracherkennung und ausgabe</string>
+    <string name="edge_auto">automatisch</string>
+    <string name="edge_listen">erkennung</string>
+    <string name="edge_speak">vorlesen</string>
+    <string name="edge_owner">nur eigentümer</string>
+    <string name="edge_scope">stimme prüfen in</string>
+    <string name="edge_all">überall</string>
+    <string name="edge_home">nur auf dem startbildschirm</string>
+    <string name="edge_area">auf das aktivierungswort hören</string>
+    <string name="edge_locked">auch bei sperre</string>
+    <string name="edge_unlock">entsperre das handy und wiederhole den befehl</string>
+    <string name="edge_owner_retry">stimme nicht bestätigt. wiederhole den ganzen befehl.</string>
+    <string name="edge_owner_required">registriere deine stimme und wähle GigaAM</string>
+    <string name="edge_need_asr">wähle GigaAM und installiere das modell</string>
+    <string name="edge_no_background">hintergrundmodus nicht verfügbar</string>
+    <string name="edge_verify">sag einen anderen satz zum prüfen und speichern</string>
+    <string name="edge_risk">eine aufnahme kann die prüfung täuschen. ausgenommene modi akzeptieren andere stimmen.</string>
+    <string name="edge_remove">modell für assistent und startbildschirm löschen?</string>
+    <string name="edge_wake_on">warte auf das aktivierungswort</string>
+    <string name="edge_wake_start">zuhören</string>
+    <string name="edge_idle">pausiert</string>
+    <string name="edge_prompt">sag die angezeigten zahlen</string>
+    <string name="edge_credential">richte zuerst eine displaysperre ein</string>
+    <string name="edge_access">dialog per stimme öffnen</string>
+</resources>

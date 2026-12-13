@@ -1,0 +1,31 @@
+<resources>
+    <string name="edge_home_voice">Home screen voice</string>
+    <string name="edge_engines">Speech recognition and playback</string>
+    <string name="edge_auto">Automatic</string>
+    <string name="edge_listen">Recognition</string>
+    <string name="edge_speak">Read aloud</string>
+    <string name="edge_owner">Owner only</string>
+    <string name="edge_scope">Check voice in</string>
+    <string name="edge_all">Everywhere</string>
+    <string name="edge_home">Home only</string>
+    <string name="edge_area">Listen for the wake word</string>
+    <string name="edge_locked">Also when locked</string>
+    <string name="edge_unlock">Unlock the phone and repeat the command</string>
+    <string name="edge_owner_retry">Voice not verified. Repeat the full command.</string>
+    <string name="edge_owner_required">Register your voice and select GigaAM</string>
+    <string name="edge_need_asr">Select GigaAM and install the model</string>
+    <string name="edge_no_background">Background listening is unavailable</string>
+    <string name="edge_verify">Say a different sentence to verify and save</string>
+    <string name="edge_risk">A recording can fool voice matching. Excluded modes accept other voices.</string>
+    <string name="edge_remove">Remove the model from both the assistant and home screen?</string>
+    <string name="edge_wake_on">Listening for the wake word</string>
+    <string name="edge_wake_start">Start listening</string>
+    <string name="edge_idle">Paused</string>
+    <string name="edge_prompt">Say the displayed numbers</string>
+    <string name="edge_credential">Set up a device screen lock first</string>
+    <string name="edge_android" translatable="false">Android</string>
+    <string name="edge_parakeet" translatable="false">Parakeet</string>
+    <string name="edge_supertonic" translatable="false">Supertonic</string>
+    <string name="edge_with_voice" translatable="false">%1$s + Voice Mode</string>
+    <string name="edge_access">Open conversation by voice</string>
+</resources>

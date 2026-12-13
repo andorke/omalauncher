@@ -95,7 +95,7 @@
     <string name="deck_limits_tokens">%1$s ток.</string>
     <string name="deck_action_copy">Копировать</string>
     <string name="deck_action_speak">Озвучить</string>
-    <string name="deck_action_stop_speak">Остановить озвучку</string>
+    <string name="deck_action_stop_speak">Прекратить озвучку</string>
     <string name="deck_action_retry">Повторить</string>
     <string name="deck_action_resend">Отправить снова</string>
     <string name="deck_error_dismiss">Закрыть</string>

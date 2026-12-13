@@ -1,9 +1,84 @@
 package dev.omalauncher.voice
 
+import dev.omalauncher.R
 import org.junit.Assert.*
 import org.junit.Test
 
 class EdgeVoiceTest {
+    private fun sample(kind: Profile, vararg parts: Pair<Int, Float>): FloatArray =
+        trainingSample(kind) { accept ->
+            for ((count, amplitude) in parts) {
+                val chunk = FloatArray(512) { if (it % 2 == 0) amplitude else -amplitude }
+                repeat(count) { if (!accept(chunk)) return@trainingSample }
+            }
+        }
+
+    @Test fun playbackBreaksOnceForNewSpeechButIgnoresItsOwnWords() {
+        val audio = Readout(reply = true)
+        audio.append("Сейчас в Москве")
+        audio.append("хорошая погода.")
+        val gate = BargeIn(audio)
+        assertFalse(gate.accept("в Москве", false))
+        assertFalse(gate.accept("Хорошая погода!", true))
+        assertFalse(gate.accept("...", false))
+        assertFalse(gate.accept("А", false))
+        assertTrue(gate.accept("А завтра", false))
+        assertFalse(gate.accept("А завтра какая погода?", true))
+        assertTrue(gate.interrupted)
+        assertTrue(stopReadingOnly("Стоп!"))
+        assertTrue(stopReadingOnly("прекрати озвучку"))
+        assertFalse(stopReadingOnly("Стоп, лучше скажи про завтра"))
+        assertFalse(stopReadingOnly("стопка книг"))
+    }
+
+    @Test fun longTtsSilenceIsBoundedAcrossBuffersWithoutClippingSoftSpeech() {
+        val limiter = SpeechPauses(1000)
+        val head = floatArrayOf(0.1f, 0.003f) + FloatArray(110)
+        assertArrayEquals(head, limiter.trim(head.copyOf()), 0f)
+        val tail = limiter.trim(FloatArray(400) + floatArrayOf(-0.02f, 0.002f) + FloatArray(60))
+        assertArrayEquals(FloatArray(70) + floatArrayOf(-0.02f, 0.002f) + FloatArray(60), tail, 0f)
+    }
+
+    @Test fun tapThenPauseDoesNotFinishBeforeTheFirstWord() {
+        val pcm = sample(Profile.Wake, 1 to 0.06f, 35 to 0f, 15 to 0.04f, 24 to 0f)
+        assertEquals(15 * 512, pcm.size)
+    }
+
+    @Test fun aWordStartingDuringMicrophoneSetupKeepsItsFirstSyllable() {
+        val pcm = sample(Profile.Wake, 6 to 0f, 1 to 0.08f, 14 to 0.04f, 24 to 0f)
+        assertEquals(15 * 512, pcm.size)
+        assertEquals(0.08f, pcm.first())
+    }
+
+    @Test fun speakerPhraseCanFinishAboveTheOldSilenceThreshold() {
+        val pcm = sample(Profile.Speaker, 32 to 0.005f, 64 to 0.05f, 200 to 0.005f)
+        assertEquals(64 * 512, pcm.size)
+    }
+
+    @Test fun silentFramesInsideTheWordDoNotInvalidateItsTemplate() {
+        val pcm = sample(Profile.Wake, 32 to 0f, 9 to 0.04f, 3 to 0f, 9 to 0.05f, 24 to 0f)
+        assertTrue(WakeTemplates.template(pcm).all { it.isFinite() })
+    }
+
+    @Test fun doneKeepsTheLastSpokenFrameEvenWithoutAPause() {
+        var frames = 0
+        val pcm = trainingSample(Profile.Speaker, finish = { frames == 80 }) { accept ->
+            while (++frames <= 100 && accept(FloatArray(512) { if (frames <= 16) 0f else 0.06f })) Unit
+        }
+        assertEquals(80, frames)
+        assertEquals(64 * 512, pcm.size)
+    }
+
+    @Test fun rejectedRecordingsExplainWhatToChange() {
+        fun reason(vararg parts: Pair<Int, Float>) = assertThrows(TrainingError::class.java) {
+            sample(Profile.Speaker, 32 to 0f, *parts)
+        }.reason
+        assertEquals(R.string.edge_silent, reason(240 to 0f))
+        assertEquals(R.string.edge_short, reason(16 to 0.03f, 20 to 0f))
+        assertEquals(R.string.edge_noise, reason(240 to 0.03f))
+        assertEquals(R.string.edge_loud, reason(64 to 1f, 20 to 0f))
+    }
+
     @Test fun wakePrefixIsRemovedOnceAcrossARealPause() {
         val split = WakeTranscript("ома")
         assertNull(split.accept(0, "Ома.", true))

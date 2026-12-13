@@ -12,4 +12,19 @@
     <string name="edge_profile">Apenas comparação de voz</string>
     <string name="edge_test">Testar sem ações</string>
     <string name="edge_background">Ouvir sobre outros apps</string>
+    <string name="edge_word_hint">Toque uma vez e diga uma palavra, como “Oma”. Repita 6 vezes em voz alta e 4 sussurrando.</string>
+    <string name="edge_phrase_hint">Grave 3 frases, uma por vez. Fale por 2 a 3 segundos, por exemplo “Hoje o dia está bonito”.</string>
+    <string name="edge_repeat">Repita a palavra de ativação para verificar e salvar.</string>
+    <string name="edge_live">Fale agora. Depois faça uma pausa de um segundo ou toque em “Pronto”.</string>
+    <string name="edge_finish">Pronto</string>
+    <string name="edge_checking">Verificando a gravação…</string>
+    <string name="edge_mic">Microfone indisponível. Pare outras gravações e tente de novo.</string>
+    <string name="edge_silent">Não foi possível ouvir sua voz. Aproxime-se do microfone.</string>
+    <string name="edge_short">Muito curto. Diga a palavra ou frase inteira.</string>
+    <string name="edge_noise">Nenhuma pausa detectada. Procure um local silencioso ou toque em “Pronto” depois de falar.</string>
+    <string name="edge_loud">Som distorcido. Afaste-se um pouco do microfone.</string>
+    <string name="edge_one_word">Não foi possível reconhecer uma palavra isolada. Diga apenas a palavra de ativação.</string>
+    <string name="edge_mismatch">A palavra de ativação não corresponde. Repita a mesma palavra.</string>
+    <string name="edge_model">Erro no modelo de voz. Verifique o modelo e tente novamente.</string>
+    <string name="edge_storage">Erro ao ler ou salvar o perfil de voz.</string>
 </resources>

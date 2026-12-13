@@ -84,6 +84,7 @@ fun SettingsScreen(
     onGestures: () -> Unit,
     onPermissions: () -> Unit,
     onDigitalAssistant: () -> Unit,
+    onHomeVoice: () -> Unit,
     onComputers: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -156,6 +157,8 @@ fun SettingsScreen(
                     ),
                     onDigitalAssistant,
                 ),
+                if (dev.omalauncher.voice.EdgeNative.available || dev.omalauncher.voice.AssistantVoice.options(context).protected)
+                    SettingsRow(R.string.edge_home_voice, stringResource(R.string.edge_engines), onHomeVoice) else null,
                 if (notHome) {
                     SettingsRow(R.string.settings_home_app, stringResource(R.string.settings_home_app_subtitle)) {
                         askHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))

@@ -101,22 +101,56 @@ class Speaker(
 
     private val waiting = ArrayDeque<String>()
     private var next = 0
+    private var firstLive = 0
+    internal var readout by mutableStateOf<Readout?>(null)
+        private set
+
+    internal val headphones get() = edgeSpeaking && edge.headphones
+
+    internal val interruptible: Readout?
+        get() = readout?.takeIf {
+            speaking && EdgePrefs.enabled(context, "barge") &&
+                (android.media.audiofx.AcousticEchoCanceler.isAvailable() || words > 0 && headphones)
+        }
+
+    private fun currentUtterance(id: String?) = id?.removePrefix("s")?.toIntOrNull()?.let { it >= firstLive } == true
 
     private var queued = 0
     private val main = Handler(Looper.getMainLooper())
 
-    fun speak(text: String) {
+    internal var deckId by mutableStateOf<Any?>(null)
+        private set
+    private var readingLocale = Locale.getDefault()
+    private var output = OutputEngine.Auto
+
+    fun speak(text: String) = speakWith(text, AssistantVoice.options(context).home)
+
+    internal fun speakWith(text: String, engines: Engines, messageId: Any? = null, reply: Boolean = false) {
         if (text.isBlank()) return
+        val selected = engines.locale(locale)
+        if (speaking && (output != engines.output || selected != readingLocale || deckId != messageId || readout?.reply != reply)) stop()
+        if (!speaking) readout = Readout(reply)
+        readout?.append(text)
+        AssistantVoice.audioStarted(this)
+        readingLocale = selected
+        output = engines.output
+        deckId = messageId
         followPick()
         speaking = true
-        EdgePrefs.tts(context, locale)?.let {
+        engines.tts(context, selected)?.let {
             problem = null
             edgeSpeaking = true
             queued++
             edge.say(it, text, rate)
             return
         }
-        supertonicLanguage()?.let {
+        if (output == OutputEngine.Vits2 || output == OutputEngine.Vits3) {
+            problem = CANT_READ
+            readout = null
+            speaking = false
+            return
+        }
+        if (output == OutputEngine.Auto) supertonicLanguage(selected)?.let {
             problem = null
             queued++
             supertonic.say(text, SupertonicModel.code(it), rate, SupertonicModel.sid(voice) ?: 0)
@@ -131,6 +165,9 @@ class Speaker(
     }
 
     fun stop() {
+        firstLive = next
+        readout = null
+        deckId = null
         edge.stop()
         edgeSpeaking = false
         amplitude = 0f
@@ -155,9 +192,10 @@ class Speaker(
                     failed = true
                     tts = null
                     waiting.clear()
-                    if (supertonicLanguage() == null) {
+                    if (output != OutputEngine.Auto || supertonicLanguage() == null) {
                         problem = NO_ENGINE
                         speaking = false
+                        readout = null
                     }
                     return@TextToSpeech
                 }
@@ -177,10 +215,11 @@ class Speaker(
                             start: Int,
                             end: Int,
                             frame: Int,
-                        ) = main.post { if (speaking) words++ }.let {}
+                        ) = main.post { if (speaking && currentUtterance(id)) words++ }.let {}
 
                         override fun onDone(id: String?) =
                             main.post {
+                                if (!currentUtterance(id)) return@post
                                 problem = null
                                 finished()
                             }.let {}
@@ -188,6 +227,7 @@ class Speaker(
                         @Deprecated("Deprecated in Java")
                         override fun onError(id: String?) =
                             main.post {
+                                if (!currentUtterance(id)) return@post
                                 problem = CANT_READ
                                 finished()
                             }.let {}
@@ -195,7 +235,7 @@ class Speaker(
                         override fun onStop(
                             id: String?,
                             interrupted: Boolean,
-                        ) = main.post(::finished).let {}
+                        ) = main.post { if (currentUtterance(id)) finished() }.let {}
                     },
                 )
                 ready = true
@@ -208,7 +248,11 @@ class Speaker(
 
     private fun finished() {
         queued = (queued - 1).coerceAtLeast(0)
-        if (queued == 0 && waiting.isEmpty()) speaking = false
+        if (queued == 0 && waiting.isEmpty()) {
+            speaking = false
+            readout = null
+            deckId = null
+        }
     }
 
     fun use(
@@ -249,7 +293,7 @@ class Speaker(
 
     private var applied: Triple<Locale, String?, Float>? = null
 
-    private fun apply() {
+    private fun apply(locale: Locale = this.locale) {
         val engine = tts ?: return
         val want = Triple(locale, voice, rate)
         if (want == applied) return
@@ -264,7 +308,7 @@ class Speaker(
     }
 
     private fun say(text: String) {
-        apply()
+        apply(readingLocale)
         queued++
         // Refused (the engine went away): no progress callback comes for it, so it's done now.
         if (tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "s${next++}") != TextToSpeech.SUCCESS) {

@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">Ana ekran sesi</string>
+    <string name="edge_engines">Konuşma tanıma ve seslendirme</string>
+    <string name="edge_auto">Otomatik</string>
+    <string name="edge_listen">Tanıma</string>
+    <string name="edge_speak">Seslendirme</string>
+    <string name="edge_owner">Yalnızca sahibi</string>
+    <string name="edge_scope">Sesi doğrula</string>
+    <string name="edge_all">Her yerde</string>
+    <string name="edge_home">Yalnızca ana ekranda</string>
+    <string name="edge_area">Uyandırma sözcüğünü dinle</string>
+    <string name="edge_locked">Kilitliyken de</string>
+    <string name="edge_unlock">Telefonun kilidini aç ve komutu tekrarla</string>
+    <string name="edge_owner_retry">Ses doğrulanmadı. Komutun tamamını tekrarla.</string>
+    <string name="edge_owner_required">Sesini kaydet ve GigaAM seç</string>
+    <string name="edge_need_asr">GigaAM seç ve modeli yükle</string>
+    <string name="edge_no_background">Arka planda dinleme yok</string>
+    <string name="edge_verify">Doğrulayıp kaydetmek için farklı bir cümle söyle</string>
+    <string name="edge_risk">Kayıt doğrulamayı yanıltabilir. Hariç tutulan modlar başka sesleri kabul eder.</string>
+    <string name="edge_remove">Model asistandan ve ana ekrandan silinsin mi?</string>
+    <string name="edge_wake_on">Uyandırma sözcüğünü dinliyorum</string>
+    <string name="edge_wake_start">Dinlemeye başla</string>
+    <string name="edge_idle">Duraklatıldı</string>
+    <string name="edge_prompt">Ekrandaki sayıları söyle</string>
+    <string name="edge_credential">Önce ekran kilidi ayarla</string>
+    <string name="edge_access">Sesle sohbet aç</string>
+</resources>

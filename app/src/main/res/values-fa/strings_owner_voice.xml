@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">صدای صفحه اصلی</string>
+    <string name="edge_engines">تشخیص و خواندن گفتار</string>
+    <string name="edge_auto">خودکار</string>
+    <string name="edge_listen">تشخیص</string>
+    <string name="edge_speak">خواندن</string>
+    <string name="edge_owner">فقط مالک</string>
+    <string name="edge_scope">بررسی صدا در</string>
+    <string name="edge_all">همه‌جا</string>
+    <string name="edge_home">فقط صفحه اصلی</string>
+    <string name="edge_area">گوش دادن به واژه بیدارباش</string>
+    <string name="edge_locked">هنگام قفل هم فعال باشد</string>
+    <string name="edge_unlock">قفل را باز کرده و فرمان را تکرار کنید</string>
+    <string name="edge_owner_retry">صدا تأیید نشد. کل فرمان را تکرار کنید.</string>
+    <string name="edge_owner_required">صدایتان را ثبت و GigaAM را انتخاب کنید</string>
+    <string name="edge_need_asr">GigaAM را انتخاب و مدل را نصب کنید</string>
+    <string name="edge_no_background">شنیدن در پس‌زمینه در دسترس نیست</string>
+    <string name="edge_verify">برای تأیید و ذخیره جمله دیگری بگویید</string>
+    <string name="edge_risk">ضبط صدا ممکن است تأیید شود. حالت‌های مستثنا صداهای دیگر را می‌پذیرند.</string>
+    <string name="edge_remove">مدل از دستیار و صفحه اصلی حذف شود؟</string>
+    <string name="edge_wake_on">منتظر واژه بیدارباش</string>
+    <string name="edge_wake_start">شروع شنیدن</string>
+    <string name="edge_idle">متوقف</string>
+    <string name="edge_prompt">عددهای نمایش داده شده را بگویید</string>
+    <string name="edge_credential">ابتدا قفل صفحه را تنظیم کنید</string>
+    <string name="edge_access">باز کردن گفتگو با صدا</string>
+</resources>

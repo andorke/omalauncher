@@ -44,7 +44,7 @@ class AssistantController(
                 sideMinimized = false,
                 dismissRequested = false,
                 mode = nextMode,
-                agentThinking = false,
+                agentThinking = cur.agentThinking && cur.visible,
                 inputRequested = nextInput,
                 activationSeq = if (cur.prefs.activationRipple) cur.activationSeq + 1L else cur.activationSeq,
                 lastTrigger = trigger,

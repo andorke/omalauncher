@@ -12,4 +12,19 @@
     <string name="edge_profile">Chỉ so sánh giọng nói</string>
     <string name="edge_test">Thử không thực thi</string>
     <string name="edge_background">Nghe trên ứng dụng khác</string>
+    <string name="edge_word_hint">Nhấn một lần và nói một từ, ví dụ “Oma”. Nói bình thường 6 lần rồi thì thầm 4 lần.</string>
+    <string name="edge_phrase_hint">Ghi âm riêng 3 câu. Mỗi câu dài 2–3 giây, ví dụ “Hôm nay trời rất đẹp”.</string>
+    <string name="edge_repeat">Nói lại từ đánh thức để kiểm tra và lưu.</string>
+    <string name="edge_live">Hãy nói. Sau đó im lặng một giây hoặc nhấn Xong.</string>
+    <string name="edge_finish">Xong</string>
+    <string name="edge_checking">Đang kiểm tra bản ghi…</string>
+    <string name="edge_mic">Không dùng được micrô. Dừng các bản ghi khác và thử lại.</string>
+    <string name="edge_silent">Không nghe thấy giọng nói. Hãy đến gần micrô hơn.</string>
+    <string name="edge_short">Quá ngắn. Hãy nói trọn từ hoặc câu.</string>
+    <string name="edge_noise">Không phát hiện khoảng lặng. Thử ở chỗ yên tĩnh hoặc nhấn Xong khi nói xong.</string>
+    <string name="edge_loud">Âm thanh bị vỡ. Hãy lùi ra xa micrô một chút.</string>
+    <string name="edge_one_word">Không nhận ra một từ riêng lẻ. Chỉ nói từ đánh thức.</string>
+    <string name="edge_mismatch">Từ đánh thức không khớp. Hãy lặp lại đúng từ đó.</string>
+    <string name="edge_model">Lỗi mô hình giọng nói. Kiểm tra mô hình và thử lại.</string>
+    <string name="edge_storage">Không thể đọc hoặc lưu hồ sơ giọng nói.</string>
 </resources>

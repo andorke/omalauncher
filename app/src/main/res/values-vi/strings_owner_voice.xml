@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">Giọng nói màn hình chính</string>
+    <string name="edge_engines">Nhận dạng và đọc</string>
+    <string name="edge_auto">Tự động</string>
+    <string name="edge_listen">Nhận dạng</string>
+    <string name="edge_speak">Đọc to</string>
+    <string name="edge_owner">Chỉ chủ sở hữu</string>
+    <string name="edge_scope">Xác minh giọng nói ở</string>
+    <string name="edge_all">Mọi nơi</string>
+    <string name="edge_home">Chỉ màn hình chính</string>
+    <string name="edge_area">Nghe từ đánh thức</string>
+    <string name="edge_locked">Cả khi khóa</string>
+    <string name="edge_unlock">Mở khóa và lặp lại lệnh</string>
+    <string name="edge_owner_retry">Không xác minh được giọng. Hãy lặp lại toàn bộ lệnh.</string>
+    <string name="edge_owner_required">Đăng ký giọng và chọn GigaAM</string>
+    <string name="edge_need_asr">Chọn GigaAM và cài mô hình</string>
+    <string name="edge_no_background">Không thể nghe trong nền</string>
+    <string name="edge_verify">Nói một câu khác để xác minh và lưu</string>
+    <string name="edge_risk">Bản ghi có thể vượt qua xác minh. Chế độ bị loại trừ nhận cả giọng khác.</string>
+    <string name="edge_remove">Xóa mô hình khỏi trợ lý và màn hình chính?</string>
+    <string name="edge_wake_on">Đang nghe từ đánh thức</string>
+    <string name="edge_wake_start">Bắt đầu nghe</string>
+    <string name="edge_idle">Đã tạm dừng</string>
+    <string name="edge_prompt">Đọc các số trên màn hình</string>
+    <string name="edge_credential">Hãy thiết lập khóa màn hình</string>
+    <string name="edge_access">Mở hội thoại bằng giọng nói</string>
+</resources>

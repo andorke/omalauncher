@@ -1,6 +1,6 @@
 <resources>
     <string name="edge_commands">Быстрые команды без сети</string>
-    <string name="edge_barge">Перебивать ответ в Voice</string>
+    <string name="edge_barge">Перебивать озвучку голосом</string>
     <string name="edge_manual">Подтверждать действия вручную</string>
     <string name="edge_filter">Шумоподавление</string>
     <string name="edge_import_zip">Загрузить ZIP</string>
@@ -12,4 +12,19 @@
     <string name="edge_profile">Только сравнение голоса</string>
     <string name="edge_test">Проверить без действий</string>
     <string name="edge_background">Слушать поверх приложений</string>
+    <string name="edge_word_hint">Нажми один раз и скажи одно слово, например «Ома». Запиши его 6 раз вслух и 4 раза шёпотом.</string>
+    <string name="edge_phrase_hint">Запиши 3 фразы по одной. Говори 2–3 секунды, например «Сегодня хорошая погода».</string>
+    <string name="edge_repeat">Повтори позывной ещё раз для проверки и сохранения.</string>
+    <string name="edge_live">Говори. Затем помолчи секунду или нажми «Готово».</string>
+    <string name="edge_finish">Готово</string>
+    <string name="edge_checking">Проверяю запись…</string>
+    <string name="edge_mic">Микрофон недоступен. Останови другие записи и попробуй снова.</string>
+    <string name="edge_silent">Голоса не слышно. Поднеси телефон ближе.</string>
+    <string name="edge_short">Слишком коротко. Скажи слово или фразу целиком.</string>
+    <string name="edge_noise">Не слышно паузы. Попробуй в тишине или нажми «Готово» после фразы.</string>
+    <string name="edge_loud">Звук перегружен. Отодвинь телефон чуть дальше.</string>
+    <string name="edge_one_word">Не распознал одно слово. Скажи только позывной.</string>
+    <string name="edge_mismatch">Позывной не совпал. Повтори то же слово.</string>
+    <string name="edge_model">Ошибка голосовой модели. Проверь модель и повтори запись.</string>
+    <string name="edge_storage">Ошибка чтения или сохранения голосового профиля.</string>
 </resources>

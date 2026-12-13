@@ -31,7 +31,21 @@ import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.state.ActivationTrigger
 import dev.omalauncher.digitalassistant.ui.GooseAssistantStage
 import dev.omalauncher.system.hasPermission
-import dev.omalauncher.voice.Speech
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.Palette
+import dev.omalauncher.voice.WakeHandoff
+import dev.omalauncher.voice.WakeListening
+import dev.omalauncher.voice.voiceUnlocked
 
 internal class OmalauncherVoiceInteractionSession(
     context: Context,
@@ -50,6 +64,8 @@ internal class OmalauncherVoiceInteractionSession(
     private var launchSeq = 0L
     private var screenOffRegistered = false
     private var stopWatchingActivities: (() -> Unit)? = null
+    private val wakeReceiver: (WakeHandoff) -> Unit = { handleWake(it, false) }
+    private var wakeOnly = false
 
     init {
         setTheme(R.style.Theme_Omalauncher_AssistantWindow)
@@ -98,7 +114,34 @@ internal class OmalauncherVoiceInteractionSession(
 
         decor?.viewTreeObserver?.addOnWindowFocusChangeListener { host.requestLayout() }
         return host.createView(decorView = decor) {
-            GooseAssistantStage(
+            val state = controller.state.collectAsState().value
+            if (activeBridge.locked && !state.sideMinimized) {
+                Box(Modifier.fillMaxSize().onSizeChanged { touchRegion.expandFullScreen(it.width, it.height, false) }
+                    .clickable { hide() }, contentAlignment = Alignment.BottomCenter) {
+                    Column(Modifier.fillMaxWidth().background(Palette.surface).navigationBarsPadding().padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val hint = when {
+                            activeBridge.prompt.isNotEmpty() -> stringResource(R.string.edge_prompt) + " · " + activeBridge.prompt
+                            activeBridge.isListening -> stringResource(R.string.edge_live)
+                            else -> activeBridge.denial ?: stringResource(R.string.edge_owner)
+                        }
+                        BasicText(hint, style = Mono.copy(color = Palette.foreground))
+                        if (!activeBridge.isListening) {
+                            BasicText(stringResource(R.string.edge_wake_start), Modifier.clickable { activeBridge.startVoiceCapture() }.padding(10.dp),
+                                style = Mono.copy(color = Palette.accent))
+                            BasicText(stringResource(R.string.edge_access), Modifier.clickable { activeBridge.requestManual() }.padding(10.dp),
+                                style = Mono.copy(color = Palette.accent))
+                        }
+                    }
+                }
+            } else {
+                androidx.compose.runtime.LaunchedEffect(state.sideMinimized, state.dismissRequested) {
+                    if (state.sideMinimized || state.dismissRequested) {
+                        activeBridge.stopListening()
+                        activeBridge.revoke()
+                    }
+                }
+                GooseAssistantStage(
                 controller = controller,
                 runtime = runtime,
                 touchRegion = touchRegion,
@@ -118,13 +161,19 @@ internal class OmalauncherVoiceInteractionSession(
                 onOpenFullDeck = activeBridge::openFullAgentDeck,
                 onOpenSettings = activeBridge::openAssistantOrAgentSettings,
                 onDismissOverlay = { hide() },
-            )
+                )
+            }
         }
     }
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
         val isRecapture = args?.getBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, false) == true
+        if (!isRecapture && bridge?.isListening != true && args?.containsKey(WakeListening.EXTRA) != true) bridge?.revoke()
+        if (!context.voiceUnlocked() || bridge?.locked == true) {
+            screenContext.clear()
+            return
+        }
         if (!isRecapture) {
             closing = false
             launchSeq++
@@ -139,6 +188,14 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        val id = args?.getLong(WakeListening.EXTRA, 0L) ?: 0L
+        val request = WakeListening.pending
+        if (!context.voiceUnlocked() || id != 0L && (request?.id != id || !request.current())) {
+            if (!context.voiceUnlocked()) android.widget.Toast.makeText(context, R.string.edge_unlock, android.widget.Toast.LENGTH_LONG).show()
+            if (!windowShown) hide()
+            return
+        }
+        val fresh = !windowShown
         configureHostWindow()
         val isRecapture = args?.getBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, false) == true
         windowShown = true
@@ -149,14 +206,36 @@ internal class OmalauncherVoiceInteractionSession(
         composeHost?.onShow()
         bridge?.attach()
 
-        if (!isRecapture) {
+        WakeListening.visible = wakeReceiver
+        if (id != 0L && request != null) {
+            handleWake(request, fresh)
+        } else if (!isRecapture && bridge?.isListening != true) {
+            wakeOnly = false
             val micGranted = context.hasPermission(Manifest.permission.RECORD_AUDIO)
             controller.onSystemActivate(
                 trigger = ActivationTrigger.SystemAssist,
                 micAvailable = micGranted,
             )
-            if (micGranted) {
+            if (micGranted || bridge?.locked == true) {
                 bridge?.startVoiceCapture()
+            }
+        }
+        composeHost?.requestLayout()
+    }
+
+    private fun handleWake(request: WakeHandoff, fresh: Boolean) {
+        val active = bridge
+        if (active == null || closing || !windowShown || !request.current()) {
+            request.cancel()
+            WakeListening.consumed(request)
+            return
+        }
+        val previous = controller.state.value
+        wakeOnly = fresh
+        controller.onSystemActivate(ActivationTrigger.VoiceWake, true)
+        active.fromWake(request) {
+            if (windowShown && !closing) {
+                if (wakeOnly) hide() else if (previous.sideMinimized) controller.onOutsideTouch()
             }
         }
         composeHost?.requestLayout()
@@ -164,7 +243,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHandleAssist(state: AssistState) {
         super.onHandleAssist(state)
-        if (!controller.state.value.prefs.attachScreenContext) return
+        if (bridge?.acceptsContext != true || !controller.state.value.prefs.attachScreenContext) return
         val pkg = state.assistData?.getString("package") ?: state.assistStructure?.activityComponent?.packageName
         val title = state.assistStructure?.takeIf { it.windowNodeCount > 0 }?.getWindowNodeAt(0)?.title?.toString()
         val webUri = state.assistContent?.webUri?.toString()
@@ -179,7 +258,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         super.onHandleScreenshot(screenshot)
-        if (!controller.state.value.prefs.attachScreenContext) return
+        if (bridge?.acceptsContext != true || !controller.state.value.prefs.attachScreenContext) return
         screenContext.onScreenshot(screenshot)
     }
 
@@ -206,6 +285,7 @@ internal class OmalauncherVoiceInteractionSession(
         screenContext.clear()
         controller.onSystemNavigation()
         bridge?.stopListening()
+        bridge?.revoke()
         if (state.inputRequested) hideKeyboard()
     }
 
@@ -343,7 +423,9 @@ internal class OmalauncherVoiceInteractionSession(
         touchRegion.clear()
         mainHandler.removeCallbacksAndMessages(null)
         hideKeyboard()
-        Speech.cancelActive()
+        if (WakeListening.visible === wakeReceiver) WakeListening.visible = null
+        bridge?.stopListening()
+        WakeListening.resume()
         runtime.speaker.stop()
         screenContext.clear()
         bridge?.onSessionHidden()

@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">Suara layar utama</string>
+    <string name="edge_engines">Pengenalan dan pembacaan</string>
+    <string name="edge_auto">Otomatis</string>
+    <string name="edge_listen">Pengenalan</string>
+    <string name="edge_speak">Baca nyaring</string>
+    <string name="edge_owner">Hanya pemilik</string>
+    <string name="edge_scope">Verifikasi suara di</string>
+    <string name="edge_all">Di semua tempat</string>
+    <string name="edge_home">Hanya layar utama</string>
+    <string name="edge_area">Dengarkan kata pemicu</string>
+    <string name="edge_locked">Juga saat terkunci</string>
+    <string name="edge_unlock">Buka kunci ponsel dan ulangi perintah</string>
+    <string name="edge_owner_retry">Suara tidak terverifikasi. Ulangi seluruh perintah.</string>
+    <string name="edge_owner_required">Daftarkan suara dan pilih GigaAM</string>
+    <string name="edge_need_asr">Pilih GigaAM dan pasang model</string>
+    <string name="edge_no_background">Mendengarkan di latar tidak tersedia</string>
+    <string name="edge_verify">Ucapkan kalimat lain untuk memverifikasi dan menyimpan</string>
+    <string name="edge_risk">Rekaman bisa lolos verifikasi. Mode yang dikecualikan menerima suara lain.</string>
+    <string name="edge_remove">Hapus model dari asisten dan layar utama?</string>
+    <string name="edge_wake_on">Menunggu kata pemicu</string>
+    <string name="edge_wake_start">Mulai mendengarkan</string>
+    <string name="edge_idle">Dijeda</string>
+    <string name="edge_prompt">Ucapkan angka di layar</string>
+    <string name="edge_credential">Atur kunci layar terlebih dahulu</string>
+    <string name="edge_access">Buka percakapan dengan suara</string>
+</resources>

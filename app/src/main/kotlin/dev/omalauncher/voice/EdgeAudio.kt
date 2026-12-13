@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -25,12 +26,14 @@ internal fun FloatArray.energy() = sqrt(sumOf { (it * it).toDouble() } / size).t
 
 internal fun recordVoice(context: Context, echo: Boolean, block: (FloatArray) -> Boolean) {
     check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-    val source = if (echo) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
+    val speaker = if (echo) (context.applicationContext as dev.omalauncher.App).runtime.speaker else null
+    val needsAec = echo && speaker?.headphones != true
+    val source = if (needsAec) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION
     val mic = AudioRecord(source, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT, 16000 * 4 * 3)
     var aec: AcousticEchoCanceler? = null
     try {
         check(mic.state == AudioRecord.STATE_INITIALIZED)
-        if (echo) {
+        if (needsAec) {
             aec = AcousticEchoCanceler.create(mic.audioSessionId)
             aec?.enabled = true
             check(aec?.enabled == true)
@@ -41,7 +44,8 @@ internal fun recordVoice(context: Context, echo: Boolean, block: (FloatArray) ->
         val samples = FloatArray(512)
         do {
             val count = mic.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
-            check(count == samples.size && (!echo || route == mic.routedDevice?.id))
+            check(count == samples.size && (route == null || route == mic.routedDevice?.id))
+            if (!needsAec && speaker?.speaking == true) check(speaker.headphones)
         } while (block(samples))
     } finally {
         aec?.release()
@@ -54,11 +58,13 @@ internal class EdgeCapture(
     private val dir: File,
     private val collect: Boolean,
     private val enhance: Boolean,
-    private val echo: (() -> Unit)?,
+    private val readout: Readout?,
+    private val onInterrupt: (() -> Unit)?,
     private val compare: Boolean,
     private val onLevel: (Float, Boolean) -> Unit,
     private val onText: (String) -> Unit,
     private val onEnd: (String, String?, Double?) -> Unit,
+    private val record: (Context, Boolean, (FloatArray) -> Boolean) -> Unit = ::recordVoice,
 ) {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var cancelled = false
@@ -70,7 +76,7 @@ internal class EdgeCapture(
         if (cancelled) return@execute
         val result = runCatching { listen() }
         main.post {
-            if (!cancelled) onEnd(result.getOrDefault(""), if (result.isFailure && echo == null) context.getString(R.string.voice_failed) else null, score)
+            if (!cancelled) onEnd(result.getOrDefault(""), if (result.isFailure && readout == null) context.getString(R.string.voice_failed) else null, score)
         }
     }
 
@@ -83,9 +89,10 @@ internal class EdgeCapture(
         var transcript = EdgeTranscript(collect)
         var heard = false
         var quiet = 0
-        var detected = 0
-        val interrupted = java.util.concurrent.atomic.AtomicBoolean(echo == null)
-        val response = if (compare && Profile.Speaker.exists(context)) FloatArray(96000) else null
+        val barge = readout?.let(::BargeIn)
+        val rejected = java.util.concurrent.atomic.AtomicBoolean()
+        val preRoll = ArrayDeque<FloatArray>()
+        val response = if (compare && Profile.Speaker.exists(context)) FloatArray(16000 * 61) else null
         var length = 0
         var frames = 0
         val clean = FloatArray(512)
@@ -93,7 +100,18 @@ internal class EdgeCapture(
             EdgeNative.decoder(dir) { id, text, final ->
                 synchronized(this) {
                     val at = generation
-                    if (cancelled || at != erased.get() || !interrupted.get()) return@decoder
+                    if (cancelled || at != erased.get()) return@decoder
+                    if (barge != null && !barge.interrupted) {
+                        if (!barge.accept(text, final)) {
+                            if (final) rejected.set(true)
+                            return@decoder
+                        }
+                        main.post { if (!cancelled) onInterrupt?.invoke() }
+                    }
+                    if (final && readout?.echoes(text) == true) {
+                        stopping = true
+                        return@decoder
+                    }
                     val update = transcript.accept(id, text, final) ?: return@decoder
                     main.post { if (!cancelled && at == erased.get()) onText(update) }
                     if (transcript.done) stopping = true
@@ -111,24 +129,28 @@ internal class EdgeCapture(
         }
         try {
             (if (enhance) EdgeNative.filter(context) else null).use { filter ->
-                recordVoice(context, echo != null) { chunk ->
-                    if (cancelled || stopping) return@recordVoice false
+                record(context, barge != null) capture@{ chunk ->
+                    if (cancelled || stopping) return@capture false
                     val input = if (filter != null) {
                         filter.process(chunk, clean)
                         clean
                     } else chunk
                     val volume = input.energy()
-                    if (volume >= 0.012f) {
-                        detected++
+                    if (rejected.getAndSet(false)) {
+                        response?.fill(0f, 0, length)
+                        length = 0
+                        heard = false
+                        frames = 0
+                    }
+                    if (barge != null && !heard && volume < 0.004f) {
+                        if (preRoll.size == 10) preRoll.removeFirst()
+                        preRoll.addLast(input.copyOf())
+                        return@capture true
+                    }
+                    if (volume >= (if (barge == null) 0.012f else 0.004f)) {
                         heard = true
                         quiet = 0
-                    } else {
-                        detected = 0
-                        quiet++
-                    }
-                    if (detected >= 5 && interrupted.compareAndSet(false, true)) {
-                        main.post { if (!cancelled) echo?.invoke() }
-                    }
+                    } else quiet++
                     val pause = heard && quiet >= 4
                     val level = (volume * 9f).coerceIn(0f, 1f)
                     main.post { if (!cancelled) onLevel(level, pause) }
@@ -144,6 +166,7 @@ internal class EdgeCapture(
                         quiet = 0
                         frames = 0
                     } else if (!cancelled) {
+                        while (preRoll.isNotEmpty()) buffered.addLast(preRoll.removeFirst())
                         if (response != null && length + input.size <= response.size) {
                             input.copyInto(response, length)
                             length += input.size
@@ -151,9 +174,10 @@ internal class EdgeCapture(
                         if (loading.isDone || buffered.size >= 125) drain().push(input) else buffered.addLast(input.copyOf())
                     }
                     frames++
-                    !cancelled && !stopping && (collect || (heard || frames < 155) && frames < 1900)
+                    !cancelled && !stopping && (barge != null && !barge.interrupted ||
+                        (response == null || frames < 1900) && (collect || (heard || frames < 155) && frames < 1900))
                 }
-                if (!cancelled && !stopping && !heard) return ""
+                if (!cancelled && !heard && decoder == null) return ""
                 if (!cancelled && generation == erased.get()) {
                     if (buffered.isNotEmpty()) drain()
                     if (filter != null && !transcript.done) {
@@ -167,77 +191,151 @@ internal class EdgeCapture(
                 }
             }
             if (!cancelled && response != null && length >= 16000 && transcript.committed.isNotBlank()) {
-                score = runCatching {
-                    val profile = checkNotNull(Profile.Speaker.load(context))
-                    OwnerVoice.compare(profile, OwnerVoice.vector(context, response.copyOf(length)))
-                }.getOrNull()
+                val options = AssistantVoice.options(context)
+                val part = response.copyOf(length)
+                score = try { OwnerVoice.score(context, part, if (options.protected) options.binding else "") }
+                finally { part.fill(0f) }
             }
             return synchronized(this) { if (generation == erased.get()) transcript.committed else "" }
         } finally {
             response?.fill(0f)
             buffered.clear()
-            if (cancelled && decoder == null) {
+            if (decoder == null) {
                 modelThread.execute { runCatching { loading.get().close() } }
             } else {
-                (decoder ?: runCatching { loading.get() }.getOrNull())?.close()
+                decoder?.close()
             }
         }
     }
 }
 
 internal class EdgePlayback(private val level: (Float) -> Unit, private val ended: (Boolean) -> Unit) {
-    private val queue = Executors.newSingleThreadExecutor()
+    private val queue = Executors.newSingleThreadScheduledExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val generation = AtomicInteger()
-    @Volatile private var synth: EdgeSynth? = null
-    @Volatile private var player: AudioTrack? = null
+    @Volatile private var output: Output? = null
+
+    val headphones get() = when (runCatching { output?.track?.routedDevice?.type }.getOrNull()) {
+        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET -> true
+        else -> false
+    }
+
+    private class Output(val id: Int, val dir: File, val speed: Float) {
+        val synth = EdgeNative.synth(dir)
+        private val rate = synth.rate
+        private val pauses = SpeechPauses(rate)
+        var written = 0L
+        var pending = 0
+        var closeLater: java.util.concurrent.ScheduledFuture<*>? = null
+        @Volatile var track: AudioTrack? = null
+        private var closed = false
+
+        fun write(samples: FloatArray, current: () -> Boolean) {
+            val chunk = pauses.trim(samples)
+            if (chunk.isEmpty() || !current()) return
+            val player = track ?: AudioTrack.Builder()
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).build())
+                .setBufferSizeInBytes(if (android.os.Build.VERSION.SDK_INT >= 31) rate * 8 else rate)
+                .build().also {
+                    track = it
+                    if (android.os.Build.VERSION.SDK_INT >= 31) it.setStartThresholdInFrames(rate / 20)
+                    it.playbackParams = it.playbackParams.setSpeed(speed.coerceIn(0.5f, 2f)).setPitch(1f)
+                    it.play()
+                }
+            var offset = 0
+            var lastWrite = SystemClock.elapsedRealtime()
+            while (offset < chunk.size && current()) {
+                val n = player.write(chunk, offset, chunk.size - offset, AudioTrack.WRITE_NON_BLOCKING)
+                check(n >= 0)
+                if (n == 0) {
+                    check(SystemClock.elapsedRealtime() - lastWrite < 5000)
+                    Thread.sleep(8)
+                } else {
+                    lastWrite = SystemClock.elapsedRealtime()
+                    offset += n
+                    written += n
+                }
+            }
+        }
+
+        @Synchronized fun cancel() {
+            if (!closed) runCatching { synth.cancel() }
+        }
+
+        @Synchronized fun close() {
+            if (closed) return
+            closed = true
+            closeLater?.cancel(false)
+            runCatching { track?.release() }
+            runCatching { synth.close() }
+        }
+    }
 
     fun say(dir: File, text: String, speed: Float) {
         val id = generation.get()
         queue.execute {
             if (id != generation.get()) return@execute
-            val result = runCatching {
-                EdgeNative.synth(dir).use { engine ->
-                    synth = engine
-                    if (id != generation.get()) return@use
-                    val track = AudioTrack.Builder()
-                        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                        .setAudioFormat(AudioFormat.Builder().setSampleRate(engine.rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_FLOAT).build())
-                        .setBufferSizeInBytes(engine.rate)
-                        .build()
-                    try {
-                        player = track
-                        var written = 0
-                        track.playbackParams = track.playbackParams.setSpeed(speed.coerceIn(0.5f, 2f)).setPitch(1f)
-                        track.play()
-                        var failed = false
-                        engine.play(text) { samples ->
-                            if (generation.get() == id && !failed) {
-                                val energy = (samples.energy() * 7).coerceAtMost(1f)
-                                main.post { if (id == generation.get()) level(energy) }
-                                val n = runCatching { track.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING) }.getOrDefault(-1)
-                                if (n != samples.size) failed = true else written += n
-                            }
-                        }
-                        check(!failed && written > 0)
-                        val deadline = SystemClock.elapsedRealtime() + 2000
-                        while (generation.get() == id && track.playbackHeadPosition < written && SystemClock.elapsedRealtime() < deadline) Thread.sleep(12)
-                    } finally {
-                        player = null
-                        track.release()
+            val previous = output
+            if (previous != null && (previous.id != id || previous.dir != dir || previous.speed != speed)) release(previous)
+            val audio = output ?: runCatching { Output(id, dir, speed) }.getOrNull()?.also { output = it }
+            if (audio == null) {
+                main.post { if (id == generation.get()) ended(false) }
+                return@execute
+            }
+            if (id != generation.get()) return@execute release(audio)
+            audio.closeLater?.cancel(false)
+            audio.pending++
+            val before = audio.written
+            var failed = false
+            val success = runCatching {
+                audio.synth.play(text) { samples ->
+                    if (id == generation.get() && !failed && samples.isNotEmpty()) {
+                        val energy = (samples.energy() * 7).coerceAtMost(1f)
+                        failed = runCatching { audio.write(samples) { id == generation.get() } }.isFailure
+                        main.post { if (id == generation.get()) level(energy) }
                     }
                 }
-            }
-            synth = null
-            main.post { if (generation.get() == id) ended(result.isSuccess) }
+            }.isSuccess && !failed && audio.written > before
+            if (id != generation.get()) return@execute release(audio)
+            if (!success) release(audio)
+            else drain(audio, audio.written, SystemClock.elapsedRealtime() + 7000)
         }
     }
 
+    private fun drain(audio: Output, end: Long, deadline: Long) {
+        if (output !== audio || audio.id != generation.get()) return
+        val head = (audio.track?.playbackHeadPosition ?: 0).toLong() and 0xffffffffL
+        if (head < end) {
+            if (SystemClock.elapsedRealtime() >= deadline) return release(audio)
+            queue.schedule({ drain(audio, end, deadline) }, 24, java.util.concurrent.TimeUnit.MILLISECONDS)
+            return
+        }
+        audio.pending--
+        main.post { if (generation.get() == audio.id) ended(true) }
+        if (audio.pending == 0) {
+            audio.track?.release()
+            audio.track = null
+            audio.written = 0
+            audio.closeLater = queue.schedule({ release(audio) }, 10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+    }
+
+    private fun release(audio: Output) {
+        if (output !== audio) return
+        output = null
+        audio.close()
+        repeat(audio.pending) { main.post { if (generation.get() == audio.id) ended(false) } }
+    }
+
     fun stop() {
-        generation.incrementAndGet()
-        val active = player
-        runCatching { active?.pause(); active?.flush() }
-        val current = synth ?: return
-        Thread({ runCatching { current.cancel() } }, "edge-cancel").start()
+        val next = generation.incrementAndGet()
+        val active = output ?: return
+        if (active.id == next) return
+        val player = active.track
+        runCatching { player?.pause(); player?.flush() }
+        Thread({ active.cancel() }, "edge-cancel").start()
+        queue.execute { release(active) }
     }
 }

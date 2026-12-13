@@ -1,6 +1,6 @@
 <resources>
     <string name="edge_commands">Offline commands (RU)</string>
-    <string name="edge_barge">Interrupt speech in Voice</string>
+    <string name="edge_barge">Interrupt speech by talking</string>
     <string name="edge_manual">Confirm actions by hand</string>
     <string name="edge_filter">Noise suppression</string>
     <string name="edge_import_zip">Import ZIP</string>
@@ -20,4 +20,19 @@
     <string name="edge_ns" translatable="false">NS</string>
     <string name="edge_progress" translatable="false">%1$s · %2$d/%3$d</string>
     <string name="edge_size" translatable="false">%1$s · %2$s</string>
+    <string name="edge_word_hint">Tap once. Say one word, like “Oma”. Record it 6 times aloud, then whisper it 4 times.</string>
+    <string name="edge_phrase_hint">Record 3 phrases, one at a time. Speak for 2–3 seconds, for example “Today is a sunny day”.</string>
+    <string name="edge_repeat">Say the wake word once more to verify and save it.</string>
+    <string name="edge_live">Speak now. Pause for a second or tap Done.</string>
+    <string name="edge_finish">Done</string>
+    <string name="edge_checking">Checking recording…</string>
+    <string name="edge_mic">Microphone unavailable. Close other recordings and try again.</string>
+    <string name="edge_silent">No clear voice. Move closer to the microphone.</string>
+    <string name="edge_short">Too short. Say the whole word or phrase.</string>
+    <string name="edge_noise">No clear pause. Try a quieter place or tap Done after speaking.</string>
+    <string name="edge_loud">Sound distorted. Move away from the microphone.</string>
+    <string name="edge_one_word">Could not recognize one word. Say only the wake word.</string>
+    <string name="edge_mismatch">Wake word did not match. Repeat the same word.</string>
+    <string name="edge_model">Voice model error. Check the model and retry.</string>
+    <string name="edge_storage">Could not read or save the voice profile.</string>
 </resources>

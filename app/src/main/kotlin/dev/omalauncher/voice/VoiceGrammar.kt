@@ -24,9 +24,25 @@ internal class EdgeTranscript(private val collect: Boolean) {
     }
 }
 
+internal fun matchesChallenge(expected: String, heard: String): Boolean {
+    val ru = listOf("ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять")
+    val en = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+    val digits = heard.lowercase().trim().split(Regex("[\\s.,!?-]+")).filter(String::isNotEmpty).joinToString("") {
+        when {
+            it.all(Char::isDigit) -> it
+            it in ru -> ru.indexOf(it).toString()
+            it in en -> en.indexOf(it).toString()
+            else -> "?"
+        }
+    }
+    return digits.length == 4 && digits == expected.replace(" ", "")
+}
+
 internal class WakeTranscript(private val word: String) {
     private val transcript = EdgeTranscript(true)
     private var waitingForCommand = false
+    @Volatile var activated = false
+        private set
     @Volatile var done = false
         private set
     @Volatile var command: String? = null
@@ -41,6 +57,7 @@ internal class WakeTranscript(private val word: String) {
         val candidate = if (waitingForCommand) {
             if (standalone) null else WakeTemplates.command(content, word) ?: content.takeIf { it.any(Char::isLetterOrDigit) }
         } else WakeTemplates.command(content, word)
+        if (standalone || candidate != null) activated = true
         if (final) {
             if (standalone && !waitingForCommand) {
                 waitingForCommand = true

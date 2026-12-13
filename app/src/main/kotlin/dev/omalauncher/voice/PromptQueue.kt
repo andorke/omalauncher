@@ -13,6 +13,8 @@ data class QueuedPrompt(
     val speakReplies: Boolean = false,
     val queuedAtMs: Long,
     val guarded: Boolean = false,
+    val replyVoice: Engines? = null,
+    val admission: (() -> Boolean)? = null,
 )
 
 enum class QueueDispatch { SendNow, Enqueue }
@@ -26,6 +28,7 @@ internal fun resolveQueueDispatch(
 internal fun encodeQueue(items: List<QueuedPrompt>): String {
     val arr = JSONArray()
     for (item in items) {
+        if (item.admission != null) continue
         val atts = JSONArray()
         for (att in item.attachments) {
             val o = JSONObject().put("id", att.id).put("name", att.displayName).put("size", att.sizeBytes)
@@ -48,6 +51,7 @@ internal fun encodeQueue(items: List<QueuedPrompt>): String {
                 .put("speak", item.speakReplies)
                 .put("attachments", atts)
                 .put("entries", entries)
+        item.replyVoice?.let { o.put("output", it.output.name).put("language", it.language) }
         if (item.guarded) o.put("voiceGuard", 1)
         item.displayText?.let { o.put("display", it) }
         arr.put(o)
@@ -90,6 +94,9 @@ internal fun decodeQueue(json: String): List<QueuedPrompt> {
                 speakReplies = o.optBoolean("speak"),
                 queuedAtMs = o.optLong("at"),
                 guarded = o.has("voiceGuard"),
+                replyVoice = OutputEngine.entries.find { it.name == o.optString("output") }?.let {
+                    Engines(output = it, language = o.optString("language"))
+                },
             )
     }
     return out

@@ -190,6 +190,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        dev.omalauncher.voice.WakeListening.homeVisible(this, true)
         val returningFromAway = away
         away = false
         Palette.refreshSystemConfig(this)
@@ -268,7 +269,7 @@ class MainActivity : ComponentActivity() {
     /** Android sends the lift of keys held as home goes, like Super, elsewhere. */
     override fun onPause() {
         super.onPause()
-        if (!dev.omalauncher.voice.WakeListening.background) dev.omalauncher.voice.WakeListening.stop()
+        dev.omalauncher.voice.WakeListening.homeVisible(this, false)
         overlayClient?.onPause()
         runtime.keyboard.releaseHeld()
         if (runtime.keyboard.imagePicker === imagePicker) runtime.keyboard.imagePicker = null

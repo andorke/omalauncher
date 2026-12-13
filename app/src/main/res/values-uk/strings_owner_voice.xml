@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">Голос на робочому столі</string>
+    <string name="edge_engines">Розпізнавання й озвучення</string>
+    <string name="edge_auto">Авто</string>
+    <string name="edge_listen">Розпізнавання</string>
+    <string name="edge_speak">Озвучення</string>
+    <string name="edge_owner">Лише власник</string>
+    <string name="edge_scope">Де перевіряти голос</string>
+    <string name="edge_all">Усюди</string>
+    <string name="edge_home">Лише на робочому столі</string>
+    <string name="edge_area">Де слухати позивний</string>
+    <string name="edge_locked">Також із заблокованим екраном</string>
+    <string name="edge_unlock">Розблокуй телефон і повтори команду</string>
+    <string name="edge_owner_retry">Голос не підтверджено. Повтори всю команду.</string>
+    <string name="edge_owner_required">Запиши свій голос і вибери GigaAM</string>
+    <string name="edge_need_asr">Вибери GigaAM і встанови модель</string>
+    <string name="edge_no_background">Фонове прослуховування недоступне</string>
+    <string name="edge_verify">Скажи іншу фразу для перевірки й збереження</string>
+    <string name="edge_risk">Запис може обманути перевірку. Виключені режими приймають інші голоси.</string>
+    <string name="edge_remove">Видалити модель з асистента й робочого столу?</string>
+    <string name="edge_wake_on">Слухаю позивний</string>
+    <string name="edge_wake_start">Почати слухати</string>
+    <string name="edge_idle">Призупинено</string>
+    <string name="edge_prompt">Назви числа на екрані</string>
+    <string name="edge_credential">Спершу налаштуй блокування екрана</string>
+    <string name="edge_access">Відкрити діалог голосом</string>
+</resources>

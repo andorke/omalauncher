@@ -12,4 +12,19 @@
     <string name="edge_profile">音声比較のみ</string>
     <string name="edge_test">動作なしでテスト</string>
     <string name="edge_background">他のアプリの上で聴く</string>
+    <string name="edge_word_hint">一度タップして「オマ」などの単語を一つ言います。普通の声で6回、ささやき声で4回繰り返します。</string>
+    <string name="edge_phrase_hint">3つの文を別々に録音します。「今日はいい天気です」など、2～3秒ずつ話してください。</string>
+    <string name="edge_repeat">確認して保存するため、もう一度起動ワードを言ってください。</string>
+    <string name="edge_live">話してください。話し終わったら1秒待つか「完了」をタップします。</string>
+    <string name="edge_finish">完了</string>
+    <string name="edge_checking">録音を確認中…</string>
+    <string name="edge_mic">マイクを使用できません。他の録音を止めて再試行してください。</string>
+    <string name="edge_silent">声が聞こえません。マイクに近づいてください。</string>
+    <string name="edge_short">短すぎます。単語や文を最後まで言ってください。</string>
+    <string name="edge_noise">間を検出できません。静かな場所で試すか、話し終わったら「完了」をタップしてください。</string>
+    <string name="edge_loud">音が割れています。マイクから少し離れてください。</string>
+    <string name="edge_one_word">単語を認識できません。起動ワードだけを言ってください。</string>
+    <string name="edge_mismatch">起動ワードが一致しません。同じ単語を繰り返してください。</string>
+    <string name="edge_model">音声モデルにエラーが発生しました。モデルを確認して再試行してください。</string>
+    <string name="edge_storage">音声プロファイルを読み込めないか保存できません。</string>
 </resources>

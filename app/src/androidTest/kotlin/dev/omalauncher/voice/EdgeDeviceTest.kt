@@ -1,8 +1,14 @@
 package dev.omalauncher.voice
 
+import android.net.Uri
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.activity.compose.setContent
+import androidx.core.content.IntentCompat
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.omalauncher.ui.settings.EdgeArchivePicker
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -15,6 +21,13 @@ import kotlin.concurrent.thread
 class EdgeDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    @Test fun archivePickerStartsInGigaEdgeDownloads() {
+        val intent = EdgeArchivePicker.createIntent(context, arrayOf("application/zip"))
+        val uri = IntentCompat.getParcelableExtra(intent, DocumentsContract.EXTRA_INITIAL_URI, Uri::class.java)
+        assertEquals("com.android.externalstorage.documents", uri?.authority)
+        assertEquals("primary:Download/GigaEdge", DocumentsContract.getDocumentId(requireNotNull(uri)))
+    }
+
     private fun load(pack: EdgePack): File {
         val zip = File(context.filesDir, "edge-${pack.key}.zip")
         assumeTrue(zip.isFile)
@@ -25,6 +38,29 @@ class EdgeDeviceTest {
         return dir
     }
 
+    @Test fun windowAndCommandCanArriveInEitherOrder() {
+        val app = context.applicationContext as dev.omalauncher.App
+        val options = AssistantVoice.options(context)
+        assumeTrue(!options.protected)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val delivered = mutableListOf<String?>()
+            val one = WakeHandoff(1, options, app)
+            assertTrue(one.current())
+            one.finish("one", null)
+            one.attach { delivered.add(it) }
+            one.finish("duplicate", null)
+            one.attach { delivered.add(it) }
+            val two = WakeHandoff(2, options, app)
+            two.attach { delivered.add(it) }
+            two.finish("two", null)
+            val three = WakeHandoff(3, options, app)
+            three.attach { delivered.add(it) }
+            three.cancel()
+            three.finish("late", null)
+            assertEquals(listOf("one", "two", null), delivered)
+        }
+    }
+
     @Test fun backgroundListeningStopsAndDoesNotRestart() {
         assumeTrue(EdgeNative.available && WakeListening.allowed(context))
         assumeTrue(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -33,28 +69,111 @@ class EdgeDeviceTest {
         val prefs = context.getSharedPreferences("edge-voice", android.content.Context.MODE_PRIVATE)
         val saved = prefs.getString("settings", null)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val activity = instrumentation.startActivitySync(android.content.Intent(context, dev.omalauncher.MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-        val stop = android.content.Intent(context, WakeService::class.java)
+        val activity = instrumentation.startActivitySync(android.content.Intent(context, dev.omalauncher.MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as dev.omalauncher.MainActivity
+        val stop = android.content.Intent(context, WakeService::class.java).setAction(WakeService.STOP)
+        val options = context.getSharedPreferences("assistant-voice", android.content.Context.MODE_PRIVATE)
+        val initial = options.getString("settings", null)
+        val initialEnabled = options.getString("wake-enabled", null)
+        assertTrue(dev.omalauncher.digitalassistant.vis.AssistantRoleHelper.isDefaultAssistant(context))
         fun awaitRunning(expected: Boolean) = kotlinx.coroutines.runBlocking {
             kotlinx.coroutines.withTimeout(10000) {
                 androidx.compose.runtime.snapshotFlow { WakeListening.running && WakeListening.background }.first { it == expected }
             }
         }
+        fun toggle(checked: Boolean) {
+            fun tap(node: AccessibilityNodeInfo?): Boolean {
+                if (node == null) return false
+                if (node.isCheckable && node.isChecked == checked && node.isClickable) {
+                    return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+                return (0 until node.childCount).any { tap(node.getChild(it)) }
+            }
+            val automation = instrumentation.uiAutomation
+            val until = SystemClock.uptimeMillis() + 5000
+            while (SystemClock.uptimeMillis() < until) {
+                if (tap(automation.rootInActiveWindow)) return
+                SystemClock.sleep(120)
+            }
+            fail("Wake switch, checked=$checked, window=${automation.rootInActiveWindow?.packageName}")
+        }
         try {
+            instrumentation.runOnMainSync {
+                options.edit().remove("wake-enabled").commit()
+                EdgePrefs.set(context, "asr", true)
+                assertTrue(AssistantVoice.save(context, VoiceOptions(area = WakeArea.Apps)))
+                assertFalse(WakeListening.running || WakeListening.starting)
+            }
             Profile.Wake.save(context, VoiceProfile("ома", List(10) { FloatArray(16 * 10) }))
             instrumentation.runOnMainSync {
-                EdgePrefs.set(context, "asr", true)
-                context.startForegroundService(android.content.Intent(stop).setAction(WakeService.START))
+                activity.setContent { dev.omalauncher.ui.home.WakeMenuRow() }
+                WakeListening.sync(context)
+                WakeListening.sync(context)
             }
             awaitRunning(true)
+            toggle(true)
+            awaitRunning(false)
+            instrumentation.runOnMainSync {
+                assertFalse(AssistantVoice.wakeEnabled(context))
+                WakeListening.sync(context)
+                assertFalse(WakeListening.starting)
+            }
+            toggle(false)
+            awaitRunning(true)
+            assertEquals(WakeArea.Apps, AssistantVoice.options(context).area)
+            assertEquals("ома", Profile.Wake.load(context)?.word)
             instrumentation.runOnMainSync { context.startService(stop) }
             awaitRunning(false)
-            instrumentation.waitForIdleSync()
-            assertFalse(WakeListening.running)
+            instrumentation.runOnMainSync {
+                assertFalse(AssistantVoice.wakeEnabled(context))
+                assertTrue(AssistantVoice.save(context, AssistantVoice.options(context).copy(area = WakeArea.Locked)))
+                WakeListening.sync(context)
+                assertFalse(WakeListening.running || WakeListening.starting)
+                AssistantVoice.setWakeEnabled(context, true)
+            }
+            awaitRunning(true)
+            if (InstrumentationRegistry.getArguments().getString("screenOff") == "true") {
+                val automation = instrumentation.uiAutomation
+                fun shell(command: String) {
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+                }
+                val epoch = AssistantVoice.screenEpoch
+                try {
+                    shell("input keyevent KEYCODE_SLEEP")
+                    val until = SystemClock.uptimeMillis() + 10000
+                    while (AssistantVoice.screenEpoch == epoch && SystemClock.uptimeMillis() < until) SystemClock.sleep(120)
+                    assertTrue(AssistantVoice.screenEpoch > epoch)
+                    SystemClock.sleep(1000)
+                    assertFalse(context.voiceUnlocked())
+                    assertTrue(WakeListening.running && WakeListening.background && !WakeListening.paused)
+                } finally {
+                    shell("input keyevent KEYCODE_WAKEUP")
+                    shell("wm dismiss-keyguard")
+                }
+                val until = SystemClock.uptimeMillis() + 10000
+                while (!context.voiceUnlocked() && SystemClock.uptimeMillis() < until) SystemClock.sleep(120)
+                assertTrue(context.voiceUnlocked())
+                awaitRunning(true)
+            }
+            instrumentation.runOnMainSync {
+                WakeListening.stop()
+                WakeListening.sync(context)
+            }
+            awaitRunning(true)
+            instrumentation.runOnMainSync {
+                assertTrue(AssistantVoice.save(context, AssistantVoice.options(context).copy(area = WakeArea.Home)))
+                WakeListening.homeVisible(context, true)
+                assertTrue(WakeListening.running && !WakeListening.background)
+                WakeListening.homeVisible(context, false)
+                assertFalse(WakeListening.running)
+                WakeListening.homeVisible(context, true)
+                assertTrue(WakeListening.running && !WakeListening.background)
+            }
         } finally {
             instrumentation.runOnMainSync {
                 WakeListening.stop()
                 context.stopService(stop)
+                options.edit().putString("settings", initial).putString("wake-enabled", initialEnabled).commit()
                 activity.finish()
                 prefs.edit().putString("settings", saved).apply()
             }
@@ -150,6 +269,105 @@ class EdgeDeviceTest {
         }
     }
 
+    @Test fun trainingWithBackgroundNoiseReachesBothModels() {
+        assumeTrue(EdgeNative.available && OwnerVoice.files.downloaded(context))
+        val asr = load(EdgePack.Asr)
+        EdgeNative.synth(load(EdgePack.Male)).use { voice ->
+            fun record(kind: Profile, text: String): FloatArray {
+                val audio = mutableListOf<Float>()
+                voice.play(text) { audio.addAll(it.asList()) }
+                val noise = kotlin.random.Random(16)
+                return trainingSample(kind) { accept ->
+                    val samples = audio.size / 3 * 2
+                    for (start in -32 * 512 until samples + 32 * 512 step 512) {
+                        val chunk = FloatArray(512) { i ->
+                            val index = start + i
+                            val value = if (index in 0 until samples) audio[index * 3 / 2] else 0f
+                            value + (noise.nextFloat() - 0.5f) * 0.016f
+                        }
+                        if (!accept(chunk)) break
+                    }
+                }
+            }
+
+            val word = record(Profile.Wake, "Ома")
+            val heard = transcribeSample(asr, word).trim().trimEnd('.', '?', '!', ',')
+            assertTrue("Unexpected wake word: $heard", heard.length in 2..40 && heard.all(Char::isLetter))
+            val template = WakeTemplates.template(word)
+            assertTrue(template.isNotEmpty())
+            val command = record(Profile.Speaker, "Убавь громкость на двадцать процентов")
+            val stream = word + FloatArray(24000) + command + FloatArray(32000)
+            var triggers = 0
+            val result = WakeListening.detect(context, asr, VoiceProfile(heard, List(10) { template }),
+                VoiceOptions(), { true }, true, record = { consume ->
+                    for (i in 0..stream.size - 512 step 512) {
+                        if (!consume(stream.copyOfRange(i, i + 512))) break
+                    }
+                }) { triggers++ }
+            assertEquals(1, triggers)
+            assertFalse(result.first.isNullOrBlank())
+            assertFalse(result.first.orEmpty().startsWith(heard + " ", ignoreCase = true))
+            val phrase = record(Profile.Speaker, "Сегодня хорошая погода")
+            assertTrue(OwnerVoice.vector(context, phrase).isNotEmpty())
+        }
+    }
+
+    @Test fun independentChoicesAndSpeakerFilter() {
+        assumeTrue(EdgeNative.available && OwnerVoice.files.downloaded(context))
+        assumeTrue(Profile.entries.none { it.exists(context) })
+        val prefs = context.getSharedPreferences("assistant-voice", android.content.Context.MODE_PRIVATE)
+        val initial = prefs.getString("settings", null)
+        val assistant = Engines(InputEngine.GigaAM, OutputEngine.Vits3, "ru")
+        val home = Engines(InputEngine.Android, OutputEngine.Vits2, "ru")
+        val instruments = InstrumentationRegistry.getInstrumentation()
+        val ru = java.util.Locale.forLanguageTag("ru")
+        val owner = OwnerVoice.binding()
+        val one = load(EdgePack.Male)
+        val two = load(EdgePack.Third)
+        assertEquals(load(EdgePack.Asr), assistant.asr(context, ru))
+        assertEquals(two, assistant.tts(context, ru))
+        assertNull(home.asr(context, ru))
+        assertEquals(one, home.tts(context, ru))
+        assertNull(home.tts(context, java.util.Locale.ENGLISH))
+        fun synth(voice: EdgeSynth, phrase: String): FloatArray {
+            val audio = mutableListOf<Float>()
+            voice.play(phrase) { audio.addAll(it.asList()) }
+            return FloatArray(audio.size * 16000 / voice.rate) { audio[it * voice.rate / 16000] }
+        }
+        try {
+            instruments.runOnMainSync {
+                assertTrue(AssistantVoice.save(context, VoiceOptions(assistant, home, true, binding = owner)))
+            }
+            val saved = AssistantVoice.options(context)
+            assertEquals(assistant, saved.assistant)
+            assertEquals(home, saved.home)
+            assertEquals(OwnerScope.Everywhere, saved.scope)
+            assertTrue(saved.protected)
+            val check = "Убавь громкость на двадцать процентов"
+            EdgeNative.synth(one).use { voice ->
+                val refs = listOf("Завтра на улице будет тепло", "Найди мне расписание поездов", "Сегодня хорошая погода")
+                    .map { OwnerVoice.vector(context, synth(voice, it)) }
+                Profile.Speaker.save(context, VoiceProfile(owner, refs))
+                val sample = synth(voice, check)
+                assertNull(OwnerVoice.score(context, sample, "stale"))
+                assertNull(OwnerVoice.score(context, FloatArray(24000), owner))
+                assertTrue("new phrase by enrolled voice", OwnerVoice.matches(OwnerVoice.score(context, sample, owner)))
+            }
+            EdgeNative.synth(two).use { voice ->
+                val sample = synth(voice, check)
+                val different = OwnerVoice.score(context, sample, owner)
+                assertNotNull(different)
+                assertFalse("same command by different voice", OwnerVoice.matches(different))
+            }
+            prefs.edit().putString("settings", "{").commit()
+            assertTrue(AssistantVoice.options(context).protected)
+            assertEquals("", AssistantVoice.options(context).binding)
+        } finally {
+            Profile.Speaker.delete(context)
+            prefs.edit().putString("settings", initial).commit()
+        }
+    }
+
     @Test fun isolatedProfiles() {
         assumeTrue(EdgeNative.available && OwnerVoice.files.downloaded(context))
         assumeTrue(Profile.entries.none { it.exists(context) })
@@ -188,6 +406,121 @@ class EdgeDeviceTest {
         Log.i("EdgeDevice", "routeUs=${(SystemClock.elapsedRealtimeNanos() - start) / 30000}")
         for (sample in listOf("пауза", "громкость 40", "шумодав", "не включай шумодав", "открой телегу", "когда будильник", "пауза и позвони", "статус прокси")) {
             assertEquals(VoiceGrammar.parse(sample), VoiceGrammar.parse(sample, native = true))
+        }
+    }
+
+    @Test fun bargeInAfterLongSilenceKeepsTheWholeCommandAndRejectsPlayback() {
+        assumeTrue(EdgeNative.available)
+        val dir = load(EdgePack.Asr)
+        val phrase = "Сделай музыку тише на двадцать процентов."
+        val chunks = mutableListOf<Float>()
+        EdgeNative.synth(load(EdgePack.Male)).use { voice -> voice.play(phrase) { chunks.addAll(it.asList()) } }
+        val samples = FloatArray(chunks.size * 2 / 3) { chunks[it * 3 / 2] }
+        val reference = transcribeSample(dir, samples)
+        assertTrue(reference.isNotBlank())
+        val stream = FloatArray(16000 * 7) + samples + FloatArray(32000)
+        fun capture(reading: Readout): Pair<Int, String> {
+            val done = CountDownLatch(1)
+            var cuts = 0
+            var command = ""
+            val active = EdgeCapture(context, dir, collect = false, enhance = false, readout = reading,
+                onInterrupt = { cuts++ }, compare = false, onLevel = { _, _ -> }, onText = {},
+                onEnd = { text, _, _ -> command = text; done.countDown() },
+                record = { _, echo, consume ->
+                    check(echo)
+                    for (i in 0..stream.size - 512 step 512) {
+                        if (!consume(stream.copyOfRange(i, i + 512))) break
+                    }
+                })
+            active.start()
+            assertTrue(done.await(40, TimeUnit.SECONDS))
+            return cuts to command
+        }
+        val (cuts, heard) = capture(Readout(true).apply { append("Сегодня хорошая погода.") })
+        assertEquals(1, cuts)
+        assertEquals(reference.trim().substringBefore(' '), heard.trim().substringBefore(' '))
+        assertTrue(heard.contains("музык", ignoreCase = true))
+        assertEquals(0 to "", capture(Readout(true).apply { append(phrase); append(reference) }))
+    }
+
+    @Test fun agentDeckStopsCurrentSpeechAndClearsQueuedSpeech() {
+        assumeTrue(EdgeNative.available)
+        load(EdgePack.Third)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val activity = instrumentation.startActivitySync(android.content.Intent(context, dev.omalauncher.MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as dev.omalauncher.MainActivity
+        val runtime = (context.applicationContext as dev.omalauncher.App).runtime
+        val speaker = runtime.speaker
+        val stopped = CountDownLatch(1)
+        try {
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    if (speaker.speaking) dev.omalauncher.ui.home.DeckStopReading {
+                        runtime.voice.stopReading()
+                        stopped.countDown()
+                    }
+                }
+                repeat(2) { speaker.speakWith("Сегодня хорошая погода. ".repeat(4), Engines(output = OutputEngine.Vits3, language = "ru"), reply = true) }
+            }
+            val label = activity.getString(dev.omalauncher.R.string.deck_action_stop_speak)
+            fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString() == label) return node
+                for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }
+                return null
+            }
+            val automation = instrumentation.uiAutomation
+            val until = SystemClock.uptimeMillis() + 12000
+            while (SystemClock.uptimeMillis() < until) {
+                val button = find(automation.rootInActiveWindow)
+                if (button != null && speaker.amplitude > 0) {
+                    var tap: AccessibilityNodeInfo? = button
+                    while (tap != null && !tap.isClickable) tap = tap.parent
+                    assertTrue(tap?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+                    break
+                }
+                SystemClock.sleep(120)
+            }
+            assertTrue(stopped.await(2, TimeUnit.SECONDS))
+            SystemClock.sleep(500)
+            instrumentation.waitForIdleSync()
+            assertFalse(speaker.speaking)
+            assertNull(speaker.readout)
+            assertNull(find(automation.rootInActiveWindow))
+        } finally {
+            instrumentation.runOnMainSync {
+                speaker.stop()
+                activity.finish()
+            }
+        }
+    }
+
+    @Test fun consecutiveSentencesFinishAndStopDropsTheQueue() {
+        assumeTrue(EdgeNative.available)
+        val dir = load(EdgePack.Third)
+        val start = SystemClock.elapsedRealtime()
+        val finished = CountDownLatch(3)
+        val completion = mutableListOf<Long>()
+        val first = java.util.concurrent.atomic.AtomicLong(-1)
+        val playback = EdgePlayback(
+            level = { first.compareAndSet(-1, SystemClock.elapsedRealtime() - start) },
+            ended = { ok ->
+                completion.add(if (ok) SystemClock.elapsedRealtime() - start else -1)
+                finished.countDown()
+            },
+        )
+        try {
+            repeat(3) { playback.say(dir, "Сегодня хорошая погода.", 1f) }
+            assertTrue(finished.await(90, TimeUnit.SECONDS))
+            Log.i("EdgeDevice", "three sentences firstChunkMs=${first.get()} endMs=$completion")
+            assertTrue(first.get() >= 0)
+            assertTrue(completion.all { it > 0 })
+            playback.say(dir, "А это читать уже не нужно.", 1f)
+            playback.stop()
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertEquals(3, completion.size)
+        } finally {
+            playback.stop()
         }
     }
 

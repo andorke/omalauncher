@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">Voz na tela inicial</string>
+    <string name="edge_engines">Reconhecimento e leitura</string>
+    <string name="edge_auto">Automático</string>
+    <string name="edge_listen">Reconhecimento</string>
+    <string name="edge_speak">Leitura</string>
+    <string name="edge_owner">Somente proprietário</string>
+    <string name="edge_scope">Verificar voz em</string>
+    <string name="edge_all">Em todo lugar</string>
+    <string name="edge_home">Só na tela inicial</string>
+    <string name="edge_area">Ouvir palavra de ativação</string>
+    <string name="edge_locked">Mesmo bloqueado</string>
+    <string name="edge_unlock">Desbloqueie o telefone e repita o comando</string>
+    <string name="edge_owner_retry">Voz não verificada. Repita o comando completo.</string>
+    <string name="edge_owner_required">Registre sua voz e escolha GigaAM</string>
+    <string name="edge_need_asr">Escolha GigaAM e instale o modelo</string>
+    <string name="edge_no_background">Escuta em segundo plano indisponível</string>
+    <string name="edge_verify">Diga outra frase para verificar e salvar</string>
+    <string name="edge_risk">Uma gravação pode enganar a verificação. Modos excluídos aceitam outras vozes.</string>
+    <string name="edge_remove">Excluir o modelo do assistente e da tela inicial?</string>
+    <string name="edge_wake_on">Aguardando palavra de ativação</string>
+    <string name="edge_wake_start">Começar a ouvir</string>
+    <string name="edge_idle">Em pausa</string>
+    <string name="edge_prompt">Diga os números exibidos</string>
+    <string name="edge_credential">Configure o bloqueio de tela</string>
+    <string name="edge_access">Abrir conversa por voz</string>
+</resources>

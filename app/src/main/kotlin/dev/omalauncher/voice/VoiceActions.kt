@@ -39,8 +39,8 @@ internal suspend fun QuickAction.runCommand(
     return execute(args)
 }
 
-internal fun Runtime.routeVoice(context: Context, scope: CoroutineScope, text: String): Boolean {
-    if (!EdgePrefs.enabled(context, "commands") || agentHub.activeTab?.approvals?.isNotEmpty() == true) return false
+internal fun Runtime.routeVoice(context: Context, scope: CoroutineScope, text: String, allowed: () -> Boolean = { true }): Boolean {
+    if (!allowed() || !context.voiceUnlocked() || !EdgePrefs.enabled(context, "commands") || agentHub.activeTab?.approvals?.isNotEmpty() == true) return false
     val action = runCatching { VoiceGrammar.parse(text, native = true) }.getOrElse { QuickAction.Invalid } ?: return false
     val apps = if (action is QuickAction.Open) androidApps.apps.map { it.label to it.component.packageName } else emptyList()
     scope.launch {
@@ -48,6 +48,7 @@ internal fun Runtime.routeVoice(context: Context, scope: CoroutineScope, text: S
             val result = withTimeout(4000) {
                 withContext(Dispatchers.IO) {
                     action.runCommand(apps) { args ->
+                        check(context.voiceUnlocked() && allowed())
                         val answer = phoneBridge.executeCommand(args)
                         check(answer is PhoneBridge.Answer.Ok)
                         JSONObject(answer.text.substringAfter('\n', "{}"))

@@ -1,6 +1,6 @@
 <resources>
     <string name="edge_commands">Команди офлайн (RU)</string>
-    <string name="edge_barge">Перебивати відповідь у Voice</string>
+    <string name="edge_barge">Переривати озвучення голосом</string>
     <string name="edge_manual">Підтверджувати дії вручну</string>
     <string name="edge_filter">Заглушення шуму</string>
     <string name="edge_import_zip">Імпортувати ZIP</string>
@@ -12,4 +12,19 @@
     <string name="edge_profile">Лише порівняння голосу</string>
     <string name="edge_test">Перевірити без дій</string>
     <string name="edge_background">Слухати поверх застосунків</string>
+    <string name="edge_word_hint">Натисни один раз і скажи одне слово, наприклад «Ома». Повтори його 6 разів уголос і 4 рази пошепки.</string>
+    <string name="edge_phrase_hint">Запиши 3 фрази по одній. Говори 2–3 секунди, наприклад «Сьогодні гарна погода».</string>
+    <string name="edge_repeat">Повтори позивний для перевірки й збереження.</string>
+    <string name="edge_live">Говори. Потім помовчи секунду або натисни «Готово».</string>
+    <string name="edge_finish">Готово</string>
+    <string name="edge_checking">Перевіряю запис…</string>
+    <string name="edge_mic">Мікрофон недоступний. Зупини інші записи й спробуй знову.</string>
+    <string name="edge_silent">Голосу не чути. Піднеси телефон ближче.</string>
+    <string name="edge_short">Надто коротко. Вимов слово чи фразу повністю.</string>
+    <string name="edge_noise">Не чути паузи. Спробуй у тиші або натисни «Готово» після фрази.</string>
+    <string name="edge_loud">Звук спотворений. Відсунь телефон трохи далі.</string>
+    <string name="edge_one_word">Не вдалося розпізнати одне слово. Скажи лише позивний.</string>
+    <string name="edge_mismatch">Позивний не збігається. Повтори те саме слово.</string>
+    <string name="edge_model">Помилка голосової моделі. Перевір модель і повтори запис.</string>
+    <string name="edge_storage">Помилка читання або збереження голосового профілю.</string>
 </resources>

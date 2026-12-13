@@ -34,10 +34,13 @@ import java.util.Locale
 @MainThread
 class Speech(
     private val context: Context,
-    private val wanted: () -> Locale = { Locale.getDefault() },
+    private val source: VoiceSource = VoiceSource.Other,
+    private val preferred: () -> Locale = { Locale.getDefault() },
 ) {
-    var listening by mutableStateOf(false)
+    private var capturing by mutableStateOf(false)
+    internal var monitoring by mutableStateOf(false)
         private set
+    val listening get() = capturing && !monitoring
 
     private val textState = mutableStateOf("")
 
@@ -93,8 +96,19 @@ class Speech(
 
     private val onDeviceAvailable get() = onDeviceAvailable(context)
 
-    val edgeAvailable get() = EdgePrefs.asr(context, wanted()) != null
-    val available get() = edgeAvailable || fallbackAvailable(context, wanted())
+    private val options get() = AssistantVoice.options(context)
+    private val engines get() = options.engines(source)
+    private var localeAtStart = Locale.getDefault()
+    private fun wanted() = localeAtStart
+    internal var startedWith = VoiceOptions()
+        private set
+    val edgeAvailable get() = engines.asr(context, engines.locale(preferred())) != null
+    val available get() = when {
+        edgeAvailable -> true
+        engines.input == InputEngine.GigaAM -> false
+        engines.input == InputEngine.Android -> onDeviceAvailable || regularService(context) != null || canSpeakNow(context)
+        else -> fallbackAvailable(context, engines.locale(preferred()))
+    }
 
     fun start(
         hold: Boolean,
@@ -103,28 +117,48 @@ class Speech(
         dialogue: Boolean = false,
         interrupt: (() -> Unit)? = null,
         compare: Boolean = false,
+        command: Boolean = true,
         onDone: (String) -> Unit,
     ) {
+        val speaker = if (interrupt != null) (context.applicationContext as dev.omalauncher.App).runtime.speaker else null
+        val readout = speaker?.interruptible
+        if (interrupt != null && (readout?.reply != true || !edgeAvailable || busy())) return
         cancel()
-        WakeListening.stop()
+        WakeListening.pause()
         training?.cancel()
         active?.takeIf { it !== this }?.cancel()
         active = this
         error = null
         comparison = null
-        if (!available) {
-            error = context.getString(R.string.prompt_speech_no_recognizer)
+        startedWith = options
+        val current = startedWith
+        val requireOwner = command && current.checks(source)
+        val attempt = VoiceAttempt(current, source)
+        localeAtStart = current.engines(source).locale(preferred())
+        if (!available || requireOwner && (!edgeAvailable || current.binding.isBlank())) {
+            error = context.getString(if (requireOwner) R.string.edge_owner_required else R.string.prompt_speech_no_recognizer)
+            releaseMic()
+            if (interrupt == null) onDone("")
             return
         }
         held = hold
-        val model = EdgePrefs.asr(context, wanted())
+        val model = current.engines(source).asr(context, wanted())
         this.quietStop = if (model == null) quietStop else null
         this.waitStop = if (model == null) waitStop else null
-        this.onDone = onDone
+        this.onDone = { value ->
+            val allowed = value.isNotBlank() && (!command || source == VoiceSource.Other ||
+                attempt.accept(options, context.voiceUnlocked(), !requireOwner || AssistantVoice.accepts(current, comparison)))
+            if (!allowed && requireOwner) {
+                text = ""
+                if (error == null) error = context.getString(R.string.edge_owner_retry)
+            }
+            onDone(if (allowed) value else "")
+        }
         finished = ""
         partial = ""
         text = ""
-        listening = true
+        monitoring = interrupt != null
+        capturing = true
         retried = false
         heard()
         when {
@@ -132,7 +166,19 @@ class Speech(
                 preparing = true
                 lateinit var capture: EdgeCapture
                 capture = EdgeCapture(
-                    context.applicationContext, model, hold && !dialogue, EdgePrefs.enabled(context, "enhance"), interrupt, compare,
+                    context.applicationContext, model, hold && !dialogue, EdgePrefs.enabled(context, "enhance"),
+                    readout = readout,
+                    onInterrupt = {
+                        if (edge === capture) {
+                            if (speaker?.interruptible !== readout || options != current || !context.voiceUnlocked()) {
+                                cancel()
+                            } else {
+                                monitoring = false
+                                interrupt?.invoke()
+                            }
+                        }
+                    },
+                    compare = compare || requireOwner,
                     onLevel = { volume, pause ->
                         if (edge === capture) {
                             preparing = false
@@ -140,9 +186,11 @@ class Speech(
                             pausing = pause
                         }
                     },
-                    onText = { if (edge === capture) text = it },
+                    onText = { if (edge === capture && !requireOwner) text = it },
                     onEnd = { final, failure, score ->
-                        if (edge === capture) {
+                        if (edge === capture && monitoring) {
+                            cancel()
+                        } else if (edge === capture) {
                             comparison = score
                             error = failure
                             text = final
@@ -153,7 +201,7 @@ class Speech(
                 edge = capture
                 capture.start()
             }
-            ParakeetModel.used(context, wanted()) -> listenWithParakeet()
+            engines.input == InputEngine.Auto && ParakeetModel.used(context, wanted()) -> listenWithParakeet()
             !onDeviceAvailable && regularService(context) == null -> speakNow()
             else -> listen()
         }
@@ -262,8 +310,17 @@ class Speech(
         recognizer?.destroy()
         recognizer = null
         pending = null
-        listening = false
+        capturing = false
+        monitoring = false
         level = 0f
+        releaseMic()
+    }
+
+    private fun releaseMic() {
+        if (active === this) {
+            active = null
+            WakeListening.resume()
+        }
     }
 
     /** Recognizers only know common language-region pairs, so a phone set to English (Germany) needs en-US or en-GB. */
@@ -430,10 +487,12 @@ class Speech(
         recognizer?.destroy()
         recognizer = null
         pending = null
-        listening = false
+        capturing = false
+        monitoring = false
         level = 0f
         val done = onDone
         onDone = null
+        releaseMic()
         // Whisper-based recognizers (Transcribro) hear silence as ". . . .": nothing said.
         done?.invoke(text.trim().takeIf { it.any(Char::isLetterOrDigit) }.orEmpty())
     }
@@ -640,6 +699,13 @@ class Speech(
         private var active: Speech? = null
 
         internal var training: kotlinx.coroutines.Job? = null
+
+        internal fun releaseForLock() {
+            training?.cancel()
+            active?.takeIf { it.source != VoiceSource.Other }?.cancel()
+        }
+
+        internal fun busy() = active?.capturing == true || training?.isActive == true
 
         @MainThread
         fun cancelActive() {

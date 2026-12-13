@@ -11,6 +11,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DigitalAssistantVisTest {
+    @org.junit.Test
+    fun aLockedScreenNeverAdmitsACommandEvenWhenDetectionContinues() {
+        val options = dev.omalauncher.voice.VoiceOptions(area = dev.omalauncher.voice.WakeArea.Locked)
+        assertTrue(options.area.listens(home = false, unlocked = false))
+        val attempt = dev.omalauncher.voice.VoiceAttempt(options, dev.omalauncher.voice.VoiceSource.Assistant)
+        assertFalse(attempt.accept(options, unlocked = false, matched = true))
+        assertFalse(attempt.accept(options, unlocked = true, matched = true))
+    }
     @Test
     fun anUpdateOnlyRefreshesOurSelectedUnboundService() {
         val default = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT

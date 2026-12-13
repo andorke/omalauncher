@@ -9,9 +9,20 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
         activeService = WeakReference(this)
+        dev.omalauncher.voice.WakeListening.sync(this)
+    }
+
+    internal fun requestWake(id: Long): Boolean = runCatching {
+        showSession(Bundle().apply { putLong(dev.omalauncher.voice.WakeListening.EXTRA, id) }, 0)
+        true
+    }.getOrDefault(false)
+
+    override fun onLaunchVoiceAssistFromKeyguard() {
+        android.widget.Toast.makeText(this, dev.omalauncher.R.string.edge_unlock, android.widget.Toast.LENGTH_LONG).show()
     }
 
     override fun onShutdown() {
+        if (activeService.get() === this) dev.omalauncher.voice.WakeListening.stop()
         if (activeService.get() === this) activeService.clear()
         super.onShutdown()
     }

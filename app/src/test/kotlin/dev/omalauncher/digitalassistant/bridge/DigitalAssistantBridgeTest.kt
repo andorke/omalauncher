@@ -16,6 +16,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DigitalAssistantBridgeTest {
+    @org.junit.Test
+    fun screenOffInvalidatesPriorRecognitionEvenAfterUnlock() {
+        val options = dev.omalauncher.voice.VoiceOptions(protected = true)
+        val attempt = dev.omalauncher.voice.VoiceAttempt(options, dev.omalauncher.voice.VoiceSource.Assistant)
+        org.junit.Assert.assertFalse(attempt.accept(options.copy(screenEpoch = options.screenEpoch + 1), true, true))
+    }
     @Test
     fun editingDictationKeepsTheDraftAndOnlyAppendsRecognizedWords() {
         assertEquals("набросок  ", AssistantBridgeMapper.editDictation("набросок  ", " "))

@@ -12,4 +12,19 @@
     <string name="edge_profile">Yalnız ses karşılaştırması</string>
     <string name="edge_test">İşlem yapmadan dene</string>
     <string name="edge_background">Diğer uygulamaların üstünde dinle</string>
+    <string name="edge_word_hint">Bir kez dokun ve “Oma” gibi tek bir kelime söyle. 6 kez normal sesle, 4 kez fısıldayarak tekrarla.</string>
+    <string name="edge_phrase_hint">3 cümleyi ayrı ayrı kaydet. Her seferinde 2–3 saniye konuş, örneğin “Bugün hava çok güzel”.</string>
+    <string name="edge_repeat">Doğrulayıp kaydetmek için uyandırma kelimesini bir kez daha söyle.</string>
+    <string name="edge_live">Şimdi konuş. Sonra bir saniye bekle veya “Bitti”ye dokun.</string>
+    <string name="edge_finish">Bitti</string>
+    <string name="edge_checking">Kayıt kontrol ediliyor…</string>
+    <string name="edge_mic">Mikrofon kullanılamıyor. Diğer kayıtları durdur ve tekrar dene.</string>
+    <string name="edge_silent">Ses duyulmadı. Mikrofona yaklaş.</string>
+    <string name="edge_short">Çok kısa. Kelimeyi veya cümleyi tam söyle.</string>
+    <string name="edge_noise">Duraklama algılanmadı. Sessiz bir yerde dene veya konuşunca “Bitti”ye dokun.</string>
+    <string name="edge_loud">Ses bozuldu. Mikrofondan biraz uzaklaş.</string>
+    <string name="edge_one_word">Tek kelime tanınamadı. Yalnızca uyandırma kelimesini söyle.</string>
+    <string name="edge_mismatch">Uyandırma kelimesi eşleşmedi. Aynı kelimeyi tekrarla.</string>
+    <string name="edge_model">Ses modeli hatası. Modeli kontrol et ve tekrar dene.</string>
+    <string name="edge_storage">Ses profili okunamadı veya kaydedilemedi.</string>
 </resources>

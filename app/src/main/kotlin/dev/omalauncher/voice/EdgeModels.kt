@@ -151,7 +151,7 @@ internal object EdgePrefs {
         return Versioned.read(store(context).getString("settings", null), 1) as? JSONObject ?: JSONObject()
     }
 
-    fun enabled(context: Context, key: String) = EdgeNative.available && data(context).optBoolean(key, false)
+    fun enabled(context: Context, key: String) = EdgeNative.available && data(context).optBoolean(key, key == "barge")
 
     fun set(context: Context, key: String, on: Boolean) {
         val next = data(context).put(key, on)

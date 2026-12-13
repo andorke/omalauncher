@@ -12,4 +12,19 @@
     <string name="edge_profile">Comparaison vocale uniquement</string>
     <string name="edge_test">Tester sans action</string>
     <string name="edge_background">Écouter sur les autres applis</string>
+    <string name="edge_word_hint">Appuyez une fois et dites un mot comme « Oma ». Dites-le 6 fois à voix haute et 4 fois en chuchotant.</string>
+    <string name="edge_phrase_hint">Enregistrez 3 phrases séparément. Parlez 2 à 3 secondes, par exemple « Il fait beau aujourd’hui ».</string>
+    <string name="edge_repeat">Répétez le mot clé pour le vérifier et l’enregistrer.</string>
+    <string name="edge_live">Parlez. Puis faites une pause d’une seconde ou touchez « Terminé ».</string>
+    <string name="edge_finish">Terminé</string>
+    <string name="edge_checking">Vérification de l’enregistrement…</string>
+    <string name="edge_mic">Micro indisponible. Arrêtez les autres enregistrements et réessayez.</string>
+    <string name="edge_silent">Aucune voix audible. Rapprochez-vous du micro.</string>
+    <string name="edge_short">Trop court. Dites le mot ou la phrase en entier.</string>
+    <string name="edge_noise">Aucune pause détectée. Trouvez un endroit calme ou touchez « Terminé » après avoir parlé.</string>
+    <string name="edge_loud">Son saturé. Éloignez-vous un peu du micro.</string>
+    <string name="edge_one_word">Aucun mot isolé reconnu. Dites uniquement le mot clé.</string>
+    <string name="edge_mismatch">Le mot clé ne correspond pas. Répétez le même mot.</string>
+    <string name="edge_model">Erreur du modèle vocal. Vérifiez le modèle et réessayez.</string>
+    <string name="edge_storage">Impossible de lire ou d’enregistrer le profil vocal.</string>
 </resources>

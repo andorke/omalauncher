@@ -142,6 +142,7 @@ import dev.omalauncher.ui.tactilePress
 import dev.omalauncher.ui.tile
 import dev.omalauncher.voice.Speech
 import dev.omalauncher.voice.EdgePrefs
+import dev.omalauncher.voice.voiceUnlocked
 import dev.omalauncher.voice.routeVoice
 
 enum class PromptRequest { Type, Send, Listen, Release }
@@ -187,7 +188,7 @@ internal fun PromptBar(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val speech = remember { Speech(context.applicationContext) }
+    val speech = remember { Speech(context.applicationContext, dev.omalauncher.voice.VoiceSource.Home) }
     DisposableEffect(speech) { onDispose { speech.cancel() } }
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -270,7 +271,9 @@ internal fun PromptBar(
         p: String,
         preferDeck: Boolean,
         guarded: Boolean,
+        admission: (() -> Boolean)?,
     ) {
+        if (admission?.invoke() == false) return
         val isDeckDirect = preferDeck || (state.agentDeckActive && !state.drawerShown)
         if (isDeckDirect) {
             val activeTab = runtime.agentHub.activeTab
@@ -284,7 +287,7 @@ internal fun PromptBar(
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
             }
-            if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin, attachments = stagedAttachments, guarded = guarded)) {
+            if (runtime.agentHub.sendPrompt(p, speakReplies = false, bin = activeTab.bin, attachments = stagedAttachments, guarded = guarded, admission = admission)) {
                 if (promptText().trim() == p.trim()) updatePrompt("")
                 attachStore.clear(deleteOwned = false)
             } else {
@@ -315,6 +318,7 @@ internal fun PromptBar(
         prompt: String,
         preferDeck: Boolean = false,
         guarded: Boolean = false,
+        admission: (() -> Boolean)? = null,
     ) {
         val p = prompt.trim()
         val hasAttachments = (preferDeck || deckDirect) && attachStore.items.isNotEmpty()
@@ -324,16 +328,16 @@ internal fun PromptBar(
             if (runtime.bootstrap.rootfsReady && runtime.linuxStopped) {
                 focusManager.clearFocus()
                 keyboard?.hide()
-                runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck, guarded) }
+                runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck, guarded, admission) }
                 return
             }
             return offerLinux()
         }
         if (runtime.bootstrap.rootfsReady && !linux) {
-            runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck, guarded) }
+            runtime.runWhenLinuxReady { dispatchReadyPrompt(p, preferDeck, guarded, admission) }
             return
         }
-        dispatchReadyPrompt(p, preferDeck, guarded)
+        dispatchReadyPrompt(p, preferDeck, guarded, admission)
     }
 
     fun launchCamera() {
@@ -447,15 +451,20 @@ internal fun PromptBar(
         val target = tab?.let { dev.omalauncher.voice.VoiceSession.AssistantTarget(it) }
         val standalone = typed.isBlank() && attachStore.items.isEmpty()
         val edge = speech.edgeAvailable
-        val guarded = EdgePrefs.enabled(context, "guard")
+        val guarded = EdgePrefs.enabled(context, "guard") || dev.omalauncher.voice.AssistantVoice.options(context).checks(dev.omalauncher.voice.VoiceSource.Home)
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        speech.start(hold) { heard ->
+        speech.start(hold, command = hold) { heard ->
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
             if (tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false || promptText() != typed) return@start
             if (!sendWhenDone || heard.isEmpty()) return@start updatePrompt(full)
-            if (edge && standalone && attachStore.items.isEmpty() && runtime.routeVoice(context, attachScope, heard)) return@start
+            val current = speech.startedWith
+            val allowed = {
+                context.voiceUnlocked() && current == dev.omalauncher.voice.AssistantVoice.options(context) &&
+                    tab === runtime.agentHub.activeTab && target?.isCurrent(runtime.agentHub) != false
+            }
+            if (edge && standalone && attachStore.items.isEmpty() && runtime.routeVoice(context, attachScope, heard, allowed)) return@start
             if (guarded && (!deckDirect || !linux || tab?.approvals?.isNotEmpty() == true)) return@start updatePrompt(full)
-            send(full, guarded = guarded)
+            send(full, guarded = guarded, admission = allowed.takeIf { current.checks(dev.omalauncher.voice.VoiceSource.Home) })
         }
     }
 
@@ -525,7 +534,13 @@ internal fun PromptBar(
     var frame by remember { mutableIntStateOf(0) }
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
-    LaunchedEffect(frame, panelShown, gap, edge) { if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge }
+    val deckSpeech = LocalDeckSpeech.current
+    val playing = deckSpeech?.speakingId != null || runtime.speaker.speaking
+    val showStop = deckDirect && playing
+    var stopHeight by remember { mutableIntStateOf(0) }
+    LaunchedEffect(frame, panelShown, gap, edge, showStop, stopHeight) {
+        if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge + if (showStop) stopHeight else 0
+    }
     Column(
         modifier
             .fillMaxWidth()
@@ -551,9 +566,14 @@ internal fun PromptBar(
                 style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
             )
         }
-        val deckSpeech = LocalDeckSpeech.current
-        val reading = deckSpeech?.speakingId != null
-        val stopReading: () -> Unit = { deckSpeech?.stop() }
+        val reading = !showStop && (deckSpeech?.speakingId != null || runtime.speaker.speaking && runtime.speaker.deckId != null)
+        val stopReading: () -> Unit = {
+            deckSpeech?.stop()
+            if (runtime.speaker.readout?.reply == true) runtime.voice.stopReading() else runtime.speaker.stop()
+        }
+        if (showStop) {
+            DeckStopReading(Modifier.onSizeChanged { stopHeight = it.height }, stopReading)
+        }
         val nothing = LauncherStyle.isNothing
         val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
         val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
@@ -1272,4 +1292,24 @@ internal fun rememberOpensVoice(
         onPauseOrDispose {}
     }
     return remember(agent, linux, resumes) { linux && runtime.voice.opensFor(agent) }
+}
+
+@Composable
+internal fun DeckStopReading(modifier: Modifier = Modifier, onStop: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Box(modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.clip(CircleShape).background(scheme.inverseSurface)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onStop)
+                .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StopSquareIcon(scheme.inverseOnSurface)
+            BasicText(
+                stringResource(R.string.deck_action_stop_speak),
+                style = Mono.copy(color = scheme.inverseOnSurface, fontSize = 14.sp),
+            )
+        }
+    }
 }

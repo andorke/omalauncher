@@ -12,4 +12,19 @@
     <string name="edge_profile">فقط مقایسه صدا</string>
     <string name="edge_test">آزمایش بدون اقدام</string>
     <string name="edge_background">گوش دادن روی برنامه‌های دیگر</string>
+    <string name="edge_word_hint">یک بار بزن و یک کلمه مثل «اوما» بگو. ۶ بار با صدای عادی و ۴ بار آهسته تکرار کن.</string>
+    <string name="edge_phrase_hint">۳ جمله را جداگانه ضبط کن. هر بار ۲ تا ۳ ثانیه صحبت کن، مثلاً «امروز هوا خوب است».</string>
+    <string name="edge_repeat">کلمهٔ بیدارباش را برای بررسی و ذخیره دوباره بگو.</string>
+    <string name="edge_live">حالا صحبت کن. سپس یک ثانیه سکوت کن یا «تمام» را بزن.</string>
+    <string name="edge_finish">تمام</string>
+    <string name="edge_checking">در حال بررسی ضبط…</string>
+    <string name="edge_mic">میکروفون در دسترس نیست. ضبط‌های دیگر را متوقف کن و دوباره امتحان کن.</string>
+    <string name="edge_silent">صدایت شنیده نشد. به میکروفون نزدیک‌تر شو.</string>
+    <string name="edge_short">خیلی کوتاه بود. کلمه یا جمله را کامل بگو.</string>
+    <string name="edge_noise">مکث تشخیص داده نشد. در جای آرام امتحان کن یا پس از صحبت «تمام» را بزن.</string>
+    <string name="edge_loud">صدا بیش از حد بلند است. از میکروفون فاصله بگیر.</string>
+    <string name="edge_one_word">یک کلمه تشخیص داده نشد. فقط کلمهٔ بیدارباش را بگو.</string>
+    <string name="edge_mismatch">کلمهٔ بیدارباش یکسان نیست. همان کلمه را تکرار کن.</string>
+    <string name="edge_model">خطای مدل صدا. مدل را بررسی و دوباره امتحان کن.</string>
+    <string name="edge_storage">خواندن یا ذخیرهٔ نمایهٔ صدا ممکن نیست.</string>
 </resources>

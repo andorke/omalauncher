@@ -379,6 +379,8 @@ class AgentTab(
 
     internal val always = HashSet<String>()
     internal var guarded: Boolean = false
+    internal var replyVoice: Engines? = null
+    internal var admission: (() -> Boolean)? = null
     internal var speakReplies: Boolean = false
     internal var afterTool: Boolean = false
     internal var keptEarly: Boolean = false
@@ -635,8 +637,11 @@ class AgentHub(
         extraEntries: List<VoiceSession.Entry> = emptyList(),
         attachments: List<DeckAttachment> = emptyList(),
         fromQueue: Boolean = false,
+        replyVoice: Engines? = null,
+        admission: (() -> Boolean)? = null,
         guarded: Boolean = false,
     ): Boolean {
+        if (admission?.invoke() == false) return false
         val effectivePrompt =
             if (attachments.isNotEmpty()) {
                 formatPromptWithAttachments(text, attachments)
@@ -659,6 +664,8 @@ class AgentHub(
                         speakReplies = speakReplies,
                         guarded = guarded,
                         queuedAtMs = System.currentTimeMillis(),
+                        replyVoice = replyVoice,
+                        admission = admission,
                     )
                 saveQueue(existing)
                 return true
@@ -667,7 +674,7 @@ class AgentHub(
         if (!proxyFastReady(bin)) {
             val t = tab(bin) ?: return false
             if (t.handle == null) loadPersistedIfEmpty(t)
-            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded)
+            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission)
             t.phase = VoiceSession.Phase.Starting
             t.gooseState = GooseState.Starting
             t.proxyWaitJob?.cancel()
@@ -691,7 +698,7 @@ class AgentHub(
         }
         val t = ensureStarted(bin) ?: return false
         val h = t.handle ?: return false
-        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded)
+        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission)
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
         h.guardVoiceTurn(t.guarded)
@@ -707,7 +714,11 @@ class AgentHub(
         extraEntries: List<VoiceSession.Entry>,
         attachments: List<DeckAttachment>,
         guarded: Boolean,
+        replyVoice: Engines?,
+        admission: (() -> Boolean)?,
     ) {
+        t.replyVoice = replyVoice
+        t.admission = admission
         t.guarded = guarded
         refreshBranch(t)
         t.speakReplies = speakReplies
@@ -756,6 +767,10 @@ class AgentHub(
     ) {
         if (t.proxyWaitJob !== job) return
         t.proxyWaitJob = null
+        if (t.admission?.invoke() == false) {
+            failProxyWait(t, "Voice request expired")
+            return
+        }
         if (readiness is ProxyReadiness.Unavailable) {
             failProxyWait(t, readiness.reason)
             return
@@ -890,6 +905,10 @@ class AgentHub(
         if (idx < 0) return
         if (t.modelChange != null) return
         val item = t.queue[idx]
+        if (item.admission?.invoke() == false) {
+            removeQueued(id, bin)
+            return
+        }
         t.queuePaused = false
         if (!t.busy && t.approvals.isEmpty()) {
             t.queue.removeAt(idx)
@@ -956,6 +975,8 @@ class AgentHub(
             return
         }
         if (t.queuePaused || t.busy || t.approvals.isNotEmpty() || t.queue.isEmpty()) return
+        while (t.queue.firstOrNull()?.admission?.invoke() == false) t.queue.removeAt(0)
+        if (t.queue.isEmpty()) return saveQueue(t)
         val next = t.queue.removeAt(0)
         saveQueue(t)
         val sent =
@@ -968,6 +989,8 @@ class AgentHub(
                 attachments = next.attachments,
                 fromQueue = true,
                 guarded = next.guarded,
+                replyVoice = next.replyVoice,
+                admission = next.admission,
             )
         if (sent) {
             t.gooseActions.tryEmit(GooseAction.QueuePickup)

@@ -216,11 +216,10 @@ fun VoiceScreen(
     val context = LocalContext.current
     val session = runtime.voice
     val speaker = runtime.speaker
-    val speech = remember { Speech(context.applicationContext) { speaker.locale } }
+    val speech = remember { Speech(context.applicationContext, dev.omalauncher.voice.VoiceSource.Voice) { speaker.locale } }
     val edge = speech.edgeAvailable
     val commandScope = rememberCoroutineScope()
     var dialogue by remember { mutableStateOf(false) }
-    var monitoring by remember { mutableStateOf(false) }
     LifecycleResumeEffect(edge) {
         if (!edge) Parakeet.keep(context, speaker.locale)
         onPauseOrDispose {
@@ -248,7 +247,7 @@ fun VoiceScreen(
         onPauseOrDispose {}
     }
     // A recognizer may have been installed or picked meanwhile.
-    val canHear = remember(shown, edge) { speech.available }
+    val canHear = speech.available
     LaunchedEffect(shown) {
         if (!shown) {
             speech.cancel()
@@ -262,29 +261,29 @@ fun VoiceScreen(
         val tab = session.activeTab
         val epoch = tab?.chat?.epoch
         val pending = session.approvals.firstOrNull()
-        val guarded = EdgePrefs.enabled(context, "guard")
+        val guarded = EdgePrefs.enabled(context, "guard") || dev.omalauncher.voice.AssistantVoice.options(context).checks(dev.omalauncher.voice.VoiceSource.Voice)
         val standalone = pending == null && session.attached.isEmpty() && draft.text.isBlank()
         val compare = pending != null && pending.choices == null && (guarded || pending.guarded)
         speech.start(hold = interrupt == null, quietStop = after, waitStop = QUIET_STOP_MS, dialogue = true, interrupt = interrupt, compare = compare) { heard ->
-            monitoring = false
+            if (interrupt != null && dev.omalauncher.voice.stopReadingOnly(heard)) return@start
             if (heard.isBlank() || tab !== session.activeTab || epoch != tab?.chat?.epoch || pending !== session.approvals.firstOrNull()) return@start
-            if (edge && standalone && session.attached.isEmpty() && draft.text.isBlank() && runtime.routeVoice(context, commandScope, heard)) return@start
-            session.tryAsk(heard, spoken = true, guarded = guarded, comparison = speech.comparison)
+            val current = speech.startedWith
+            val valid = { current == dev.omalauncher.voice.AssistantVoice.options(context) &&
+                tab === session.activeTab && epoch == tab?.chat?.epoch && pending === session.approvals.firstOrNull() }
+            if (edge && standalone && session.attached.isEmpty() && draft.text.isBlank() && runtime.routeVoice(context, commandScope, heard, valid)) return@start
+            session.tryAsk(heard, spoken = true, guarded = guarded, comparison = speech.comparison, options = speech.startedWith)
         }
     }
 
-    val mayInterrupt = edge && dialogue && shown && !typing && !tuning && !session.sttPausedForDeviceControl &&
-        speaker.edgeSpeaking && EdgePrefs.enabled(context, "barge") && android.media.audiofx.AcousticEchoCanceler.isAvailable()
-    LaunchedEffect(mayInterrupt) {
-        if (mayInterrupt && !speech.listening && context.hasPermission(Manifest.permission.RECORD_AUDIO)) {
-            monitoring = true
-            capture({
-                monitoring = false
-                session.stopReading()
-            }, QUIET_STOP_MS)
-        } else if (!mayInterrupt && monitoring) {
-            monitoring = false
-            speech.cancel()
+    val reading = speaker.interruptible?.takeIf {
+        it.reply && edge && dialogue && shown && !typing && !tuning && !session.sttPausedForDeviceControl &&
+            session.approvals.isEmpty() && draft.text.isBlank() && session.attached.isEmpty() &&
+            dev.omalauncher.voice.WakeListening.visible == null
+    }
+    LaunchedEffect(reading, session.activeTab) {
+        if (speech.monitoring) speech.cancel()
+        if (reading != null && !speech.listening && context.hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            capture({ session.stopReading() }, QUIET_STOP_MS)
         }
     }
 
@@ -301,8 +300,7 @@ fun VoiceScreen(
 
     fun talk() {
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (monitoring) {
-            monitoring = false
+        if (speech.monitoring) {
             speech.cancel()
             session.stopReading()
             return
@@ -1006,11 +1004,13 @@ private fun VoiceSettings(
         }
 
         dev.omalauncher.ui.settings.EdgeSettings(speaker)
-        if (EdgePrefs.asr(LocalContext.current, speaker.locale) == null) {
+        val config = dev.omalauncher.voice.AssistantVoice.options(LocalContext.current).home
+        val usingLocal = config.asr(LocalContext.current, config.locale(speaker.locale)) != null
+        if (!usingLocal) {
             Recognition(speaker.locale)
         }
 
-        if (EdgePrefs.asr(LocalContext.current, speaker.locale) == null) Setting(stringResource(R.string.voice_send_after)) {
+        if (!usingLocal) Setting(stringResource(R.string.voice_send_after)) {
             Row {
                 for (ms in VoiceSession.SEND_AFTER) {
                     val label = if (ms == 0L) stringResource(R.string.voice_send_after_off) else stringResource(R.string.voice_seconds, (ms / 1000).toInt())

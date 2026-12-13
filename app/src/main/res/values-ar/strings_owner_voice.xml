@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">صوت الشاشة الرئيسية</string>
+    <string name="edge_engines">التعرّف على الكلام والقراءة</string>
+    <string name="edge_auto">تلقائي</string>
+    <string name="edge_listen">التعرّف</string>
+    <string name="edge_speak">القراءة</string>
+    <string name="edge_owner">المالك فقط</string>
+    <string name="edge_scope">التحقق من الصوت في</string>
+    <string name="edge_all">في كل مكان</string>
+    <string name="edge_home">الشاشة الرئيسية فقط</string>
+    <string name="edge_area">الاستماع لكلمة التنبيه</string>
+    <string name="edge_locked">حتى عند القفل</string>
+    <string name="edge_unlock">افتح الهاتف وكرّر الأمر</string>
+    <string name="edge_owner_retry">لم يتم التحقق من الصوت. كرّر الأمر بالكامل.</string>
+    <string name="edge_owner_required">سجّل صوتك واختر GigaAM</string>
+    <string name="edge_need_asr">اختر GigaAM وثبّت النموذج</string>
+    <string name="edge_no_background">الاستماع في الخلفية غير متاح</string>
+    <string name="edge_verify">قل جملة أخرى للتحقق والحفظ</string>
+    <string name="edge_risk">قد يخدع التسجيل التحقق. تقبل الأوضاع المستثناة أصوات الآخرين.</string>
+    <string name="edge_remove">حذف النموذج من المساعد والشاشة الرئيسية؟</string>
+    <string name="edge_wake_on">في انتظار كلمة التنبيه</string>
+    <string name="edge_wake_start">بدء الاستماع</string>
+    <string name="edge_idle">متوقف مؤقتًا</string>
+    <string name="edge_prompt">انطق الأرقام المعروضة</string>
+    <string name="edge_credential">اضبط قفل الشاشة أولاً</string>
+    <string name="edge_access">فتح المحادثة بالصوت</string>
+</resources>

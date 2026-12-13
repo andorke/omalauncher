@@ -34,6 +34,15 @@ import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.card
 
 @Composable
+internal fun HomeVoiceSettings(runtime: Runtime, onDismiss: () -> Unit) {
+    OverlayPanel(stringResource(R.string.edge_home_voice), onDismiss, contentWidth = ReadingWidth) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            EdgeSettings(runtime.speaker)
+        }
+    }
+}
+
+@Composable
 fun DigitalAssistantSettingsScreen(
     runtime: Runtime,
     onDismiss: () -> Unit,
@@ -55,7 +64,7 @@ fun DigitalAssistantSettingsScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            EdgeSettings(runtime.speaker)
+            EdgeSettings(runtime.speaker, dev.omalauncher.voice.VoiceSource.Assistant)
             SectionLabel(stringResource(R.string.digital_assistant_role_section))
             Column(
                 modifier = Modifier

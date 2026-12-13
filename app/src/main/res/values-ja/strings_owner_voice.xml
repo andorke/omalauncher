@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">ホーム画面の音声</string>
+    <string name="edge_engines">音声認識と読み上げ</string>
+    <string name="edge_auto">自動</string>
+    <string name="edge_listen">音声認識</string>
+    <string name="edge_speak">読み上げ</string>
+    <string name="edge_owner">所有者のみ</string>
+    <string name="edge_scope">音声を確認する場所</string>
+    <string name="edge_all">すべて</string>
+    <string name="edge_home">ホーム画面のみ</string>
+    <string name="edge_area">起動ワードを聞き取る範囲</string>
+    <string name="edge_locked">ロック中も有効</string>
+    <string name="edge_unlock">ロックを解除してもう一度指示してください</string>
+    <string name="edge_owner_retry">声を確認できません。指示全体をもう一度話してください。</string>
+    <string name="edge_owner_required">声を登録して GigaAM を選択してください</string>
+    <string name="edge_need_asr">GigaAM を選択してモデルをインストールしてください</string>
+    <string name="edge_no_background">バックグラウンドでは利用できません</string>
+    <string name="edge_verify">別の文を話して確認し保存してください</string>
+    <string name="edge_risk">録音でも認証される場合があります。対象外のモードは他人の声も受け付けます。</string>
+    <string name="edge_remove">アシスタントとホーム画面からモデルを削除しますか？</string>
+    <string name="edge_wake_on">起動ワードを待機中</string>
+    <string name="edge_wake_start">聞き取り開始</string>
+    <string name="edge_idle">一時停止</string>
+    <string name="edge_prompt">表示された数字を読んでください</string>
+    <string name="edge_credential">画面ロックを設定してください</string>
+    <string name="edge_access">声で会話を開く</string>
+</resources>

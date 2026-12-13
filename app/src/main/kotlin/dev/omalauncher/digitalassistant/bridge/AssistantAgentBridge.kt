@@ -19,6 +19,12 @@ import dev.omalauncher.ui.settings.SettingsPage
 import dev.ai.elements.core.model.ToolState
 import dev.omalauncher.MainActivity
 import dev.omalauncher.R
+import dev.omalauncher.voice.AssistantVoice
+import dev.omalauncher.voice.VoiceSource
+import dev.omalauncher.voice.VoiceOptions
+import dev.omalauncher.voice.WakeHandoff
+import dev.omalauncher.voice.WakeListening
+import dev.omalauncher.voice.voiceUnlocked
 import dev.omalauncher.Runtime
 import dev.omalauncher.SettingsActivity
 import dev.omalauncher.assistant.TaskStatus
@@ -42,6 +48,8 @@ import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.QueuedPrompt
 import dev.omalauncher.voice.Speech
+import dev.omalauncher.voice.Readout
+import dev.omalauncher.voice.stopReadingOnly
 import dev.omalauncher.voice.EdgePrefs
 import dev.omalauncher.voice.routeVoice
 import dev.omalauncher.voice.VoiceSession
@@ -51,6 +59,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -185,13 +195,32 @@ internal class AssistantAgentBridge(
     private var lastRecordedReply: String? = null
     private var wasTurnBusy = false
 
+    private val options get() = AssistantVoice.options(context)
+    private var authorized by mutableStateOf<VoiceOptions?>(null)
+    @Volatile private var generation = 0L
+    private var listeningForWake by mutableStateOf(false)
+    private var challenge by mutableStateOf("")
+    private var manualText: String? = null
+    var denial by mutableStateOf<String?>(null)
+        private set
+    val isListening get() = listeningForWake || speech?.listening == true
+    val locked get() = options.protected && authorized != options
+    val prompt get() = challenge
+    val acceptsContext get() = !locked && context.voiceUnlocked() && sessionAttached
+
     fun attach() {
         if (sessionAttached) return
         sessionAttached = true
         val activeScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = activeScope
-        val activeSpeech = Speech(context)
-        speech = activeSpeech
+        speech = Speech(context, VoiceSource.Assistant)
+        if (!locked) subscribe()
+    }
+
+    private fun subscribe() {
+        if (voiceJob != null) return
+        val activeScope = scope ?: return
+        val activeSpeech = speech ?: return
         val voice = runtime.voice
         val speaker = runtime.speaker
         val tasks = runtime.assistantTasks
@@ -368,6 +397,24 @@ internal class AssistantAgentBridge(
             }
         }
 
+        activeScope.launch {
+            snapshotFlow {
+                val tab = runtime.agentHub.activeTab
+                speaker.interruptible?.takeIf {
+                    it.reply && !locked && !preparing && !listeningForWake && tab != null &&
+                        tab.approvals.isEmpty() && tab.draft.isBlank() && voice.attached.isEmpty() &&
+                        !voice.sttPausedForDeviceControl && activeSpeech.edgeAvailable
+                }
+            }.combine(controller.state) { reading, state ->
+                reading?.takeIf {
+                    state.visible && !state.sideMinimized && !state.inputRequested && state.mode != PresentationMode.Stealth
+                }
+            }.distinctUntilChanged().collectLatest { reading ->
+                if (activeSpeech.monitoring) activeSpeech.cancel()
+                if (reading != null && context.hasPermission(Manifest.permission.RECORD_AUDIO)) capture(reading)
+            }
+        }
+
         speechJob = activeScope.launch {
             snapshotFlow {
                 Triple(activeSpeech.listening, activeSpeech.text, if (activeSpeech.listening) activeSpeech.level else if (speaker.edgeSpeaking) speaker.amplitude else if (speaker.speaking) 0.75f else 0f)
@@ -417,43 +464,159 @@ internal class AssistantAgentBridge(
         }
     }
 
-    fun startVoiceCapture() {
+    fun revoke() {
+        generation++
+        authorized = null
+        challenge = ""
+        manualText = null
+        denial = null
+        listeningForWake = false
+        screenContext.clear()
+        if (options.protected) runtime.speaker.stop()
+    }
+
+    private fun begin() {
+        generation++
+        authorized = null
+        denial = null
+        if (options.protected) screenContext.clear()
+    }
+
+    private fun admit(snapshot: VoiceOptions): Boolean {
+        if (options != snapshot || !context.voiceUnlocked() || !controller.state.value.visible) return false
+        authorized = snapshot
+        subscribe()
+        return true
+    }
+
+    fun requestManual() {
+        if (!locked || isListening) return
+        challenge = (1..9).shuffled().take(4).joinToString(" ")
+        startVoiceCapture()
+    }
+
+    fun fromWake(request: WakeHandoff, dismiss: () -> Unit) {
+        if (!request.current() || isListening || preparing) {
+            request.cancel()
+            WakeListening.consumed(request)
+            return
+        }
+        begin()
+        val at = generation
+        listeningForWake = true
+        controller.setMode(PresentationMode.Listening)
+        request.attach { text ->
+            listeningForWake = false
+            if (at != generation) return@attach
+            if (text == null || !request.current() || !admit(request.options)) {
+                if (request.denied) {
+                    denial = context.getString(R.string.edge_owner_retry)
+                    android.widget.Toast.makeText(context, R.string.edge_owner_retry, android.widget.Toast.LENGTH_LONG).show()
+                }
+                controller.setMode(PresentationMode.Idle)
+                dismiss()
+                return@attach
+            }
+            if (runtime.agentHub.activeTab?.approvals?.isNotEmpty() == true) {
+                controller.setMode(PresentationMode.Dialog)
+                return@attach
+            }
+            dispatch(text, true, request.options)
+        }
+    }
+
+    private fun dispatch(text: String, local: Boolean, snapshot: VoiceOptions) {
+        val activeScope = scope ?: return
+        val hub = runtime.agentHub
+        val tab = hub.activeTab
+        val target = tab?.let { VoiceSession.AssistantTarget(it) }
+        val at = generation
+        val allowed = {
+            at == generation && context.voiceUnlocked() && options == snapshot && tab === hub.activeTab &&
+                target?.isCurrent(hub) != false && controller.state.value.visible && !controller.state.value.sideMinimized
+        }
+        if (!allowed()) return
+        if (local && tab?.draft.isNullOrBlank() && runtime.voice.attached.isEmpty() &&
+            !controller.state.value.prefs.attachScreenContext && runtime.routeVoice(context, activeScope, text, allowed)) {
+            controller.setMode(PresentationMode.Idle)
+            return
+        }
+        val guarded = EdgePrefs.enabled(context, "guard") || snapshot.protected
+        if (controller.state.value.prefs.attachScreenContext && screenContext.current == null &&
+            tab?.approvals?.isEmpty() == true && onRequestRecapture()) {
+            activeScope.launch {
+                kotlinx.coroutines.delay(450)
+                if (allowed()) submitPrompt(text, true, guarded)
+            }
+        } else submitPrompt(text, true, guarded)
+    }
+
+    fun startVoiceCapture() = capture(null)
+
+    private fun capture(reading: Readout?) {
+        if (isListening || preparing || !context.voiceUnlocked()) return
+        if (reading == null) begin()
         val micGranted = context.hasPermission(Manifest.permission.RECORD_AUDIO)
         if (!micGranted) {
+            denial = context.getString(R.string.prompt_speech_mic_permission)
             controller.updateContent { it.copy(micDenied = true) }
             controller.requestTextInput(true)
             return
         }
         val activeSpeech = speech ?: return
         if (!activeSpeech.available) {
+            denial = context.getString(R.string.edge_need_asr)
             controller.updateContent { it.copy(micDenied = true) }
             controller.requestTextInput(true)
             return
         }
-        runtime.speaker.stop()
-        if (controller.state.value.prefs.attachScreenContext && screenContext.current == null) {
-            onRequestRecapture()
-        }
-        controller.updateContent { it.copy(micDenied = false, liveTranscript = "") }
-        controller.requestTextInput(false)
-        controller.setMode(PresentationMode.Listening)
+        if (reading == null) {
+            if (runtime.speaker.readout?.reply == true) runtime.voice.stopReading() else runtime.speaker.stop()
+            if (!locked && controller.state.value.prefs.attachScreenContext && screenContext.current == null) {
+                onRequestRecapture()
+            }
+            controller.updateContent { it.copy(micDenied = false, liveTranscript = "") }
+            controller.requestTextInput(false)
+            controller.setMode(PresentationMode.Listening)
+        } else if (runtime.speaker.interruptible !== reading) return
         val tab = runtime.agentHub.activeTab
         val target = tab?.let { VoiceSession.AssistantTarget(it) }
         val local = activeSpeech.edgeAvailable && !controller.state.value.prefs.attachScreenContext && tab?.draft.isNullOrBlank()
-        val guarded = EdgePrefs.enabled(context, "guard")
+        val guarded = EdgePrefs.enabled(context, "guard") || options.protected
+        var at = generation
         val approval = tab?.approvals?.firstOrNull()
         val compare = approval != null && approval.choices == null && (guarded || approval.guarded)
-        activeSpeech.start(hold = false, quietStop = 1800L, waitStop = 4500L, dialogue = true, compare = compare) { spoken ->
-            if (!controller.state.value.visible || tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false) return@start
+        val interrupt: (() -> Unit)? = if (reading == null) null else ({
+            val state = controller.state.value
+            if (at != generation || !state.visible || state.sideMinimized || state.inputRequested ||
+                target?.isCurrent(runtime.agentHub) != true || tab.approvals.isNotEmpty()) {
+                activeSpeech.cancel()
+            } else {
+                runtime.voice.stopReading()
+                begin()
+                at = generation
+                controller.setMode(PresentationMode.Listening)
+            }
+        })
+        activeSpeech.start(hold = false, quietStop = 1800L, waitStop = 4500L, dialogue = true, interrupt = interrupt, compare = compare) { spoken ->
+            if (at != generation || !controller.state.value.visible || tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false) return@start
             val trimmed = spoken.trim()
-            if (trimmed.isNotEmpty()) {
-                val activeScope = scope ?: return@start
-                if (local && tab?.draft.isNullOrBlank() && !controller.state.value.prefs.attachScreenContext && runtime.routeVoice(context, activeScope, trimmed)) {
-                    controller.setMode(PresentationMode.Idle)
-                } else {
-                    submitPrompt(trimmed, true, guarded)
+            if (reading != null && (tab?.approvals?.isNotEmpty() == true || stopReadingOnly(trimmed))) {
+                controller.setMode(PresentationMode.Dialog)
+                return@start
+            }
+            val test = challenge
+            val manual = manualText
+            manualText = null
+            challenge = ""
+            if (trimmed.isNotEmpty() && (test.isEmpty() || dev.omalauncher.voice.matchesChallenge(test, trimmed)) && admit(activeSpeech.startedWith)) {
+                when {
+                    test.isEmpty() -> dispatch(trimmed, local, activeSpeech.startedWith)
+                    manual == null -> controller.setMode(PresentationMode.Dialog)
+                    else -> submitPrompt(manual, false, true)
                 }
             } else {
+                denial = activeSpeech.error ?: context.getString(R.string.edge_owner_retry)
                 activeSpeech.error?.let { detail ->
                     controller.updateContent { it.copy(agentError = AssistantFailure.Detail(detail)) }
                 }
@@ -464,21 +627,36 @@ internal class AssistantAgentBridge(
         }
     }
 
-    fun submitPrompt(text: String) = submitPrompt(text, false, false)
+    fun submitPrompt(text: String) {
+        if (locked || preparing || isListening || text.isBlank()) return
+        if (options.protected) {
+            revoke()
+            manualText = text
+            requestManual()
+        } else submitPrompt(text, false, false)
+    }
 
     private fun submitPrompt(text: String, spoken: Boolean, guarded: Boolean) {
         val trimmed = text.trim()
         val activeScope = scope ?: return
-        if (trimmed.isEmpty() || preparing) return
+        if (trimmed.isEmpty() || preparing || locked || !context.voiceUnlocked()) return
+        val snapshot = options
+        val at = generation
         speech?.cancel()
         val hub = runtime.agentHub
         val tab = hub.activeTab ?: return
         if (tab.approvals.firstOrNull() !== shownApproval) return
         val target = VoiceSession.AssistantTarget(tab)
+        val admission: (() -> Boolean)? = if (snapshot.protected) {
+            { at == generation && snapshot == options && !locked && context.voiceUnlocked() &&
+                controller.state.value.visible && !controller.state.value.sideMinimized &&
+                hub.activeTab === tab && target.isCurrent(hub) }
+        } else null
         val draft = tab.draft
         val pending = tab.approvals.firstOrNull()
         if (spoken && pending != null && pending.choices == null && (pending.guarded || guarded)) {
-            runtime.voice.tryAsk(trimmed, target, spoken = true, guarded = guarded, comparison = speech?.comparison)
+            runtime.voice.tryAsk(trimmed, target, spoken = true, guarded = guarded, comparison = speech?.comparison,
+                options = snapshot, admission = admission)
             screenContext.clear()
             controller.setMode(PresentationMode.Dialog)
             return
@@ -503,7 +681,8 @@ internal class AssistantAgentBridge(
                         }
                     }
                 }
-                if (ready != true || target.resolve(hub, runtime.voice.voiceAgents) == null) return@launch
+                if (ready != true || target.resolve(hub, runtime.voice.voiceAgents) == null ||
+                    snapshot != options || !context.voiceUnlocked() || admission?.invoke() == false) return@launch
                 val attachments = mutableListOf<VoiceSession.Attachment>()
                 if (tab.approvals.isEmpty() && capture != null) {
                     capture.formatPromptNote()?.let { attachments += VoiceSession.Attachment.Pasted(it) }
@@ -512,7 +691,8 @@ internal class AssistantAgentBridge(
                         picture?.let { attachments += it }
                     }
                 }
-                sent = runtime.voice.tryAsk(trimmed, target, attachments, spoken, guarded)
+                if (snapshot != options || !context.voiceUnlocked() || !target.isCurrent(hub)) return@launch
+                sent = runtime.voice.tryAsk(trimmed, target, attachments, spoken, guarded, options = snapshot, admission = admission)
                 if (sent) {
                     controller.appendFeed(
                         role = AssistantFeedRole.User,
@@ -527,7 +707,7 @@ internal class AssistantAgentBridge(
             } finally {
                 if (!sent) {
                     picture?.file?.delete()
-                    if (isActive && target.isCurrent(hub)) {
+                    if (isActive && target.isCurrent(hub) && snapshot == options && admission?.invoke() != false) {
                         rejected = tab
                         if (tab.draft.isBlank()) tab.draft = trimmed
                         controller.setMode(PresentationMode.Dialog)
@@ -539,6 +719,12 @@ internal class AssistantAgentBridge(
     }
 
     fun stopListening(): Boolean {
+        if (listeningForWake) {
+            revoke()
+            WakeListening.pause()
+            WakeListening.resume()
+            return true
+        }
         if (speech?.listening != true) return false
         speech?.cancel()
         controller.updateVoiceAmplitude(0f)
@@ -562,6 +748,7 @@ internal class AssistantAgentBridge(
     }
 
     fun answerApproval(allow: Boolean, always: Boolean) {
+        if (!acceptsContext) return
         val tab = runtime.agentHub.activeTab ?: return
         val approval = tab.approvals.firstOrNull()?.takeIf { it === shownApproval } ?: return
         controller.appendFeed(
@@ -576,6 +763,7 @@ internal class AssistantAgentBridge(
     }
 
     fun selectChoice(choice: String) {
+        if (!acceptsContext) return
         val tab = runtime.agentHub.activeTab ?: return
         val approval = tab.approvals.firstOrNull()?.takeIf { it === shownApproval } ?: return
         if (approval.choices?.contains(choice) == true) {
@@ -610,20 +798,27 @@ internal class AssistantAgentBridge(
     }
 
     fun sendQueuedNow(id: String) {
+        if (!acceptsContext) return
         runtime.agentHub.sendQueuedNow(id)
     }
 
     fun removeQueued(id: String) {
+        if (!acceptsContext) return
         runtime.agentHub.removeQueued(id)
     }
 
     fun resumeQueue() {
+        if (!acceptsContext) return
         runtime.agentHub.resumeQueue()
     }
 
     fun onSessionHidden() {
+        revoke()
+        pendingSend?.cancel()
+        preparing = false
         speech?.cancel()
         runtime.speaker.stop()
+        if (options.protected) detach()
     }
 
     fun detach() {
@@ -636,6 +831,7 @@ internal class AssistantAgentBridge(
             voiceOpened = false
         }
         voiceJob?.cancel()
+        voiceJob = null
         speechJob?.cancel()
         tasksJob?.cancel()
         deviceJob?.cancel()

@@ -32,6 +32,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -65,6 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -186,6 +188,12 @@ import dev.omalauncher.ui.home.openui.OpenUiSessionPool
 import dev.omalauncher.ui.home.openui.isSystemReducedMotion
 import dev.omalauncher.ui.home.openui.openUiPressable
 import dev.omalauncher.ui.home.openui.rememberLazyAnimatedFloatState
+import dev.omalauncher.SettingsActivity
+import dev.omalauncher.ui.settings.SettingsPage
+import dev.omalauncher.voice.AssistantVoice
+import dev.omalauncher.voice.EdgeNative
+import dev.omalauncher.voice.Profile
+import dev.omalauncher.voice.WakeListening
 import dev.omalauncher.voice.AgentChatProjection
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
@@ -1325,11 +1333,14 @@ fun AgentDeckView(
                     val text = selectedMsg.text.trim()
                     val spokenSource = remember(text) { stripOpenUiBlocks(text) }
                     val openUiSource = remember(text) { extractOpenUiSources(text).joinToString("\n\n").takeIf { it.isNotBlank() } }
-                    val isSpeaking = speech.isSpeaking(selectedMsg.id)
+                    val homeVoice = dev.omalauncher.voice.AssistantVoice.options(androidx.compose.ui.platform.LocalContext.current).home
+                    val overrideVoice = EdgeNative.available || homeVoice.output != dev.omalauncher.voice.OutputEngine.Auto || homeVoice.language.isNotEmpty()
+                    val readingHere = runtime.speaker.speaking && runtime.speaker.deckId == selectedMsg.id
+                    val isSpeaking = readingHere || speech.isSpeaking(selectedMsg.id)
                     TelegramMessageMenu(
                         message = selectedMsg,
                         isSpeaking = isSpeaking,
-                        canSpeak = spokenSource.isNotBlank() && speech.isAvailable,
+                        canSpeak = spokenSource.isNotBlank() && (overrideVoice || speech.isAvailable),
                         openUiSource = openUiSource,
                         onDismiss = { contextMessage = null },
                         onCopy = { copyText ->
@@ -1342,10 +1353,13 @@ fun AgentDeckView(
                         },
                         onToggleSpeak = {
                             if (isSpeaking) {
-                                speech.stop()
+                                if (readingHere) runtime.speaker.stop() else speech.stop()
                             } else if (spokenSource.isNotBlank()) {
                                 if (runtime.speaker.speaking) runtime.voice.stopReading()
-                                speech.speak(speakableText(spokenSource), selectedMsg.id)
+                                if (overrideVoice) {
+                                    speech.stop()
+                                    runtime.speaker.speakWith(speakableText(spokenSource), homeVoice, selectedMsg.id)
+                                } else speech.speak(speakableText(spokenSource), selectedMsg.id)
                             }
                             contextMessage = null
                         },
@@ -2341,6 +2355,51 @@ private fun resolveMascotBanner(
 }
 
 @Composable
+internal fun WakeMenuRow() {
+    if (!EdgeNative.available) return
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val enabled = AssistantVoice.wakeEnabled(context)
+    val enrolled = Profile.Wake.exists(context)
+    val reason = WakeListening.unavailable(context, AssistantVoice.options(context))
+    val setup = !enrolled || !enabled && reason != 0
+    val control = if (setup) {
+        Modifier.clickable {
+            context.startActivity(SettingsActivity.intent(context, SettingsPage.DigitalAssistant, null))
+        }
+    } else {
+        Modifier.toggleable(enabled, role = androidx.compose.ui.semantics.Role.Switch) {
+            AssistantVoice.setWakeEnabled(context, it)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).then(control)
+            .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(stringResource(R.string.edge_wake), style = Mono.copy(color = scheme.onSurface, fontSize = 12.5.sp))
+            if (enabled && !setup) {
+                val status = when {
+                    reason != 0 -> reason
+                    WakeListening.failure != 0 -> WakeListening.failure
+                    else -> WakeListening.status
+                }
+                if (status != R.string.edge_wake_on) {
+                    BasicText(stringResource(status), style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp))
+                }
+            }
+        }
+        if (setup) {
+            BasicText(stringResource(R.string.settings_title), style = Mono.copy(color = scheme.primary, fontSize = 12.sp))
+        } else {
+            Switch(checked = enabled, onCheckedChange = null)
+        }
+    }
+}
+
+@Composable
 private fun AgentPickerPopover(
     hub: AgentHub,
     active: AgentTab,
@@ -2410,6 +2469,7 @@ private fun AgentPickerPopover(
                     }
                 }
             }
+            WakeMenuRow()
             DeckModelPicker(hub, active)
             Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
             Row(

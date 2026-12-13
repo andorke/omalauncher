@@ -149,6 +149,9 @@ fun LauncherRoot(
     ) {
         if (ready) {
             val speech = if (LauncherStyle.agentDeck) rememberSpeechOutputState() else null
+            androidx.compose.runtime.LaunchedEffect(runtime.speaker.speaking) {
+                if (runtime.speaker.speaking) speech?.stop()
+            }
             CompositionLocalProvider(LocalDeckSpeech provides speech) { DesktopScreen(runtime, state) }
         } else {
             SetupScreen(runtime)

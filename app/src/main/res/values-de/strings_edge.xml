@@ -12,4 +12,19 @@
     <string name="edge_profile">nur stimmvergleich</string>
     <string name="edge_test">ohne aktionen testen</string>
     <string name="edge_background">über anderen apps zuhören</string>
+    <string name="edge_word_hint">tippe einmal und sag ein Wort, etwa „Oma“. Sprich es 6-mal laut und flüstere es 4-mal.</string>
+    <string name="edge_phrase_hint">nimm 3 Sätze einzeln auf. Sprich jeweils 2–3 Sekunden, etwa „Heute ist das Wetter schön“.</string>
+    <string name="edge_repeat">sag das Aktivierungswort noch einmal zum Prüfen und Speichern.</string>
+    <string name="edge_live">sprich jetzt. Mach dann eine Sekunde Pause oder tippe auf „fertig“.</string>
+    <string name="edge_finish">fertig</string>
+    <string name="edge_checking">prüfe die Aufnahme…</string>
+    <string name="edge_mic">Mikrofon nicht verfügbar. Beende andere Aufnahmen und versuche es erneut.</string>
+    <string name="edge_silent">keine Stimme erkannt. Geh näher ans Mikrofon.</string>
+    <string name="edge_short">zu kurz. Sag das ganze Wort oder den ganzen Satz.</string>
+    <string name="edge_noise">keine Pause erkannt. Such einen ruhigeren Ort oder tippe nach dem Sprechen auf „fertig“.</string>
+    <string name="edge_loud">Ton übersteuert. Geh etwas weiter vom Mikrofon weg.</string>
+    <string name="edge_one_word">kein einzelnes Wort erkannt. Sag nur das Aktivierungswort.</string>
+    <string name="edge_mismatch">anderes Aktivierungswort erkannt. Wiederhole dasselbe Wort.</string>
+    <string name="edge_model">Fehler im Sprachmodell. Prüfe das Modell und versuche es erneut.</string>
+    <string name="edge_storage">Sprachprofil konnte nicht gelesen oder gespeichert werden.</string>
 </resources>

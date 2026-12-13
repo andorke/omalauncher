@@ -1,0 +1,27 @@
+<resources>
+    <string name="edge_home_voice">主屏幕语音</string>
+    <string name="edge_engines">语音识别和朗读</string>
+    <string name="edge_auto">自动</string>
+    <string name="edge_listen">语音识别</string>
+    <string name="edge_speak">朗读</string>
+    <string name="edge_owner">仅限机主</string>
+    <string name="edge_scope">验证声音的范围</string>
+    <string name="edge_all">所有地方</string>
+    <string name="edge_home">仅主屏幕</string>
+    <string name="edge_area">监听唤醒词的范围</string>
+    <string name="edge_locked">锁屏时也监听</string>
+    <string name="edge_unlock">请解锁手机并重复指令</string>
+    <string name="edge_owner_retry">声音验证失败。请重复完整指令。</string>
+    <string name="edge_owner_required">请注册声音并选择 GigaAM</string>
+    <string name="edge_need_asr">请选择 GigaAM 并安装模型</string>
+    <string name="edge_no_background">后台监听不可用</string>
+    <string name="edge_verify">请说另一句话以验证并保存</string>
+    <string name="edge_risk">录音可能通过验证。排除的模式也会接受其他人的声音。</string>
+    <string name="edge_remove">从助手和主屏幕移除此模型？</string>
+    <string name="edge_wake_on">正在监听唤醒词</string>
+    <string name="edge_wake_start">开始监听</string>
+    <string name="edge_idle">已暂停</string>
+    <string name="edge_prompt">请读出屏幕上的数字</string>
+    <string name="edge_credential">请先设置屏幕锁定</string>
+    <string name="edge_access">用语音打开对话</string>
+</resources>

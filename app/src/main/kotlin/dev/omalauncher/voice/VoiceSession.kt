@@ -538,7 +538,14 @@ class VoiceSession(
         spoken: Boolean = false,
         guarded: Boolean = false,
         comparison: Double? = null,
+        options: VoiceOptions = AssistantVoice.options(context),
+        admission: (() -> Boolean)? = null,
     ): Boolean {
+        val source = if (target != null) VoiceSource.Assistant else VoiceSource.Voice
+        val ticket = admission ?: if (spoken && options.checks(source)) {
+            { context.voiceUnlocked() && AssistantVoice.options(context) == options }
+        } else null
+        if (ticket?.invoke() == false) return false
         val said = text.trim()
         if (said.isEmpty() && (target != null || attached.isEmpty() || approvals.isNotEmpty())) return false
         if (target != null) {
@@ -597,6 +604,8 @@ class VoiceSession(
             val accepted = hub.sendPrompt(
                 text = notedMessage(payload),
                 speakReplies = !typing && !hushed,
+            replyVoice = options.engines(source).let { it.copy(language = it.locale(speaker.locale).toLanguageTag()) },
+            admission = ticket,
                 bin = currentAgent.bin,
                 displayText = said,
                 extraEntries = extra,
@@ -1239,7 +1248,8 @@ class VoiceSession(
         if (typing || hushed) return
         val clean = spokenText(text)
         if (clean.isEmpty()) return
-        speaker.speak(clean)
+        if (activeTab?.admission?.invoke() == false) return
+        speaker.speakWith(clean, activeTab?.replyVoice ?: AssistantVoice.options(context).home, reply = true)
     }
 
     private fun endReply() {
