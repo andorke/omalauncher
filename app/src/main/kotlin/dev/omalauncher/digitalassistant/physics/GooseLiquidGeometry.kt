@@ -742,10 +742,11 @@ object GooseLiquidGeometry {
         if (peak <= 0.05f) return emptyList()
 
         val ops = ArrayList<ContourOp>(steps + 8)
-        ops.add(ContourOp.Move(PointF2(-3f, -3f)))
-        ops.add(ContourOp.Line(PointF2(width + 3f, -3f)))
-        ops.add(ContourOp.Line(PointF2(width + 3f, height + 3f)))
-        ops.add(ContourOp.Line(PointF2(-3f, height + 3f)))
+        val bleed = 16f * density
+        ops.add(ContourOp.Move(PointF2(-bleed, -bleed)))
+        ops.add(ContourOp.Line(PointF2(width + bleed, -bleed)))
+        ops.add(ContourOp.Line(PointF2(width + bleed, height + bleed)))
+        ops.add(ContourOp.Line(PointF2(-bleed, height + bleed)))
         ops.add(ContourOp.Close)
 
         for (i in 0 until steps) {

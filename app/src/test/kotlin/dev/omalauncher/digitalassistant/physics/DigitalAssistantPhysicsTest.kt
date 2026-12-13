@@ -39,6 +39,25 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
+    fun propStaysBetweenTheLastDotAndTheSideActionEvenWhenRotated() {
+        for (d in listOf(1f, 2.625f, 3f)) {
+            for (height in listOf(92f, 124f, 165f, 248f, 480f)) {
+                val lift = PrilivMotion.sideExtension(height * d, 1f, d)
+                val floor = (height * 0.5f - if (height > 136f) 48f else 0f) * d
+                val root = PrilivMotion.sideRoot(1f, lift, floor, 1f, d)
+                assertTrue(root + lift >= 7f * d - 0.001f)
+                val lastDot = root + 9f * d
+                val slot = SidePropMotion.slot(lastDot, floor, d)
+                assertTrue(slot.cell > 0f)
+                assertTrue(slot.center - 10f * slot.cell >= lastDot + 4f * d)
+                assertTrue(slot.center + 10f * slot.cell <= floor - 4f * d)
+            }
+        }
+        assertEquals(0f, SidePropMotion.slot(30f, 29f, 1f).cell, 0f)
+        assertEquals(28f, PrilivMotion.sideRoot(0f, 0f, 0f, 1f, 1f), 0.001f)
+    }
+
+    @Test
     fun idleNeckVariesWithoutInterruptingReactions() {
         val neck = GooseNeckMotion()
         neck.play(NeckTrick.DoubleTake)

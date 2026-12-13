@@ -25,6 +25,17 @@ internal enum class SideProp {
 }
 
 internal class SidePropMotion {
+    data class Slot(val center: Float, val cell: Float)
+
+    companion object {
+        fun slot(lastDot: Float, floor: Float, d: Float): Slot {
+            val radius = ((floor - lastDot) * 0.5f - 5.2f * d).coerceIn(0f, 22.5f * d)
+            return Slot(floor - 5.2f * d - radius, radius / 10f)
+        }
+    }
+
+    var reserve = 0f
+        private set
     var shown: SideProp? = null
         private set
     var reveal = 0f
@@ -34,8 +45,10 @@ internal class SidePropMotion {
         if (reduced) {
             shown = target
             reveal = if (target == null) 0f else 1f
+            reserve = reveal
             return
         }
+        reserve = (reserve + dt * if (target != null) 7f else -5f).coerceIn(0f, 1f)
         if (shown == null) shown = target
         if (shown != target) {
             reveal = (reveal - dt / 0.13f).coerceAtLeast(0f)
@@ -49,23 +62,27 @@ internal class SidePropMotion {
 internal fun DrawScope.drawSideProp(
     motion: SidePropMotion,
     dir: Float,
-    centerY: Float,
+    lastDot: Float,
+    floor: Float,
+    opened: Float,
     d: Float,
     time: Float,
     voice: Float,
     accent: Color,
 ) {
     val prop = motion.shown ?: return
-    val r = motion.reveal
+    val slot = SidePropMotion.slot(lastDot, floor, d)
+    val u = slot.cell
+    if (u <= 0f) return
+    val r = minOf(motion.reveal, ((opened - 0.45f) / 0.55f).coerceIn(0f, 1f))
     val open = r * r * (3f - 2f * r)
     val wave = sin(time * 5f)
-    val x = (if (dir < 0f) size.width else 0f) + dir * (open * 65f - 19f) * d
-    val y = centerY + (32f - 9f * open + wave * 1.1f) * d
+    val x = (if (dir < 0f) size.width else 0f) + dir * (open * 56f - 23f) * d
+    val y = slot.center + wave * 1.1f * d
     val gold = Color(0xFFFFC047)
     val white = Color(0xFFF9F7FF)
     val mint = Color(0xFF79EDBD)
     val signal = accent.takeIf { it.luminance() > 0.42f && it != Color.White } ?: Color(0xFFC5B5FF)
-    val u = 2.25f * d
     fun bar(i: Int, j: Int, w: Int, h: Int, color: Color) {
         drawRect(color, Offset(x + (i - 7.5f) * u, y + (j - 6.5f) * u), Size(w * u, h * u))
     }

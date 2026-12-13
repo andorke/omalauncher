@@ -107,7 +107,6 @@ import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.NothingSurface
 import dev.omalauncher.ui.NothingSurfaceColors
 import dev.omalauncher.ui.Palette
-import dev.omalauncher.ui.SpeechStopPill
 import dev.omalauncher.ui.home.AgentTypingMatrix
 import dev.omalauncher.ui.home.ChevronDownGlyph
 import dev.omalauncher.ui.home.DeckBubbleShape
@@ -356,7 +355,6 @@ internal fun SidePocketContent(
                 }
             }
             ThinkingIndicator(state.showsThinking)
-            SpeechStopPill(visible = runtime.speaker.speaking) { runtime.voice.stopReading() }
             CompactPromptComposerRow(
                 state = state,
                 fillPocket = reading,
@@ -685,7 +683,6 @@ internal fun BottomBlackSpaceContent(
 
             Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
                 ThinkingIndicator(state.showsThinking)
-                SpeechStopPill(visible = runtime.speaker.speaking) { runtime.voice.stopReading() }
                 CompactPromptComposerRow(
                     state = state,
                     onInputChanged = onInputChanged,

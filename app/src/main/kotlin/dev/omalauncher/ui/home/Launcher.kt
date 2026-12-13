@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -84,6 +85,8 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.overlay.overlayWorkspaceTransform
 import dev.omalauncher.theme.DotFieldCanvas
 import dev.omalauncher.theme.DotFieldController
+import dev.ai.elements.ui.voice.SpeechOutputState
+import dev.ai.elements.ui.voice.rememberSpeechOutputState
 import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
@@ -122,6 +125,8 @@ import dev.omalauncher.ui.store.ShareWidgetScreen
 import dev.omalauncher.ui.store.SharedWidgetScreen
 import dev.omalauncher.ui.wallpaperCrop
 
+internal val LocalDeckSpeech = staticCompositionLocalOf<SpeechOutputState?> { null }
+
 @Composable
 fun LauncherRoot(
     runtime: Runtime,
@@ -142,7 +147,12 @@ fun LauncherRoot(
             .then(if (showOwnBackground && rootBg.alpha > 0f) Modifier.background(rootBg) else Modifier)
             .keysRoot(),
     ) {
-        if (ready) DesktopScreen(runtime, state) else SetupScreen(runtime)
+        if (ready) {
+            val speech = if (LauncherStyle.agentDeck) rememberSpeechOutputState() else null
+            CompositionLocalProvider(LocalDeckSpeech provides speech) { DesktopScreen(runtime, state) }
+        } else {
+            SetupScreen(runtime)
+        }
     }
 }
 

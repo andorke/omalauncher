@@ -128,6 +128,7 @@ import dev.omalauncher.ui.Glyph
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.SpeechActionSlot
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MotionSpecs
@@ -537,6 +538,9 @@ internal fun PromptBar(
                 style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
             )
         }
+        val deckSpeech = LocalDeckSpeech.current
+        val reading = deckSpeech?.speakingId != null
+        val stopReading: () -> Unit = { deckSpeech?.stop() }
         val nothing = LauncherStyle.isNothing
         val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
         val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
@@ -675,24 +679,28 @@ internal fun PromptBar(
                                 } else {
                                     Modifier
                                 },
-                            ).padding(start = 6.dp, end = 8.dp),
+                            ).padding(start = if (deckDirect) 2.dp else 6.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (deckDirect) {
-                            Box(
-                                Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(surfaces.headerPillFill)
-                                    .border(1.dp, surfaces.border, CircleShape)
-                                    .graphicsLayer {
-                                        val p = state.drawerProgress.coerceIn(0f, 1f)
-                                        alpha = (1f - p * 0.35f).coerceIn(0.65f, 1f)
+                            SpeechActionSlot(reading, stopReading) {
+                                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                    Box(
+                                        Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(surfaces.headerPillFill)
+                                            .border(1.dp, surfaces.border, CircleShape)
+                                            .graphicsLayer {
+                                                val p = state.drawerProgress.coerceIn(0f, 1f)
+                                                alpha = (1f - p * 0.35f).coerceIn(0.65f, 1f)
+                                            }
+                                            .tactilePress(onTap = { if (!reading) state.open() }, hapticOnTap = true),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        AppsGridGlyph(surfaces.signal)
                                     }
-                                    .tactilePress(onTap = { state.open() }, hapticOnTap = true),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AppsGridGlyph(surfaces.signal)
+                                }
                             }
                         } else {
                             AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
@@ -787,7 +795,7 @@ internal fun PromptBar(
                     if (!deckDirect) {
                         AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
                     } else {
-                        Spacer(Modifier.width(10.dp))
+                        SpeechActionSlot(reading, stopReading) { Spacer(Modifier.width(10.dp)) }
                     }
                     BasicTextField(
                         value = shown,

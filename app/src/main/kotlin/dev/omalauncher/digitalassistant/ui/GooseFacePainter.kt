@@ -95,9 +95,12 @@ class LedDotScratch {
     val buckets: Array<ArrayList<Offset>> = Array(9) { ArrayList(64) }
     val glowBuckets: Array<ArrayList<Offset>> = Array(9) { ArrayList(48) }
     val smallBuckets: Array<ArrayList<Offset>> = Array(9) { ArrayList(24) }
+    internal val liquid = LiquidOutline()
     val casingPath: Path = Path()
+    var lastDotBottom = Float.NEGATIVE_INFINITY
 
     fun clearDots() {
+        lastDotBottom = Float.NEGATIVE_INFINITY
         for (list in buckets) list.clear()
         for (list in glowBuckets) list.clear()
         for (list in smallBuckets) list.clear()
@@ -264,8 +267,8 @@ object GooseFacePainter {
         }
     }
 
-    fun DrawScope.drawObsidianPath(path: Path) {
-        drawPath(path = path, color = ObsidianFill)
+    fun DrawScope.drawObsidianPath(scratch: LedDotScratch, stretched: Boolean = false) {
+        drawPath(scratch.liquid.join(scratch.casingPath, density, stretched), ObsidianFill)
     }
 
     fun DrawScope.drawLedWhiteNeckPetr(
@@ -327,7 +330,7 @@ object GooseFacePainter {
                 edgeInsetPx = edgeInsetPx,
             )
             fillPath(drop.ops, scratch.casingPath)
-            drawPath(scratch.casingPath, ObsidianFill)
+            drawObsidianPath(scratch, stretched = true)
             GooseLiquidGeometry.sampleCubicNeckFromHead(
                 p0 = drop.p0,
                 p1 = drop.p1,
@@ -366,6 +369,7 @@ object GooseFacePainter {
 
         scratch.clearDots()
         fun addDot(x: Float, y: Float, code: Int, glow: Boolean = true, small: Boolean = false) {
+            if (compact && inBlackBg) scratch.lastDotBottom = max(scratch.lastDotBottom, y + cell * 0.61f)
             val pt = Offset(x, y)
             if (small) {
                 scratch.smallBuckets[code].add(pt)

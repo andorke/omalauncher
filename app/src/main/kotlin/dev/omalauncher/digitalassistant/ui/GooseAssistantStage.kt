@@ -96,6 +96,7 @@ import dev.omalauncher.digitalassistant.vis.VisTouchPolicy
 import dev.omalauncher.digitalassistant.vis.VisTouchRegion
 import dev.omalauncher.digitalassistant.vis.imeHidden
 import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.SpeechActionSlot
 import dev.omalauncher.ui.Palette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -473,7 +474,14 @@ internal fun GooseAssistantStage(
         )
         var pocketSize by remember(state.dock) { mutableStateOf(IntSize.Zero) }
         val targetWidth = pocketSize.width.toFloat().coerceIn(min(148f * d, maxPocketWidth), maxPocketWidth)
-        val pocketMinDp = if (state.showsSidePocket && state.mode != PresentationMode.Listening) 124f else 92f
+        val voicePanel = state.mode == PresentationMode.Listening
+        val readingAloud = runtime.speaker.speaking && !voicePanel
+        val hasSideAction = !voicePanel && (readingAloud || pocketSize.height > 136f * d)
+        val pocketMinDp = when {
+            !state.showsSidePocket || voicePanel -> 92f
+            hasSideAction && (readingAloud || state.mode == PresentationMode.Working || state.mode == PresentationMode.Approval) -> 164f
+            else -> 124f
+        }
         val targetHeight = pocketSize.height.toFloat().coerceIn(min(pocketMinDp * d, maxPocketHeight), maxPocketHeight)
         val animatedPocketHeight by animateFloatAsState(
             targetValue = targetHeight,
@@ -492,8 +500,17 @@ internal fun GooseAssistantStage(
         fun sideHeadLift() =
             (GooseLiquidGeometry.SIDE_HEAD_LIFT_DP + phys.pocketSp.value.coerceIn(0f, 1f) * 4f) * d + sideExtension()
 
-        fun sideRootY() = phys.hy + (28f + phys.pocketSp.value.coerceIn(0f, 1f) * 7f) * d +
-            (sideExtension() - 24f * d).coerceAtLeast(0f)
+        val sideActionHeight by animateFloatAsState(
+            targetValue = if (hasSideAction) 48f * d else 0f,
+            animationSpec = tween(if (reduceMotion) 0 else 180),
+            label = "sideActionHeight",
+        )
+
+        fun sidePropFloor() = pocketHeight * 0.5f - sideActionHeight
+
+        fun sideRootY() = phys.hy + PrilivMotion.sideRoot(
+            phys.pocketSp.value, sideExtension(), sidePropFloor(), phys.sideProp.reserve, d,
+        )
 
         fun sideCenter(): Float {
             val inset = imeBottomPx.toFloat()
@@ -856,7 +873,8 @@ internal fun GooseAssistantStage(
                     val waitingForSleep = cur.isSideDocked && cur.mode == PresentationMode.Idle &&
                         phys.sideIdleElapsedSec < SIDE_SLEEP_PARK_SEC
                     val settledNow = !waitingForSleep && !phys.neckMotion.active &&
-                        phys.sideProp.shown == prop && (prop == null || phys.sideProp.reveal == 1f) &&
+                        phys.sideProp.shown == prop && phys.sideProp.reserve == phys.sideProp.reveal &&
+                        (prop == null || phys.sideProp.reveal == 1f) &&
                         abs(pocketWidth - targetWidth) < 0.5f && abs(pocketHeight - targetHeight) < 0.5f &&
                         phys.catchSec >= 1f &&
                         phys.botBarSp.isSettled(tgtBotBar) &&
@@ -937,7 +955,12 @@ internal fun GooseAssistantStage(
             controller.requestTextInput(true)
         }
         val bodyReveal = remember { Animatable(1f) }
-        val voicePanel = state.mode == PresentationMode.Listening
+        val stopReading = { runtime.voice.stopReading() }
+        val speechClearance by animateFloatAsState(
+            targetValue = if (readingAloud) 1f else 0f,
+            animationSpec = tween(if (reduceMotion) 0 else 180),
+            label = "speechClearance",
+        )
         var lastVoicePanel by remember { mutableStateOf(voicePanel) }
         LaunchedEffect(voicePanel, reduceMotion) {
             if (lastVoicePanel != voicePanel && !reduceMotion) {
@@ -950,9 +973,7 @@ internal fun GooseAssistantStage(
             }
         }
 
-        val mainPath = remember { Path() }
         val contentClipPath = remember { Path() }
-        val morphPath = remember { Path() }
         val ledScratch = remember { LedDotScratch() }
         val accent = Palette.accent
 
@@ -1189,6 +1210,8 @@ internal fun GooseAssistantStage(
                 val voice = phys.voiceEnv.coerceIn(0f, 1f)
                 val neckInFlight = phys.dragging || phys.flyingToDock
 
+                val morphPath = ledScratch.liquid.wave
+                morphPath.reset()
                 if (!latestReduceMotion && (phys.smoothInten > 0.01f || phys.ripple.active)) {
                     val corners = cornerRadiiProvider()
                     val focusU = if (cur.dock == DockEdge.Bottom && !neckInFlight) 0.72f else phys.sRoot / perimLen
@@ -1206,14 +1229,13 @@ internal fun GooseAssistantStage(
                     )
                     if (morphOps.isNotEmpty()) {
                         GooseFacePainter.fillPath(morphOps, morphPath, evenOdd = true)
-                        drawObsidianPath(morphPath)
                     }
                 }
 
                 val ops = phys.lastMainOps
-                if (!neckInFlight && ops.isNotEmpty()) {
-                    GooseFacePainter.fillPath(ops, mainPath)
-                    drawObsidianPath(mainPath)
+                if (!neckInFlight || dismissScale < 0.25f) {
+                    GooseFacePainter.fillPath(if (neckInFlight) emptyList() else ops, ledScratch.casingPath)
+                    drawObsidianPath(ledScratch)
                 }
 
                 if (dismissScale < 0.25f) return@Canvas
@@ -1289,7 +1311,7 @@ internal fun GooseAssistantStage(
                     val headY = heightPx - latestNavBottom - pose.lift * d
                     val cell = pose.cell * d * dismissScale
                     val root = PerimeterSample(
-                        x = pose.rootX * d,
+                        x = (pose.rootX - keyboard.blend(16f, 4f) * speechClearance) * d,
                         y = heightPx + 5f * d,
                         nx = 0f,
                         ny = -1f,
@@ -1299,7 +1321,7 @@ internal fun GooseAssistantStage(
                     )
                     drawLedWhiteNeckPetr(
                         root = root,
-                        headX = phys.hx + shakeX + nod * 4f,
+                        headX = phys.hx + shakeX + nod * 4f - keyboard.progress * 10f * d * speechClearance,
                         headY = headY + ((phys.hy - phys.ty) * 0.35f).coerceIn(-3f * d, 12f * d) - nod * 5.5f,
                         cell = cell,
                         dir = 1f,
@@ -1359,7 +1381,10 @@ internal fun GooseAssistantStage(
                             scratch = ledScratch,
                             neckPose = phys.neckMotion.pose,
                         )
-                        drawSideProp(phys.sideProp, dir, phys.hy - sideExtension(), d, if (latestReduceMotion) 0f else t, voice, accent)
+                        drawSideProp(
+                            phys.sideProp, dir, ledScratch.lastDotBottom, phys.hy + sidePropFloor(), opened,
+                            d, if (latestReduceMotion) 0f else t, voice, accent,
+                        )
                     }
                 }
             }
@@ -1411,7 +1436,8 @@ internal fun GooseAssistantStage(
                             .align(align)
                             .offset {
                                 frameTick
-                                IntOffset(0, (phys.hy - pocketHeight * 0.5f).roundToInt())
+                                val bodyHeight = max(pocketHeight, pocketSize.height.toFloat())
+                                IntOffset(0, (phys.hy + pocketHeight * 0.5f - bodyHeight).roundToInt())
                             }
                             .graphicsLayer {
                                 val reveal = sidePocketReveal.coerceIn(0f, 1f)
@@ -1469,24 +1495,34 @@ internal fun GooseAssistantStage(
                                 .graphicsLayer { alpha = sidePocketReveal * bodyReveal.value },
                         )
                     }
-                    if (state.showsSidePocket && pocketSize.height > 136f * d && state.mode != PresentationMode.Listening) {
-                        SideExpandButton(
-                            modifier = Modifier
-                                .align(align)
-                                .offset {
-                                    frameTick
-                                    IntOffset(0, (phys.hy + pocketHeight * 0.5f - 46f * d).roundToInt())
+                    if (state.showsSidePocket && !voicePanel) {
+                        val actionSlot = Modifier
+                            .align(align)
+                            .offset {
+                                frameTick
+                                IntOffset(0, (phys.hy + sidePropFloor()).roundToInt())
+                            }
+                            .absolutePadding(
+                                left = if (state.dock == DockEdge.Left) 9.dp else 0.dp,
+                                right = if (state.dock == DockEdge.Right) 9.dp else 0.dp,
+                            )
+                            .width(48.dp)
+                            .graphicsLayer { alpha = sidePocketReveal }
+                        AssistantBlackSpaceTheme {
+                            SpeechActionSlot(readingAloud, stopReading, actionSlot) {
+                                if (pocketSize.height > 136f * d) {
+                                    SideExpandButton(
+                                        modifier = Modifier,
+                                        onExpand = {
+                                            if (!readingAloud) {
+                                                controller.onDockChanged(DockEdge.Bottom)
+                                                if (state.mode == PresentationMode.Idle) controller.setMode(PresentationMode.Dialog)
+                                            }
+                                        },
+                                    )
                                 }
-                                .absolutePadding(
-                                    left = if (state.dock == DockEdge.Left) 11.dp else 0.dp,
-                                    right = if (state.dock == DockEdge.Right) 11.dp else 0.dp,
-                                )
-                                .graphicsLayer { alpha = sidePocketReveal },
-                            onExpand = {
-                                controller.onDockChanged(DockEdge.Bottom)
-                                if (state.mode == PresentationMode.Idle) controller.setMode(PresentationMode.Dialog)
-                            },
-                        )
+                            }
+                        }
                     }
                 }
 
@@ -1513,6 +1549,15 @@ internal fun GooseAssistantStage(
                     val maxOverlayContentDp = (maxContentPx / d).dp
 
                     val actionMillis = if (reduceMotion) 0 else 160
+                    if (!voicePanel) {
+                        val actionSlot = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 46.dp, bottom = navBottomDp + 11.dp)
+                            .graphicsLayer { alpha = contentReveal }
+                        AssistantBlackSpaceTheme {
+                            SpeechActionSlot(readingAloud, stopReading, actionSlot)
+                        }
+                    }
                     AnimatedVisibility(
                         visible = voicePanel,
                         enter = fadeIn(tween(actionMillis)) + scaleIn(tween(actionMillis), initialScale = 0.75f),

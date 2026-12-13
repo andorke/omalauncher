@@ -21,6 +21,13 @@ internal object PrilivMotion {
     fun sideExtension(heightPx: Float, opened: Float, density: Float): Float =
         (heightPx * 0.5f - 62f * density).coerceAtLeast(0f) * 0.9f * opened.coerceIn(0f, 1f)
 
+    fun sideRoot(opened: Float, extension: Float, floor: Float, reserve: Float, density: Float): Float {
+        val progress = opened.coerceIn(0f, 1f)
+        val rest = (28f + progress * 7f) * density + (extension - 24f * density).coerceAtLeast(0f)
+        val raised = maxOf(7f * density - extension, floor - 64f * density)
+        return rest + (minOf(raised, rest) - rest) * smooth(progress) * smooth(reserve)
+    }
+
     fun sideHeightLimit(height: Float, top: Float, bottom: Float, density: Float): Float =
         minOf(480f * density, (height - top - bottom - 16f * density).coerceAtLeast(0f))
 
