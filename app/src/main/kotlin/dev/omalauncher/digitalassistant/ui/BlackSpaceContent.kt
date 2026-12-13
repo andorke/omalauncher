@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ai.elements.ui.markdown.MarkdownContent
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.R
 import dev.omalauncher.digitalassistant.state.AssistantFailure
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
@@ -237,10 +238,10 @@ internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SidePocketContent(
+    onShowScreens: () -> Unit,
     history: AssistantHistory,
     runtime: Runtime,
     onOpenFullDeck: () -> Unit,
-    onOpenScreens: () -> Unit,
     onOpenSettings: () -> Unit,
     state: AssistantOverlayState,
     onEditVoice: () -> Unit,
@@ -296,7 +297,7 @@ internal fun SidePocketContent(
             if (reading) {
                 val last = history.entries.lastOrNull()
                 val banner = state.content.deviceControlBanner?.takeIf { it.active }
-                val screens = banner?.screenCount ?: 0
+                val controls = banner != null
                 val step = banner?.stepLabel?.takeIf { it.isNotBlank() }
                 AssistantHistoryList(
                     history = history,
@@ -305,9 +306,9 @@ internal fun SidePocketContent(
                     onOpenSettings = onOpenSettings,
                     modifier = Modifier.weight(1f, fill = false),
                     pocket = true,
-                    footer = if (last == null || step != null || screens > 0) ({
+                    footer = if (last == null || step != null || controls) ({
                         when {
-                            screens > 0 -> VirtualScreensBubble(screens, onOpenScreens)
+                            controls -> AssistantVirtualScreens(runtime.deviceControl, onShowScreens)
                             step != null -> AssistantBubbleSurface(fillWidth = false) {
                                 BasicText(step, style = MaterialTheme.typography.bodySmall.copy(color = AssistantUserBubbleFg), maxLines = 2)
                             }
@@ -317,6 +318,8 @@ internal fun SidePocketContent(
                         }
                     }) else null,
                 )
+            } else if (state.content.deviceControlBanner?.active == true) {
+                AssistantVirtualScreens(runtime.deviceControl, onShowScreens)
             } else if (summary.isNotBlank()) {
                 BasicText(
                     text = summary,
@@ -356,6 +359,7 @@ internal fun SidePocketContent(
             }
             ThinkingIndicator(state.showsThinking)
             CompactPromptComposerRow(
+                host = runtime.deviceControl,
                 state = state,
                 fillPocket = reading,
                 onInputChanged = onInputChanged,
@@ -517,7 +521,6 @@ internal fun BottomBlackSpaceContent(
     history: AssistantHistory,
     runtime: Runtime,
     onOpenFullDeck: () -> Unit,
-    onOpenScreens: () -> Unit,
     onImpulse: (String?, Boolean) -> Unit,
     state: AssistantOverlayState,
     keyboardProgress: () -> Float,
@@ -583,8 +586,8 @@ internal fun BottomBlackSpaceContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val content = state.content
-                val screens = content.deviceControlBanner?.takeIf { it.active }?.screenCount ?: 0
-                val hasStatus = screens > 0 || content.planSteps.isNotEmpty() ||
+                val controls = content.deviceControlBanner?.active == true
+                val hasStatus = controls || content.planSteps.isNotEmpty() ||
                     content.activeToolStep != null ||
                     content.choices.isNotEmpty()
                 val listModifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 24.dp)
@@ -621,8 +624,8 @@ internal fun BottomBlackSpaceContent(
                         modifier = listModifier,
                         footer = if (!hasStatus && last != null) null else ({
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (screens > 0) {
-                                    VirtualScreensBubble(screens, onOpenScreens)
+                                if (controls) {
+                                    AssistantVirtualScreens(runtime.deviceControl)
                                 }
                                 if (state.content.planSteps.isNotEmpty()) {
                                     DeckWorkflowStepperCard(
@@ -689,6 +692,7 @@ internal fun BottomBlackSpaceContent(
             Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
                 ThinkingIndicator(state.showsThinking)
                 CompactPromptComposerRow(
+                    host = runtime.deviceControl,
                     state = state,
                     onInputChanged = onInputChanged,
                     onSubmitInput = onSubmitInput,
@@ -750,36 +754,6 @@ internal fun AssistantBubbleSurface(
     ) {
         Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
             content()
-        }
-    }
-}
-
-@Composable
-private fun VirtualScreensBubble(count: Int, onOpen: () -> Unit) {
-    val label = if (count > 1) stringResource(R.string.device_control_notif_multi_title, count)
-    else stringResource(R.string.device_control_viewer_title)
-    val color = MaterialTheme.colorScheme.primary
-    Row(
-        modifier = Modifier
-            .clip(DeckBubbleShape.shape(false, false, false))
-            .background(AssistantCardFill)
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.device_control_chip_open), onClick = onOpen)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Canvas(Modifier.size(16.dp)) {
-            val u = size.width / 16f
-            drawRect(color, Offset(u, 4f * u), Size(11f * u, 10f * u), style = Stroke(1.5f * u))
-            drawLine(color, Offset(4f * u, u), Offset(15f * u, u), 1.5f * u)
-            drawLine(color, Offset(15f * u, u), Offset(15f * u, 11f * u), 1.5f * u)
-        }
-        AnimatedContent(
-            targetState = label,
-            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(120)) },
-            label = "virtualScreensCount",
-        ) {
-            BasicText(it, style = MaterialTheme.typography.bodyMedium.copy(color = color), maxLines = 2)
         }
     }
 }
@@ -992,6 +966,7 @@ private fun ApprovalBubbleCard(
 
 @Composable
 private fun CompactPromptComposerRow(
+    host: DeviceControlHost,
     state: AssistantOverlayState,
     onInputChanged: (String) -> Unit,
     onSubmitInput: (String) -> Unit,
@@ -1070,6 +1045,20 @@ private fun CompactPromptComposerRow(
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f),
         label = "assistantOrbTap",
     )
+    var confirmation by remember(state.activationSeq, state.content.deviceControlBanner?.screenCount, action) {
+        mutableStateOf<Set<String>?>(null)
+    }
+    AnimatedVisibility(confirmation != null) {
+        Box(if (pocket && !fillPocket) Modifier.width(186.dp) else Modifier.fillMaxWidth()) {
+            StopAllConfirmation(
+                onCancel = { confirmation = null },
+                onConfirm = {
+                    confirmation?.let(host::stopAllSessions)
+                    confirmation = null
+                },
+            )
+        }
+    }
     Row(
         modifier = (if (pocket && !fillPocket) Modifier.width(186.dp) else Modifier.fillMaxWidth())
             .clip(shape)
@@ -1128,7 +1117,11 @@ private fun CompactPromptComposerRow(
                 .clickable(interactionSource = orbInteraction, indication = null, role = Role.Button) {
                     when (action) {
                         R.string.voice_send -> onSubmit()
-                        R.string.voice_stop -> onStop()
+                        R.string.voice_stop -> {
+                            val ids = host.activeSessionIds()
+                            if (listening || ids.size <= 1) onStop()
+                            else confirmation = if (confirmation == null) ids else null
+                        }
                         else -> onStartListening()
                     }
                 }

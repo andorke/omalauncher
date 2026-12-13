@@ -360,7 +360,7 @@ class DeviceControlSessionTest {
         }
 
     @Test
-    fun multiVirtualDisplaysAllowThreeParallelSessionsWithIndependentControlsAndConflictWarning() =
+    fun multiVirtualDisplaysAllowSixParallelSessionsWithIndependentControlsAndConflictWarning() =
         runBlocking<Unit> {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
@@ -369,24 +369,24 @@ class DeviceControlSessionTest {
                 val timings = SessionTimings(longPollMs = 30L)
                 val session = DeviceControlSession(backend, newSettings(), scope, nowMs = { clock }, timings = timings)
 
-                val r1 = session.start("pid-1", "Samokat", DisplayMode.Virtual)
-                val r2 = session.start("pid-2", "Ozon", DisplayMode.Virtual)
-                val r3 = session.start("pid-3", "Yandex", DisplayMode.Virtual)
-                assertTrue(r1.ok && r2.ok && r3.ok)
-
-                val j1 = JSONObject(r1.jsonPayload)
-                val j2 = JSONObject(r2.jsonPayload)
-                val j3 = JSONObject(r3.jsonPayload)
-                val sid1 = j1.getString("session_id")
-                val sid2 = j2.getString("session_id")
-                val sid3 = j3.getString("session_id")
-                assertEquals(setOf(7, 8, 9), setOf(j1.getInt("display_id"), j2.getInt("display_id"), j3.getInt("display_id")))
-                assertEquals(3, session.sessionsState.value.virtualSessions.size)
+                val goals = listOf("Samokat", "Ozon", "Yandex", "Wildberries", "Avito", "Maps")
+                val started =
+                    goals.mapIndexed { index, goal ->
+                        val reply = session.start("pid-${index + 1}", goal, DisplayMode.Virtual)
+                        assertTrue(reply.jsonPayload, reply.ok)
+                        JSONObject(reply.jsonPayload)
+                    }
+                val ids = started.map { it.getString("session_id") }
+                val (sid1, sid2, sid3) = ids
+                assertEquals(6, ids.toSet().size)
+                assertEquals(6, started.map { it.getInt("display_id") }.toSet().size)
+                assertEquals(ids.toSet(), session.sessionsState.value.virtualSessions.map { it.sessionId }.toSet())
 
                 clock += 5_000L
-                val fourthBusy = session.start("pid-4", "Wildberries", DisplayMode.Virtual)
-                assertFalse(fourthBusy.ok)
-                assertEquals("busy", JSONObject(fourthBusy.jsonPayload).getString("status"))
+                val seventh = session.start("pid-7", "Calendar", DisplayMode.Virtual)
+                assertFalse(seventh.ok)
+                assertEquals("busy", JSONObject(seventh.jsonPayload).getString("status"))
+                assertEquals(ids.toSet(), session.sessionsState.value.virtualSessions.map { it.sessionId }.toSet())
 
                 val open1 = session.open(sid1, app = "ru.samokat.app", url = null)
                 assertTrue(open1.ok)
@@ -404,17 +404,18 @@ class DeviceControlSessionTest {
                 assertEquals(sid2, session.sessionsState.value.focusedSessionId)
 
                 session.onClientClosed("pid-3")
-                assertEquals(2, session.sessionsState.value.virtualSessions.size)
+                assertEquals(5, session.sessionsState.value.virtualSessions.size)
                 assertTrue(session.sessionsState.value.sessions.none { it.sessionId == sid3 })
 
-                val r4 = session.start("pid-4", "Wildberries", DisplayMode.Virtual)
-                assertTrue(r4.ok)
-                assertEquals(3, session.sessionsState.value.virtualSessions.size)
+                val replacement = session.start("pid-7", "Calendar", DisplayMode.Virtual)
+                assertTrue(replacement.ok)
+                val updated = ids.toSet() - sid3 + JSONObject(replacement.jsonPayload).getString("session_id")
+                assertEquals(updated, session.sessionsState.value.virtualSessions.map { it.sessionId }.toSet())
 
                 clock += 35_000L
-                val r5Reclaim = session.start("pid-5", "Avito", DisplayMode.Virtual)
-                assertTrue(r5Reclaim.ok)
-                assertEquals(3, session.sessionsState.value.virtualSessions.size)
+                val reclaim = session.start("pid-8", "Notes", DisplayMode.Virtual)
+                assertTrue(reclaim.ok)
+                assertEquals(6, session.sessionsState.value.virtualSessions.size)
                 assertTrue(session.sessionsState.value.sessions.any { it.sessionId == sid1 })
 
                 session.cancelActiveSession()
@@ -1327,7 +1328,10 @@ class DeviceControlSessionTest {
                 val fresh = session.start("pid-1", "New prompt task", DisplayMode.Virtual)
                 assertTrue(fresh.ok)
                 val sid3 = JSONObject(fresh.jsonPayload).getString("session_id")
-                session.stopAllByUser()
+                session.stopAllByUser(setOf(sid2))
+                assertTrue(session.hasActiveSession())
+                assertEquals(1, allStoppedCalls)
+                session.stopAllByUser(setOf(sid3))
                 assertEquals(2, allStoppedCalls)
                 val lateFinish = session.finish(sid3, "done", "ok", keepAppOnMain = false)
                 assertFalse(lateFinish.ok)

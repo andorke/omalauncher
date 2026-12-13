@@ -15,6 +15,7 @@ import dev.omalauncher.system.ShizukuContract
 import dev.omalauncher.system.ShizukuHost
 import dev.omalauncher.system.ShizukuState
 import dev.omalauncher.system.devicecontrol.IVirtualScreenService
+import dev.omalauncher.system.devicecontrol.MAX_VIRTUAL_SESSIONS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -479,7 +480,7 @@ class VirtualDisplayController(
 
     companion object {
         const val BIND_TIMEOUT_MS = 10_000L
-        const val MAX_VIRTUAL_DISPLAYS = 3
+        const val MAX_VIRTUAL_DISPLAYS = MAX_VIRTUAL_SESSIONS
         private const val PROCESS_SUFFIX = "vscreen"
         private const val SERVICE_TAG = "omalauncher-vscreen"
         private const val MAX_IMAGES = 2

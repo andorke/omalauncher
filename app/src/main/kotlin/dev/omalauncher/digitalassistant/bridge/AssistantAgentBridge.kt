@@ -735,6 +735,7 @@ internal class AssistantAgentBridge(
 
     fun stopActiveTurn() {
         if (stopListening()) return
+        if (runtime.deviceControl.sessionsState.value.sessions.count { it.active } > 1) return
         speech?.cancel()
         runtime.speaker.stop()
         val waiting = preparing

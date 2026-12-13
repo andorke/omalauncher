@@ -39,44 +39,23 @@ class DeviceControlSettings(
             prefs.edit().putInt(KEY_MAX_STEPS, value.coerceIn(MIN_STEPS, MAX_STEPS)).apply()
         }
 
-    var bubbleLeft: Boolean
+    val bubbleLeft: Boolean
         get() = prefs.getBoolean(KEY_BUBBLE_LEFT, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_BUBBLE_LEFT, value).apply()
-        }
 
-    var bubbleYFraction: Float
+    val bubbleYFraction: Float
         get() {
             val raw = prefs.getFloat(KEY_BUBBLE_Y_FRACTION, DEFAULT_BUBBLE_Y)
             return if (raw.isFinite()) raw.coerceIn(0f, 1f) else DEFAULT_BUBBLE_Y
         }
-        set(value) {
-            val clamped = if (value.isFinite()) value.coerceIn(0f, 1f) else DEFAULT_BUBBLE_Y
-            prefs.edit().putFloat(KEY_BUBBLE_Y_FRACTION, clamped).apply()
-        }
 
-    var bubbleSubtitlesEnabled: Boolean
+    val bubbleSubtitlesEnabled: Boolean
         get() = prefs.getBoolean(KEY_BUBBLE_SUBTITLES, true)
-        set(value) {
-            prefs.edit().putBoolean(KEY_BUBBLE_SUBTITLES, value).apply()
-        }
 
     var allowLockedVirtualScreen: Boolean
         get() = prefs.getBoolean(KEY_ALLOW_LOCKED_VD, true)
         set(value) {
             prefs.edit().putBoolean(KEY_ALLOW_LOCKED_VD, value).apply()
         }
-
-    fun saveBubblePosition(
-        left: Boolean,
-        yFraction: Float,
-    ) {
-        val clamped = if (yFraction.isFinite()) yFraction.coerceIn(0f, 1f) else DEFAULT_BUBBLE_Y
-        prefs.edit()
-            .putBoolean(KEY_BUBBLE_LEFT, left)
-            .putFloat(KEY_BUBBLE_Y_FRACTION, clamped)
-            .apply()
-    }
 
     fun registerOnChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         prefs.registerOnSharedPreferenceChangeListener(listener)

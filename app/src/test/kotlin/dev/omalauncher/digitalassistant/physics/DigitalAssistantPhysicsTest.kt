@@ -430,6 +430,22 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
+    fun coilPreviewOnlyExtendsTheSelectedPartOfTheNeck() {
+        for (side in listOf(PerimeterWall.Left, PerimeterWall.Right)) {
+            val ops = GooseLiquidGeometry.buildCoilPocket(400f, side, 400f, 340f, 562f, 110f, 258f, -72f, 1f)
+            assertTrue(ops.first() is ContourOp.Move)
+            assertTrue(ops.last() === ContourOp.Close)
+            val bounds = GooseLiquidGeometry.contourBounds(ops)
+            assertEquals(340f, if (side == PerimeterWall.Left) bounds.right else 400f - bounds.left, .01f)
+            val points = ops.filterIsInstance<ContourOp.Cubic>().map { it.end }
+            assertTrue(points.all {
+                val depth = if (side == PerimeterWall.Left) it.x else 400f - it.x
+                depth <= 110f || abs(it.y - 328f) <= 129f
+            })
+        }
+    }
+
+    @Test
     fun unifiedSidePocketHasSingleClosedTangentContour() {
         val ops = GooseLiquidGeometry.buildUnifiedSidePocket(
             width = 360f,

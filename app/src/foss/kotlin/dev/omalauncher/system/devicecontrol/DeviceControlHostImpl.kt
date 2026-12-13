@@ -53,7 +53,6 @@ class DeviceControlHostImpl(
     private val onMainSessionStart: () -> Unit = {},
     private val onMainSessionEnd: () -> Unit = {},
     private val onAllVirtualSessionsStoppedByUser: () -> Unit = {},
-    private val suppressBubbleForDigitalAssistant: () -> Boolean = { false },
 ) : DeviceControlHost {
     private val appContext = context.applicationContext ?: context
     private val settings = DeviceControlSettings(appContext)
@@ -81,7 +80,6 @@ class DeviceControlHostImpl(
             resolveAppPackage = ::resolveAppPackage,
         )
 
-    private var overlayHostRef: DeviceOverlayHost? = null
 
     private val backend =
         AndroidSessionBackend(
@@ -94,7 +92,6 @@ class DeviceControlHostImpl(
             framePumpPool = framePumpPool,
             perception = perception,
             actuator = actuator,
-            maskRectProvider = { overlayHostRef?.maskRect },
             screenLockedProvider = { screenLockedFlow.value || isDeviceLocked() },
         )
 
@@ -113,25 +110,18 @@ class DeviceControlHostImpl(
     private val overlayHost =
         DeviceOverlayHost(
             serviceProvider = { PhoneControlService.current.get() },
-            settings = settings,
-            callbacks =
-                DeviceOverlayCallbacks(
-                    onPause = { sid -> session.onUserPause(sid) },
-                    onResume = { sid -> session.onUserResume(sid) },
-                    onStop = { sid -> session.onUserStop(sid) },
-                    onStopAll = session::stopAllByUser,
-                    onApproval = { outcome, sid -> session.onUserApproval(outcome, sid) },
-                    onAnswer = { answer, sid -> session.onUserAnswer(answer, sid) },
-                    onOpenViewer = { sid -> openViewer(sid) },
-                    onHandOff = { sid -> scope.launch { session.handOffToMainAndAwait(sid) } },
-                    onOpenChat = ::openMainChat,
-                    onFocusSession = session::focusSession,
-                ),
-            framesForSession = ::framesFlow,
-            displaySpecForSession = ::displaySpecForSession,
-            suppressBubbleForAssistant = suppressBubbleForDigitalAssistant,
-            scope = scope,
+            callbacks = DeviceOverlayCallbacks(
+                onStop = { sid -> session.onUserStop(sid) },
+                onApproval = { outcome, sid -> session.onUserApproval(outcome, sid) },
+                onAnswer = { answer, sid -> session.onUserAnswer(answer, sid) },
+            ),
         )
+
+    private val mainNotification = MainSessionNotification(appContext)
+    private val viewer = MutableStateFlow(false)
+    override val automaticStepLabels: Boolean get() = settings.bubbleSubtitlesEnabled
+    override val viewerVisible = viewer.asStateFlow()
+    override val screenResults = session.screenResults
 
     private val bridge =
         object : VdSessionBridge {
@@ -140,9 +130,6 @@ class DeviceControlHostImpl(
 
             override val sessionsState: StateFlow<DeviceControlUiState>
                 get() = session.sessionsState
-
-            override val bubbleHiddenInShade: StateFlow<Boolean>
-                get() = overlayHost.bubbleHiddenInShade
 
             override val screenLocked: StateFlow<Boolean>
                 get() = screenLockedFlow.asStateFlow()
@@ -170,7 +157,6 @@ class DeviceControlHostImpl(
 
             override fun onStop(sessionId: String?) = session.onUserStop(sessionId)
 
-            override fun onStopAll() = session.stopAllByUser()
 
             override suspend fun handOffToMainAndAwait() = session.handOffToMainAndAwait()
 
@@ -192,7 +178,6 @@ class DeviceControlHostImpl(
 
             override fun focusSession(sessionId: String) = session.focusSession(sessionId)
 
-            override fun showBubble() = overlayHost.showBubble()
 
             override suspend fun manualTap(
                 x: Int,
@@ -260,7 +245,9 @@ class DeviceControlHostImpl(
                     }
                 }
 
-            override fun setViewerVisible(visible: Boolean) = overlayHost.setViewerVisible(visible)
+            override fun setViewerVisible(visible: Boolean) {
+                viewer.value = visible
+            }
 
             override fun openChat() = openMainChat()
 
@@ -333,7 +320,6 @@ class DeviceControlHostImpl(
     private val serviceObserverJob: Job
 
     init {
-        overlayHostRef = overlayHost
         overlayHost.bindSessions(scope, session.sessionsState, screenLockedFlow.asStateFlow())
         VdSessionBridgeHolder.set(bridge)
         settings.registerOnChangeListener(palettePrefListener)
@@ -356,13 +342,10 @@ class DeviceControlHostImpl(
             }.getOrDefault(false)
         serviceObserverJob =
             scope.launch(Dispatchers.Main.immediate) {
-                combine(session.sessionsState, overlayHost.bubbleHiddenInShade, screenLockedFlow) { ui, hidden, locked ->
-                    VdNotificationPlanner.plan(
-                        ui = ui,
-                        bubbleHiddenInShade = hidden,
-                        overlayAvailable = PhoneControlService.current.get() != null,
-                        screenLocked = locked,
-                    ).active
+                mainNotification.clear()
+                combine(session.sessionsState, screenLockedFlow) { ui, locked ->
+                    mainNotification.update(ui.mainSession)
+                    VdNotificationPlanner.plan(ui, screenLocked = locked).active
                 }
                     .distinctUntilChanged()
                     .collect { active ->
@@ -393,8 +376,8 @@ class DeviceControlHostImpl(
         session.cancelActiveSession()
     }
 
-    override fun stopAllSessions() {
-        session.stopAllByUser()
+    override fun stopAllSessions(expectedIds: Set<String>) {
+        session.stopAllByUser(expectedIds)
     }
 
     override fun clearUserStopGuard() {
@@ -409,7 +392,9 @@ class DeviceControlHostImpl(
         if (!sessionId.isNullOrBlank()) {
             session.focusSession(sessionId)
         }
-        VdViewerActivity.open(appContext, sessionId)
+        if (sessionId != null && sessionsState.value.actionTarget(sessionId) == null) return
+        viewer.value = true
+        if (!VdViewerActivity.open(appContext, sessionId)) viewer.value = false
     }
 
     override fun pauseSession(sessionId: String?) {
@@ -428,12 +413,8 @@ class DeviceControlHostImpl(
         session.focusSession(sessionId)
     }
 
-    override fun showBubble() {
-        overlayHost.showBubble()
-    }
-
     override fun framesFlow(sessionId: String): StateFlow<Bitmap?> {
-        val displayId = session.displayIdForSession(sessionId) ?: session.activeDisplayId() ?: return emptyFramesFlow
+        val displayId = session.displayIdForSession(sessionId) ?: return emptyFramesFlow
         return framePumpPool.framesFlow(displayId)
     }
 
@@ -592,6 +573,7 @@ class DeviceControlHostImpl(
         settings.unregisterOnChangeListener(palettePrefListener)
         ThemeStore.changeListeners.remove(themeChangeListener)
         serviceObserverJob.cancel()
+        mainNotification.clear()
         if (receiverRegistered) {
             receiverRegistered = false
             runCatching { appContext.unregisterReceiver(screenReceiver) }

@@ -172,6 +172,15 @@ private class GooseStagePhysics {
     val ripple = ActivationRipple()
 
     var lastMainOps: List<ContourOp> = emptyList()
+    var fixedSide: DockEdge? = null
+    var fixedWidth = 0f
+    var fixedCardOffset = 0f
+    var fixedCardHeight = 0f
+    var fixedHeight = 0f
+    var fixedY = 0f
+    var fixedViewport = 0f
+    var fixedDensity = 0f
+    val clip = Path()
 }
 
 private const val WAKE_BURST_SEC = 1.25f
@@ -226,6 +235,10 @@ internal fun GooseAssistantStage(
     val state = if (overlay.presentationMode == overlay.mode) overlay else overlay.copy(mode = overlay.presentationMode)
     val density = LocalDensity.current
     val view = LocalView.current
+    val viewerVisible by runtime.deviceControl.viewerVisible.collectAsState()
+    LaunchedEffect(viewerVisible) {
+        view.requestLayout()
+    }
     val reduceMotion = LocalReduceMotion.current || remember(view, state.activationSeq) {
         dev.omalauncher.ui.isAnimatorScaleZero(view.context)
     }
@@ -260,6 +273,74 @@ internal fun GooseAssistantStage(
     var prevMicDenied by remember { mutableStateOf(state.content.micDenied) }
     var prevSpokenWord by remember { mutableIntStateOf(state.content.activeWordIndex) }
 
+    val sessions by runtime.deviceControl.sessionsState.collectAsState()
+    val screens = remember(sessions) { sessions.virtualSessions }
+    var coilsOpen by remember(state.activationSeq) { mutableStateOf(false) }
+    var previewId by remember { mutableStateOf<String?>(null) }
+    var hintId by remember { mutableStateOf<String?>(null) }
+    val screenIds = remember(screens) { screens.map { it.sessionId } }
+    var previousIds by remember { mutableStateOf(emptyList<String>()) }
+    val atEdge = state.isSideDocked && screens.isNotEmpty() &&
+        state.mode != PresentationMode.Stealth && state.mode != PresentationMode.Listening
+    val coils = atEdge && coilsOpen && state.showsSidePocket
+    val compact = atEdge && !state.showsSidePocket
+    val preview = screens.firstOrNull { it.sessionId == previewId }
+    val hint = screens.firstOrNull { it.sessionId == hintId }
+    val rail = compact || coils
+    val latestRail by rememberUpdatedState(rail)
+    val latestCoils by rememberUpdatedState(coils)
+    val openCoils: () -> Unit = {
+        controller.requestTextInput(false)
+        controller.openSidePocket()
+        coilsOpen = true
+    }
+    val closeCoils: () -> Unit = {
+        hintId = null
+        previewId = null
+        coilsOpen = false
+    }
+    LaunchedEffect(coils, screenIds, state.showsSidePocket) {
+        if (!coils) {
+            closeCoils()
+        } else if (previewId != null && preview == null) {
+            val next = screens.adjacentScreen(previewId, previousIds)
+            previewId = next?.sessionId
+            next?.let { runtime.deviceControl.focusSession(it.sessionId) }
+        }
+        previousIds = screenIds
+    }
+    val screenPulse = remember { Animatable(1f) }
+    var screenError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(screenError) {
+        if (screenError != null) {
+            delay(3200)
+            screenError = null
+        }
+    }
+    var pulseStart by remember { mutableStateOf(0f) }
+    val latestScreens by rememberUpdatedState(screenIds)
+    val motionDisabled by rememberUpdatedState(reduceMotion)
+    LaunchedEffect(runtime.deviceControl) {
+        runtime.deviceControl.screenResults.collect { result ->
+            if (!phys.initialized || !controller.state.value.visible || !latestRail) return@collect
+            if (result.success) {
+                val slot = latestScreens.indexOf(result.id).coerceAtLeast(0)
+                pulseStart = (CoilLayout.head + CoilLayout.pitch * (slot + .5f)) * density.density
+                if (!motionDisabled) {
+                    screenPulse.snapTo(0f)
+                    screenPulse.animateTo(1f, tween(245))
+                    phys.doneElapsedSec = 0f
+                    phys.beakPulse = .92f
+                    phys.crownYSp.impulse(-85f * density.density)
+                    phys.impactWave = max(phys.impactWave, 5f * density.density)
+                }
+            } else {
+                if (!motionDisabled) phys.headShakeSec = 0f
+                screenError = result.summary.takeIf { it.isNotBlank() }
+            }
+            motionImpulse++
+        }
+    }
     val latestState by rememberUpdatedState(state)
     val latestNavBottom by rememberUpdatedState(navBarBottomPx)
     val latestStatusTop by rememberUpdatedState(statusBarTopPx)
@@ -290,7 +371,9 @@ internal fun GooseAssistantStage(
     }
 
     fun toggleSidePocket() {
-        if (latestState.showsSidePocket) {
+        if (latestCoils) {
+            closeCoils()
+        } else if (latestState.showsSidePocket) {
             controller.onOutsideTouch()
             onStopListening()
         } else {
@@ -298,8 +381,12 @@ internal fun GooseAssistantStage(
         }
     }
 
-    BackHandler(enabled = state.inputRequested || state.mode == PresentationMode.Dialog) {
-        if (state.inputRequested) {
+    BackHandler(enabled = !viewerVisible && (coils || state.inputRequested || state.mode == PresentationMode.Dialog)) {
+        if (coils && previewId != null) {
+            previewId = null
+        } else if (coils) {
+            closeCoils()
+        } else if (state.inputRequested) {
             controller.requestTextInput(false)
         } else {
             controller.onOutsideTouch()
@@ -378,7 +465,9 @@ internal fun GooseAssistantStage(
     } else {
         Modifier
     }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().then(stage)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().then(stage).graphicsLayer {
+        alpha = if (viewerVisible) 0f else 1f
+    }) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val d = density.density.coerceAtLeast(1f)
@@ -504,11 +593,13 @@ internal fun GooseAssistantStage(
 
         val reading = history.showSideHistory(state)
         val maxPocketWidth = min(widthPx * 0.92f, 368f * d)
+        val safeHeight = (heightPx - statusBarTopPx - max(navBarBottomPx, imeBottomPx.toFloat()) - 16f * d).coerceAtLeast(0f)
         val maxPocketHeight = PrilivMotion.sideHeightLimit(
             heightPx, statusBarTopPx, max(navBarBottomPx, imeBottomPx.toFloat()), d,
         )
         var pocketSize by remember(state.dock) { mutableStateOf(IntSize.Zero) }
-        val targetWidth = pocketSize.width.toFloat().coerceIn(min(148f * d, maxPocketWidth), maxPocketWidth)
+        val wideRail = preview != null || hint != null || screenError != null
+        val targetWidth = if (rail) CoilLayout.panelWidth(compact, wideRail, maxPocketWidth / d) * d else pocketSize.width.toFloat().coerceIn(min(148f * d, maxPocketWidth), maxPocketWidth)
         val voicePanel = state.mode == PresentationMode.Listening
         val readingAloud = runtime.speaker.speaking && !voicePanel
         val hasSideAction = !voicePanel && (readingAloud || pocketSize.height > 136f * d)
@@ -518,20 +609,43 @@ internal fun GooseAssistantStage(
             hasSideAction && (readingAloud || state.mode == PresentationMode.Working || state.mode == PresentationMode.Approval) -> 206f
             else -> 164f
         }
-        val targetHeight = pocketSize.height.toFloat().coerceIn(min(pocketMinDp * d, maxPocketHeight), maxPocketHeight)
+        val targetHeight = when {
+            compact -> min(maxPocketHeight, CoilLayout.compactHeight * d)
+            coils -> min(safeHeight, CoilLayout.height(screens.size, wideRail) * d)
+            else -> pocketSize.height.toFloat().coerceIn(min(pocketMinDp * d, maxPocketHeight), maxPocketHeight)
+        }
         val animatedPocketHeight by animateFloatAsState(
             targetValue = targetHeight,
-            animationSpec = tween(if (reduceMotion) 0 else 180),
+            animationSpec = tween(if (reduceMotion) 0 else if (coils) 495 else 285),
             label = "pocketHeight",
         )
-        val pocketHeight by rememberUpdatedState(min(animatedPocketHeight, maxPocketHeight))
+        val pocketHeight by rememberUpdatedState(min(animatedPocketHeight, safeHeight))
         val pocketWidth by animateFloatAsState(
             targetValue = targetWidth,
-            animationSpec = tween(if (reduceMotion) 0 else 180),
+            animationSpec = tween(if (reduceMotion) 0 else 265),
             label = "pocketWidth",
         )
 
-        fun sideExtension() = PrilivMotion.sideExtension(pocketHeight, phys.pocketSp.value, d)
+        val cardHeight = if (!coils) 0f else if (hint != null || screenError != null) 158f * d else 262f * d
+        val cardIndex = screens.indexOfFirst { it.sessionId == (hintId ?: previewId) }
+        val cardTravel = ((targetHeight - cardHeight) * .5f - 72f * d).coerceAtLeast(0f)
+        val cardTarget = if (!coils || cardIndex < 0 || targetHeight < CoilLayout.height(screens.size, false) * d) 0f else {
+            ((CoilLayout.head + CoilLayout.pitch * (cardIndex + .5f)) * d - targetHeight * .5f).coerceIn(-cardTravel, cardTravel)
+        }
+        val cardOffset by animateFloatAsState(
+            cardTarget, tween(if (reduceMotion) 0 else 255), label = "coilCard",
+        )
+        val coilArrival = remember { Animatable(1f) }
+        LaunchedEffect(coils, reduceMotion) {
+            if (coils && !reduceMotion) {
+                coilArrival.snapTo(0f)
+                coilArrival.animateTo(1f, tween(820, easing = androidx.compose.animation.core.LinearEasing))
+            } else coilArrival.snapTo(1f)
+        }
+
+        fun sideExtension() = if (latestRail) {
+            (pocketHeight * .5f - 69f * d) * phys.pocketSp.value.coerceIn(0f, 1f)
+        } else PrilivMotion.sideExtension(pocketHeight, phys.pocketSp.value, d)
 
         fun sideHeadLift() =
             (GooseLiquidGeometry.SIDE_HEAD_LIFT_DP + phys.pocketSp.value.coerceIn(0f, 1f) * 4f) * d + sideExtension()
@@ -544,7 +658,9 @@ internal fun GooseAssistantStage(
 
         fun sidePropFloor() = pocketHeight * 0.5f - sideActionHeight
 
-        fun sideRootY() = phys.hy + PrilivMotion.sideRoot(
+        fun sideRootY() = if (latestRail) {
+            phys.hy + pocketHeight * .5f - (CoilLayout.buttonBottom + CoilLayout.buttonHeight + 28) * d
+        } else phys.hy + PrilivMotion.sideRoot(
             phys.pocketSp.value, sideExtension(), sidePropFloor(), phys.sideProp.reserve, d,
         )
 
@@ -563,10 +679,15 @@ internal fun GooseAssistantStage(
 
         LaunchedEffect(
             motionImpulse,
+            viewerVisible,
+            rail,
+            coils,
             keyboardMoving,
             reading,
             targetWidth,
             targetHeight,
+            cardTarget,
+            cardHeight,
             initializedUi,
             state.visible,
             state.activationSeq,
@@ -587,7 +708,7 @@ internal fun GooseAssistantStage(
             heightPx,
             navBarBottomPx,
         ) {
-            if (!phys.initialized || !state.visible) return@LaunchedEffect
+            if (!phys.initialized || !state.visible || viewerVisible) return@LaunchedEffect
             var lastNanos = 0L
             while (true) {
                 val now = withFrameNanos { it }
@@ -614,12 +735,12 @@ internal fun GooseAssistantStage(
                 }
 
                 val neckInFlight = phys.dragging || phys.flyingToDock
-                phys.neckMotion.step(dt, enabled = !curReduce && !neckInFlight && !phys.dismissing)
-                val prop = if (cur.showsSidePocket && !neckInFlight && !phys.dismissing) {
+                phys.neckMotion.step(dt, enabled = !latestRail && !curReduce && !neckInFlight && !phys.dismissing)
+                val prop = if (!latestRail && cur.showsSidePocket && !neckInFlight && !phys.dismissing) {
                     SideProp.forState(cur.mode, cur.agentThinking, phys.doneElapsedSec < DONE_BURST_SEC)
                 } else null
                 phys.sideProp.step(prop, dt, curReduce)
-                val sideIdle = !neckInFlight && cur.isSideDocked && cur.mode == PresentationMode.Idle
+                val sideIdle = !latestRail && !neckInFlight && cur.isSideDocked && cur.mode == PresentationMode.Idle
                 phys.sideIdleElapsedSec = if (sideIdle) phys.sideIdleElapsedSec + dt else 0f
                 val sleep = sideIdle && (curReduce || phys.sideIdleElapsedSec >= GooseMotionController.SIDE_IDLE_SLEEP_DELAY_SEC)
                 val sleepTarget = if (sleep && !phys.neckMotion.active) 1f else 0f
@@ -631,7 +752,7 @@ internal fun GooseAssistantStage(
                 )
                 val activeMotion = cur.mode == PresentationMode.Listening ||
                     cur.mode == PresentationMode.Speaking ||
-                    cur.mode == PresentationMode.Working ||
+                    (cur.mode == PresentationMode.Working && !latestRail) ||
                     neckInFlight
                 val tgtMorph = when {
                     curReduce -> 0f
@@ -685,14 +806,14 @@ internal fun GooseAssistantStage(
                             phys.facing = 1f
                         }
                         DockEdge.Right -> {
-                            val reach = if (cur.mode == PresentationMode.Stealth) 8f else GooseLiquidGeometry.sideReach(phys.sleepMorph)
+                            val reach = if (latestRail) CoilLayout.railWidth * .5f - 3f else if (cur.mode == PresentationMode.Stealth) 8f else GooseLiquidGeometry.sideReach(phys.sleepMorph)
                             val sleepDrop = phys.sleepMorph * 3.2f * d
                             phys.tx = widthPx - reach * d
                             phys.ty = desiredDockY + sleepDrop
                             phys.facing = -1f
                         }
                         DockEdge.Left -> {
-                            val reach = if (cur.mode == PresentationMode.Stealth) 8f else GooseLiquidGeometry.sideReach(phys.sleepMorph)
+                            val reach = if (latestRail) CoilLayout.railWidth * .5f - 3f else if (cur.mode == PresentationMode.Stealth) 8f else GooseLiquidGeometry.sideReach(phys.sleepMorph)
                             val sleepDrop = phys.sleepMorph * 3.2f * d
                             phys.tx = reach * d
                             phys.ty = desiredDockY + sleepDrop
@@ -861,7 +982,7 @@ internal fun GooseAssistantStage(
                 }
                 val tgtDepth = baseDepth * squashDepth * dismissScale
                 val tgtSpan = baseSpan * squashSpan * (0.35f + 0.65f * dismissScale)
-                val tgtPocket = if (!neckInFlight && !phys.dismissing && cur.showsSidePocket) 1f else 0f
+                val tgtPocket = if (!neckInFlight && !phys.dismissing && (cur.showsSidePocket || latestRail)) 1f else 0f
 
                 if (phys.dismissing) {
                     phys.botBarSp.snap(phys.botBarSp.value * dismissScale)
@@ -884,11 +1005,29 @@ internal fun GooseAssistantStage(
                     }
                 }
 
-                val ops = computeMainContourOps(phys, cur, widthPx, heightPx, d, desiredDockY, dismissScale, pocketWidth, pocketHeight)
-                phys.lastMainOps = ops
+                val fixed = cur.isSideDocked && cur.mode != PresentationMode.Stealth && !phys.dismissing &&
+                    !neckInFlight && phys.pocketSp.value >= 1f
+                val cached = fixed && phys.fixedSide == cur.dock && phys.fixedY == desiredDockY &&
+                    phys.fixedWidth == pocketWidth && phys.fixedHeight == pocketHeight &&
+                    phys.fixedCardOffset == cardOffset && phys.fixedCardHeight == cardHeight &&
+                    phys.fixedViewport == widthPx && phys.fixedDensity == d
+                if (!cached) {
+                    phys.lastMainOps = computeMainContourOps(phys, cur, widthPx, heightPx, d, desiredDockY, dismissScale, pocketWidth, pocketHeight, cardHeight, cardOffset)
+                    phys.fixedSide = if (fixed) cur.dock else null
+                    phys.fixedY = desiredDockY
+                    phys.fixedWidth = pocketWidth
+                    phys.fixedHeight = pocketHeight
+                    phys.fixedCardOffset = cardOffset
+                    phys.fixedCardHeight = cardHeight
+                    phys.fixedViewport = widthPx
+                    phys.fixedDensity = d
+                    GooseFacePainter.fillPath(phys.lastMainOps, phys.clip)
+                }
+                val ops = phys.lastMainOps
                 if (!neckInFlight && !phys.dismissing) {
                     touchRegion.updateFromOps(
                         ops = ops,
+                        trackShape = latestCoils,
                         width = widthPx.roundToInt(),
                         height = heightPx.roundToInt(),
                         marginPx = if (cur.isSideDocked) 6f * d else 5f * d,
@@ -906,12 +1045,12 @@ internal fun GooseAssistantStage(
                 }
 
                 if (!activeMotion && !phys.dismissing && !keyboardMoving) {
-                    val waitingForSleep = cur.isSideDocked && cur.mode == PresentationMode.Idle &&
+                    val waitingForSleep = !latestRail && cur.isSideDocked && cur.mode == PresentationMode.Idle &&
                         phys.sideIdleElapsedSec < SIDE_SLEEP_PARK_SEC
                     val settledNow = !waitingForSleep && !phys.neckMotion.active &&
                         phys.sideProp.shown == prop && phys.sideProp.reserve == phys.sideProp.reveal &&
                         (prop == null || phys.sideProp.reveal == 1f) &&
-                        abs(pocketWidth - targetWidth) < 0.5f && abs(pocketHeight - targetHeight) < 0.5f &&
+                        abs(cardOffset - cardTarget) < .5f && abs(pocketWidth - targetWidth) < 0.5f && abs(pocketHeight - targetHeight) < 0.5f &&
                         phys.catchSec >= 1f &&
                         phys.botBarSp.isSettled(tgtBotBar) &&
                         !phys.ripple.active &&
@@ -972,10 +1111,6 @@ internal fun GooseAssistantStage(
             }
         }
 
-        val openScreens = {
-            controller.onOutsideTouch()
-            runtime.deviceControl.openViewer()
-        }
         val inputState = state.copy(inputText = activeTab?.draft ?: state.inputText)
         val changeInput: (String) -> Unit = { text ->
             if (activeTab != null) activeTab.draft = text else controller.updateInputText(text)
@@ -986,7 +1121,7 @@ internal fun GooseAssistantStage(
         }
         val editVoice: () -> Unit = {
             val spoken = state.content.liveTranscript.trim()
-            onStopAction()
+            onStopListening()
             if (spoken.isNotEmpty()) changeInput(AssistantBridgeMapper.editDictation(inputState.inputText, spoken))
             controller.requestTextInput(true)
         }
@@ -1009,7 +1144,6 @@ internal fun GooseAssistantStage(
             }
         }
 
-        val contentClipPath = remember { Path() }
         val ledScratch = remember { LedDotScratch() }
         val accent = Palette.accent
 
@@ -1032,6 +1166,7 @@ internal fun GooseAssistantStage(
                 .pointerInput(widthPx, heightPx, layoutDirection) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        if (latestRail && down.position.y >= phys.hy - pocketHeight * .5f + CoilLayout.head * d) return@awaitEachGesture
                         val cur = latestState
                         val curNav = if (imeBottomPx > 0 && cur.isSideDocked) 0f else latestNavBottom
                         val curTop = latestStatusTop
@@ -1412,15 +1547,29 @@ internal fun GooseAssistantStage(
                             beakOpenAmount = beakOpen,
                             crownYOffsetPx = phys.crownYSp.value * 0.18f,
                             crownRotRad = phys.crownRotSp.value,
-                            gazeX = 1.3f * look * dir,
-                            gazeY = -0.3f * look,
+                            gazeX = if (latestCoils) .3f * dir else 1.3f * look * dir,
+                            gazeY = if (latestCoils) .95f else -.3f * look,
                             midLagX = phys.midLagX.value * 0.35f - shakeX * 0.45f,
                             midLagY = phys.midLagY.value * 0.35f,
                             honkStrength = if (emotion == GooseEmotion.Speak) voice else 0f,
                             scratch = ledScratch,
                             neckPose = phys.neckMotion.pose,
+                            coilArrival = coilArrival.value,
+                            coilJoin = if (latestCoils) Offset(
+                                if (right) widthPx - CoilLayout.railWidth * .5f * d else CoilLayout.railWidth * .5f * d,
+                                phys.hy - pocketHeight * .5f + CoilLayout.head * d,
+                            ) else null,
                         )
-                        drawSideProp(
+                        if (screenPulse.value < 1f) {
+                            val remaining = 1f - screenPulse.value
+                            val top = phys.hy - pocketHeight * .5f
+                            val from = min(top + pulseStart, phys.hy + pocketHeight * .5f - 18f * d)
+                            val end = phys.hy - sideHeadLift() + 8f*d
+                            val pt = Offset(phys.hx, end + (from - end) * remaining)
+                            drawCircle(accent.copy(alpha = .28f), 11f*d, pt)
+                            drawCircle(Color.White, 4f*d, pt)
+                        }
+                        if (!latestRail) drawSideProp(
                             phys.sideProp, dir, ledScratch.lastDotBottom, phys.hy + sidePropFloor(), opened,
                             d, if (latestReduceMotion) 0f else t, voice, accent,
                         )
@@ -1459,15 +1608,68 @@ internal fun GooseAssistantStage(
                             if (insideWave) {
                                 drawContent()
                             } else {
-                                GooseFacePainter.fillPath(ops, contentClipPath)
-                                clipPath(contentClipPath) {
+                                clipPath(phys.clip) {
                                     this@drawWithContent.drawContent()
                                 }
                             }
                         }
                     },
             ) {
-                if (state.isSideDocked && (state.showsSidePocket || sidePocketReveal > 0.02f)) {
+                if (rail && !draggingUi && !flyingUi && !dismissingUi) {
+                    val right = state.dock == DockEdge.Right
+                    val edge = if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft
+                    val panel = Modifier.align(edge)
+                        .offset {
+                            frameTick
+                            IntOffset(0, (phys.hy - pocketHeight * .5f).roundToInt())
+                        }
+                        .width((pocketWidth / d).dp)
+                        .height((pocketHeight / d).dp)
+                        .graphicsLayer {
+                            frameTick
+                            alpha = phys.pocketSp.value.coerceIn(0f, 1f)
+                        }
+                    AssistantBlackSpaceTheme {
+                        Box(panel) {
+                            Box(Modifier.align(edge).width(CoilLayout.railWidth.dp).padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                                PetrBadge(Modifier.graphicsLayer {
+                                    alpha = ((coilArrival.value - .82f) * 5.56f).coerceIn(0f, 1f)
+                                })
+                            }
+                        }
+                        if (compact) {
+                            Box(panel, contentAlignment = Alignment.BottomCenter) {
+                                EdgeScreens(
+                                    count = screens.size, waiting = screens.any { it.needsResponse }, reduced = reduceMotion || viewerVisible, open = openCoils,
+                                    modifier = Modifier.padding(horizontal = 10.dp).padding(bottom = CoilLayout.buttonBottom.dp)
+                                        .width((CoilLayout.compactWidth - 20).dp).height(CoilLayout.buttonHeight.dp),
+                                )
+                            }
+                        } else {
+                            CoilPanel(
+                                host = runtime.deviceControl, screens = screens, preview = preview, hint = hint, error = screenError,
+                                right = right, reduced = reduceMotion || viewerVisible, height = pocketHeight / d,
+                                cardOffsetPx = {
+                                    frameTick
+                                    phys.fixedCardOffset.roundToInt()
+                                },
+                                cardHeight = cardHeight / d,
+                                onSelect = { id ->
+                                    if (runtime.deviceControl.sessionsState.value.actionTarget(id) != null) {
+                                        if (previewId == id) previewId = null else {
+                                            previewId = id
+                                            runtime.deviceControl.focusSession(id)
+                                        }
+                                    }
+                                },
+                                onHint = { hintId = it },
+                                onChat = closeCoils,
+                                modifier = panel,
+                            )
+                        }
+                    }
+                }
+                if (!rail && state.isSideDocked && (state.showsSidePocket || sidePocketReveal > 0.02f)) {
                     val align = if (state.dock == DockEdge.Right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft
                     val inset = 22.dp
                     Box(
@@ -1499,13 +1701,13 @@ internal fun GooseAssistantStage(
                     ) {
                         androidx.compose.runtime.CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                             SidePocketContent(
+                                onShowScreens = openCoils,
                                 onOpenSettings = {
                                     onDismissOverlay()
                                     onOpenSettings()
                                 },
                                 history = history,
                                 runtime = runtime,
-                                onOpenScreens = openScreens,
                                 onOpenFullDeck = {
                                     onOpenFullDeck()
                                     onDismissOverlay()
@@ -1517,7 +1719,7 @@ internal fun GooseAssistantStage(
                                 onRequestInput = controller::requestTextInput,
                                 onStartListening = onStartListening,
                                 onChoiceSelected = onChoiceSelected,
-                                onStop = onStopAction,
+                                onStop = if (voicePanel) onStopListening else onStopAction,
                                 onApprove = onApprove,
                             )
                         }
@@ -1618,7 +1820,7 @@ internal fun GooseAssistantStage(
                             ListeningActions(
                                 hasWords = spoken.isNotEmpty(),
                                 onType = editVoice,
-                                onAction = { if (spoken.isEmpty()) onStopAction() else submitInput(spoken) },
+                                onAction = { if (spoken.isEmpty()) onStopListening() else submitInput(spoken) },
                             )
                         }
                     }
@@ -1647,7 +1849,6 @@ internal fun GooseAssistantStage(
                             BottomBlackSpaceContent(
                                 history = history,
                                 runtime = runtime,
-                                onOpenScreens = openScreens,
                                 onOpenFullDeck = {
                                     onOpenFullDeck()
                                     onDismissOverlay()
@@ -1669,7 +1870,7 @@ internal fun GooseAssistantStage(
                                 onSubmitInput = submitInput,
                                 onRequestInput = controller::requestTextInput,
                                 onStartListening = onStartListening,
-                                onStop = onStopAction,
+                                onStop = if (voicePanel) onStopListening else onStopAction,
                                 onApprove = onApprove,
                                 onChoiceSelected = onChoiceSelected,
                                 onSendQueuedNow = onSendQueuedNow,
@@ -1698,6 +1899,8 @@ private fun computeMainContourOps(
     dismissScale: Float,
     pocketWidth: Float,
     pocketHeight: Float,
+    cardHeight: Float,
+    cardOffset: Float,
 ): List<ContourOp> {
     val t = phys.timeSec
     val neckInFlight = phys.dragging || phys.flyingToDock
@@ -1725,6 +1928,11 @@ private fun computeMainContourOps(
         val depth = if (phys.dismissing) max(0f, phys.depthSp.value) else max(8f * d, phys.depthSp.value)
         if (depth <= 1f) return emptyList()
         val morph = if (state.mode == PresentationMode.Stealth) 0f else phys.pocketSp.value.coerceIn(0f, 1f)
+        if (cardHeight > 0f && morph >= .99f) {
+            return GooseLiquidGeometry.buildCoilPocket(
+                widthPx, side, dockY, pocketWidth, pocketHeight, CoilLayout.railWidth * d, cardHeight, cardOffset, d,
+            )
+        }
         return GooseLiquidGeometry.buildSeamlessSideMorph(
             width = widthPx,
             side = side,

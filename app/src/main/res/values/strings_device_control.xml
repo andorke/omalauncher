@@ -16,8 +16,6 @@
     <string name="device_control_question_badge">agent asks</string>
     <string name="device_control_reply_hint">type your reply</string>
     <string name="device_control_send">send</string>
-    <string name="device_control_virtual_screen_launch">virtual screen</string>
-    <string name="device_control_virtual_screen_launch_hint">working in background · screen is free</string>
 
     <string name="device_control_channel_ongoing">virtual screen</string>
     <string name="device_control_channel_ongoing_desc">active agent sessions on the virtual screen</string>
@@ -72,15 +70,10 @@
     <string name="device_control_testing_vd">testing virtual screen…</string>
     <string name="device_control_test_vd_ok">virtual screen works · %1$s</string>
     <string name="device_control_test_vd_failed">virtual screen test failed · %1$s</string>
-    <string name="device_control_bubble_hide">hide</string>
-    <string name="device_control_bubble_fullscreen">full screen</string>
     <string name="device_control_viewer_minimize">minimize</string>
     <string name="device_control_viewer_dock_toggle">toggle controls</string>
-    <string name="device_control_notif_show_orb">show orb</string>
     <string name="device_control_notif_multi_title">%1$d virtual screens</string>
-    <string name="device_control_bubble_hide_to_shade">hide to shade</string>
-    <string name="device_control_bubble_collapse">collapse to orb</string>
-    <string name="device_control_bubble_stop_all">stop all</string>
+    <string name="device_control_stop_all">stop all</string>
     <string name="device_control_screen_n">screen %1$d</string>
     <string name="device_control_deck_vd_working">virtual screen</string>
     <string name="device_control_sched_channel">scheduled tasks</string>
@@ -102,8 +95,7 @@
     <string name="device_control_action_key_enter">pressing enter</string>
     <string name="device_control_action_key_recents">opening recents</string>
     <string name="device_control_action_key_hide_keyboard">hiding keyboard</string>
-    <string name="device_control_bubble_subtitles_on">show action subtitles</string>
-    <string name="device_control_bubble_subtitles_off">hide action subtitles</string>
     <string name="device_control_allow_locked">work while screen is locked</string>
     <string name="device_control_allow_locked_desc">keep virtual screen tasks running and start scheduled ones with the screen off</string>
+    <string name="device_control_screens">Virtual screens</string>
 </resources>

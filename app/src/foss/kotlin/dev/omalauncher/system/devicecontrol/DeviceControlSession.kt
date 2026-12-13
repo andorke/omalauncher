@@ -612,6 +612,8 @@ class DeviceControlSession internal constructor(
     private val userStoppedClientPids = LinkedHashMap<String, Long>()
     private val pendingTeardowns = ArrayDeque<Pair<ActiveSession, Boolean>>()
 
+    val screenResults = kotlinx.coroutines.flow.MutableSharedFlow<ScreenResult>(extraBufferCapacity = 8)
+
     private val _sessionsState = MutableStateFlow(DeviceControlUiState(palette = settings.overlayPalette))
     val sessionsState: StateFlow<DeviceControlUiState> = _sessionsState.asStateFlow()
 
@@ -1169,6 +1171,9 @@ class DeviceControlSession internal constructor(
                 if (current == null || current.stopping) {
                     return if (sessionId in userStoppedSessionIds) stoppedByUserReply() else unknownSessionReply()
                 }
+                if (current.mode == DisplayMode.Virtual && status != "cancelled" && status != "needs_user") {
+                    screenResults.tryEmit(ScreenResult(current.id, status == "done", summary))
+                }
                 val shouldEvacuate = current.mode == DisplayMode.Virtual && keepAppOnMain
                 val stepsSnapshot = current.steps
                 detachForStopLocked(current, evacuate = shouldEvacuate, recordWaitOutcome = false)
@@ -1299,11 +1304,11 @@ class DeviceControlSession internal constructor(
         }
     }
 
-    fun stopAllByUser() {
+    fun stopAllByUser(expectedIds: Set<String>) {
         val (detached, allVirtualStopped) =
             synchronized(stateLock) {
                 val all = sessions.values.filter { !it.stopping }
-                if (all.isEmpty()) return
+                if (all.isEmpty() || all.size != expectedIds.size || all.any { it.id !in expectedIds }) return
                 val hadVirtual = all.any { it.mode == DisplayMode.Virtual }
                 val stoppedAt = nowMs()
                 all.forEach {
@@ -3215,7 +3220,7 @@ class DeviceControlSession internal constructor(
         const val VIRTUAL_MIN_API_LEVEL = 33
         const val DEFAULT_SCREEN_WIDTH = 1080
         const val DEFAULT_SCREEN_HEIGHT = 2400
-        const val MAX_VIRTUAL_DISPLAYS = 3
+        const val MAX_VIRTUAL_DISPLAYS = MAX_VIRTUAL_SESSIONS
         const val REPEAT_SWIPE_GAP_MS = 280L
         const val MAX_SWIPE_COUNT = 5
         private const val MAX_TERMINATED_OUTCOMES = 8

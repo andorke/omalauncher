@@ -487,8 +487,19 @@ they cover, in `owl/src/test` or `app/src/test`.
   it switches between the manifest's enabled default and explicit enabled
   so Android rechecks that component. It leaves disabled states untouched.
   Preferences live in `files/digital-assistant.json` (`Versioned` v1 with
-  read-only downgrade protection). In `foss`, `DeviceOverlayHost` suppresses
-  its competing bubble while `Runtime.isDigitalAssistantOverlayActive` is true.
+  read-only downgrade protection).
+
+### Виртуальные экраны у Петра
+
+1. Сессии и фокус принадлежат DeviceControlSession. Пётр и AgentDeck читают
+   DeviceControlHost.sessionsState. Каждое действие адресовано по sessionId.
+   У бокового Петра одно приложение занимает один виток. Видимое превью
+   получает кадры выбранной сессии, на время VdViewerActivity уступает ей
+   подписку и ввод. Закрытие панели не останавливает задачи.
+2. В FOSS DeviceOverlayHost рисует рамку, жесты и подтверждения основного
+   экрана. Виртуальные задачи доступны через чат и уведомление VdSessionService.
+   Уведомления обоих режимов передают явное действие и ID в закрытый
+   SessionActionReceiver. При блокировке сохраняются правила выполнения в фоне.
 
 ### Общая сессия AgentDeck и «Прилива»
 

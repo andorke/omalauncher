@@ -28,6 +28,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -216,6 +219,10 @@ class VdViewerActivity : ComponentActivity() {
             return
         }
         val sid = intent?.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }
+        if (sid != null && bridge.sessionsState.value.actionTarget(sid) == null) {
+            finish()
+            return
+        }
         sid?.let { bridge.focusSession(it) }
         if (intent?.getBooleanExtra(EXTRA_HANDOFF_AFTER_UNLOCK, false) == true) {
             handleHandoffAfterUnlock(bridge, sid)
@@ -230,11 +237,22 @@ class VdViewerActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        VdSessionBridgeHolder.current?.setViewerVisible(true)
+    }
+
+    override fun onStop() {
+        VdSessionBridgeHolder.current?.setViewerVisible(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val sid = intent.getStringExtra(EXTRA_SESSION_ID)?.takeIf { it.isNotBlank() }
         val bridge = VdSessionBridgeHolder.current
+        if (sid != null && bridge?.sessionsState?.value?.actionTarget(sid) == null) return
         sid?.let { bridge?.focusSession(it) }
         if (bridge != null && intent.getBooleanExtra(EXTRA_HANDOFF_AFTER_UNLOCK, false)) {
             handleHandoffAfterUnlock(bridge, sid)
@@ -280,18 +298,19 @@ class VdViewerActivity : ComponentActivity() {
             context: Context,
             sessionId: String? = null,
             handoffAfterUnlock: Boolean = false,
-        ) {
+        ): Boolean {
             val intent =
                 Intent(context, VdViewerActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     if (!sessionId.isNullOrBlank()) {
                         putExtra(EXTRA_SESSION_ID, sessionId)
+                        data = android.net.Uri.fromParts("oma-view", sessionId, null)
                     }
                     if (handoffAfterUnlock) {
                         putExtra(EXTRA_HANDOFF_AFTER_UNLOCK, true)
                     }
                 }
-            runCatching { context.startActivity(intent) }
+            return runCatching { context.startActivity(intent) }.isSuccess
         }
 
         fun pendingIntent(
@@ -303,6 +322,7 @@ class VdViewerActivity : ComponentActivity() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     if (!sessionId.isNullOrBlank()) {
                         putExtra(EXTRA_SESSION_ID, sessionId)
+                        data = android.net.Uri.fromParts("oma-view", sessionId, null)
                     }
                 }
             return PendingIntent.getActivity(
@@ -356,7 +376,24 @@ private fun VdViewerScreen(
         virtualSessions.firstOrNull { it.sessionId == sessionsUi.focusedSessionId }
             ?: virtualSessions.firstOrNull()
             ?: sessionsUi.focused
-    val activeSessionId = uiState.sessionId.takeIf { it.isNotBlank() }
+    if (virtualSessions.isEmpty()) {
+        LaunchedEffect(Unit) { onMinimize() }
+        return
+    }
+    androidx.compose.runtime.key(uiState.sessionId) {
+        ViewerSession(bridge, onMinimize, sessionsUi, uiState)
+    }
+}
+
+@Composable
+private fun ViewerSession(
+    bridge: VdSessionBridge,
+    onMinimize: () -> Unit,
+    sessionsUi: DeviceControlUiState,
+    uiState: DeviceSessionUiState,
+) {
+    val virtualSessions = sessionsUi.virtualSessions
+    val activeSessionId = uiState.sessionId
     val latestSessionId by rememberUpdatedState(activeSessionId)
     val framesFlow = remember(activeSessionId) { bridge.framesFlow(activeSessionId) }
     val scope = rememberCoroutineScope()
@@ -452,12 +489,10 @@ private fun VdViewerScreen(
             LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_STOP -> {
-                        bridge.setViewerVisible(false)
                         edgeViewState.value?.pauseLoop()
                         indicatorViewState.value?.clear()
                     }
                     Lifecycle.Event.ON_START -> {
-                        bridge.setViewerVisible(true)
                         val edge = edgeViewState.value ?: return@LifecycleEventObserver
                         edge.setPalette(latestPalette, bridge.themeAccentRgb())
                         edge.setPhase(latestPhase)
@@ -466,10 +501,8 @@ private fun VdViewerScreen(
                     else -> Unit
                 }
             }
-        bridge.setViewerVisible(true)
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            bridge.setViewerVisible(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
@@ -654,6 +687,7 @@ private fun VdViewerScreen(
                                 .background(Color(0xCC0C101A))
                                 .border(1.dp, Color(0x2EFFFFFF), CircleShape)
                                 .blockMirrorTouches()
+                                .horizontalScroll(rememberScrollState())
                                 .padding(horizontal = 4.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -698,6 +732,7 @@ private fun VdViewerScreen(
                                 )
                                 BasicText(
                                     text = label,
+                                    modifier = Modifier.widthIn(max = 112.dp),
                                     style =
                                         Mono.copy(
                                             color = if (selected) Color(0xFFF4F7FF) else Color(0xFF9FB1D4),

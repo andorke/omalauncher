@@ -128,18 +128,11 @@ class DigitalAssistantBridgeTest {
     }
 
     @Test
-    fun deviceOverlayPlannerSuppressesCompetingBubbleWhenDigitalAssistantActive() {
-        val planner = OverlayHostPlanner()
-        val running = DeviceSessionUiState(
-            active = true,
-            mode = DisplayMode.Main,
-            phase = OverlayPhase.Acting,
-        )
-        val withoutAssistant = planner.plan(running, suppressBubbleForAssistant = false)
-        assertTrue(withoutAssistant.mountBubble)
-
-        val withAssistant = planner.plan(running, suppressBubbleForAssistant = true)
-        assertFalse(withAssistant.mountBubble)
+    fun deviceOverlayPlannerIgnoresVirtualScreens() {
+        val session = DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Acting)
+        val plan = OverlayHostPlanner().plan(dev.omalauncher.system.devicecontrol.DeviceControlUiState(listOf(session), session.sessionId))
+        assertFalse(plan.mountMainEdge)
+        assertFalse(plan.mountConfirm)
     }
 
     @Test

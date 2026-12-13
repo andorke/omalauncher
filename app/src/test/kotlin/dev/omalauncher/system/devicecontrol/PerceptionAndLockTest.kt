@@ -20,6 +20,18 @@ import kotlin.math.hypot
 
 class PerceptionAndLockTest {
     @Test
+    fun sixVirtualOwnersCanRunAndReleaseSlotsIndependently() {
+        val lock = MultiSessionLock()
+        for (i in 1..6) assertTrue(lock.acquire("owner-$i"))
+        assertTrue(lock.acquire("owner-6"))
+        assertFalse(lock.acquire("owner-7"))
+        assertTrue(lock.release("owner-4"))
+        assertTrue(lock.acquire("owner-7"))
+        assertEquals(6, lock.activeCount())
+        assertFalse(lock.acquire("owner-4"))
+    }
+
+    @Test
     fun sessionLockBlocksConcurrentLegacyUiMutations() {
         val lock = SessionLock()
         assertFalse(lock.acquire("   "))

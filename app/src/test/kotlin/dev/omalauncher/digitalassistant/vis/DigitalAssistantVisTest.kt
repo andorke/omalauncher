@@ -84,6 +84,13 @@ class DigitalAssistantVisTest {
     }
 
     @Test
+    fun backgroundActivityClosingKeepsTheOtherVirtualScreensVisible() {
+        assertFalse(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = false, hasVirtualScreens = true))
+        assertTrue(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = true, hasVirtualScreens = true))
+        assertTrue(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = false, hasVirtualScreens = false))
+    }
+
+    @Test
     fun closeSystemDialogsSkipsOnlyHiddenClosingOrSelfTriggeredEvents() {
         val policy = VisSessionLifecyclePolicy
         assertFalse(policy.shouldHandleCloseDialogs(false, false, 2000L, 1000L))

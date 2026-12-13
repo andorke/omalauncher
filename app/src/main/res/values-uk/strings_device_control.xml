@@ -16,8 +16,6 @@
     <string name="device_control_question_badge">агент запитує</string>
     <string name="device_control_reply_hint">введіть відповідь</string>
     <string name="device_control_send">надіслати</string>
-    <string name="device_control_virtual_screen_launch">другий екран</string>
-    <string name="device_control_virtual_screen_launch_hint">працюю у фоні · екран вільний</string>
 
     <string name="device_control_channel_ongoing">віртуальний екран</string>
     <string name="device_control_channel_ongoing_desc">активні сесії агента на віртуальному екрані</string>
@@ -72,15 +70,10 @@
     <string name="device_control_testing_vd">перевірка віртуального екрана…</string>
     <string name="device_control_test_vd_ok">віртуальний екран працює · %1$s</string>
     <string name="device_control_test_vd_failed">помилка віртуального екрана · %1$s</string>
-    <string name="device_control_bubble_hide">сховати</string>
-    <string name="device_control_bubble_fullscreen">на весь екран</string>
     <string name="device_control_viewer_minimize">згорнути</string>
     <string name="device_control_viewer_dock_toggle">панель керування</string>
-    <string name="device_control_notif_show_orb">показати кулю</string>
     <string name="device_control_notif_multi_title">віртуальні екрани (%1$d)</string>
-    <string name="device_control_bubble_hide_to_shade">сховати в шторку</string>
-    <string name="device_control_bubble_collapse">згорнути в кулю</string>
-    <string name="device_control_bubble_stop_all">зупинити всі</string>
+    <string name="device_control_stop_all">зупинити всі</string>
     <string name="device_control_screen_n">екран %1$d</string>
     <string name="device_control_deck_vd_working">віртуальний екран</string>
     <string name="device_control_sched_channel">відкладені задачі</string>
@@ -102,8 +95,7 @@
     <string name="device_control_action_key_enter">тисну «Ввід»</string>
     <string name="device_control_action_key_recents">відкриваю недавні</string>
     <string name="device_control_action_key_hide_keyboard">ховаю клавіатуру</string>
-    <string name="device_control_bubble_subtitles_on">показати субтитри дій</string>
-    <string name="device_control_bubble_subtitles_off">сховати субтитри дій</string>
     <string name="device_control_allow_locked">робота за заблокованого екрана</string>
     <string name="device_control_allow_locked_desc">продовжувати завдання на віртуальному екрані та запускати відкладені при вимкненому екрані</string>
+    <string name="device_control_screens">Віртуальні екрани</string>
 </resources>

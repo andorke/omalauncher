@@ -152,8 +152,10 @@ class DeviceControlCoreTest {
         assertEquals(10, settings.maxSteps)
         settings.maxSteps = 99
         assertEquals(40, settings.maxSteps)
-        settings.bubbleLeft = true
-        settings.bubbleYFraction = 1.7f
+        prefs.edit()
+            .putBoolean(DeviceControlSettings.KEY_BUBBLE_LEFT, true)
+            .putFloat(DeviceControlSettings.KEY_BUBBLE_Y_FRACTION, 1.7f)
+            .apply()
         assertEquals(1.0f, settings.bubbleYFraction, 0.001f)
 
         val reloaded = DeviceControlSettings(prefs)

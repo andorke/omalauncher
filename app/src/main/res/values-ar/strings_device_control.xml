@@ -16,8 +16,6 @@
     <string name="device_control_question_badge">الوكيل يسأل</string>
     <string name="device_control_reply_hint">اكتب ردك</string>
     <string name="device_control_send">إرسال</string>
-    <string name="device_control_virtual_screen_launch">شاشة افتراضية</string>
-    <string name="device_control_virtual_screen_launch_hint">يعمل في الخلفية · شاشتك حرة</string>
 
     <string name="device_control_channel_ongoing">الشاشة الافتراضية</string>
     <string name="device_control_channel_ongoing_desc">جلسات الوكيل النشطة على الشاشة الافتراضية</string>
@@ -72,15 +70,10 @@
     <string name="device_control_testing_vd">جارٍ اختبار الشاشة الافتراضية…</string>
     <string name="device_control_test_vd_ok">الشاشة الافتراضية تعمل · %1$s</string>
     <string name="device_control_test_vd_failed">فشل اختبار الشاشة الافتراضية · %1$s</string>
-    <string name="device_control_bubble_hide">إخفاء</string>
-    <string name="device_control_bubble_fullscreen">ملء الشاشة</string>
     <string name="device_control_viewer_minimize">تصغير</string>
     <string name="device_control_viewer_dock_toggle">إظهار أو إخفاء عناصر التحكم</string>
-    <string name="device_control_notif_show_orb">إظهار الكرة</string>
     <string name="device_control_notif_multi_title">%1$d شاشات افتراضية</string>
-    <string name="device_control_bubble_hide_to_shade">إخفاء في الإشعارات</string>
-    <string name="device_control_bubble_collapse">طي إلى كرة</string>
-    <string name="device_control_bubble_stop_all">إيقاف الكل</string>
+    <string name="device_control_stop_all">إيقاف الكل</string>
     <string name="device_control_screen_n">شاشة %1$d</string>
     <string name="device_control_deck_vd_working">شاشة افتراضية</string>
     <string name="device_control_sched_channel">المهام المجدولة</string>
@@ -102,8 +95,7 @@
     <string name="device_control_action_key_enter">ضغط إدخال</string>
     <string name="device_control_action_key_recents">فتح التطبيقات الأخيرة</string>
     <string name="device_control_action_key_hide_keyboard">إخفاء لوحة المفاتيح</string>
-    <string name="device_control_bubble_subtitles_on">إظهار وصف الإجراءات</string>
-    <string name="device_control_bubble_subtitles_off">إخفاء وصف الإجراءات</string>
     <string name="device_control_allow_locked">العمل أثناء قفل الشاشة</string>
     <string name="device_control_allow_locked_desc">إبقاء مهام الشاشة الافتراضية قيد التشغيل وبدء المهام المجدولة والشاشة مطفأة</string>
+    <string name="device_control_screens">الشاشات الافتراضية</string>
 </resources>

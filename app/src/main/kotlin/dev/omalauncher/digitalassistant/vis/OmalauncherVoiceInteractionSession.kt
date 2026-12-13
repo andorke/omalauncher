@@ -66,6 +66,7 @@ internal class OmalauncherVoiceInteractionSession(
     private var stopWatchingActivities: (() -> Unit)? = null
     private val wakeReceiver: (WakeHandoff) -> Unit = { handleWake(it, false) }
     private var wakeOnly = false
+    private var focusedActivity: ActivityId? = null
 
     init {
         setTheme(R.style.Theme_Omalauncher_AssistantWindow)
@@ -243,6 +244,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHandleAssist(state: AssistState) {
         super.onHandleAssist(state)
+        if (state.isFocused) focusedActivity = state.activityId
         if (bridge?.acceptsContext != true || !controller.state.value.prefs.attachScreenContext) return
         val pkg = state.assistData?.getString("package") ?: state.assistStructure?.activityComponent?.packageName
         val title = state.assistStructure?.takeIf { it.windowNodeCount > 0 }?.getWindowNodeAt(0)?.title?.toString()
@@ -264,13 +266,28 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
-        touchRegion.applyTo(outInsets, currentBackEdges())
+        if (runtime.deviceControl.viewerVisible.value) {
+            outInsets.contentInsets.setEmpty()
+            outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+            outInsets.touchableRegion.setEmpty()
+        } else {
+            touchRegion.applyTo(outInsets, currentBackEdges())
+        }
     }
 
     private fun watchActivityChanges() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S_V2 || stopWatchingActivities != null) return
         val callback = object : VisibleActivityCallback {
             override fun onInvisible(activityId: ActivityId) {
+                val focused = activityId == focusedActivity
+                if (focused) focusedActivity = null
+                if (!VisSessionLifecyclePolicy.shouldHandleInvisible(
+                        focused, runtime.deviceControl.sessionsState.value.virtualSessions.isNotEmpty(),
+                    )
+                ) {
+                    if (focusedActivity == null) screenContext.clear()
+                    return
+                }
                 handleSystemNavigation()
             }
         }
@@ -279,7 +296,7 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     private fun handleSystemNavigation() {
-        if (!windowShown || closing) return
+        if (!windowShown || closing || runtime.deviceControl.viewerVisible.value) return
         val state = controller.state.value
         if (!state.visible || state.dismissRequested) return
         screenContext.clear()
@@ -420,6 +437,7 @@ internal class OmalauncherVoiceInteractionSession(
         windowShown = false
         stopWatchingActivities?.invoke()
         stopWatchingActivities = null
+        focusedActivity = null
         touchRegion.clear()
         mainHandler.removeCallbacksAndMessages(null)
         hideKeyboard()

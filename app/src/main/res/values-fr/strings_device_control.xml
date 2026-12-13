@@ -16,8 +16,6 @@
     <string name="device_control_question_badge">l\'agent demande</string>
     <string name="device_control_reply_hint">saisis ta réponse</string>
     <string name="device_control_send">envoyer</string>
-    <string name="device_control_virtual_screen_launch">écran virtuel</string>
-    <string name="device_control_virtual_screen_launch_hint">en arrière-plan · écran libre</string>
 
     <string name="device_control_channel_ongoing">écran virtuel</string>
     <string name="device_control_channel_ongoing_desc">sessions actives de l\'agent sur l\'écran virtuel</string>
@@ -72,15 +70,10 @@
     <string name="device_control_testing_vd">test de l\'écran virtuel…</string>
     <string name="device_control_test_vd_ok">l\'écran virtuel fonctionne · %1$s</string>
     <string name="device_control_test_vd_failed">échec du test de l\'écran virtuel · %1$s</string>
-    <string name="device_control_bubble_hide">masquer</string>
-    <string name="device_control_bubble_fullscreen">plein écran</string>
     <string name="device_control_viewer_minimize">réduire</string>
     <string name="device_control_viewer_dock_toggle">afficher ou masquer les contrôles</string>
-    <string name="device_control_notif_show_orb">afficher la bulle</string>
     <string name="device_control_notif_multi_title">%1$d écrans virtuels</string>
-    <string name="device_control_bubble_hide_to_shade">masquer en notification</string>
-    <string name="device_control_bubble_collapse">réduire en bulle</string>
-    <string name="device_control_bubble_stop_all">tout arrêter</string>
+    <string name="device_control_stop_all">tout arrêter</string>
     <string name="device_control_screen_n">écran %1$d</string>
     <string name="device_control_deck_vd_working">écran virtuel</string>
     <string name="device_control_sched_channel">tâches planifiées</string>
@@ -102,8 +95,7 @@
     <string name="device_control_action_key_enter">validation</string>
     <string name="device_control_action_key_recents">applications récentes</string>
     <string name="device_control_action_key_hide_keyboard">masquage du clavier</string>
-    <string name="device_control_bubble_subtitles_on">afficher les sous-titres d’action</string>
-    <string name="device_control_bubble_subtitles_off">masquer les sous-titres d’action</string>
     <string name="device_control_allow_locked">travailler écran verrouillé</string>
     <string name="device_control_allow_locked_desc">poursuivre les tâches sur écran virtuel et lancer celles planifiées écran éteint</string>
+    <string name="device_control_screens">Écrans virtuels</string>
 </resources>

@@ -203,6 +203,60 @@ object GooseLiquidGeometry {
         return resamplePolylineUniform(dense, steps)
     }
 
+    fun buildCoilPocket(
+        width: Float,
+        side: PerimeterWall,
+        centerY: Float,
+        pocketWidth: Float,
+        pocketHeight: Float,
+        railWidth: Float,
+        cardHeight: Float,
+        cardOffset: Float,
+        density: Float,
+    ): List<ContourOp> {
+        val half = pocketHeight * .5f
+        val radius = minOf(36f * density, half * .45f, railWidth * .4f)
+        val shoulder = ((pocketHeight - cardHeight - 2f * abs(cardOffset)) * .5f - radius).coerceIn(0f, radius)
+        val fold = (shoulder / radius.coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val neck = pocketWidth - max(0f, pocketWidth - railWidth) * fold
+        val r = minOf((pocketWidth - neck) * .5f, 25f * density, shoulder)
+        val join = minOf(38f * density, neck * .45f)
+        val top = cardOffset - cardHeight * .5f
+        val bottom = cardOffset + cardHeight * .5f
+        fun p(x: Float, y: Float) = PointF2(if (side == PerimeterWall.Right) width - x else x, centerY + y)
+        val ops = ArrayList<ContourOp>(20)
+        fun line(x: Float, y: Float) { ops.add(ContourOp.Line(p(x, y))) }
+        fun arc(x: Float, y: Float, toX: Float, toY: Float, vertical: Boolean) {
+            val a = (toX - x) * CIRCLE_KAPPA
+            val b = (toY - y) * CIRCLE_KAPPA
+            val first = if (vertical) p(x, y + b) else p(x + a, y)
+            val last = if (vertical) p(toX - a, toY) else p(toX, toY - b)
+            ops.add(ContourOp.Cubic(first, last, p(toX, toY)))
+        }
+        ops.add(ContourOp.Move(p(-3f * density, -half - join)))
+        line(0f, -half - join)
+        arc(0f, -half - join, join, -half, true)
+        line(neck - radius, -half)
+        arc(neck - radius, -half, neck, -half + radius, false)
+        if (r > .5f) {
+            line(neck, top - r)
+            arc(neck, top - r, neck + r, top, true)
+            line(pocketWidth - r, top)
+            arc(pocketWidth - r, top, pocketWidth, top + r, false)
+            line(pocketWidth, bottom - r)
+            arc(pocketWidth, bottom - r, pocketWidth - r, bottom, true)
+            line(neck + r, bottom)
+            arc(neck + r, bottom, neck, bottom + r, false)
+        }
+        line(neck, half - radius)
+        arc(neck, half - radius, neck - radius, half, true)
+        line(join, half)
+        arc(join, half, 0f, half + join, false)
+        line(-3f * density, half + join)
+        ops.add(ContourOp.Close)
+        return ops
+    }
+
     fun buildSeamlessSideMorph(
         width: Float,
         side: PerimeterWall,

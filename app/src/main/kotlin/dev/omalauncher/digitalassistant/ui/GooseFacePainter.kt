@@ -308,6 +308,8 @@ object GooseFacePainter {
         honkStrength: Float,
         scratch: LedDotScratch,
         neckPose: NeckPose = NeckPose.Rest,
+        coilJoin: Offset? = null,
+        coilArrival: Float = 1f,
         worldRotRad: Float = 0f,
         edgeInsetPx: Float = 0f,
         camera: CameraCatch? = null,
@@ -334,7 +336,7 @@ object GooseFacePainter {
         val sinR = sin(rotRad)
 
         val bottom = inBlackBg && root.wall == PerimeterWall.Bottom && !compact
-        val neckSamples = if (!inBlackBg) {
+        val neckSamples = if (coilJoin != null) emptyList() else if (!inBlackBg) {
             val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(
                 root = root,
                 headX = hx,
@@ -384,6 +386,19 @@ object GooseFacePainter {
             )
         }
 
+        if (coilJoin != null) {
+            val pitch = 3.84f * density
+            val start = hy + cell
+            val rows = ((coilJoin.y - start) / pitch).roundToInt().coerceAtLeast(1)
+            for (row in 0 until rows) {
+                val f = row.toFloat() / rows
+                val x = hx + (coilJoin.x - hx) * f * f * (3f - 2f * f)
+                for (lane in 0..3) {
+                    drawCircle(if (lane == 0) Color(0xffa6a6b0) else Color.White, pitch * .44f,
+                        Offset(x + (lane - 1.5f) * pitch, start + (coilJoin.y - start) * f))
+                }
+            }
+        }
         val jump = camera?.jump
         if (!inBlackBg) {
             if (jump != null) {
@@ -703,13 +718,21 @@ object GooseFacePainter {
             -1
         }
         val cBaseY = -3.4f + (crownYOffsetPx / max(1f, cell)) * 0.35f + extraLift - 1.65f * flinch
+        val spin = ((coilArrival - .28f) / .64f).coerceIn(0f, 1f)
+        val angle = 6.2831855f * spin * spin * (3f - 2f * spin)
+        val lift = if (spin > 0f && spin < 1f) 4.1f * sin(spin * 3.1415927f) else 0f
+        val spinX = if (lift == 0f) 1f else cos(angle)
+        val spinY = if (lift == 0f) 0f else sin(angle)
+        fun crownDot(x: Int, y: Float, color: Int) {
+            put(x * spinX - (y + 1f) * spinY - .5f, cBaseY - lift - 1f + x * spinY + (y + 1f) * spinX, color)
+        }
         for (cx in -2..2) {
             val ty = (if (cx < 0) -0.45f else if (cx > 0) 0.45f else 0f) * cTilt
-            put(cx - 0.5f, cBaseY + ty, cColor)
-            put(cx - 0.5f, cBaseY - 1f + ty, cColor)
+            crownDot(cx, ty, cColor)
+            crownDot(cx, ty - 1f, cColor)
             if (cx == -2 || cx == 0 || cx == 2) {
                 val tipIdx = (cx + 2) / 2
-                put(cx - 0.5f, cBaseY - 2f + ty, if (glint == tipIdx) FG else cColor)
+                crownDot(cx, ty - 2f, if (glint == tipIdx) FG else cColor)
             }
         }
 

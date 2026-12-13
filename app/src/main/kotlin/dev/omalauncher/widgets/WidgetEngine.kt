@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import dev.omalauncher.system.AppLanguage
+import dev.omalauncher.system.devicecontrol.MAX_VIRTUAL_SESSIONS
 import dev.omalauncher.BuildConfig
 import dev.omalauncher.storage.LauncherData
 import dev.omalauncher.Runtime
@@ -1243,7 +1244,7 @@ class WidgetEngine(
                 "2) затем прямые CLI-команды `omalauncher`, " +
                 "3) и только как fallback — управление экраном через скилл `android-device-control` и субагента `android-operator` (когда нативного инструмента нет, он вернул ошибку/не умеет действие или пользователь прямо попросил открыть приложение на экране; он имеет приоритет над `omalauncher ui` и старыми CLI-агентами). " +
                 "При переходе в fallback для почты, Telegram, календаря, SMS, контактов или заметок явно передавай `fallback_reason` (`no_native_tool`, `native_tool_failed`, `user_requested_ui`). " +
-                "Запускай `android-operator` в `mode=\"auto\"` (виртуальный экран по умолчанию — телефон пользователя остаётся свободным; поддерживается до 3 параллельных виртуальных экранов одновременно; если готовый экран приложения нужно оставить у пользователя перед глазами, завершай через `device_finish(..., keep_app_on_main=true)` вместо старта в `mode=\"main\"`). " +
+                "Запускай `android-operator` в `mode=\"auto\"` (виртуальный экран по умолчанию — телефон пользователя остаётся свободным; можно выполнять до $MAX_VIRTUAL_SESSIONS независимых заданий одновременно, каждое на своём виртуальном экране; если готовый экран приложения нужно оставить у пользователя перед глазами, завершай через `device_finish(..., keep_app_on_main=true)` вместо старта в `mode=\"main\"`). " +
                 "Если `android-operator` или `omalauncher ui` вернул `accessibility_disabled`, сначала включи `dev.omalauncher/.system.PhoneControlService` через `omalauncher shell` (Shizuku), сохранив остальные сервисы в `enabled_accessibility_services` (точная команда — в скилле `android-device-control`), подожди 1 секунду и повтори вызов. " +
                 "Если субагент вернул вопрос/уточнение и удержал виртуальный экран (`held`), спроси пользователя в чате и после ответа снова вызови `android-operator` — он автоматически продолжит ту же живую сессию без перезапуска приложения.\n\n" +
                 "Сноска для низкоуровневых скриптов и виджетов: CLI `omalauncher ui <tree|tap|click|text|swipe|key|wait>` оставлен для " +

@@ -6,6 +6,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+const val MAX_VIRTUAL_SESSIONS = 6
+
+internal fun virtualTabColumns(count: Int): Int = if (count <= 3) count else (count + 1) / 2
+
 enum class DisplayMode {
     Auto,
     Virtual,
@@ -160,6 +164,11 @@ data class DeviceControlUiState(
                     it.phase != OverlayPhase.Exit &&
                     it.phase != OverlayPhase.Idle
             }
+
+    fun actionTarget(id: String?): DeviceSessionUiState? =
+        if (id.isNullOrBlank()) null else sessions.firstOrNull {
+            it.sessionId == id && it.active && it.phase != OverlayPhase.Exit && it.phase != OverlayPhase.Idle
+        }
 
     val hasActiveSession: Boolean
         get() = sessions.any { it.active && it.phase != OverlayPhase.Exit && it.phase != OverlayPhase.Idle }
@@ -430,11 +439,16 @@ object DeviceActionSanitizer {
 }
 
 @Stable
+data class ScreenResult(val id: String, val success: Boolean, val summary: String)
+
+private val noSessions = MutableStateFlow(DeviceControlUiState()).asStateFlow()
+private val noViewer = MutableStateFlow(false).asStateFlow()
+
 interface DeviceControlHost {
     val available: Boolean
     val state: StateFlow<DeviceSessionUiState>
     val sessionsState: StateFlow<DeviceControlUiState>
-        get() = MutableStateFlow(DeviceControlUiState()).asStateFlow()
+        get() = noSessions
 
     suspend fun handleMcp(
         clientPid: String,
@@ -446,9 +460,7 @@ interface DeviceControlHost {
 
     fun cancelActiveSession()
 
-    fun stopAllSessions() {
-        cancelActiveSession()
-    }
+    fun stopAllSessions(expectedIds: Set<String>) {}
 
     fun clearUserStopGuard() {}
 
@@ -468,7 +480,13 @@ interface DeviceControlHost {
 
     fun focusSession(sessionId: String) {}
 
-    fun showBubble() {}
+    val screenResults: kotlinx.coroutines.flow.Flow<ScreenResult>
+        get() = kotlinx.coroutines.flow.emptyFlow()
+
+    val automaticStepLabels: Boolean get() = true
+
+    val viewerVisible: StateFlow<Boolean>
+        get() = noViewer
 
     fun framesFlow(sessionId: String): StateFlow<Bitmap?> = MutableStateFlow<Bitmap?>(null).asStateFlow()
 

@@ -329,7 +329,7 @@ class VdViewerMappingTest {
         guard.recordForegroundStarted()
         assertEquals(1, guard.pending)
 
-        assertFalse(guard.onStopAction())
+        assertFalse(guard.requestStop())
         assertFalse(guard.wanted)
         assertFalse(guard.canStopNow())
 
@@ -337,7 +337,7 @@ class VdViewerMappingTest {
         assertEquals(0, guard.pending)
         assertTrue(guard.canStopNow())
 
-        assertTrue(guard.onStopAction())
+        assertTrue(guard.requestStop())
     }
 
     @Test
@@ -453,7 +453,7 @@ class VdViewerMappingTest {
     }
 
     @Test
-    fun notificationPlannerIsExclusiveWithBubbleAndSummarizesMultipleVirtualDisplays() {
+    fun notificationTracksUrgentSessionEvenWhenAssistantIsClosed() {
         val s1 =
             DeviceSessionUiState(
                 sessionId = "s-1",
@@ -476,26 +476,26 @@ class VdViewerMappingTest {
             )
         val multiUi = DeviceControlUiState(sessions = listOf(s1, s2), focusedSessionId = "s-1")
 
-        assertFalse(VdNotificationPlanner.plan(multiUi, bubbleHiddenInShade = false, overlayAvailable = true, screenLocked = false).active)
+        assertTrue(VdNotificationPlanner.plan(multiUi).active)
+        assertEquals("s-2", multiUi.actionTarget("s-2")?.sessionId)
+        assertEquals(null, multiUi.actionTarget(null))
+        assertEquals(null, multiUi.actionTarget(""))
+        assertEquals(null, multiUi.copy(sessions = listOf(s1)).actionTarget("s-2"))
+        assertEquals(null, multiUi.copy(sessions = listOf(s1.copy(phase = OverlayPhase.Exit))).actionTarget("s-1"))
 
-        val lockedUrgent = VdNotificationPlanner.plan(multiUi, bubbleHiddenInShade = false, overlayAvailable = true, screenLocked = true)
+        val lockedUrgent = VdNotificationPlanner.plan(multiUi, screenLocked = true)
         assertTrue(lockedUrgent.active)
         assertEquals(VdNotificationKind.Approval, lockedUrgent.kind)
         assertEquals("s-2", lockedUrgent.sessionId)
         assertEquals(2, lockedUrgent.activeCount)
         assertEquals(listOf("Самокат"), lockedUrgent.otherApps)
 
-        val hiddenPlan = VdNotificationPlanner.plan(multiUi, bubbleHiddenInShade = true, overlayAvailable = true, screenLocked = false)
-        assertTrue(hiddenPlan.active)
-        assertEquals(VdNotificationKind.Approval, hiddenPlan.kind)
-        assertEquals(2, hiddenPlan.activeCount)
-        assertEquals(listOf("Самокат"), hiddenPlan.otherApps)
+        val refocused = multiUi.copy(focusedSessionId = "s-2")
+        assertEquals("s-1", refocused.actionTarget("s-1")?.sessionId)
 
         val fallbackPlan =
             VdNotificationPlanner.plan(
                 DeviceControlUiState(sessions = listOf(s1), focusedSessionId = "s-1"),
-                bubbleHiddenInShade = false,
-                overlayAvailable = false,
                 screenLocked = false,
             )
         assertTrue(fallbackPlan.active)
@@ -514,8 +514,6 @@ class VdViewerMappingTest {
                         ),
                     focusedSessionId = "s-1",
                 ),
-                bubbleHiddenInShade = false,
-                overlayAvailable = true,
                 screenLocked = true,
             )
         assertTrue(lockedNonUrgent.active)

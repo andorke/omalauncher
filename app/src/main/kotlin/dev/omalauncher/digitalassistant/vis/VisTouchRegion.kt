@@ -118,6 +118,7 @@ internal class VisTouchRegion(
 ) {
     private var region: Region? = null
     private var published: IntRectBounds? = null
+    private var publishedShape: List<ContourOp>? = null
     private var focusable: Boolean = false
 
     fun updateFromOps(
@@ -127,6 +128,7 @@ internal class VisTouchRegion(
         marginPx: Float,
         focusable: Boolean,
         offsetY: Int = 0,
+        trackShape: Boolean = false,
     ) {
         if (ops.isEmpty() || width <= 0 || height <= 0) {
             clear()
@@ -140,11 +142,13 @@ internal class VisTouchRegion(
             (ceil(bounds.bottom).toInt() + offsetY).coerceIn(0, height),
         )
         val padded = marginPx > 0.5f
-        if (padded && focusable == this.focusable &&
+        val shape = if (trackShape) ops else null
+        if (padded && publishedShape === shape && focusable == this.focusable &&
             published?.near(next, marginPx * 0.4f) == true
         ) return
         val clip = Region(next.left, next.top, next.right, next.bottom)
         published = next.takeIf { padded }
+        publishedShape = shape
         region = run {
             val path = Path()
             for (op in ops) {
@@ -170,6 +174,7 @@ internal class VisTouchRegion(
     ) {
         if (width <= 0 || height <= 0) return
         published = null
+        publishedShape = null
         region = Region(0, 0, width, height)
         this.focusable = focusable
         onChanged(true, focusable)
@@ -178,6 +183,7 @@ internal class VisTouchRegion(
     fun clear() {
         region = null
         published = null
+        publishedShape = null
         focusable = false
         onChanged(false, false)
     }

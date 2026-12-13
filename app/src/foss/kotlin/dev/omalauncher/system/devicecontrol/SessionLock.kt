@@ -75,6 +75,6 @@ class MultiSessionLock(
     fun isLocked(): Boolean = synchronized(monitor) { owners.isNotEmpty() }
 
     companion object {
-        const val DEFAULT_MAX_CONCURRENT = 3
+        const val DEFAULT_MAX_CONCURRENT = MAX_VIRTUAL_SESSIONS
     }
 }

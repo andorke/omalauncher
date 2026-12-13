@@ -486,11 +486,28 @@ fun AgentDeckView(
     modifier: Modifier = Modifier,
     imeOverlapPx: () -> Int = { 0 },
 ) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        dev.omalauncher.digitalassistant.ui.LauncherDeviceControls(runtime)
+        AgentDeckBody(runtime, hub, glance, mode, onModeChange, onOpenAgents, onSwipeDownShade, Modifier.weight(1f), imeOverlapPx)
+    }
+}
+
+@Composable
+private fun AgentDeckBody(
+    runtime: Runtime,
+    hub: AgentHub,
+    glance: GlanceStore,
+    mode: AgentDeckMode,
+    onModeChange: (AgentDeckMode) -> Unit,
+    onOpenAgents: () -> Unit,
+    onSwipeDownShade: (() -> Unit)?,
+    modifier: Modifier,
+    imeOverlapPx: () -> Int,
+) {
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
     val surfaces = LocalNothingSurfaceColors.current
     val deckFill = surfaces.deckFill
-
     var smartspaceOpen by remember { mutableStateOf(false) }
     var tasksSheetOpen by remember { mutableStateOf(false) }
 
