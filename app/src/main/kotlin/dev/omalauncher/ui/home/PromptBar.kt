@@ -535,11 +535,8 @@ internal fun PromptBar(
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
     val deckSpeech = LocalDeckSpeech.current
-    val playing = deckSpeech?.speakingId != null || runtime.speaker.speaking
-    val showStop = deckDirect && playing
-    var stopHeight by remember { mutableIntStateOf(0) }
-    LaunchedEffect(frame, panelShown, gap, edge, showStop, stopHeight) {
-        if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge + if (showStop) stopHeight else 0
+    LaunchedEffect(frame, panelShown, gap, edge) {
+        if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge
     }
     Column(
         modifier
@@ -566,13 +563,10 @@ internal fun PromptBar(
                 style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
             )
         }
-        val reading = !showStop && (deckSpeech?.speakingId != null || runtime.speaker.speaking && runtime.speaker.deckId != null)
+        val reading = deckSpeech?.speakingId != null || runtime.speaker.speaking
         val stopReading: () -> Unit = {
             deckSpeech?.stop()
             if (runtime.speaker.readout?.reply == true) runtime.voice.stopReading() else runtime.speaker.stop()
-        }
-        if (showStop) {
-            DeckStopReading(Modifier.onSizeChanged { stopHeight = it.height }, stopReading)
         }
         val nothing = LauncherStyle.isNothing
         val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
@@ -1292,24 +1286,4 @@ internal fun rememberOpensVoice(
         onPauseOrDispose {}
     }
     return remember(agent, linux, resumes) { linux && runtime.voice.opensFor(agent) }
-}
-
-@Composable
-internal fun DeckStopReading(modifier: Modifier = Modifier, onStop: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Box(modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
-        Row(
-            Modifier.clip(CircleShape).background(scheme.inverseSurface)
-                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onStop)
-                .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            StopSquareIcon(scheme.inverseOnSurface)
-            BasicText(
-                stringResource(R.string.deck_action_stop_speak),
-                style = Mono.copy(color = scheme.inverseOnSurface, fontSize = 14.sp),
-            )
-        }
-    }
 }

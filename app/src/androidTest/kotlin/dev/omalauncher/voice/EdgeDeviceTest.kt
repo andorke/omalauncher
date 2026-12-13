@@ -1,13 +1,24 @@
 package dev.omalauncher.voice
 
+import android.graphics.Rect
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.core.content.IntentCompat
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.omalauncher.theme.Style
+import dev.omalauncher.ui.Appearance
+import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.OmalauncherExpressiveTheme
+import dev.omalauncher.ui.home.LauncherState
+import dev.omalauncher.ui.home.PromptBar
 import dev.omalauncher.ui.settings.EdgeArchivePicker
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -451,45 +462,69 @@ class EdgeDeviceTest {
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as dev.omalauncher.MainActivity
         val runtime = (context.applicationContext as dev.omalauncher.App).runtime
         val speaker = runtime.speaker
-        val stopped = CountDownLatch(1)
+        val savedStyle = LauncherStyle.style
+        val tab = runtime.agentHub.activeTab
+        val draft = tab?.draft
+        val automation = instrumentation.uiAutomation
+        val label = activity.getString(dev.omalauncher.R.string.deck_action_stop_speak)
+        fun find(node: AccessibilityNodeInfo?, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+            if (node == null || match(node)) return node
+            for (i in 0 until node.childCount) find(node.getChild(i), match)?.let { return it }
+            return null
+        }
+        fun stopButton() = find(automation.rootInActiveWindow) { it.contentDescription?.toString() == label || it.text?.toString() == label }
+        val state = LauncherState().apply { agentDeckActive = true }
         try {
             instrumentation.runOnMainSync {
                 activity.setContent {
-                    if (speaker.speaking) dev.omalauncher.ui.home.DeckStopReading {
-                        runtime.voice.stopReading()
-                        stopped.countDown()
+                    OmalauncherExpressiveTheme {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            PromptBar(runtime, state)
+                        }
                     }
                 }
-                repeat(2) { speaker.speakWith("Сегодня хорошая погода. ".repeat(4), Engines(output = OutputEngine.Vits3, language = "ru"), reply = true) }
             }
-            val label = activity.getString(dev.omalauncher.R.string.deck_action_stop_speak)
-            fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-                if (node == null) return null
-                if (node.text?.toString() == label) return node
-                for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }
-                return null
-            }
-            val automation = instrumentation.uiAutomation
-            val until = SystemClock.uptimeMillis() + 12000
-            while (SystemClock.uptimeMillis() < until) {
-                val button = find(automation.rootInActiveWindow)
-                if (button != null && speaker.amplitude > 0) {
-                    var tap: AccessibilityNodeInfo? = button
-                    while (tap != null && !tap.isClickable) tap = tap.parent
-                    assertTrue(tap?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
-                    break
+            for (appearance in Appearance.entries) {
+                instrumentation.runOnMainSync {
+                    LauncherStyle.style = savedStyle.with(Style.APPEARANCE, appearance.id)
+                    repeat(2) { speaker.speakWith("Сегодня хорошая погода. ".repeat(4), Engines(output = OutputEngine.Vits3, language = "ru"), reply = true) }
                 }
-                SystemClock.sleep(120)
+                val until = SystemClock.uptimeMillis() + 12000
+                while (SystemClock.uptimeMillis() < until && (speaker.amplitude <= 0 || state.barHeight == 0 || stopButton() == null)) {
+                    SystemClock.sleep(120)
+                }
+                assertTrue("Missing bar in $appearance", state.barHeight > 0)
+                assertTrue("No active speech in $appearance", speaker.speaking && speaker.amplitude > 0)
+                val field = checkNotNull(find(automation.rootInActiveWindow) { it.isEditable })
+                val args = android.os.Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, appearance.id)
+                }
+                assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+                instrumentation.waitForIdleSync()
+                val height = state.barHeight
+                val button = checkNotNull(stopButton()) { "Missing stop button in $appearance" }
+                val bounds = Rect().also(button::getBoundsInScreen)
+                val input = Rect().also(field::getBoundsInScreen)
+                assertTrue("Stop $bounds must be in the input row $input", bounds.centerY() in input.top until input.bottom)
+                assertFalse(Rect.intersects(bounds, input))
+                val tap = automation.executeShellCommand("input tap ${bounds.centerX()} ${bounds.centerY()}")
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(tap).use { it.readBytes() }
+                val stoppedBy = SystemClock.uptimeMillis() + 2000
+                while (SystemClock.uptimeMillis() < stoppedBy && (speaker.speaking || stopButton() != null)) {
+                    SystemClock.sleep(80)
+                }
+                instrumentation.waitForIdleSync()
+                assertFalse("Speech still playing in $appearance", speaker.speaking)
+                assertNull(speaker.readout)
+                assertNull("Stop button still visible in $appearance", stopButton())
+                assertEquals(height, state.barHeight)
+                assertEquals(appearance.id, tab?.draft ?: state.query)
             }
-            assertTrue(stopped.await(2, TimeUnit.SECONDS))
-            SystemClock.sleep(500)
-            instrumentation.waitForIdleSync()
-            assertFalse(speaker.speaking)
-            assertNull(speaker.readout)
-            assertNull(find(automation.rootInActiveWindow))
         } finally {
             instrumentation.runOnMainSync {
                 speaker.stop()
+                LauncherStyle.style = savedStyle
+                if (tab != null && draft != null) tab.draft = draft
                 activity.finish()
             }
         }
