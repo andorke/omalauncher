@@ -291,6 +291,10 @@ internal fun GooseAssistantStage(
         state.mode != PresentationMode.Stealth && state.mode != PresentationMode.Listening
     val coils = atEdge && coilsOpen && state.showsSidePocket
     val compact = atEdge && !state.showsSidePocket
+    val launcherDock = state.launcherDock
+    LaunchedEffect(launcherDock, screens.isEmpty()) {
+        if (launcherDock && screens.isEmpty()) controller.onScreensFinished(coilsOpen)
+    }
     val preview = screens.firstOrNull { it.sessionId == previewId }
     val hint = screens.firstOrNull { it.sessionId == hintId }
     val rail = compact || coils
@@ -607,7 +611,11 @@ internal fun GooseAssistantStage(
         )
         var pocketSize by remember(state.dock) { mutableStateOf(IntSize.Zero) }
         val wideRail = preview != null || hint != null || screenError != null
-        val targetWidth = if (rail) CoilLayout.panelWidth(compact, wideRail, maxPocketWidth / d) * d else pocketSize.width.toFloat().coerceIn(min(148f * d, maxPocketWidth), maxPocketWidth)
+        val targetWidth = when {
+            compact && launcherDock -> min(CoilLayout.railWidth * d, maxPocketWidth)
+            rail -> CoilLayout.panelWidth(compact, wideRail, maxPocketWidth / d) * d
+            else -> pocketSize.width.toFloat().coerceIn(min(148f * d, maxPocketWidth), maxPocketWidth)
+        }
         val voicePanel = state.mode == PresentationMode.Listening
         val readingAloud = runtime.speaker.speaking && !voicePanel
         val hasSideAction = !voicePanel && (readingAloud || pocketSize.height > 136f * d)
@@ -1703,8 +1711,10 @@ internal fun GooseAssistantStage(
                             Box(panel, contentAlignment = Alignment.BottomCenter) {
                                 EdgeScreens(
                                     count = screens.size, waiting = screens.any { it.needsResponse }, reduced = reduceMotion || viewerVisible, open = openCoils,
+                                    iconOnly = launcherDock,
                                     modifier = Modifier.padding(horizontal = 10.dp).padding(bottom = CoilLayout.buttonBottom.dp)
-                                        .width((CoilLayout.compactWidth - 20).dp).height(CoilLayout.buttonHeight.dp),
+                                        .width(if (launcherDock) CoilLayout.buttonHeight.dp else (CoilLayout.compactWidth - 20).dp)
+                                        .height(CoilLayout.buttonHeight.dp),
                                 )
                             }
                         } else {

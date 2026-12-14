@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,11 +24,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -78,25 +75,27 @@ internal fun List<DeviceSessionUiState>.adjacentScreen(id: String?, previous: Li
     firstOrNull { it.sessionId == id } ?: getOrNull(previous.indexOf(id).coerceAtMost(lastIndex).coerceAtLeast(0))
 
 @Composable
-internal fun LauncherDeviceControls(runtime: Runtime) {
+internal fun LauncherMainControls(runtime: Runtime) {
     val host = runtime.deviceControl
     if (!host.available) return
-    val hasSessions by remember(host) {
-        host.sessionsState.map { it.hasActiveSession }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
-    val inAssistant = if (hasSessions) {
-        val visible by remember(runtime) {
-            runtime.digitalAssistant.state.map { it.visible }.distinctUntilChanged()
-        }.collectAsStateWithLifecycle(initialValue = runtime.digitalAssistant.isOverlayActive)
-        visible
-    } else false
-    AnimatedVisibility(visible = hasSessions && !inAssistant) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(6.dp)) {
-            val available = maxHeight
-            val width = maxWidth - 16.dp
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (!inAssistant) AssistantVirtualScreens(host, availableHeight = available, tabWidth = width)
-            }
+    val main by remember(host) {
+        host.sessionsState.map { it.mainSession }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val session = main ?: return
+    val inAssistant by remember(runtime) {
+        runtime.digitalAssistant.state.map { it.visible }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = runtime.digitalAssistant.isOverlayActive)
+    if (!inAssistant) MainSessionActions(host, session, Modifier.padding(6.dp))
+}
+
+@Composable
+private fun MainSessionActions(host: DeviceControlHost, main: DeviceSessionUiState, modifier: Modifier = Modifier) {
+    key(main.sessionId) {
+        Row(
+            modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(AssistantCardFill).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SessionActions(host, main)
         }
     }
 }
@@ -105,22 +104,12 @@ internal fun LauncherDeviceControls(runtime: Runtime) {
 internal fun AssistantVirtualScreens(
     host: DeviceControlHost,
     showCoils: (() -> Unit)? = null,
-    availableHeight: Dp = Dp.Infinity,
     tabWidth: Dp = Dp.Infinity,
 ) {
     val ui by host.sessionsState.collectAsState()
+    ui.mainSession?.let { MainSessionActions(host, it) }
     val screens = ui.virtualSessions
-    ui.mainSession?.let { main ->
-        key(main.sessionId) {
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(AssistantCardFill).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SessionActions(host, main)
-            }
-        }
-    }
-    val current = screens.adjacentScreen(ui.focusedSessionId, emptyList()) ?: return
+    if (screens.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
     val angle by animateFloatAsState(if (showCoils != null) -90f else if (expanded) 180f else 0f, spring(dampingRatio = .8f), label = "screensChevron")
     val accent = Color(0xffcbbaff)
@@ -158,54 +147,67 @@ internal fun AssistantVirtualScreens(
             enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
             exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
         ) {
-            Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                val useIcons = screens.size > 3 && availableHeight < 360.dp && tabWidth >= 48.dp * screens.size
-                if (screens.size > 1) {
-                    val columns = if (useIcons) screens.size else virtualTabColumns(screens.size)
-                    screens.chunked(columns).forEach { group ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (useIcons) 0.dp else 4.dp)) {
-                            group.forEach { screen ->
-                                key(screen.sessionId) {
-                                    val index = screens.indexOf(screen) + 1
-                                    val label = screen.label(index)
-                                    val active = current.sessionId == screen.sessionId
-                                    val fill by animateColorAsState(if (active) accent else Color.White.copy(.08f), label = "screenTab")
-                                    Box(
-                                        Modifier.weight(1f).clip(CircleShape).background(fill)
-                                            .semantics {
-                                                selected = active
-                                                if (useIcons) contentDescription = label
-                                            }
-                                            .clickable(role = Role.Tab) { host.focusSession(screen.sessionId) }
-                                            .heightIn(min = 48.dp).padding(horizontal = 4.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (useIcons) {
-                                            AppMedallion(screen.currentPackage, index)
-                                        } else {
-                                            BasicText(
-                                                label,
-                                                style = MaterialTheme.typography.labelMedium.copy(color = if (active) Color.Black else Color.White),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+            VirtualScreenTabs(host, ui.focusedSessionId, screens, Dp.Infinity, tabWidth)
+        }
+    }
+}
+
+@Composable
+internal fun VirtualScreenTabs(
+    host: DeviceControlHost,
+    focusedSessionId: String?,
+    screens: List<DeviceSessionUiState>,
+    availableHeight: Dp,
+    tabWidth: Dp,
+) {
+    val current = screens.adjacentScreen(focusedSessionId, emptyList()) ?: return
+    val accent = Color(0xffcbbaff)
+    Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        val useIcons = screens.size > 3 && availableHeight < 360.dp && tabWidth >= 48.dp * screens.size
+        if (screens.size > 1) {
+            val columns = if (useIcons) screens.size else virtualTabColumns(screens.size)
+            screens.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (useIcons) 0.dp else 4.dp)) {
+                    group.forEach { screen ->
+                        key(screen.sessionId) {
+                            val index = screens.indexOf(screen) + 1
+                            val label = screen.label(index)
+                            val active = current.sessionId == screen.sessionId
+                            val fill by animateColorAsState(if (active) accent else Color.White.copy(.08f), label = "screenTab")
+                            Box(
+                                Modifier.weight(1f).clip(CircleShape).background(fill)
+                                    .semantics {
+                                        selected = active
+                                        if (useIcons) contentDescription = label
                                     }
+                                    .clickable(role = Role.Tab) { host.focusSession(screen.sessionId) }
+                                    .heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (useIcons) {
+                                    AppMedallion(screen.currentPackage, index)
+                                } else {
+                                    BasicText(
+                                        label,
+                                        style = MaterialTheme.typography.labelMedium.copy(color = if (active) Color.Black else Color.White),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
                         }
                     }
                 }
-                val rows = when {
-                    screens.size == 1 -> 0
-                    useIcons || screens.size <= 3 -> 1
-                    else -> 2
-                }
-                val reserved = 48.dp + 48.dp + (53.dp * rows) + 17.dp + if (ui.mainSession == null) 0.dp else 48.dp
-                key(current.sessionId) {
-                    VirtualPreview(host, current, screens.size, frameHeight = (availableHeight - reserved).coerceIn(56.dp, 132.dp))
-                }
             }
+        }
+        val rows = when {
+            screens.size == 1 -> 0
+            useIcons || screens.size <= 3 -> 1
+            else -> 2
+        }
+        val reserved = 48.dp + (53.dp * rows) + 17.dp
+        key(current.sessionId) {
+            VirtualPreview(host, current, screens.size, frameHeight = (availableHeight - reserved).coerceIn(56.dp, 132.dp))
         }
     }
 }

@@ -15,6 +15,69 @@ class DigitalAssistantStateTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun launcherScreensUseTheLastSideWithoutChangingTheNextAssistantCall() {
+        val store = AssistantPrefsStore(File(tmp.root, "launcher.json"))
+        val controller = AssistantController(store)
+        controller.onDockChanged(DockEdge.Left, .62f)
+        controller.onDockChanged(DockEdge.Bottom)
+        controller.updateInputText("draft")
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        val first = controller.state.value
+        assertTrue(first.visible)
+        assertTrue(first.sideMinimized)
+        assertEquals(DockEdge.Left, first.dock)
+        assertEquals(.62f, first.dockYFraction)
+        assertEquals(PresentationMode.Idle, first.presentationMode)
+        assertFalse(first.inputRequested)
+        assertFalse(first.content.micDenied)
+        assertEquals(DockEdge.Bottom, store.load().lastDock)
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        assertEquals(first, controller.state.value)
+        controller.onScreensFinished()
+        assertTrue(controller.state.value.dismissRequested)
+        controller.onSessionHidden()
+        controller.onSystemActivate()
+        assertEquals(DockEdge.Bottom, controller.state.value.dock)
+        assertEquals("draft", controller.state.value.inputText)
+    }
+
+    @Test
+    fun closingTheLastCoilOnlyDismissesAnAutomaticDock() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "coils.json")))
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens, micAvailable = false)
+        assertFalse(controller.state.value.inputRequested)
+        assertFalse(controller.state.value.content.micDenied)
+        controller.openSidePocket()
+        controller.onScreensFinished(coilsOpen = true)
+        assertTrue(controller.state.value.dismissRequested)
+        controller.onSessionHidden()
+        controller.onDockChanged(DockEdge.Right)
+        controller.onSystemActivate(micAvailable = false)
+        controller.onOutsideTouch()
+        controller.onScreensFinished()
+        assertFalse(controller.state.value.dismissRequested)
+    }
+
+    @Test
+    fun launcherScreensNeverReplaceAnOpenChatOrCloseItWithTheLastTask() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "open.json")))
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        assertEquals(DockEdge.Right, controller.state.value.dock)
+        controller.openSidePocket()
+        controller.requestTextInput(true)
+        val chat = controller.state.value
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        controller.onScreensFinished()
+        assertEquals(chat, controller.state.value)
+        controller.onSessionHidden()
+        controller.onSystemActivate(micAvailable = false)
+        val manual = controller.state.value
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        controller.onScreensFinished()
+        assertEquals(manual, controller.state.value)
+    }
+
+    @Test
     fun thinkingStaysInTheOpenChatThroughToolWorkUntilTheReplyArrives() {
         for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
             val state = AssistantOverlayState(dock = edge, mode = PresentationMode.Working, agentThinking = true)

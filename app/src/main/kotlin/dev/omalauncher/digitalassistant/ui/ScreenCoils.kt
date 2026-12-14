@@ -213,7 +213,17 @@ internal fun ScreenCounter(count: Int, waiting: Boolean, animated: Boolean = fal
 }
 
 @Composable
-internal fun EdgeScreens(count: Int, waiting: Boolean, reduced: Boolean, open: () -> Unit, modifier: Modifier) {
+internal fun EdgeScreens(count: Int, waiting: Boolean, reduced: Boolean, open: () -> Unit, iconOnly: Boolean, modifier: Modifier) {
+    val label = stringResource(R.string.device_control_screens)
+    if (iconOnly) {
+        Box(
+            modifier.clip(CircleShape).semantics { contentDescription = label }.clickable(role = Role.Button, onClick = open),
+            contentAlignment = Alignment.Center,
+        ) {
+            ScreenCounter(count, waiting, animated = !reduced)
+        }
+        return
+    }
     androidx.compose.foundation.layout.Row(
         modifier.clip(RoundedCornerShape(18.dp)).background(Ink).border(1.dp, Lilac.copy(.2f), RoundedCornerShape(18.dp))
             .clickable(role = Role.Button, onClick = open).padding(horizontal = 10.dp),
@@ -221,7 +231,6 @@ internal fun EdgeScreens(count: Int, waiting: Boolean, reduced: Boolean, open: (
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ScreenCounter(count, waiting, animated = !reduced)
-        val label = stringResource(R.string.device_control_screens)
         val split = label.indexOf(' ')
         val text = buildAnnotatedString {
             if (split < 0) append(label) else {

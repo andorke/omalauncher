@@ -169,6 +169,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
+        if (args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true) return
         val isRecapture = args?.getBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, false) == true
         if (!isRecapture && bridge?.isListening != true && args?.containsKey(WakeListening.EXTRA) != true) bridge?.revoke()
         if (!context.voiceUnlocked() || bridge?.locked == true) {
@@ -189,6 +190,17 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        val launcherScreens = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true
+        if (launcherScreens) {
+            if (windowShown) return
+            if (!WakeListening.home || !context.voiceUnlocked() || runtime.deviceControl.sessionsState.value.virtualSessions.isEmpty()) {
+                hide()
+                return
+            }
+            screenContext.clear()
+            wakeOnly = false
+            controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        }
         val id = args?.getLong(WakeListening.EXTRA, 0L) ?: 0L
         val request = WakeListening.pending
         if (!context.voiceUnlocked() || id != 0L && (request?.id != id || !request.current())) {
@@ -203,14 +215,14 @@ internal class OmalauncherVoiceInteractionSession(
         closing = false
         shownAtUptimeMs = SystemClock.uptimeMillis()
         watchActivityChanges()
-        screenContext.onSurfaceShown(launchSeq)
+        if (!launcherScreens) screenContext.onSurfaceShown(launchSeq)
         composeHost?.onShow()
         bridge?.attach()
 
         WakeListening.visible = wakeReceiver
         if (id != 0L && request != null) {
             handleWake(request, fresh)
-        } else if (!isRecapture && bridge?.isListening != true) {
+        } else if (!launcherScreens && !isRecapture && bridge?.isListening != true) {
             wakeOnly = false
             val micGranted = context.hasPermission(Manifest.permission.RECORD_AUDIO)
             controller.onSystemActivate(

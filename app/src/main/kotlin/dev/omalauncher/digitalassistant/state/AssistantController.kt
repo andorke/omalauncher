@@ -32,7 +32,10 @@ class AssistantController(
         micAvailable: Boolean = true,
     ) {
         _state.update { cur ->
+            val fromLauncher = trigger == ActivationTrigger.LauncherScreens
+            if (fromLauncher && cur.visible) return@update cur
             val nextMode = when {
+                fromLauncher -> PresentationMode.Idle
                 trigger == ActivationTrigger.TaskAlert -> PresentationMode.Speaking
                 trigger == ActivationTrigger.DeviceControl -> PresentationMode.Working
                 micAvailable -> PresentationMode.Listening
@@ -41,15 +44,25 @@ class AssistantController(
             val nextInput = !micAvailable && trigger == ActivationTrigger.SystemAssist
             cur.copy(
                 visible = true,
-                sideMinimized = false,
+                dock = if (fromLauncher) cur.lastSideEdge else cur.dock,
+                savedDockBeforeIme = if (fromLauncher) null else cur.savedDockBeforeIme,
+                sideMinimized = fromLauncher,
                 dismissRequested = false,
                 mode = nextMode,
                 agentThinking = cur.agentThinking && cur.visible,
                 inputRequested = nextInput,
                 activationSeq = if (cur.prefs.activationRipple) cur.activationSeq + 1L else cur.activationSeq,
                 lastTrigger = trigger,
-                content = cur.content.copy(micDenied = !micAvailable),
+                content = cur.content.copy(micDenied = !fromLauncher && !micAvailable),
             )
+        }
+    }
+
+    internal fun onScreensFinished(coilsOpen: Boolean = false) {
+        _state.update { cur ->
+            if (cur.launcherDock && cur.visible && cur.isSideDocked &&
+                (cur.sideMinimized || coilsOpen) && !cur.inputRequested
+            ) cur.copy(dismissRequested = true) else cur
         }
     }
 
@@ -81,7 +94,9 @@ class AssistantController(
 
     fun onSessionHidden() {
         _state.update { cur ->
-            val restoredDock = cur.savedDockBeforeIme ?: cur.dock
+            val restoredDock = if (cur.launcherDock) {
+                cur.prefs.lastDock
+            } else cur.savedDockBeforeIme ?: cur.dock
             cur.copy(
                 visible = false,
                 sideMinimized = false,

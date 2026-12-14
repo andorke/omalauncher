@@ -487,7 +487,7 @@ fun AgentDeckView(
     imeOverlapPx: () -> Int = { 0 },
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        dev.omalauncher.digitalassistant.ui.LauncherDeviceControls(runtime)
+        dev.omalauncher.digitalassistant.ui.LauncherMainControls(runtime)
         AgentDeckBody(runtime, hub, glance, mode, onModeChange, onOpenAgents, onSwipeDownShade, Modifier.weight(1f), imeOverlapPx)
     }
 }

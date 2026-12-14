@@ -46,6 +46,7 @@ enum class ActivationTrigger {
     UserTap,
     TaskAlert,
     DeviceControl,
+    LauncherScreens,
 }
 
 enum class AssistantFeedRole {
@@ -167,6 +168,7 @@ data class AssistantOverlayState(
     val prefs: AssistantPrefs = AssistantPrefs(),
     val content: AssistantContent = AssistantContent(),
 ) {
+    internal val launcherDock: Boolean get() = lastTrigger == ActivationTrigger.LauncherScreens
     val isSideDocked: Boolean get() = dock == DockEdge.Left || dock == DockEdge.Right
 
     val presentationMode: PresentationMode

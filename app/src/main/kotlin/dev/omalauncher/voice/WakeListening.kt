@@ -87,7 +87,8 @@ internal object WakeListening {
     private var app: App? = null
     private var recording = false
     private var failedReading: Readout? = null
-    private var home = false
+    var home = false
+        private set
     var starting by mutableStateOf(false)
         private set
     private val again = Runnable { listen() }

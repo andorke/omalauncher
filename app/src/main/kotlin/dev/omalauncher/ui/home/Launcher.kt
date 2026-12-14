@@ -153,6 +153,7 @@ fun LauncherRoot(
                 if (runtime.speaker.speaking) speech?.stop()
             }
             CompositionLocalProvider(LocalDeckSpeech provides speech) { DesktopScreen(runtime, state) }
+            dev.omalauncher.digitalassistant.ui.LauncherScreenGoose(runtime)
         } else {
             SetupScreen(runtime)
         }
