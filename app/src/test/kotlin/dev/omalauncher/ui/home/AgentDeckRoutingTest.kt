@@ -283,9 +283,22 @@ class AgentDeckRoutingTest {
         val lookLeft = GooseKingFrames.render(GooseState.Ready, timeSec = 0.2f, gazeX = -1f, gazeY = 0f)
         val lookRight = GooseKingFrames.render(GooseState.Ready, timeSec = 0.2f, gazeX = 1f, gazeY = 0f)
         assertFalse(lookLeft.contentEquals(lookRight))
-        for (combo in 1..3) {
-            assertEquals(GooseKingFrames.SIZE * GooseKingFrames.SIZE, GooseKingFrames.render(GooseState.Off, 0.5f, pokeElapsedSec = 0.2f, pokeCombo = combo).size)
+        for (poke in GoosePoke.entries) {
+            val frame = GooseKingFrames.render(GooseState.Off, 0.5f, pokeElapsedSec = 0.2f, poke = poke)
+            assertEquals(GooseKingFrames.SIZE * GooseKingFrames.SIZE, frame.size)
         }
+    }
+
+    @Test fun dictationTraceFollowsLoudnessAndStopsInSilence() {
+        val trace = dev.omalauncher.ui.VoiceTrace()
+        assertEquals(0f, trace.sample(0f), 0f)
+        repeat(5) { trace.push(1f, 20f) }
+        assertTrue(trace.sample(0f) > .9f)
+        assertEquals(0f, trace.sample(20f), 0f)
+        repeat(10) { trace.push(0f, 20f) }
+        assertTrue(trace.sample(9f) > trace.sample(0f))
+        repeat(100) { trace.push(0f, 20f) }
+        assertTrue((0..45).all { trace.sample(it.toFloat()) == 0f })
     }
 
     @Test fun promptDispatchesWhenRootfsIsReadyEvenDuringBootstrapCheck() {

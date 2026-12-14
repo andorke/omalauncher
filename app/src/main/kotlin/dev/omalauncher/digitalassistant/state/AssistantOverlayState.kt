@@ -168,6 +168,9 @@ data class AssistantOverlayState(
     val prefs: AssistantPrefs = AssistantPrefs(),
     val content: AssistantContent = AssistantContent(),
 ) {
+    internal val canMoveForScreens: Boolean
+        get() = !dismissRequested && !inputRequested && savedDockBeforeIme == null &&
+            mode != PresentationMode.Listening && mode != PresentationMode.Approval
     internal val launcherDock: Boolean get() = lastTrigger == ActivationTrigger.LauncherScreens
     val isSideDocked: Boolean get() = dock == DockEdge.Left || dock == DockEdge.Right
 

@@ -24,6 +24,9 @@ class AssistantController(
     )
     val state: StateFlow<AssistantOverlayState> = _state.asStateFlow()
 
+    internal val windowDrawn = MutableStateFlow(false)
+    internal val launcherShowingScreens = MutableStateFlow(false)
+
     val isOverlayActive: Boolean
         get() = _state.value.visible
 
@@ -56,6 +59,14 @@ class AssistantController(
                 voiceAmplitude = 0f,
                 content = cur.content.copy(micDenied = !fromLauncher && !micAvailable, liveTranscript = ""),
             )
+        }
+    }
+
+    internal fun onVirtualScreensStarted() {
+        _state.update { cur ->
+            if (cur.visible && !cur.isSideDocked && cur.canMoveForScreens) {
+                cur.copy(dock = cur.lastSideEdge)
+            } else cur
         }
     }
 
@@ -94,15 +105,13 @@ class AssistantController(
     }
 
     fun onSessionHidden() {
+        windowDrawn.value = false
         _state.update { cur ->
-            val restoredDock = if (cur.launcherDock) {
-                cur.prefs.lastDock
-            } else cur.savedDockBeforeIme ?: cur.dock
             cur.copy(
                 visible = false,
                 sideMinimized = false,
                 dismissRequested = false,
-                dock = restoredDock,
+                dock = cur.prefs.lastDock,
                 savedDockBeforeIme = null,
                 mode = PresentationMode.Idle,
                 agentThinking = false,

@@ -2152,12 +2152,13 @@ private fun CenterGooseCluster(
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
+    val reduceMotion = LocalReduceMotion.current
     val gooseSize by animateDpAsState(
         targetValue =
             when {
                 snapActive -> DECK_GOOSE_REST_SIZE
                 activeEgg != null -> 156.dp
-                poked && !is3d -> 108.dp
+                poked && !is3d && !reduceMotion -> 108.dp
                 scrolledUnder -> DECK_GOOSE_SHRUNK_SIZE
                 else -> DECK_GOOSE_REST_SIZE
             },
@@ -2229,7 +2230,6 @@ private fun CenterGooseCluster(
                 chatViewport = chatViewport,
                 exposed = gooseExposed,
                 gazeProvider = gazeProvider,
-                pokeCombo = pokeCombo,
                 onPoke = onPoke,
                 onLongPress = onLongPress,
                 modifier = Modifier.onGloballyPositioned(onGooseBoundsChanged),

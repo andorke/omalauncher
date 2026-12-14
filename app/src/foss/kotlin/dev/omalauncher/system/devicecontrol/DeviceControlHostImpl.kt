@@ -11,8 +11,10 @@ import android.os.Build
 import android.os.SystemClock
 import android.os.UserManager
 import androidx.core.content.ContextCompat
+import dev.omalauncher.App
 import dev.omalauncher.MainActivity
 import dev.omalauncher.apps.AndroidAppCatalog
+import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.system.PhoneControlService
 import dev.omalauncher.system.ShizukuContract
@@ -26,6 +28,7 @@ import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayControll
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayLauncher
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePumpPool
 import dev.omalauncher.theme.ThemeStore
+import dev.omalauncher.voice.voiceUnlocked
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,12 +37,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -125,6 +132,8 @@ class DeviceControlHostImpl(
 
     private val bridge =
         object : VdSessionBridge {
+            override val notifications = VdSessionNotifications(appContext)
+
             override val state: StateFlow<DeviceSessionUiState>
                 get() = session.uiState
 
@@ -317,6 +326,46 @@ class DeviceControlHostImpl(
 
     private val destroyed = AtomicBoolean(false)
     private var receiverRegistered = false
+    private suspend fun watchScreenAssistant() {
+        val app = appContext as? App ?: return
+        val active = session.sessionsState.map { it.virtualSessions.isNotEmpty() }.distinctUntilChanged()
+        combine(active, screenLockedFlow, viewerVisible, OmalauncherVoiceInteractionService.ready) {
+            running, locked, viewing, ready ->
+            if (!running || viewing || locked) null else ready
+        }.distinctUntilChanged().collectLatest { ready ->
+            if (ready == null) {
+                bridge.notifications.checkProgress()
+                return@collectLatest
+            }
+            val controller = app.runtime.digitalAssistant
+            val state = controller.state.first { !it.visible || it.canMoveForScreens }
+            if (!app.voiceUnlocked() || viewer.value || session.sessionsState.value.virtualSessions.isEmpty()) {
+                return@collectLatest
+            }
+            if (state.visible) {
+                controller.onVirtualScreensStarted()
+            } else if (ready) {
+                OmalauncherVoiceInteractionService.current()?.requestLauncherScreens()
+            }
+            if (state.visible || ready) {
+                val drawn = withTimeoutOrNull(900L) { controller.windowDrawn.first { it } }
+                if (drawn == true) {
+                    controller.windowDrawn.first { !it }
+                    bridge.notifications.checkProgress()
+                    return@collectLatest
+                }
+            }
+            bridge.notifications.checkProgress()
+            combine(PhoneControlService.connected, controller.launcherShowingScreens, controller.windowDrawn) {
+                service, home, drawn -> service.takeUnless { home || drawn }
+            }.distinctUntilChanged().collectLatest { service ->
+                if (service != null && !viewer.value && session.sessionsState.value.virtualSessions.isNotEmpty()) {
+                    showScreenGooseWindow(service, this@DeviceControlHostImpl, controller.state.value)
+                }
+            }
+        }
+    }
+
     private val serviceObserverJob: Job
 
     init {
@@ -342,15 +391,19 @@ class DeviceControlHostImpl(
             }.getOrDefault(false)
         serviceObserverJob =
             scope.launch(Dispatchers.Main.immediate) {
+                launch { watchScreenAssistant() }
                 mainNotification.clear()
+                var running = false
                 combine(session.sessionsState, screenLockedFlow) { ui, locked ->
                     mainNotification.update(ui.mainSession)
-                    VdNotificationPlanner.plan(ui, screenLocked = locked).active
-                }
-                    .distinctUntilChanged()
-                    .collect { active ->
-                        VdSessionService.set(appContext, active)
+                    VdNotificationPlanner.plan(ui, screenLocked = locked)
+                }.distinctUntilChanged().collect { plan ->
+                    bridge.notifications.update(plan)
+                    if (running != plan.active) {
+                        running = plan.active
+                        VdSessionService.set(appContext, running)
                     }
+                }
             }
     }
 
@@ -573,6 +626,7 @@ class DeviceControlHostImpl(
         settings.unregisterOnChangeListener(palettePrefListener)
         ThemeStore.changeListeners.remove(themeChangeListener)
         serviceObserverJob.cancel()
+        bridge.notifications.clear()
         mainNotification.clear()
         if (receiverRegistered) {
             receiverRegistered = false

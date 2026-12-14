@@ -253,15 +253,15 @@ class VdViewerMappingTest {
     }
 
     @Test
-    fun notificationSyncSeedsForegroundWithoutDuplicateProgressAndCancelsAlertOnlyOnce() {
+    fun notificationSyncPostsBeforeServiceStartWithoutDuplicateProgressAndCancelsAlertOnlyOnce() {
         val sync = VdNotificationSync()
         val step1 =
             VdNotificationPlanner.plan(
                 DeviceSessionUiState(active = true, mode = DisplayMode.Virtual, phase = OverlayPhase.Processing, step = 1),
             )
         assertEquals(
-            VdNotificationOps(notifyProgress = false, notifyAlert = false, cancelAlert = false),
-            sync.seedForeground(step1),
+            VdNotificationOps(notifyProgress = true, notifyAlert = false, cancelAlert = false),
+            sync.onPlan(step1),
         )
         assertEquals(
             VdNotificationOps(notifyProgress = false, notifyAlert = false, cancelAlert = false),
@@ -317,9 +317,12 @@ class VdViewerMappingTest {
 
         val freshSync = VdNotificationSync()
         assertEquals(
-            VdNotificationOps(notifyProgress = false, notifyAlert = true, cancelAlert = false),
-            freshSync.seedForeground(approvalPlan),
+            VdNotificationOps(notifyProgress = true, notifyAlert = true, cancelAlert = false),
+            freshSync.onPlan(approvalPlan),
         )
+        freshSync.reset()
+        assertTrue(freshSync.onPlan(step1).notifyProgress)
+        assertFalse(freshSync.onPlan(step1).notifyProgress)
     }
 
     @Test

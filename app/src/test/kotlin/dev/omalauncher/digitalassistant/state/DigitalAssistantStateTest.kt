@@ -15,6 +15,43 @@ class DigitalAssistantStateTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun screensWaitForSpeechAndInputAndKeepTheConversationWhenMovingToTheSide() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "from-chat.json")))
+        controller.onDockChanged(DockEdge.Left, .55f)
+        controller.onDockChanged(DockEdge.Bottom)
+        controller.onSystemActivate()
+        controller.updateInputText("черновик")
+        val listening = controller.state.value
+        controller.onVirtualScreensStarted()
+        assertEquals(listening, controller.state.value)
+        controller.requestTextInput(true)
+        val composing = controller.state.value
+        controller.onVirtualScreensStarted()
+        assertEquals(composing, controller.state.value)
+        controller.requestTextInput(false)
+        controller.setMode(PresentationMode.Working)
+        val before = controller.state.value
+        controller.onVirtualScreensStarted()
+        controller.onVirtualScreensStarted()
+        controller.onScreensFinished()
+        assertEquals(before.copy(dock = DockEdge.Left), controller.state.value)
+        controller.onSessionHidden()
+        assertEquals(DockEdge.Bottom, controller.state.value.dock)
+        controller.onVirtualScreensStarted()
+        assertFalse(controller.isOverlayActive)
+    }
+
+    @Test
+    fun hidingTheSystemWindowReleasesLocalScreenControls() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "surface.json")))
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        assertFalse(controller.windowDrawn.value)
+        controller.windowDrawn.value = true
+        controller.onSessionHidden()
+        assertFalse(controller.windowDrawn.value)
+    }
+
+    @Test
     fun launcherScreensUseTheLastSideWithoutChangingTheNextAssistantCall() {
         val store = AssistantPrefsStore(File(tmp.root, "launcher.json"))
         val controller = AssistantController(store)

@@ -116,7 +116,6 @@ import dev.omalauncher.theme.Style
 import dev.omalauncher.voice.AttachmentErrorKind
 import dev.omalauncher.widgets.WidgetEngine
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.File
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -130,6 +129,8 @@ import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.SpeechActionSlot
 import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.VoiceCrest
+import dev.omalauncher.ui.composerHeight
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.NothingTokens
@@ -527,10 +528,6 @@ internal fun PromptBar(
     BackHandler(enabled = speech.listening) { speech.cancel() }
 
     val listening = speech.listening
-    val level = remember { Animatable(0f) }
-    LaunchedEffect(speech, listening) {
-        snapshotFlow { if (listening) speech.level else 0f }.collectLatest { level.animateTo(it) }
-    }
     var frame by remember { mutableIntStateOf(0) }
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
@@ -622,6 +619,7 @@ internal fun PromptBar(
         val fieldModifier =
             Modifier
                 .weight(1f)
+                .composerHeight(LocalReduceMotion.current)
                 .focusRequester(focus)
                 .onFocusChanged {
                     focused = it.isFocused
@@ -697,16 +695,7 @@ internal fun PromptBar(
                                     style = Stroke(stroke),
                                 )
                             }
-                            .then(
-                                if (listening) {
-                                    Modifier.drawBehind {
-                                        val h = 3.dp.toPx()
-                                        drawRect(surfaces.signal, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            ).padding(start = if (deckDirect) 2.dp else 6.dp, end = 8.dp),
+                            .padding(start = if (deckDirect) 2.dp else 6.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (deckDirect) {
@@ -746,11 +735,17 @@ internal fun PromptBar(
                             keyboardActions = KeyboardActions(onSend = { latestSubmit() }),
                             modifier = fieldModifier,
                             decorationBox = { inner ->
-                                Box(Modifier.padding(vertical = 14.dp, horizontal = 6.dp)) {
-                                    if (shown.isEmpty()) {
-                                        BasicText(hint, style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 16.sp, lineHeight = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 6.dp)) {
+                                    Box {
+                                        if (shown.isEmpty()) {
+                                            BasicText(hint, style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 16.sp, lineHeight = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        inner()
                                     }
-                                    inner()
+                                    if (listening) {
+                                        VoiceCrest({ speech.level }, surfaces.signal, Modifier.fillMaxWidth().height(18.dp),
+                                            fromRight = true, compact = true)
+                                    }
                                 }
                             },
                         )
@@ -838,11 +833,17 @@ internal fun PromptBar(
                         keyboardActions = KeyboardActions(onSend = { latestSubmit() }),
                         modifier = fieldModifier,
                         decorationBox = { inner ->
-                            Box(Modifier.padding(vertical = 12.dp)) {
-                                if (shown.isEmpty()) {
-                                    BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                                Box {
+                                    if (shown.isEmpty()) {
+                                        BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    inner()
                                 }
-                                inner()
+                                if (listening) {
+                                    VoiceCrest({ speech.level }, activeAccent, Modifier.fillMaxWidth().height(18.dp),
+                                        fromRight = true, compact = true)
+                                }
                             }
                         },
                     )
@@ -907,14 +908,6 @@ internal fun PromptBar(
                         send(promptText(), preferDeck = true)
                     },
                     onDismiss = { attachSheetOpen = false },
-                )
-            }
-            if (listening && !nothing) {
-                Box(
-                    Modifier.matchParentSize().drawBehind {
-                        val h = 3.dp.toPx()
-                        drawRect(activeAccent, Offset(0f, size.height - h), Size(size.width * (0.05f + 0.95f * level.value), h))
-                    },
                 )
             }
         }

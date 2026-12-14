@@ -171,7 +171,6 @@ internal fun GooseKingMatrix(
     sharedProjection: GooseProjection? = null,
     chatViewport: (() -> GooseChatViewport?)? = null,
     gazeProvider: (() -> Offset)? = null,
-    pokeCombo: Int = 1,
     onPoke: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
     exposed: Boolean = true,
@@ -225,6 +224,7 @@ internal fun GooseKingMatrix(
     val frame = remember { ByteArray(GooseKingFrames.SIZE * GooseKingFrames.SIZE) }
     val gaze = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     val jolt = remember { Animatable(0f) }
+    var poke by remember { mutableStateOf(GoosePoke.entries.last()) }
     var pokeSeq by remember { mutableIntStateOf(0) }
     var pokeState by remember { mutableStateOf(state) }
     val pokeMs = remember { mutableFloatStateOf(-1f) }
@@ -444,18 +444,22 @@ internal fun GooseKingMatrix(
     }
 
     LaunchedEffect(pokeSeq, visible, changingMode, wantsVolume, snapActive, state, animate) {
-        pokeMs.floatValue = -1f
         if (pokeSeq <= 0) return@LaunchedEffect
-        if (!visible || !animate || changingMode || snapActive || wantsVolume || pokeState != state) {
+        if (!visible || changingMode || snapActive || wantsVolume || pokeState != state) {
+            pokeMs.floatValue = -1f
             pokeSeq = 0
             return@LaunchedEffect
         }
-        val start = System.nanoTime()
-        var elapsed = 0f
-        while (elapsed <= 850f) {
-            pokeMs.floatValue = elapsed
-            delay(47)
-            elapsed = (System.nanoTime() - start) / 1_000_000f
+        if (animate) {
+            pokeMs.floatValue = 0f
+            val start = withFrameNanos { it }
+            do {
+                val elapsed = withFrameNanos { (it - start) / 1_000_000f }
+                if (elapsed - pokeMs.floatValue >= 30f) pokeMs.floatValue = elapsed
+            } while (elapsed < GooseKingFrames.POKE_MS)
+        } else {
+            pokeMs.floatValue = 450f
+            delay(600L)
         }
         pokeMs.floatValue = -1f
         pokeSeq = 0
@@ -488,6 +492,7 @@ internal fun GooseKingMatrix(
                         if (!projection.clayTo3dActive.value && tap != null) {
                             if (!volume.value) {
                                 pokeState = latestScene.state
+                                poke = poke.next()
                                 pokeSeq++
                             }
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -572,7 +577,7 @@ internal fun GooseKingMatrix(
                                     timeSec = clockMs / 1_000f,
                                     pokeElapsedSec = (pokeMs.floatValue / 1_000f).takeIf { it >= 0f },
                                     audioLevel = audioLevel,
-                                    pokeCombo = pokeCombo,
+                                    poke = poke,
                                     gazeX = look.x,
                                     gazeY = look.y,
                                     reuse = frame,

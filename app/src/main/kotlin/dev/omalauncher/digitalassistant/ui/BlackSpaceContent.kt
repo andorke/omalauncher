@@ -117,6 +117,8 @@ import dev.omalauncher.ui.home.DeckWorkflowStepperCard
 import dev.omalauncher.ui.home.PromptQueueStrip
 import dev.omalauncher.Runtime
 import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.VoiceCrest
+import dev.omalauncher.ui.composerHeight
 import dev.omalauncher.ui.home.DeckFeedItem
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,15 +126,10 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-import kotlin.math.cos
-import kotlinx.coroutines.delay
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 internal val AssistantCardFill = Color(0xFF19191C)
 private val AssistantHeaderPillFill = Color(0xFF232428)
@@ -410,48 +407,17 @@ private fun VoiceWave(
     modifier: Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val reduced = LocalReduceMotion.current
-    val right = state.dock == DockEdge.Right
-    val samples = remember { FloatArray(51) }
-    val level by rememberUpdatedState(state.voiceAmplitude)
-    var head by remember { mutableIntStateOf(0) }
-    LaunchedEffect(reduced) {
-        if (reduced) return@LaunchedEffect
-        while (true) {
-            delay(44L)
-            val next = (head + 1) % samples.size
-            samples[next] = maxOf(level.coerceIn(0f, 1f), samples[head] * 0.74f)
-            head = next
-        }
-    }
     Column(
         modifier = modifier.clickable(onClickLabel = stringResource(R.string.voice_type), role = Role.Button, onClick = onType),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Canvas(Modifier.fillMaxWidth().height(54.dp)) {
-            val count = (size.width / 5.dp.toPx()).roundToInt().coerceIn(1, samples.size)
-            val pitch = size.width / count
-            val radius = minOf(pitch * 0.29f, 1.65.dp.toPx())
-            val latest = head
-            for (i in 0 until count) {
-                val weight = 1f - i.toFloat() / count
-                val sample = if (reduced) 0f else samples[(latest - i + samples.size) % samples.size]
-                val x = pitch * (i + 0.5f)
-                val height = (sample * 5f).roundToInt()
-                val pulse = if (reduced) 0f else (1f + cos((i - latest) * 0.2464f)) * 0.12f
-                val tint = if (i < 3 && height > 0) Color.White else accent
-                val opacity = (0.25f + pulse + weight * 0.31f + sample * 0.5f).coerceAtMost(1f)
-                for (j in -height..height) {
-                    drawCircle(
-                        color = tint,
-                        alpha = opacity * (1f - abs(j) * 0.055f),
-                        radius = radius,
-                        center = Offset(if (right) size.width - x else x, center.y + j * 4.5.dp.toPx()),
-                    )
-                }
-            }
-        }
+        VoiceCrest(
+            amplitude = { state.voiceAmplitude },
+            color = accent,
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+            fromRight = state.dock == DockEdge.Right,
+        )
         BasicText(
             text = if (spoken.isEmpty()) AnnotatedString(stringResource(R.string.prompt_listening)) else spoken,
             style = MaterialTheme.typography.bodyLarge.copy(
@@ -1097,6 +1063,7 @@ private fun CompactPromptComposerRow(
             onTextLayout = { focusSync.onTextLaidOut(inputText) },
             modifier = Modifier
                 .weight(1f)
+                .composerHeight(reduced)
                 .focusRequester(focusRequester)
                 .pointerInput(tapGate) {
                     awaitPointerEventScope {

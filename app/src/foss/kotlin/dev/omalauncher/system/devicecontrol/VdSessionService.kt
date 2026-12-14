@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Resources
@@ -29,7 +30,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import dev.omalauncher.MainActivity
 import dev.omalauncher.R
 import dev.omalauncher.system.declares
@@ -48,6 +48,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 internal interface VdSessionBridge {
+    val notifications: VdSessionNotifications
     val state: StateFlow<DeviceSessionUiState>
     val sessionsState: StateFlow<DeviceControlUiState>
         get() = MutableStateFlow(DeviceControlUiState()).asStateFlow()
@@ -633,17 +634,6 @@ internal class VdNotificationSync {
     private var lastPlan: VdNotificationPlan? = null
     private var lastAlertWaitId: String? = null
 
-    fun seedForeground(plan: VdNotificationPlan): VdNotificationOps {
-        lastPlan = plan
-        val waitId = plan.alertWaitId
-        return if (waitId != null && waitId != lastAlertWaitId) {
-            lastAlertWaitId = waitId
-            VdNotificationOps(notifyProgress = false, notifyAlert = true, cancelAlert = false)
-        } else {
-            VdNotificationOps(notifyProgress = false, notifyAlert = false, cancelAlert = false)
-        }
-    }
-
     fun onPlan(plan: VdNotificationPlan): VdNotificationOps {
         val progressChanged = plan != lastPlan
         if (progressChanged) {
@@ -663,11 +653,9 @@ internal class VdNotificationSync {
         }
     }
 
-    fun reset(): Boolean {
+    fun reset() {
         lastPlan = null
-        val hadAlert = lastAlertWaitId != null
         lastAlertWaitId = null
-        return hadAlert
     }
 }
 
@@ -702,15 +690,11 @@ internal class VdPendingStopGuard {
 class VdSessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var watchJob: Job? = null
-    private val notificationSync = VdNotificationSync()
     private val powerGuard = LockedPowerGuardTracker()
     private var cpuWakeLock: PowerManager.WakeLock? = null
     @Volatile
     private var currentThermalStatus: Int = PowerManager.THERMAL_STATUS_NONE
     private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
-    private var sessionStartedAtMs: Long = 0L
-    private var cachedLargeIconKey: String? = null
-    private var cachedLargeIcon: Icon? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -745,13 +729,6 @@ class VdSessionService : Service() {
             if (watchJob == null && !stopGuard.wanted) stopSelf(startId)
             return START_NOT_STICKY
         }
-        val nm = getSystemService(NotificationManager::class.java)
-        if (nm == null) {
-            stopGuard.onStartCommandConsumed()
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        ensureChannels(nm)
         val bridge = VdSessionBridgeHolder.current
         val initialLocked = isDeviceLocked() || (bridge?.screenLocked?.value == true)
         val initialPlan =
@@ -761,11 +738,10 @@ class VdSessionService : Service() {
                     screenLocked = initialLocked,
                 )
             } ?: VdNotificationPlan(active = false, kind = VdNotificationKind.Inactive)
-        if (sessionStartedAtMs == 0L) {
-            sessionStartedAtMs = System.currentTimeMillis()
-        }
-
-        if (!startForegroundCompat(buildProgressNotification(initialPlan))) {
+        val notifications = if (bridge != null && initialPlan.active) bridge.notifications else VdSessionNotifications(this)
+        val progress = notifications.foreground(initialPlan)
+        if (progress == null || !startForegroundCompat(progress)) {
+            bridge?.notifications?.checkProgress()
             stopGuard.onStartCommandConsumed()
             stopSelf()
             return START_NOT_STICKY
@@ -775,9 +751,6 @@ class VdSessionService : Service() {
         if (shouldStopAfterConsume || !stopGuard.wanted || bridge == null || !initialPlan.active) {
             releaseCpuWakeLock()
             powerGuard.reset()
-            if (notificationSync.reset()) {
-                nm.cancel(NOTIFICATION_ID_ALERT)
-            }
             if (stopGuard.canStopNow()) {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -786,35 +759,20 @@ class VdSessionService : Service() {
         }
 
         syncLockedPower(bridge, bridge.sessionsState.value, initialLocked)
-        applyOps(nm, initialPlan, notificationSync.seedForeground(initialPlan))
         if (watchJob == null) {
             watchJob =
                 scope.launch {
-                    combine(bridge.sessionsState, bridge.screenLocked) { ui, lockedFlow ->
-                        val locked = lockedFlow || isDeviceLocked()
-                        Triple(
-                            ui,
-                            locked,
-                            VdNotificationPlanner.plan(
-                                ui = ui,
-                                screenLocked = locked,
-                            ),
-                        )
-                    }.collect { (ui, locked, plan) ->
+                    combine(bridge.sessionsState, bridge.screenLocked) { ui, locked ->
+                        ui to (locked || isDeviceLocked())
+                    }.collect { (ui, locked) ->
                         syncLockedPower(bridge, ui, locked)
-                        if (!plan.active) {
-                            sessionStartedAtMs = 0L
+                        if (ui.virtualSessions.isEmpty()) {
                             releaseCpuWakeLock()
                             powerGuard.reset()
-                            if (notificationSync.reset()) {
-                                nm.cancel(NOTIFICATION_ID_ALERT)
-                            }
                             if (stopGuard.canStopNow()) {
                                 ServiceCompat.stopForeground(this@VdSessionService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                                 stopSelf()
                             }
-                        } else {
-                            applyOps(nm, plan, notificationSync.onPlan(plan))
                         }
                     }
                 }
@@ -896,11 +854,8 @@ class VdSessionService : Service() {
         if (listener != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { getSystemService(PowerManager::class.java)?.removeThermalStatusListener(listener) }
         }
-        notificationSync.reset()
-        cachedLargeIconKey = null
-        cachedLargeIcon = null
         scope.cancel()
-        getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID_ALERT)
+        VdSessionBridgeHolder.current?.notifications?.checkProgress()
         super.onDestroy()
     }
 
@@ -912,12 +867,117 @@ class VdSessionService : Service() {
                 0
             }
         return try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID_PROGRESS, notification, type)
+            ServiceCompat.startForeground(this, VdSessionNotifications.NOTIFICATION_ID_PROGRESS, notification, type)
             true
-        } catch (_: SecurityException) {
+        } catch (error: RuntimeException) {
+            android.util.Log.w("VdSessionService", "Cannot enter foreground", error)
             false
-        } catch (_: IllegalStateException) {
-            false
+        }
+    }
+
+    companion object {
+        private const val CPU_WAKELOCK_TAG = "omalauncher:vd_session_cpu"
+        private const val STEP_WAKE_LEASE_MS = 180_000L
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val stopGuard = VdPendingStopGuard()
+
+        fun set(
+            context: Context,
+            on: Boolean,
+        ) {
+            val appContext = context.applicationContext ?: context
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                applySetOnMain(appContext, on)
+            } else {
+                mainHandler.post { applySetOnMain(appContext, on) }
+            }
+        }
+
+        private fun applySetOnMain(
+            context: Context,
+            on: Boolean,
+        ) {
+            val intent = Intent(context, VdSessionService::class.java)
+            if (on) {
+                stopGuard.requestStart()
+                val started =
+                    runCatching {
+                        context.startForegroundService(intent) != null
+                    }.onFailure {
+                        android.util.Log.w("VdSessionService", "Cannot start virtual screen service", it)
+                    }.getOrDefault(false)
+                if (started) {
+                    stopGuard.recordForegroundStarted()
+                }
+            } else if (stopGuard.requestStop()) {
+                runCatching { context.stopService(intent) }
+            }
+        }
+    }
+}
+
+internal class VdSessionNotifications(context: Context) : ContextWrapper(context) {
+    private val manager = getSystemService(NotificationManager::class.java)
+    private val notificationSync = VdNotificationSync()
+    private var current: VdNotificationPlan? = null
+    private var sessionStartedAtMs = 0L
+    private var cachedLargeIconKey: String? = null
+    private var cachedLargeIcon: Icon? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val restore = Runnable {
+        val plan = current ?: return@Runnable
+        val nm = manager ?: return@Runnable
+        runCatching {
+            if (nm.areNotificationsEnabled() && nm.activeNotifications.none { it.id == NOTIFICATION_ID_PROGRESS }) {
+                nm.notify(NOTIFICATION_ID_PROGRESS, buildProgressNotification(plan))
+            }
+        }.onFailure { android.util.Log.w(TAG, "Cannot restore virtual screen notification", it) }
+    }
+
+    fun checkProgress() {
+        handler.removeCallbacks(restore)
+        if (current != null) handler.postDelayed(restore, 500L)
+    }
+
+    private fun prepare(nm: NotificationManager) {
+        if (sessionStartedAtMs != 0L) return
+        ensureChannels(nm)
+        sessionStartedAtMs = System.currentTimeMillis()
+    }
+
+    fun foreground(plan: VdNotificationPlan): Notification? = runCatching {
+        prepare(manager ?: return null)
+        buildProgressNotification(plan)
+    }.onFailure { android.util.Log.w(TAG, "Cannot build virtual screen notification", it) }.getOrNull()
+
+    fun update(plan: VdNotificationPlan) {
+        if (!plan.active) {
+            clear()
+            return
+        }
+        val nm = manager ?: return
+        val starting = current == null
+        current = plan
+        runCatching {
+            prepare(nm)
+            applyOps(nm, plan, notificationSync.onPlan(plan))
+        }.onFailure {
+            notificationSync.reset()
+            android.util.Log.w(TAG, "Cannot publish virtual screen notification", it)
+        }
+        if (starting) checkProgress()
+    }
+
+    fun clear() {
+        handler.removeCallbacks(restore)
+        current = null
+        sessionStartedAtMs = 0L
+        notificationSync.reset()
+        cachedLargeIconKey = null
+        cachedLargeIcon = null
+        runCatching {
+            manager?.cancel(NOTIFICATION_ID_ALERT)
+            manager?.cancel(NOTIFICATION_ID_PROGRESS)
         }
     }
 
@@ -1278,52 +1338,16 @@ class VdSessionService : Service() {
     }
 
     companion object {
+        private const val TAG = "VdNotifications"
         const val CHANNEL_PROGRESS = "vd_session_live_progress_v2"
         private const val LEGACY_CHANNEL_PROGRESS = "vd_session_progress"
         private const val LEGACY_CHANNEL_PROGRESS_V1 = "vd_session_live_progress"
         private const val LEGACY_CHANNEL_ALERTS = "vd_session_alerts"
         const val CHANNEL_ALERTS = "vd_session_alerts_v2"
-        private const val CPU_WAKELOCK_TAG = "omalauncher:vd_session_cpu"
-        private const val STEP_WAKE_LEASE_MS = 180_000L
         private const val EXTRA_REQUEST_PROMOTED_ONGOING_KEY = "android.requestPromotedOngoing"
-        private const val NOTIFICATION_ID_PROGRESS = 1001
+        const val NOTIFICATION_ID_PROGRESS = 1001
         private const val NOTIFICATION_ID_ALERT = 1002
         private const val OPEN_CHAT_REQUEST_CODE = 1007
-
-        private val mainHandler = Handler(Looper.getMainLooper())
-        private val stopGuard = VdPendingStopGuard()
-
-        fun set(
-            context: Context,
-            on: Boolean,
-        ) {
-            val appContext = context.applicationContext ?: context
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                applySetOnMain(appContext, on)
-            } else {
-                mainHandler.post { applySetOnMain(appContext, on) }
-            }
-        }
-
-        private fun applySetOnMain(
-            context: Context,
-            on: Boolean,
-        ) {
-            val intent = Intent(context, VdSessionService::class.java)
-            if (on) {
-                stopGuard.requestStart()
-                val started =
-                    runCatching {
-                        ContextCompat.startForegroundService(context, intent)
-                        true
-                    }.getOrDefault(false)
-                if (started) {
-                    stopGuard.recordForegroundStarted()
-                }
-            } else if (stopGuard.requestStop()) {
-                runCatching { context.stopService(intent) }
-            }
-        }
 
         private fun openChatPendingIntent(context: Context): PendingIntent {
             val intent =

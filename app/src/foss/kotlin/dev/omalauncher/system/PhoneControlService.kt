@@ -23,12 +23,15 @@ import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicReference
 
 class PhoneControlService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         current.set(this)
+        connectedService.value = this
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -36,7 +39,7 @@ class PhoneControlService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
-        current.compareAndSet(this, null)
+        if (current.compareAndSet(this, null)) connectedService.value = null
         super.onDestroy()
     }
 
@@ -404,6 +407,8 @@ class PhoneControlService : AccessibilityService() {
 
     companion object {
         internal val current = AtomicReference<PhoneControlService?>(null)
+        private val connectedService = MutableStateFlow<PhoneControlService?>(null)
+        internal val connected = connectedService.asStateFlow()
         val sessionLock = SessionLock()
         val virtualSessionLock = MultiSessionLock(MultiSessionLock.DEFAULT_MAX_CONCURRENT)
         private const val SCREENSHOT_TIMEOUT_MS = 5_000L

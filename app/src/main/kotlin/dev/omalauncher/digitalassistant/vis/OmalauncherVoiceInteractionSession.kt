@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import androidx.core.view.doOnPreDraw
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -201,7 +202,9 @@ internal class OmalauncherVoiceInteractionSession(
         val launcherScreens = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true
         if (launcherScreens) {
             if (windowShown) return
-            if (!WakeListening.home || !context.voiceUnlocked() || runtime.deviceControl.sessionsState.value.virtualSessions.isEmpty()) {
+            if (!context.voiceUnlocked() || runtime.deviceControl.viewerVisible.value ||
+                runtime.deviceControl.sessionsState.value.virtualSessions.isEmpty()
+            ) {
                 hide()
                 return
             }
@@ -226,6 +229,9 @@ internal class OmalauncherVoiceInteractionSession(
         watchActivityChanges()
         if (!launcherScreens) screenContext.onSurfaceShown(launchSeq)
         composeHost?.onShow()
+        hostWindow()?.decorView?.doOnPreDraw { view ->
+            if (windowShown && !closing && view.isShown) controller.windowDrawn.value = true
+        }
         bridge?.attach()
 
         WakeListening.visible = wakeReceiver

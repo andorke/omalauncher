@@ -7,6 +7,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GooseKingFramesTest {
+    @Test fun fiveTapsGiveFiveLivingPosesAndReturnToTheCurrentState() {
+        var reaction = GoosePoke.entries.last()
+        val poses = mutableSetOf<List<Byte>>()
+        for (index in 0 until 5) {
+            reaction = reaction.next()
+            val pose = GooseKingFrames.render(GooseState.Ready, 2f, pokeElapsedSec = .45f, poke = reaction)
+            assertTrue(poses.add(pose.toList()))
+            assertTrue(pose.count { it == GooseKingFrames.FG } > 30)
+            assertFalse(pose.contentEquals(
+                GooseKingFrames.render(GooseState.Ready, 2f, pokeElapsedSec = .14f, poke = reaction),
+            ))
+        }
+        assertEquals(GoosePoke.entries.first(), reaction.next())
+        assertTrue(GooseKingFrames.render(GooseState.Run, 2f).contentEquals(
+            GooseKingFrames.render(GooseState.Run, 2f, pokeElapsedSec = 2f, poke = reaction),
+        ))
+    }
+
     @Test fun everyGooseStateProducesValid24x24MatrixAndLivingCalmTransitions() {
         assertEquals(24, GooseState.entries.size)
         for (s in GooseState.entries) {

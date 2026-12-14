@@ -26,7 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.AbsoluteRoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,14 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
@@ -51,14 +51,10 @@ import dev.omalauncher.digitalassistant.physics.PerimeterSample
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.ui.GooseFacePainter.drawLedWhiteNeckPetr
-import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.ui.LocalReduceMotion
-import dev.omalauncher.voice.voiceUnlocked
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -68,31 +64,48 @@ internal fun LauncherScreenGoose(runtime: Runtime) {
     if (!host.available) return
     val hasScreens by remember(host) {
         host.sessionsState.map { it.virtualSessions.isNotEmpty() }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
+    }.collectAsState(initial = false)
     if (!hasScreens) return
 
     val controller = runtime.digitalAssistant
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val context = LocalContext.current
-    var useLocal by remember(controller) { mutableStateOf(false) }
-    LaunchedEffect(controller, lifecycle) {
-        controller.state.first { !it.visible }
-        lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
-        if (!controller.isOverlayActive && context.voiceUnlocked() && host.sessionsState.value.virtualSessions.isNotEmpty() &&
-            OmalauncherVoiceInteractionService.current()?.requestLauncherScreens() == true
-        ) {
-            withTimeoutOrNull(1200L) { controller.state.first { it.visible } }
-        }
-        useLocal = true
+    val drawn by controller.windowDrawn.collectAsState()
+    val viewing by host.viewerVisible.collectAsState()
+    if (drawn || viewing) return
+    LifecycleStartEffect(controller) {
+        controller.launcherShowingScreens.value = true
+        onStopOrDispose { controller.launcherShowingScreens.value = false }
     }
-    if (useLocal) {
-        val state by controller.state.collectAsStateWithLifecycle()
-        if (!state.visible) LocalScreenGoose(host, state.lastSideEdge == DockEdge.Right, state.dockYFraction)
+    val state by controller.state.collectAsStateWithLifecycle()
+    val right = state.lastSideEdge == DockEdge.Right
+    val top = if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft
+    val reduced = LocalReduceMotion.current
+    var expanded by remember { mutableStateOf(false) }
+    BackHandler(expanded) { expanded = false }
+    BoxWithConstraints(Modifier.fillMaxSize().zIndex(1f).systemBarsPadding().imePadding()) {
+        val space = maxHeight
+        if (expanded) {
+            Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { expanded = false })
+        }
+        val panelHeight = if (expanded) 360.dp else 122.dp
+        val y by animateDpAsState(
+            (space * state.dockYFraction - 45.dp).coerceIn(0.dp, (space - panelHeight).coerceAtLeast(0.dp)),
+            tween(if (reduced) 0 else 240), label = "petrPosition",
+        )
+        ScreenGoosePanel(host, right, expanded, { expanded = !expanded }, minOf(360.dp, maxWidth),
+            space - y, Modifier.align(top).padding(top = y))
     }
 }
 
 @Composable
-private fun LocalScreenGoose(host: DeviceControlHost, right: Boolean, fraction: Float) {
+internal fun ScreenGoosePanel(
+    host: DeviceControlHost,
+    right: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    width: Dp,
+    height: Dp,
+    modifier: Modifier = Modifier,
+) {
     val ui by host.sessionsState.collectAsStateWithLifecycle()
     val screens = ui.virtualSessions
     if (screens.isEmpty()) return
@@ -100,44 +113,30 @@ private fun LocalScreenGoose(host: DeviceControlHost, right: Boolean, fraction: 
     val direction = if (right) 1 else -1
     val edge = if (right) AbsoluteAlignment.Right else AbsoluteAlignment.Left
     val top = if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft
-    var expanded by remember { mutableStateOf(false) }
-    BackHandler(expanded) { expanded = false }
-    BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
-        val space = maxHeight
-        val width = minOf(maxWidth, 360.dp)
-        if (expanded) {
-            Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { expanded = false })
-        }
-        val panelHeight = if (expanded) 360.dp else 122.dp
-        val y by animateDpAsState(
-            (space * fraction - 45.dp).coerceIn(0.dp, (space - panelHeight).coerceAtLeast(0.dp)),
-            tween(if (reduced) 0 else 240), label = "petrPosition",
-        )
-        Column(
-            Modifier.align(top).padding(top = y).widthIn(max = width).verticalScroll(rememberScrollState()),
-            horizontalAlignment = edge,
+    Column(
+        modifier.widthIn(max = width).verticalScroll(rememberScrollState()),
+        horizontalAlignment = edge,
+    ) {
+        val label = stringResource(R.string.device_control_screens)
+        val shape = if (right) AbsoluteRoundedCornerShape(38.dp, 0.dp, 0.dp, 38.dp)
+            else AbsoluteRoundedCornerShape(0.dp, 38.dp, 38.dp, 0.dp)
+        Box(
+            Modifier.size(88.dp, 122.dp).clip(shape).background(Color.Black)
+                .semantics { contentDescription = label }.clickable(role = Role.Button, onClick = onToggle),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            val label = stringResource(R.string.device_control_screens)
-            val shape = if (right) AbsoluteRoundedCornerShape(38.dp, 0.dp, 0.dp, 38.dp)
-                else AbsoluteRoundedCornerShape(0.dp, 38.dp, 38.dp, 0.dp)
-            Box(
-                Modifier.size(88.dp, 122.dp).clip(shape).background(Color.Black)
-                    .semantics { contentDescription = label }.clickable(role = Role.Button) { expanded = !expanded },
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                LauncherGooseHead(right, reduced, Modifier.align(top).size(88.dp, 80.dp))
-                Box(Modifier.padding(bottom = 10.dp)) {
-                    ScreenCounter(screens.size, screens.any { it.needsResponse }, animated = !reduced)
-                }
+            LauncherGooseHead(right, reduced, Modifier.align(top).size(88.dp, 80.dp))
+            Box(Modifier.padding(bottom = 10.dp)) {
+                ScreenCounter(screens.size, screens.any { it.needsResponse }, animated = !reduced)
             }
-            AnimatedVisibility(
-                expanded,
-                enter = slideInHorizontally(tween(if (reduced) 0 else 240)) { direction * it },
-                exit = slideOutHorizontally(tween(if (reduced) 0 else 180)) { direction * it },
-            ) {
-                Box(Modifier.clip(shape).background(Color.Black).padding(top = 8.dp)) {
-                    VirtualScreenTabs(host, ui.focusedSessionId, screens, space - y - 130.dp, width - 16.dp)
-                }
+        }
+        AnimatedVisibility(
+            expanded,
+            enter = slideInHorizontally(tween(if (reduced) 0 else 240)) { direction * it },
+            exit = slideOutHorizontally(tween(if (reduced) 0 else 180)) { direction * it },
+        ) {
+            Box(Modifier.clip(shape).background(Color.Black).padding(top = 8.dp)) {
+                VirtualScreenTabs(host, ui.focusedSessionId, screens, (height - 130.dp).coerceAtLeast(120.dp), width - 16.dp)
             }
         }
     }
