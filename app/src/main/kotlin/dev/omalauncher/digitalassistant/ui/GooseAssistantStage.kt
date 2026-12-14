@@ -86,6 +86,7 @@ import dev.omalauncher.digitalassistant.physics.PerimeterSample
 import dev.omalauncher.digitalassistant.physics.PerimeterTrack
 import dev.omalauncher.digitalassistant.physics.PerimeterGlide
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
+import dev.omalauncher.digitalassistant.physics.UpperThrow
 import dev.omalauncher.digitalassistant.physics.PointF2
 import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.physics.Spring1D
@@ -141,6 +142,7 @@ private class GooseStagePhysics {
     var dragging = false
     var flyingToDock = false
     var flightAge = 0f
+    var upperThrow: UpperThrow? = null
     var dismissing = false
     var dismissProgress = 0f
     var dragOutwardProg = 0f
@@ -732,6 +734,7 @@ internal fun GooseAssistantStage(
                 phys.timeSec += dt
 
                 val cur = latestState
+                if (phys.flyingToDock && cur.dock != controller.state.value.dock) continue
                 val curReduce = latestReduceMotion
                 val curImeBottom = imeBottomPx
                 val kbOpen = curImeBottom > 0
@@ -856,6 +859,7 @@ internal fun GooseAssistantStage(
                         phys.activeSnapshot?.pullSnapY ?: (heightPx - max(tgtBotBar + 24f * d, 136f * d)),
                         topBand = latestStatusTop + 112f * d,
                         sideMargin = 36f * d,
+                        camera = latestCamera,
                     )
                 }
                 val prevWall = phys.anchorWall
@@ -867,13 +871,19 @@ internal fun GooseAssistantStage(
                     widthPx, heightPx, 0f, 0f,
                 )
                 if (neckInFlight) {
+                    if (phys.flyingToDock && phys.flightAge == 0f && cur.isSideDocked && !curReduce) {
+                        val root = PerimeterTrack.edgePoint(phys.glide.tip, widthPx, heightPx, cornerRadiiProvider())
+                        phys.upperThrow = UpperThrow.start(
+                            phys.glide.tip, goalS, widthPx, heightPx, root, latestCamera?.jump, phys.hx, phys.hy,
+                        )
+                    }
                     if (curReduce) phys.glide.begin(goalS) else {
                         phys.glide.advance(goalS, perimLen, d, dt, latestCamera)
                     }
                     phys.sRoot = phys.glide.tip
                     val tip = PerimeterTrack.samplePerimeter(phys.glide.tip, widthPx, heightPx)
                     phys.anchorWall = tip.wall
-                    latestCamera?.followEdge(phys.glide.tip, goalS, perimLen, 3.15f * d, phys.timeSec)
+                    latestCamera?.followEdge(phys.glide.tip, perimLen, 3.15f * d, phys.timeSec)
                 } else {
                     phys.anchorWall = wall
                     phys.sRoot = goalS
@@ -889,22 +899,38 @@ internal fun GooseAssistantStage(
                     phys.hx += phys.vx * dt
                     phys.hy += phys.vy * dt
                 } else if (phys.flyingToDock) {
-                    val tip = PerimeterTrack.sampleSmoothRoot(phys.glide.tip, widthPx, heightPx, 90f * d)
-                    val remaining = abs(PerimeterTrack.shortestPerimDelta(phys.glide.tip, goalS, perimLen))
-                    val along = (remaining / (78f * d)).coerceIn(0f, 1f)
-                    val follow = along * along * (3f - 2f * along)
-                    val lens = latestCamera
-                    val clearTop = if (lens != null && !lens.wide) lens.cy + lens.radius + 68f * d else latestStatusTop + 38f * d
-                    val pathX = (tip.x + tip.nx * 38f * d).coerceIn(32f * d, widthPx - 32f * d)
-                    val pathY = (tip.y + tip.ny * 38f * d).coerceIn(clearTop, heightPx - 40f * d)
-                    val rate = 1f - exp(-dt * 22f)
-                    val dx = (phys.tx + (pathX - phys.tx) * follow - phys.hx) * rate
-                    val dy = (goalY + (pathY - goalY) * follow - phys.hy) * rate
-                    val limit = 1850f * d * dt
-                    phys.vx = dx.coerceIn(-limit, limit) / dt
-                    phys.vy = dy.coerceIn(-limit, limit) / dt
-                    phys.hx += phys.vx * dt
-                    phys.hy += phys.vy * dt
+                    val held = phys.upperThrow?.head(
+                        PerimeterTrack.edgePoint(phys.glide.tip, widthPx, heightPx, cornerRadiiProvider()),
+                        latestCamera?.jump, widthPx, heightPx, d, phys.flightAge + dt,
+                        wall, phys.glide.arrived(goalS, perimLen, d),
+                    )
+                    if (held != null) {
+                        phys.vx = (held.x - phys.hx) / dt
+                        phys.vy = (held.y - phys.hy) / dt
+                        phys.hx = held.x
+                        phys.hy = held.y
+                    } else {
+                        if (phys.upperThrow != null) {
+                            phys.upperThrow = null
+                            phys.flightAge = 0f
+                        }
+                        val tip = PerimeterTrack.sampleSmoothRoot(phys.glide.tip, widthPx, heightPx, 90f * d)
+                        val remaining = abs(PerimeterTrack.shortestPerimDelta(phys.glide.tip, goalS, perimLen))
+                        val along = (remaining / (78f * d)).coerceIn(0f, 1f)
+                        val follow = along * along * (3f - 2f * along)
+                        val lens = latestCamera
+                        val clearTop = if (lens != null && !lens.wide) lens.cy + lens.radius + 68f * d else latestStatusTop + 38f * d
+                        val pathX = (tip.x + tip.nx * 38f * d).coerceIn(32f * d, widthPx - 32f * d)
+                        val pathY = (tip.y + tip.ny * 38f * d).coerceIn(clearTop, heightPx - 40f * d)
+                        val rate = 1f - exp(-dt * 22f)
+                        val dx = (phys.tx + (pathX - phys.tx) * follow - phys.hx) * rate
+                        val dy = (goalY + (pathY - goalY) * follow - phys.hy) * rate
+                        val limit = 1850f * d * dt
+                        phys.vx = dx.coerceIn(-limit, limit) / dt
+                        phys.vy = dy.coerceIn(-limit, limit) / dt
+                        phys.hx += phys.vx * dt
+                        phys.hy += phys.vy * dt
+                    }
                     phys.flightAge += dt
                 } else {
                     val pStiff = if (curReduce) 420f else 165f
@@ -1282,6 +1308,7 @@ internal fun GooseAssistantStage(
                                         phys.glide.begin(phys.sRoot)
                                         latestCamera?.reset()
                                     }
+                                    phys.upperThrow = null
                                     phys.dragging = true
                                     phys.flyingToDock = false
                                     phys.dragOutwardProg = 0f
@@ -1350,6 +1377,7 @@ internal fun GooseAssistantStage(
                         }
 
                         phys.dragging = false
+                        phys.upperThrow = null
                         phys.flightAge = 0f
                         phys.dragOutwardProg = 0f
                         phys.activeSnapshot = null
@@ -1496,7 +1524,7 @@ internal fun GooseAssistantStage(
                         root = root,
                         headX = phys.hx + shakeX,
                         headY = phys.hy,
-                        cell = (3.15f + if (phys.flyingToDock && cur.isSideDocked)
+                        cell = (3.15f + if (phys.flyingToDock && cur.isSideDocked && phys.upperThrow == null)
                             (GooseLiquidGeometry.SIDE_IDLE_CELL_DP - 3.15f) * (phys.flightAge * 4f).coerceAtMost(1f)
                             else 0f) * d * shrink * dismissScale,
                         dir = phys.facing,

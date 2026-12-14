@@ -895,12 +895,18 @@ object GooseLiquidGeometry {
             ContourOp.Close,
         )
 
-        val edge = PointF2(ax - rnx * 2f * cell, ay - rny * 2f * cell)
+        val edge = PointF2(root.x - rnx * 2f * cell, root.y - rny * 2f * cell)
         val p0 = camera?.jump?.neckBase(edge) ?: edge
-        val p1Lift = min(hDist * 0.16f, 4.5f * cell)
-        val p1 = PointF2(p0.x + rnx * (p1Lift + 2f * cell), p0.y + rny * (p1Lift + 2f * cell))
-        val p2 = PointF2((c2.x + c3.x) * 0.5f, (c2.y + c3.y) * 0.5f)
         val p3 = PointF2(headCx, headCy)
+        val dx = p3.x - p0.x
+        val dy = p3.y - p0.y
+        val span = hypot(dx, dy).coerceAtLeast(1f)
+        val nx = -dy / span
+        val ny = dx / span
+        val curve = ((nx * rnx + ny * rny) * span * .1f + (nx * midLagX + ny * midLagY) * .28f)
+            .coerceIn(-span * .075f, span * .075f)
+        val p1 = PointF2(p0.x + dx / 3f + nx * curve, p0.y + dy / 3f + ny * curve)
+        val p2 = PointF2(p3.x - dx / 3f + nx * curve, p3.y - dy / 3f + ny * curve)
         return UnifiedDropGeometry(ops = ops, p0 = p0, p1 = p1, p2 = p2, p3 = p3, stretchNorm = stretchNorm)
     }
 
@@ -984,16 +990,12 @@ object GooseLiquidGeometry {
 
         val startS = startFromHeadPx.coerceAtLeast(0f)
         val spacing = max(1.4f, cell * 0.96f)
-        val stepPx = if (caught && totalLen - startS > 2f * spacing) {
-            val span = totalLen - startS
-            span / (span / spacing).roundToInt()
-        } else spacing
-        val estCount = (((totalLen - startS) / stepPx).toInt() + 2).coerceIn(2, 128)
-        val out = ArrayList<NeckSample>(estCount)
-        var sBack = startS
-        var safety = 0
-        while (sBack <= totalLen + 1e-3f && safety < 140) {
-            val sCur = (totalLen - sBack).coerceAtLeast(0f)
+        val span = totalLen - startS
+        if (span < 0f) return emptyList()
+        val intervals = (span / spacing).roundToInt().coerceIn(1, 512)
+        val out = ArrayList<NeckSample>(intervals + 1)
+        for (row in 0..intervals) {
+            val sCur = span * (intervals - row) / intervals
             var lo = 0
             var hi = rawN - 1
             while (lo < hi) {
@@ -1010,8 +1012,6 @@ object GooseLiquidGeometry {
             val flareMul = if (u < 0.22f) 1f + (1f - u / 0.22f) * 0.28f else 1f
             val widthScale = (1f - stretchNorm.coerceIn(0f, 1f) * 0.10f) * flareMul
             out.add(NeckSample(x = x, y = y, nx = nx, ny = ny, u = u, widthScale = widthScale))
-            sBack += stepPx
-            safety++
         }
         return out
     }

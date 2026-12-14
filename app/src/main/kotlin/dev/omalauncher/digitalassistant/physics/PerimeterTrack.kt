@@ -1,6 +1,9 @@
 package dev.omalauncher.digitalassistant.physics
 
 import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.sqrt
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.abs
@@ -162,7 +165,9 @@ object PerimeterTrack {
         pullSnapY: Float = height * 0.78f,
         topBand: Float = 0f,
         sideMargin: Float = width * SIDE_DOCK_CATCH_FRACTION,
+        camera: CameraCatch? = null,
     ): PerimeterWall {
+        if (hy <= topBand && camera != null && !camera.wide && abs(hx - camera.cx) <= camera.radius) return PerimeterWall.Top
         val followingTop = currentWall == PerimeterWall.Top && hy < height * .5f
         if ((hy <= topBand || followingTop) && hx in sideMargin..(width - sideMargin)) return PerimeterWall.Top
         if (dragOrigin == PerimeterWall.Bottom) {
@@ -232,6 +237,49 @@ object PerimeterTrack {
         var d = ((toS - fromS) % perimLen + perimLen) % perimLen
         if (d > perimLen * 0.5f) d -= perimLen
         return d
+    }
+}
+
+internal class UpperThrow private constructor(
+    private val reach: Float,
+    private val releaseAngle: Float,
+) {
+    companion object {
+        fun start(
+            s: Float, goal: Float, width: Float, height: Float, root: PerimeterSample,
+            jump: CameraJump?, headX: Float, headY: Float,
+        ): UpperThrow? {
+            val perimeter = PerimeterTrack.length(width, height)
+            val delta = PerimeterTrack.shortestPerimDelta(s, goal, perimeter)
+            if (s > width && s + delta in width..perimeter) return null
+            val base = attachment(root, jump)
+            val dx = headX - base.x
+            val dy = headY - base.y
+            return UpperThrow(hypot(dx, dy).coerceAtLeast(1f), atan2(dx, dy))
+        }
+
+        private fun attachment(root: PerimeterSample, jump: CameraJump?): PointF2 {
+            val edge = PointF2(root.x, root.y)
+            return jump?.neckBase(edge) ?: edge
+        }
+    }
+
+    fun head(
+        root: PerimeterSample, jump: CameraJump?, width: Float, height: Float, density: Float, age: Float,
+        destination: PerimeterWall, arrived: Boolean,
+    ): PointF2? {
+        if (arrived || (root.wall == destination && abs(root.ny) < .001f && jump == null)) return null
+        val base = attachment(root, jump)
+        val t = (age / .16f).coerceIn(0f, 1f)
+        val swing = (.5f - base.x / width) * .96f
+        val inset = minOf(32f * density, width * .45f, height * .45f)
+        val maxAngle = acos(((inset - base.y) / reach).coerceIn(-1f, 1f))
+        val angle = (releaseAngle + (swing - releaseAngle) * t * t * (3f - 2f * t)).coerceIn(-maxAngle, maxAngle)
+        val x = (base.x + reach * sin(angle)).coerceIn(inset, width - inset)
+        val dx = x - base.x
+        val dy = sqrt((reach * reach - dx * dx).coerceAtLeast(0f))
+        val y = if (cos(angle) < 0f) base.y - dy else base.y + dy
+        return PointF2(x, y.coerceIn(inset, height - inset))
     }
 }
 

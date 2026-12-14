@@ -33,9 +33,7 @@ class CameraCatch(
     private var impulse = 0f
     private var armed = true
     private var entrySide = 0f
-    private var lastMove = 0f
     private var progress = 0f
-    private var crossing = false
     internal var jump: CameraJump? = null
         private set
     var flinch = 0f
@@ -63,7 +61,6 @@ class CameraCatch(
 
     internal fun reset() {
         previous = Float.NaN
-        crossing = false
         entrySide = 0f
         progress = 0f
         armed = true
@@ -73,36 +70,27 @@ class CameraCatch(
         hitTime = Float.NEGATIVE_INFINITY
     }
 
-    internal fun followEdge(s: Float, target: Float, length: Float, cell: Float, time: Float) {
+    internal fun followEdge(s: Float, length: Float, cell: Float, time: Float) {
         val gap = PerimeterTrack.shortestPerimDelta(cx, s, length)
         val approach = min(length * .2f, 4f * (radius + 2.85f * cell))
         if (abs(gap) > approach) {
             if (previous.isFinite()) reset()
             return
         }
-        val remaining = PerimeterTrack.shortestPerimDelta(s, target, length)
-        travel(cx + gap, cell, time, gap * (gap + remaining) < 0f)
+        travel(cx + gap, cell, time)
     }
 
-    internal fun travel(x: Float, cell: Float, time: Float, committed: Boolean) {
-        jump = null
+    internal fun travel(x: Float, cell: Float, time: Float) {
         if (reduceMotion || wide) return
         val offset = (x - cx) / (radius + 2.85f * cell)
-        val dt = time - lastTime
         val before = previous
+        val elapsed = time - lastTime
+        val dt = if (before.isFinite()) elapsed.coerceIn(0f, .08f) else 1f / 60f
+        if (dt == 0f) return
         previous = offset
         lastTime = time
-        if (!before.isFinite() || dt > .12f) {
-            crossing = false
-            if (abs(offset) > 1.6f && time - hitTime > .28f) armed = true
-            entrySide = if (abs(offset) >= 1f) sign(offset) else 0f
-            contact = 0f
-            flinch = 0f
-            return
-        }
-        if (dt <= 0f) return
-        val crossed = before * offset < 0f
-        if (armed && (abs(offset) < 1f || crossed)) {
+        val crossed = elapsed <= .12f && before * offset < 0f
+        if (armed && before.isFinite() && (abs(offset) < 1f || crossed)) {
             impulse = ((offset - before) / (dt * 13f)).coerceIn(-1f, 1f)
             hitTime = time
             armed = false
@@ -110,29 +98,20 @@ class CameraCatch(
         flinch = abs(impulse) * smooth(1f - abs(time - hitTime - .065f) / .065f)
         contact = smooth((1.5f - abs(offset)) / .55f)
         angle = (offset / .58f).coerceIn(-1f, 1f) * (PI.toFloat() / 2f)
-        val position = -offset * entrySide
-        if (!crossing && entrySide != 0f && position > -1.32f &&
-            (committed || crossed) && (offset - before) * entrySide < -.005f) {
-            crossing = true
-            progress = if (committed) 0f else .24f
-            lastMove = time
+        if (entrySide == 0f) {
+            if (abs(offset) > 1.5f && !crossed) return
+            entrySide = when {
+                before.isFinite() && before != 0f -> sign(before)
+                offset != 0f -> sign(offset)
+                else -> -1f
+            }
         }
-        if (!crossing) {
-            if (abs(offset) >= 1f) entrySide = sign(offset)
-            return
-        }
-        val goal = ((position + 1.32f) / 2.64f).coerceIn(0f, 1f)
-        if (abs(offset - before) > .005f) lastMove = time
-        val retreat = position < 0f && goal < progress
-        val target = when {
-            time - lastMove > .09f -> if (progress < .5f) 0f else 1f
-            retreat -> 0f
-            else -> goal
-        }
-        progress += (target - progress).coerceIn(-dt * 6f, dt * 4.2f)
+        val goal = (.5f - offset * entrySide / 3.6f).coerceIn(0f, 1f)
+        progress += (goal - progress).coerceIn(-dt * 4.2f, dt * 4.2f)
         if (progress >= .999f || progress <= .001f) {
-            crossing = false
-            entrySide = if (abs(offset) >= 1f) sign(offset) else 0f
+            entrySide = 0f
+            progress = 0f
+            jump = null
             return
         }
         val phase = progress
@@ -141,7 +120,8 @@ class CameraCatch(
         val reveal = smooth(phase / .2f) * smooth((1f - phase) / .25f)
         val unit = min(cell, radius * .24f)
         val stride = sin(PI.toFloat() * run)
-        val chest = cy + radius + (8.5f + .7f * abs(sin(phase * 4f * PI.toFloat()))) * unit
+        val balance = .28f * sin(time * 4f) * stride
+        val chest = cy + radius + (8.5f + balance + .7f * abs(sin(phase * 4f * PI.toFloat()))) * unit
         val anchor = -1.5f * unit + (chest + 1.5f * unit) * reveal
         val footX = cx + direction * (phase * 2f - 1f) * (radius + 9f * unit)
         jump = CameraJump(footX + direction * 4f * unit * stride, anchor - (1f - stride) * radius * .24f * reveal,

@@ -33,7 +33,7 @@ class DigitalAssistantPhysicsTest {
         for (lens in listOf(CameraCatch(200f, 27f, 65f, false, wide = true), CameraCatch(200f, 27f, 15f, true))) {
             for (frame in 0..100) {
                 val s = frame * 4f
-                lens.followEdge(s, 400f, 2480f, 3f, frame / 60f)
+                lens.followEdge(s, 2480f, 3f, frame / 60f)
                 assertNull(lens.jump)
                 assertEquals(0f, lens.contact, 0f)
                 assertEquals(0f, lens.flinch, 0f)
@@ -48,12 +48,75 @@ class DigitalAssistantPhysicsTest {
             val camera = CameraCatch(200f, 27f, 15f, false)
             for (frame in 0..60) {
                 val s = 200f + length / 2f + dir * (frame - 30) * 4f
-                camera.followEdge(s, s + dir * 110f, length, 3f, frame / 60f)
+                camera.followEdge(s, length, 3f, frame / 60f)
                 assertNull(camera.jump)
                 assertEquals(0f, camera.flinch, 0f)
                 assertEquals(0f, camera.contact, 0f)
             }
         }
+    }
+
+    @Test
+    fun upperThrowKeepsReleaseLengthAroundCornersAndAcrossTheMovingChest() {
+        val w = 1080f
+        val h = 2280f
+        val length = PerimeterTrack.length(w, h)
+        val corners = ScreenCornerRadii.uniform(84f)
+        for (dir in listOf(-1f, 1f)) for (reach in listOf(248f, 436f, 621f)) {
+            val camera = CameraCatch(540f, 86f, 41f, false)
+            val glide = PerimeterGlide()
+            val start = if (dir > 0) length - 285f else w + 285f
+            val end = if (dir > 0) w + 342f else length - 342f
+            glide.begin(start)
+            val side = if (dir > 0f) PerimeterWall.Right else PerimeterWall.Left
+            val origin = PerimeterTrack.edgePoint(start, w, h, corners)
+            val flight = requireNotNull(UpperThrow.start(start, end, w, h, origin, null, origin.x + dir * reach, origin.y))
+            var overCamera = false
+            var reachedSide = false
+            for (frame in 1..120) {
+                val dt = 1f / 60f
+                glide.advance(end, length, 2.75f, dt, camera)
+                camera.followEdge(glide.tip, length, 8.66f, frame * dt)
+                val root = PerimeterTrack.edgePoint(glide.tip, w, h, corners)
+                val head = flight.head(root, camera.jump, w, h, 2.75f, frame * dt, side, glide.arrived(end, length, 2.75f))
+                if (head == null) {
+                    assertEquals(side, root.wall)
+                    assertNull(camera.jump)
+                    reachedSide = true
+                    break
+                }
+                val base = PointF2(root.x, root.y)
+                val anchor = camera.jump?.neckBase(base) ?: base
+                assertEquals(reach, hypot(head.x - anchor.x, head.y - anchor.y), .1f)
+                assertTrue(head.x in 65f..1015f && head.y >= 65f)
+                if (camera.jump != null) overCamera = true
+            }
+            assertTrue(overCamera && reachedSide)
+        }
+    }
+
+    @Test
+    fun upperThrowLandsEvenWhenTheTargetIsInsideARoundedCorner() {
+        val corners = ScreenCornerRadii.uniform(125f)
+        val root = PerimeterTrack.edgePoint(220f, 400f, 820f, corners)
+        val flight = requireNotNull(UpperThrow.start(220f, 485f, 400f, 820f, root, null, 220f, 270f))
+        val end = PerimeterTrack.edgePoint(485f, 400f, 820f, corners)
+        assertTrue(end.ny > 0f)
+        assertNull(flight.head(end, null, 400f, 820f, 1f, .4f, PerimeterWall.Right, arrived = true))
+    }
+
+    @Test
+    fun shortNeckNeverFoldsBackOverTheChest() {
+        val camera = CameraCatch(540f, 86f, 41f, false)
+        repeat(24) { camera.travel(540f, 8f, it / 60f) }
+        val root = PerimeterTrack.samplePerimeter(540f, 1080f, 2280f)
+        val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(
+            root, 558f, 298f, 0f, -72f, 36f, 8f, camera = camera,
+        )
+        val dx = drop.p3.x - drop.p0.x
+        val dy = drop.p3.y - drop.p0.y
+        val points = listOf(drop.p0, drop.p1, drop.p2, drop.p3)
+        assertTrue(points.zipWithNext().all { (a, b) -> (b.x - a.x) * dx + (b.y - a.y) * dy > 0f })
     }
 
     @Test
@@ -143,27 +206,69 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
-    fun bodyAppearsOnlyDuringACrossingAndTucksBackInEvenIfHeldOverTheLens() {
-        val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
-        fun drag(x: Float, time: Float) = camera.travel(x, 8f, time, committed = false)
-        drag(420f, 0f)
-        drag(520f, 0.03f)
-        drag(462f, 0.08f)
-        assertNull(camera.jump)
-        drag(530f, 0.14f)
-        assertNull(camera.jump)
-        drag(555f, 0.18f)
-        drag(568f, 0.25f)
-        val jump = requireNotNull(camera.jump)
-        assertEquals(1f, jump.direction, 0f)
-        assertTrue(jump.y - jump.cell * 8f > 127f)
-        assertTrue(jump.y + jump.cell * 8f < 424f - 10f * 8f)
-        drag(568f, 0.7f)
-        assertNull(camera.jump)
-        drag(622f, 0.76f)
-        drag(490f, 0.81f)
-        drag(462f, 0.875f)
-        assertEquals(-1f, requireNotNull(camera.jump).direction, 0f)
+    fun bodyComesOutOnApproachAndStaysVisibleUntilTheGooseMovesAway() {
+        for (dir in listOf(1f, -1f)) {
+            val camera = CameraCatch(540f, 86f, 41f, false)
+            fun drag(gap: Float, t: Float) = camera.travel(camera.cx - dir * gap, 8f, t)
+            drag(150f, 0f)
+            drag(92f, .016f)
+            assertNotNull(camera.jump)
+            for (frame in 2..90) {
+                drag((92f - frame * 2f).coerceAtLeast(18f), frame / 60f)
+                assertEquals(dir, requireNotNull(camera.jump).direction, 0f)
+            }
+            val standing = requireNotNull(camera.jump)
+            assertTrue(standing.y - standing.cell * 8f > camera.cy + camera.radius)
+            drag(18f, 2f)
+            assertEquals(standing.phase, requireNotNull(camera.jump).phase, .001f)
+            for (i in 1..36) drag(18f + i * 4f, 2f + i / 60f)
+            assertNull(camera.jump)
+        }
+    }
+
+    @Test
+    fun offsetCameraIsWithinReachFromTheSideAndFromBelow() {
+        val lens = CameraCatch(84f, 83f, 41f, false)
+        for (origin in PerimeterWall.entries) {
+            val wall = PerimeterTrack.resolveAnchorWall(
+                84f, 250f, 1080f, 2280f, origin, origin, topBand = 308f, sideMargin = 99f, camera = lens,
+            )
+            assertEquals(PerimeterWall.Top, wall)
+        }
+    }
+
+    @Test
+    fun firstSampleAtLensAndSlowMotionNeverMissTheBody() {
+        val camera = CameraCatch(540f, 86f, 41f, false)
+        for (frame in 0..40) {
+            camera.travel(540f + frame * .04f, 8f, frame / 120f)
+            assertNotNull(camera.jump)
+        }
+        assertTrue(requireNotNull(camera.jump).reveal > .99f)
+    }
+
+    @Test
+    fun stretchedNeckReachesPastEveryEdgeWithoutSkippingRows() {
+        for ((w, h) in listOf(1080f to 2400f, 2400f to 1080f)) {
+            for (s in listOf(w / 2f, w + h / 2f, w * 1.5f + h, w * 2f + h * 1.5f)) {
+                val root = PerimeterTrack.edgePoint(s, w, h, ScreenCornerRadii.uniform(60f))
+                val cell = 7f
+                val depth = (if (root.nx == 0f) h else w) - 48f
+                val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(
+                    root, root.x + root.nx * depth, root.y + root.ny * depth, 0f, 0f, 0f, cell,
+                )
+                val dots = GooseLiquidGeometry.sampleCubicNeckFromHead(
+                    drop.p0, drop.p1, drop.p2, drop.p3, cell, 2f * cell, drop.stretchNorm,
+                )
+                val last = dots.last()
+                assertTrue((last.x - root.x) * root.nx + (last.y - root.y) * root.ny < -cell)
+                assertEquals(drop.p0.x, last.x, .01f)
+                assertEquals(drop.p0.y, last.y, .01f)
+                assertTrue(dots.zipWithNext().all { (a, b) ->
+                    hypot(a.x - b.x, a.y - b.y) in (cell * .85f)..(cell * 1.05f)
+                })
+            }
+        }
     }
 
     @Test
@@ -171,7 +276,7 @@ class DigitalAssistantPhysicsTest {
         for (dir in listOf(1f, -1f)) {
             val camera = CameraCatch(540f, 86f, 41f, false)
             val poses = (0..60).mapNotNull { frame ->
-                camera.travel(540f + dir * (frame - 30) * 4f, 8f, frame / 120f, true)
+                camera.travel(540f + dir * (frame - 30) * 4f, 8f, frame / 120f)
                 camera.jump
             }
             assertTrue(poses.size > 20)
@@ -194,7 +299,7 @@ class DigitalAssistantPhysicsTest {
         for (direction in listOf(-1f, 1f)) {
             val camera = CameraCatch(540f, 86f, 41f, reduceMotion = false)
             fun pass(offset: Float, time: Float) {
-                camera.travel(540f + offset * direction, 8f, time, committed = true)
+                camera.travel(540f + offset * direction, 8f, time)
             }
             pass(-110f, 0f)
             pass(110f, 0.032f)
@@ -417,12 +522,19 @@ class DigitalAssistantPhysicsTest {
                 val x = width * .5f + dir * (959f * u - 484f)
                 val y = 1098f - 908f * u
                 val side = PerimeterTrack.samplePerimeter(glide.tip, width, h).wall
-                val wall = PerimeterTrack.resolveAnchorWall(x, y, width, h, side, origin, topBand = 308f, sideMargin = 99f)
+                val wall = when {
+                    frame <= 100 -> PerimeterTrack.resolveAnchorWall(
+                        x, y, width, h, side, origin, topBand = 308f, sideMargin = 99f, camera = camera,
+                    )
+                    dir > 0f -> PerimeterWall.Right
+                    else -> PerimeterWall.Left
+                }
                 val goal = PerimeterTrack.wallToPerimeterS(wall, x, y, width, h, 0f, 0f)
                 glide.advance(goal, len, 2.75f, 1f / 60f, camera)
-                camera.followEdge(glide.tip, goal, len, 8.66f, frame / 60f)
+                camera.followEdge(glide.tip, len, 8.66f, frame / 60f)
                 if (camera.jump != null && !visible) seen++
                 visible = camera.jump != null
+                if (frame == 100) assertTrue(visible)
             }
             assertEquals(1, seen)
             assertFalse(visible)
