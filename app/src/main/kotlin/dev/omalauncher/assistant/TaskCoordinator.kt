@@ -599,6 +599,18 @@ class TaskCoordinator(
     fun hasTasksWaitingForUnlock(): Boolean =
         store.snapshot().tasks.values.any { !it.isTerminal && it.isScheduledDispatch && it.waitingForUnlock }
 
+    fun hasDueDeviceScheduledTasks(targetTaskId: String? = null): Boolean {
+        val now = clock()
+        return store.snapshot().tasks.values.any { task ->
+            !task.isTerminal &&
+                task.status != TaskStatus.Paused &&
+                task.isScheduledDispatch &&
+                task.requiresDevice &&
+                (targetTaskId == null || task.taskId == targetTaskId) &&
+                (task.scheduledAtMs ?: Long.MAX_VALUE) <= now
+        }
+    }
+
     fun resyncScheduledWakes() {
         val now = clock()
         store.snapshot().tasks.values

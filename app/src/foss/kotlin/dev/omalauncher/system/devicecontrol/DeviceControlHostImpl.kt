@@ -13,6 +13,7 @@ import android.os.UserManager
 import androidx.core.content.ContextCompat
 import dev.omalauncher.MainActivity
 import dev.omalauncher.apps.AndroidAppCatalog
+import dev.omalauncher.linux.PhoneBridge
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.system.PhoneControlService
 import dev.omalauncher.system.ShizukuContract
@@ -40,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -293,10 +295,15 @@ class DeviceControlHostImpl(
                         }
                     }
                     Intent.ACTION_SCREEN_ON -> {
-                        screenLockedFlow.value = isDeviceLocked()
+                        val locked = isDeviceLocked()
+                        screenLockedFlow.value = locked
+                        if (!locked) {
+                            session.onUserUnlocked()
+                        }
                     }
                     Intent.ACTION_USER_PRESENT -> {
                         screenLockedFlow.value = false
+                        session.onUserUnlocked()
                     }
                 }
             }
@@ -418,13 +425,32 @@ class DeviceControlHostImpl(
         return framePumpPool.framesFlow(displayId)
     }
 
-    override fun canRunLockedVirtualScreen(): Boolean {
-        if (!settings.allowLockedVirtualScreen) return false
-        if (Build.VERSION.SDK_INT < DeviceControlSession.VIRTUAL_MIN_API_LEVEL) return false
-        if (settings.displayMode == DisplayMode.Main) return false
-        if (!isUserUnlocked()) return false
-        if (PhoneControlService.current.get() == null) return false
-        return shizuku.ready()
+    override suspend fun canRunLockedVirtualScreen(): Boolean =
+        checkLockedVirtualScreenReadiness(
+            allowLocked = settings.allowLockedVirtualScreen,
+            sdkInt = Build.VERSION.SDK_INT,
+            displayMode = settings.displayMode,
+            userUnlocked = isUserUnlocked(),
+            awaitShizukuReady = { shizuku.awaitState() == ShizukuState.READY },
+            isAccessibilityReady = { PhoneControlService.current.get() != null },
+            enableAccessibilityViaShizuku = ::enableAccessibilityViaShizuku,
+        )
+
+    private suspend fun enableAccessibilityViaShizuku(): Boolean {
+        val svcShort = "${appContext.packageName}/.system.PhoneControlService"
+        val svcFull = "${appContext.packageName}/${PhoneControlService::class.java.name}"
+        val cmd =
+            "SVC='$svcShort'; FULL='$svcFull'; " +
+                "CUR=\$(settings get secure enabled_accessibility_services | tr -d '\\r\\n'); " +
+                "case \":\$CUR:\" in " +
+                "*\":\$SVC:\"*|*\":\$FULL:\"*) ;; " +
+                "\"::\"|\":null:\") settings put secure enabled_accessibility_services \"\$SVC\" ;; " +
+                "*) settings put secure enabled_accessibility_services \"\$CUR:\$SVC\" ;; " +
+                "esac; settings put secure accessibility_enabled 1"
+        val answer = runCatching { shizuku.exec(cmd, timeoutMs = 5_000L) }.getOrNull() ?: return false
+        val ok = answer as? PhoneBridge.Answer.Ok ?: return false
+        val payload = ok.text.substringAfter('\n', "")
+        return runCatching { JSONObject(payload).optInt("exitCode", -1) == 0 }.getOrDefault(false)
     }
 
     private fun isUserUnlocked(): Boolean =
@@ -613,4 +639,33 @@ class DeviceControlHostImpl(
         private const val DIAGNOSTIC_FRAME_TIMEOUT_MS = 3_000L
         private const val DIAGNOSTIC_POLL_MS = 150L
     }
+}
+
+internal suspend fun checkLockedVirtualScreenReadiness(
+    allowLocked: Boolean,
+    sdkInt: Int,
+    displayMode: DisplayMode,
+    userUnlocked: Boolean,
+    awaitShizukuReady: suspend () -> Boolean,
+    isAccessibilityReady: () -> Boolean,
+    enableAccessibilityViaShizuku: suspend () -> Boolean,
+    a11yPollAttempts: Int = 15,
+    a11yPollDelayMs: Long = 100L,
+    sleep: suspend (Long) -> Unit = { delay(it) },
+): Boolean {
+    if (!allowLocked) return false
+    if (sdkInt < DeviceControlSession.VIRTUAL_MIN_API_LEVEL) return false
+    if (displayMode == DisplayMode.Main) return false
+    if (!userUnlocked) return false
+    if (!awaitShizukuReady()) return false
+    if (isAccessibilityReady()) return true
+    if (!enableAccessibilityViaShizuku()) return false
+    val attempts = a11yPollAttempts.coerceAtLeast(1)
+    repeat(attempts) { attempt ->
+        if (isAccessibilityReady()) return true
+        if (attempt + 1 < attempts) {
+            sleep(a11yPollDelayMs)
+        }
+    }
+    return isAccessibilityReady()
 }

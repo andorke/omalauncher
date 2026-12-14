@@ -341,7 +341,11 @@ class TaskWakeSchedulerTest {
                 scheduledAtMs = nowMs + 10_000L,
                 requiresDevice = true,
             )!!
+        assertFalse(coordinator.hasDueDeviceScheduledTasks())
         nowMs += 15_000L
+        assertTrue(coordinator.hasDueDeviceScheduledTasks())
+        assertTrue(coordinator.hasDueDeviceScheduledTasks(bfuBlocked.taskId))
+        assertFalse(coordinator.hasDueDeviceScheduledTasks("other-id"))
 
         val waiting =
             coordinator.claimDueScheduledTasks(
@@ -370,6 +374,7 @@ class TaskWakeSchedulerTest {
         val ids = dispatched.map { (it as ScheduledDispatchAction.DispatchNow).task.taskId }.toSet()
         assertEquals(setOf(bfuBlocked.taskId, afuTask.taskId), ids)
         assertFalse(coordinator.hasTasksWaitingForUnlock())
+        assertFalse(coordinator.hasDueDeviceScheduledTasks())
         assertTrue(bfuBlocked.taskId in backend.cancelledOneShots)
         assertTrue(afuTask.taskId in backend.cancelledOneShots)
 

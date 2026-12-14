@@ -199,7 +199,13 @@ interface SessionBackend {
         awake: Boolean,
     ) {}
 
+    suspend fun ensureDisplayAwake(displayId: Int?) {}
+
     suspend fun grantTempDozeWhitelist(packageName: String) {}
+
+    suspend fun grantSelfDozeWhitelist() {}
+
+    fun resetBlackFrameCounter(displayId: Int?) {}
 
     suspend fun teardown(
         sessionId: String,
@@ -519,10 +525,23 @@ class AndroidSessionBackend(
         runCatching { virtualDisplayController.setDisplayKeepAwake(targetId, awake) }
     }
 
+    override suspend fun ensureDisplayAwake(displayId: Int?) {
+        val targetId = displayId ?: return
+        runCatching { virtualDisplayController.ensureDisplayAwake(targetId) }
+    }
+
     override suspend fun grantTempDozeWhitelist(packageName: String) {
         val pkg = packageName.trim()
         if (pkg.isEmpty()) return
         runCatching { virtualDisplayController.grantTempDozeWhitelist(pkg) }
+    }
+
+    override suspend fun grantSelfDozeWhitelist() {
+        runCatching { virtualDisplayController.grantTempDozeWhitelist(context.packageName) }
+    }
+
+    override fun resetBlackFrameCounter(displayId: Int?) {
+        runCatching { perception.resetBlackFrameCounter(displayId) }
     }
 
     override suspend fun teardown(
@@ -695,6 +714,10 @@ class DeviceControlSession internal constructor(
             }
             var mode = (resolvedMode as ModeResolution.Selected).mode
 
+            val lockedNow = backend.isScreenLocked()
+            var resumedDisplayId: Int? = null
+            var resumedPaused = false
+            var clearedUnlockPause = false
             val resumedReply =
                 synchronized(stateLock) {
                     if (mode != DisplayMode.Virtual) {
@@ -712,6 +735,11 @@ class DeviceControlSession internal constructor(
                             heldCandidate.clientPid = clientPid
                             heldCandidate.heldForChat = false
                             heldCandidate.heldQuestion = ""
+                            if (heldCandidate.pausedForUnlock && !lockedNow) {
+                                heldCandidate.paused = false
+                                heldCandidate.pausedForUnlock = false
+                                clearedUnlockPause = true
+                            }
                             heldCandidate.goal = goal
                             heldCandidate.steps = 0
                             heldCandidate.stuckCount = 0
@@ -719,12 +747,16 @@ class DeviceControlSession internal constructor(
                             heldCandidate.paymentClickedSinceObserve = false
                             heldCandidate.lastActivityMs = nowMs()
                             focusedSessionId = heldCandidate.id
+                            resumedDisplayId = heldCandidate.displayId
+                            resumedPaused = heldCandidate.paused
                             updateUiLocked(heldCandidate) {
                                 copy(
                                     goal = goal,
                                     step = 0,
                                     heldForChat = false,
                                     heldQuestion = "",
+                                    paused = heldCandidate.paused,
+                                    pendingQuestion = if (clearedUnlockPause) null else pendingQuestion,
                                     actionKind = DeviceActionKind.Observing,
                                     actionTarget = "",
                                     phase = if (heldCandidate.paused) OverlayPhase.Manual else OverlayPhase.Processing,
@@ -736,6 +768,16 @@ class DeviceControlSession internal constructor(
                     }
                 }
             if (resumedReply != null) {
+                if (clearedUnlockPause && resumedDisplayId != null) {
+                    runCatching { backend.resetBlackFrameCounter(resumedDisplayId) }
+                }
+                if (!resumedPaused && resumedDisplayId != null) {
+                    backend.setDisplayKeepAwake(resumedDisplayId, true)
+                    if (lockedNow) {
+                        backend.ensureDisplayAwake(resumedDisplayId)
+                        backend.grantSelfDozeWhitelist()
+                    }
+                }
                 return@withLock resumedReply
             }
 
@@ -793,8 +835,9 @@ class DeviceControlSession internal constructor(
 
             drainPendingTeardownsLocked()
 
+            val lockedAtStart = backend.isScreenLocked()
             var startResult = backend.startSession(sessionId, mode)
-            if (!startResult.ok && mode == DisplayMode.Virtual && requestedMode == DisplayMode.Auto) {
+            if (!startResult.ok && mode == DisplayMode.Virtual && requestedMode == DisplayMode.Auto && !lockedAtStart) {
                 val mainBusy =
                     synchronized(stateLock) {
                         sessions.values.any { it.mode == DisplayMode.Main && !it.stopping }
@@ -864,6 +907,10 @@ class DeviceControlSession internal constructor(
             if (mode == DisplayMode.Main) {
                 runCatching { onMainSessionStart() }
             } else {
+                if (backend.isScreenLocked()) {
+                    backend.ensureDisplayAwake(startResult.displayId)
+                    backend.grantSelfDozeWhitelist()
+                }
                 runCatching { onVirtualSessionStart() }
             }
 
@@ -1333,6 +1380,7 @@ class DeviceControlSession internal constructor(
                 val session = resolveTargetSessionLocked(sessionId) ?: return
                 if (session.stopping || session.paused) return
                 session.paused = true
+                session.pausedForUnlock = false
                 session.lastActivityMs = nowMs()
                 updateUiLocked(session) {
                     copy(
@@ -1357,6 +1405,7 @@ class DeviceControlSession internal constructor(
             if (virtuals.isEmpty()) return
             for (session in virtuals) {
                 session.paused = true
+                session.pausedForUnlock = false
                 session.lastActivityMs = nowMs()
                 session.displayId?.let { toSleep += it }
                 updateUiLocked(session) {
@@ -1376,11 +1425,13 @@ class DeviceControlSession internal constructor(
     }
 
     fun onUserResume(sessionId: String? = null) {
+        var displayToResetBlack: Int? = null
         val (modeToNotify, displayToWake) =
             synchronized(stateLock) {
                 val session = resolveTargetSessionLocked(sessionId) ?: return
                 if (session.stopping || !session.paused) return
                 session.paused = false
+                session.pausedForUnlock = false
                 session.userIntervened = true
                 session.lastActivityMs = nowMs()
                 val pending = session.pendingWait
@@ -1401,6 +1452,9 @@ class DeviceControlSession internal constructor(
                         pendingQuestion = if (pending?.reason == WaitReason.Question) pendingQuestion else null,
                     )
                 }
+                if (session.mode == DisplayMode.Virtual) {
+                    displayToResetBlack = session.displayId
+                }
                 val wakeId =
                     if (session.mode == DisplayMode.Virtual && nextPhase == OverlayPhase.Processing) {
                         session.displayId
@@ -1409,8 +1463,58 @@ class DeviceControlSession internal constructor(
                     }
                 session.mode to wakeId
             }
+        displayToResetBlack?.let { id ->
+            runCatching { backend.resetBlackFrameCounter(id) }
+        }
         runCatching { backend.onManualPauseChanged(modeToNotify, false) }
         displayToWake?.let { id ->
+            scope.launch(Dispatchers.IO) {
+                runCatching { backend.setDisplayKeepAwake(id, true) }
+            }
+        }
+    }
+
+    fun onUserUnlocked() {
+        val displaysToWake = ArrayList<Int>()
+        val displaysToResetBlack = ArrayList<Int>()
+        synchronized(stateLock) {
+            val targets = sessions.values.filter { !it.stopping && it.paused && it.pausedForUnlock }
+            if (targets.isEmpty()) return
+            for (session in targets) {
+                session.paused = false
+                session.pausedForUnlock = false
+                session.lastActivityMs = nowMs()
+                val pending = session.pendingWait
+                val nextPhase =
+                    when {
+                        pending == null ->
+                            if (session.heldForChat) OverlayPhase.AwaitingUser else OverlayPhase.Processing
+                        pending.reason == WaitReason.Paused -> {
+                            completeWaitLocked(pending, WaitResolution.Resumed)
+                            if (session.heldForChat) OverlayPhase.AwaitingUser else OverlayPhase.Processing
+                        }
+                        else -> OverlayPhase.AwaitingUser
+                    }
+                updateUiLocked(session) {
+                    copy(
+                        paused = false,
+                        phase = nextPhase,
+                        pendingQuestion = if (pending?.reason == WaitReason.Question) pendingQuestion else null,
+                    )
+                }
+                val displayId = session.displayId
+                if (session.mode == DisplayMode.Virtual && displayId != null) {
+                    displaysToResetBlack += displayId
+                    if (nextPhase == OverlayPhase.Processing) {
+                        displaysToWake += displayId
+                    }
+                }
+            }
+        }
+        for (id in displaysToResetBlack) {
+            runCatching { backend.resetBlackFrameCounter(id) }
+        }
+        for (id in displaysToWake) {
             scope.launch(Dispatchers.IO) {
                 runCatching { backend.setDisplayKeepAwake(id, true) }
             }
@@ -1616,10 +1720,15 @@ class DeviceControlSession internal constructor(
     }
 
     private suspend fun resolveMode(requestedMode: DisplayMode): ModeResolution {
+        val locked = backend.isScreenLocked()
         if (requestedMode == DisplayMode.Main || settings.displayMode == DisplayMode.Main) {
+            if (locked) {
+                return ModeResolution.Error("screen_locked", "main display cannot be used while screen is locked")
+            }
             return ModeResolution.Selected(DisplayMode.Main)
         }
-        if (requestedMode == DisplayMode.Virtual) {
+        val requireVirtual = requestedMode == DisplayMode.Virtual || locked
+        if (requireVirtual) {
             if (backend.sdkInt < VIRTUAL_MIN_API_LEVEL) {
                 return ModeResolution.Error("unsupported_api", "virtual display requires Android 13 (API 33) or higher")
             }
@@ -1677,6 +1786,7 @@ class DeviceControlSession internal constructor(
                 session.lastPackage = obs.packageName
                 if (lockedNow) {
                     session.paused = true
+                    session.pausedForUnlock = true
                     updateUiLocked(session) {
                         copy(
                             paused = true,
@@ -1706,6 +1816,7 @@ class DeviceControlSession internal constructor(
                 synchronized(stateLock) {
                     session.lastPackage = obs.packageName
                     session.paused = true
+                    session.pausedForUnlock = true
                     val id = nextWaitIdLocked(session)
                     updateUiLocked(session) {
                         copy(
@@ -3180,6 +3291,7 @@ class DeviceControlSession internal constructor(
         var waitSeq: Int = 0,
         var indicatorSeq: Int = 0,
         var paused: Boolean = false,
+        var pausedForUnlock: Boolean = false,
         var heldForChat: Boolean = false,
         var heldQuestion: String = "",
         var currentAppLabel: String = "",
