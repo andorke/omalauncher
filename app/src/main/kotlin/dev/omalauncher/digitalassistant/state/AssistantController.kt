@@ -53,7 +53,8 @@ class AssistantController(
                 inputRequested = nextInput,
                 activationSeq = if (cur.prefs.activationRipple) cur.activationSeq + 1L else cur.activationSeq,
                 lastTrigger = trigger,
-                content = cur.content.copy(micDenied = !fromLauncher && !micAvailable),
+                voiceAmplitude = 0f,
+                content = cur.content.copy(micDenied = !fromLauncher && !micAvailable, liveTranscript = ""),
             )
         }
     }
@@ -107,6 +108,7 @@ class AssistantController(
                 agentThinking = false,
                 inputRequested = false,
                 voiceAmplitude = 0f,
+                content = cur.content.copy(liveTranscript = ""),
             )
         }
     }
@@ -189,7 +191,7 @@ class AssistantController(
         _state.update { cur ->
             cur.copy(
                 mode = mode,
-                agentThinking = if (mode == PresentationMode.Working) cur.agentThinking else false,
+                agentThinking = cur.agentThinking && (mode == PresentationMode.Working || mode == PresentationMode.Listening),
                 inputRequested = if (mode == PresentationMode.Idle || mode == PresentationMode.Stealth) false else cur.inputRequested,
             )
         }
@@ -256,6 +258,29 @@ class AssistantController(
 
     fun updateInputText(text: String) {
         _state.update { it.copy(inputText = text) }
+    }
+
+    internal fun updateVoiceInput(level: Float, text: String) {
+        _state.update { cur ->
+            if (!cur.visible || cur.mode != PresentationMode.Listening || cur.sideMinimized || cur.dismissRequested) cur
+            else cur.copy(
+                voiceAmplitude = level.coerceIn(0f, 1f),
+                content = if (text == cur.content.liveTranscript) cur.content else cur.content.copy(liveTranscript = text),
+            )
+        }
+    }
+
+    internal fun endVoiceInput() {
+        _state.update { cur ->
+            val mode = when {
+                cur.mode != PresentationMode.Listening -> cur.mode
+                cur.content.approval != null -> PresentationMode.Approval
+                cur.agentThinking || cur.content.activeToolStep?.running == true || cur.content.planRunning -> PresentationMode.Working
+                cur.inputRequested -> PresentationMode.Dialog
+                else -> PresentationMode.Idle
+            }
+            cur.copy(mode = mode, voiceAmplitude = 0f, content = cur.content.copy(liveTranscript = ""))
+        }
     }
 
     fun updateVoiceAmplitude(amplitude: Float) {

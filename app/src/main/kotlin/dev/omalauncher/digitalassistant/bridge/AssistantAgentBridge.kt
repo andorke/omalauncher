@@ -31,6 +31,7 @@ import dev.omalauncher.assistant.TaskStatus
 import dev.omalauncher.digitalassistant.state.AssistantApprovalPrompt
 import dev.omalauncher.digitalassistant.state.AssistantChoice
 import dev.omalauncher.digitalassistant.state.AssistantCodeBlock
+import dev.omalauncher.digitalassistant.state.ActivationTrigger
 import dev.omalauncher.digitalassistant.state.AssistantController
 import dev.omalauncher.digitalassistant.state.AssistantFailure
 import dev.omalauncher.digitalassistant.state.AssistantFeedRole
@@ -102,8 +103,8 @@ object AssistantBridgeMapper {
         hasHistory: Boolean = false,
     ): PresentationMode =
         when {
-            hasApproval || phase == VoiceSession.Phase.Approval -> PresentationMode.Approval
             listening -> PresentationMode.Listening
+            hasApproval || phase == VoiceSession.Phase.Approval -> PresentationMode.Approval
             phase == VoiceSession.Phase.Starting || phase == VoiceSession.Phase.Thinking || phase == VoiceSession.Phase.Working ->
                 PresentationMode.Working
             speaking -> PresentationMode.Speaking
@@ -200,12 +201,12 @@ internal class AssistantAgentBridge(
     private val options get() = AssistantVoice.options(context)
     private var authorized by mutableStateOf<VoiceOptions?>(null)
     @Volatile private var generation = 0L
-    private var listeningForWake by mutableStateOf(false)
+    private var wakeRequest by mutableStateOf<WakeHandoff?>(null)
     private var challenge by mutableStateOf("")
     private var manualText: String? = null
     var denial by mutableStateOf<String?>(null)
         private set
-    val isListening get() = listeningForWake || speech?.listening == true
+    val isListening get() = wakeRequest != null || speech?.listening == true
     val locked get() = options.protected && authorized != options
     val prompt get() = challenge
     val acceptsContext get() = !locked && context.voiceUnlocked() && sessionAttached
@@ -290,7 +291,7 @@ internal class AssistantAgentBridge(
                 if (rejected !== snap.tab || snap.planRunning) rejected = null
                 shownApproval = snap.approval
                 val cur = controller.state.value
-                val listening = speech?.listening == true
+                val listening = isListening
                 val banner = cur.content.deviceControlBanner
                 val hasDc = banner?.active == true &&
                     !(cur.isSideDocked && cur.mode == PresentationMode.Idle && banner.screenCount > 0)
@@ -369,7 +370,7 @@ internal class AssistantAgentBridge(
                         controller.setMode(nextMode)
                     }
                 }
-                if (snap.speaking) {
+                if (snap.speaking && !listening) {
                     controller.updateVoiceAmplitude(if (speaker.edgeSpeaking) speaker.amplitude else 0.75f)
                 } else if (!listening) {
                     controller.updateVoiceAmplitude(0f)
@@ -405,7 +406,7 @@ internal class AssistantAgentBridge(
             snapshotFlow {
                 val tab = runtime.agentHub.activeTab
                 speaker.interruptible?.takeIf {
-                    it.reply && !locked && !preparing && !listeningForWake && tab != null &&
+                    it.reply && !locked && !preparing && wakeRequest == null && tab != null &&
                         tab.approvals.isEmpty() && tab.draft.isBlank() && voice.attached.isEmpty() &&
                         !voice.sttPausedForDeviceControl && activeSpeech.edgeAvailable
                 }
@@ -423,8 +424,12 @@ internal class AssistantAgentBridge(
             snapshotFlow {
                 Triple(activeSpeech.listening, activeSpeech.text, if (activeSpeech.listening) activeSpeech.level else if (speaker.edgeSpeaking) speaker.amplitude else if (speaker.speaking) 0.75f else 0f)
             }.collectLatest { (listening, transcript, level) ->
-                controller.updateVoiceAmplitude(level.coerceIn(0f, 1f))
-                controller.updateContent { it.copy(liveTranscript = if (listening) transcript else "") }
+                if (wakeRequest != null) return@collectLatest
+                if (listening) controller.updateVoiceInput(level, transcript)
+                else {
+                    controller.updateVoiceAmplitude(level.coerceIn(0f, 1f))
+                    controller.updateContent { it.copy(liveTranscript = "") }
+                }
             }
         }
 
@@ -474,7 +479,11 @@ internal class AssistantAgentBridge(
         challenge = ""
         manualText = null
         denial = null
-        listeningForWake = false
+        wakeRequest?.let { request ->
+            wakeRequest = null
+            WakeListening.cancel(request)
+            controller.endVoiceInput()
+        }
         screenContext.clear()
         if (options.protected) runtime.speaker.stop()
     }
@@ -500,24 +509,24 @@ internal class AssistantAgentBridge(
     }
 
     fun fromWake(request: WakeHandoff, dismiss: () -> Unit) {
-        if (!request.current() || isListening || preparing) {
-            request.cancel()
-            WakeListening.consumed(request)
+        if (!request.canAttach) return
+        if (!sessionAttached || !request.current() || isListening || preparing) {
+            WakeListening.cancel(request)
             return
         }
         begin()
         val at = generation
-        listeningForWake = true
-        controller.setMode(PresentationMode.Listening)
-        request.attach { text ->
-            listeningForWake = false
-            if (at != generation) return@attach
+        wakeRequest = request
+        controller.onSystemActivate(ActivationTrigger.VoiceWake)
+        request.attach(progress = controller::updateVoiceInput) { text ->
+            if (at != generation || wakeRequest !== request) return@attach
+            wakeRequest = null
+            controller.endVoiceInput()
             if (text == null || !request.current() || !admit(request.options)) {
                 if (request.denied) {
                     denial = context.getString(R.string.edge_owner_retry)
                     android.widget.Toast.makeText(context, R.string.edge_owner_retry, android.widget.Toast.LENGTH_LONG).show()
                 }
-                controller.setMode(PresentationMode.Idle)
                 dismiss()
                 return@attach
             }
@@ -722,18 +731,22 @@ internal class AssistantAgentBridge(
         }
     }
 
+    fun finishListening() {
+        val request = wakeRequest
+        if (request != null) request.finishSpeech()
+        else speech?.takeIf { it.listening }?.stop()
+    }
+
     fun stopListening(): Boolean {
-        if (listeningForWake) {
+        if (wakeRequest != null) {
             revoke()
-            WakeListening.pause()
-            WakeListening.resume()
             return true
         }
         if (speech?.listening != true) return false
         speech?.cancel()
-        controller.updateVoiceAmplitude(0f)
-        controller.updateContent { it.copy(liveTranscript = "") }
-        controller.setMode(PresentationMode.Idle)
+        challenge = ""
+        manualText = null
+        controller.endVoiceInput()
         return true
     }
 
@@ -829,6 +842,7 @@ internal class AssistantAgentBridge(
     fun detach() {
         if (!sessionAttached) return
         sessionAttached = false
+        if (wakeRequest != null) revoke()
         speech?.cancel()
         speech = null
         if (voiceOpened) {

@@ -204,9 +204,16 @@ internal object WakeTemplates {
         return prev[m] < max(n, m) * 0.49f
     }
 
+    private fun wakeKey(word: String): String = when (val key = word.lowercase().replace('ё', 'е')) {
+        "oma" -> "ома"
+        else -> key
+    }
+
+    fun sameWord(first: String, second: String) = wakeKey(first) == wakeKey(second)
+
     fun command(text: String, word: String): String? {
         val match = Regex("^([\\p{L}\\p{N}]+)(?:[\\s,.!?:—-]+|$)").find(text.trim()) ?: return null
-        if (!word.equals(match.groupValues[1], ignoreCase = true)) return null
+        if (!sameWord(word, match.groupValues[1])) return null
         return text.trim().drop(match.value.length).trim().takeIf { it.any(Char::isLetterOrDigit) }
     }
 }

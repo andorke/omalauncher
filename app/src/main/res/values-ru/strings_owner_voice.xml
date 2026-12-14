@@ -8,7 +8,7 @@
     <string name="edge_scope">Где проверять голос</string>
     <string name="edge_all">Везде</string>
     <string name="edge_home">Только на рабочем столе</string>
-    <string name="edge_area">Где слушать позывной</string>
+    <string name="edge_area">Где слушать wake word</string>
     <string name="edge_locked">Также при блокировке</string>
     <string name="edge_unlock">Разблокируй телефон и повтори команду</string>
     <string name="edge_owner_retry">Голос не подтверждён. Повтори команду целиком.</string>
@@ -18,7 +18,7 @@
     <string name="edge_verify">Скажи другую фразу для проверки и сохранения</string>
     <string name="edge_risk">Запись голоса может пройти проверку. В исключённых режимах команды доступны другим людям.</string>
     <string name="edge_remove">Удалить модель и у ассистента, и на рабочем столе?</string>
-    <string name="edge_wake_on">Слушаю позывной</string>
+    <string name="edge_wake_on">Слушаю wake word</string>
     <string name="edge_wake_start">Начать слушать</string>
     <string name="edge_idle">Приостановлено</string>
     <string name="edge_prompt">Произнеси числа с экрана</string>

@@ -103,7 +103,7 @@ private fun VoiceTraining(kind: Profile, speaker: Speaker) {
                     if (heard.length !in 2..40 || !heard.all(Char::isLetter)) throw TrainingError(R.string.edge_one_word)
                     if (refs.isEmpty()) word = heard
                     if (stored != null) word = stored.word
-                    if (heard != word) throw TrainingError(R.string.edge_mismatch)
+                    if (!WakeTemplates.sameWord(heard, word)) throw TrainingError(R.string.edge_mismatch)
                     if (testing) {
                         val frames = vector.asList().chunked(16) { it.toFloatArray() }
                         if (refs.count { WakeTemplates.matches(it, frames) } < 2) throw TrainingError(R.string.edge_mismatch)

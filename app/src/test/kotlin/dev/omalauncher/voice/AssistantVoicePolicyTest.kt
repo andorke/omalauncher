@@ -80,6 +80,53 @@ class AssistantVoicePolicyTest {
         assertEquals("Тише на двадцать", t.command)
     }
 
+    @Test fun wakeSpellingIsConsistentAcrossEnrollmentRecognitionAndEchoes() {
+        val phrase = WakeTranscript("Ома")
+        phrase.accept(1, "Oma, убавь громкость на 20%.", true)
+        assertEquals("убавь громкость на 20%.", phrase.command)
+        val split = WakeTranscript("Oma")
+        split.accept(1, "Ома!", true)
+        assertTrue(split.activated)
+        split.accept(2, "открой календарь", true)
+        assertEquals("открой календарь", split.command)
+        assertTrue(WakeTemplates.sameWord("ПЁТР", "петр"))
+        assertFalse(WakeTemplates.sameWord("Ома", "Omar"))
+        assertFalse(WakeTemplates.sameWord("Ома", "омар"))
+        assertFalse(WakeTemplates.sameWord("дом", "dom"))
+        assertTrue(Readout(true).apply { append("Называй меня Oma.") }.echoesWakeWord("ома"))
+    }
+
+    @Test fun theNextDecoderCanRestartItsIdsOnlyAfterAConfirmedKeyword() {
+        val phrase = WakeTranscript("ома")
+        phrase.accept(1, "Ома", false)
+        assertFalse(phrase.continueAfterWake())
+        phrase.accept(1, "Ома", true)
+        assertTrue(phrase.continueAfterWake())
+        phrase.accept(1, "открой календарь", true)
+        assertEquals("открой календарь", phrase.command)
+        assertFalse(phrase.continueAfterWake())
+        val other = WakeTranscript("ома")
+        other.accept(1, "Омар", true)
+        assertFalse(other.continueAfterWake())
+    }
+
+    @Test fun wakePreviewFollowsCorrectionsAndNeverCommitsAPartial() {
+        val phrase = WakeTranscript("ома")
+        phrase.accept(1, "Ома, открой", false)
+        assertEquals("открой", phrase.preview)
+        assertNull(phrase.command)
+        phrase.accept(1, "Омар", false)
+        assertEquals("", phrase.preview)
+        phrase.accept(1, "Ома!", true)
+        assertEquals("", phrase.preview)
+        phrase.accept(2, "календарь", false)
+        assertEquals("календарь", phrase.preview)
+        phrase.accept(1, "late", false)
+        assertEquals("календарь", phrase.preview)
+        phrase.accept(2, "открой календарь", true)
+        assertEquals("открой календарь", phrase.command)
+    }
+
     @Test fun noUtteranceOrAnInvalidEmbeddingCannotPass() {
         assertFalse(OwnerVoice.matches(null))
         assertFalse(OwnerVoice.matches(Double.NaN))

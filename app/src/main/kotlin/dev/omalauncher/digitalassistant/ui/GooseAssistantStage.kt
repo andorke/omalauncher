@@ -229,6 +229,7 @@ internal fun GooseAssistantStage(
     onStartListening: () -> Unit,
     onStopAction: () -> Unit,
     onStopListening: () -> Unit,
+    onFinishListening: () -> Unit,
     onApprove: (allow: Boolean, always: Boolean) -> Unit,
     onChoiceSelected: (String) -> Unit,
     onSendQueuedNow: (String) -> Unit,
@@ -1787,6 +1788,7 @@ internal fun GooseAssistantStage(
                                 },
                                 state = inputState,
                                 onEditVoice = editVoice,
+                                onFinishListening = onFinishListening,
                                 onInputChanged = changeInput,
                                 onSubmitInput = submitInput,
                                 onRequestInput = controller::requestTextInput,
@@ -1888,13 +1890,8 @@ internal fun GooseAssistantStage(
                                 alpha = contentReveal * ((bodyDp - 108f) / 42f).coerceIn(0f, 1f)
                             },
                     ) {
-                        val spoken = state.content.liveTranscript.trim()
                         AssistantBlackSpaceTheme {
-                            ListeningActions(
-                                hasWords = spoken.isNotEmpty(),
-                                onType = editVoice,
-                                onAction = { if (spoken.isEmpty()) onStopListening() else submitInput(spoken) },
-                            )
+                            ListeningActions(onType = editVoice, onStop = onStopListening)
                         }
                     }
 
@@ -1939,6 +1936,7 @@ internal fun GooseAssistantStage(
                                 keyboardProgress = { keyboard.progress },
                                 onComposerHeightChanged = { composerHeightPx = it },
                                 onEditVoice = editVoice,
+                                onFinishListening = onFinishListening,
                                 onInputChanged = changeInput,
                                 onSubmitInput = submitInput,
                                 onRequestInput = controller::requestTextInput,

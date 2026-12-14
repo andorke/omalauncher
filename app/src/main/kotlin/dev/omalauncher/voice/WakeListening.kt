@@ -19,14 +19,23 @@ import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal class WakeHandoff(val id: Long, val options: VoiceOptions, private val app: App) {
+internal class WakeHandoff(
+    val id: Long,
+    val options: VoiceOptions,
+    private val app: App,
+    private val finishRequested: AtomicBoolean = AtomicBoolean(),
+) {
     private val tab = app.runtime.agentHub.activeTab
     private val target = tab?.let { VoiceSession.AssistantTarget(it) }
     private var receiver: ((String?) -> Unit)? = null
+    private var onProgress: ((Float, String) -> Unit)? = null
+    private var level = 0f
+    private var preview = ""
     private var complete = false
     private var result: String? = null
     private var consumed = false
     val showing get() = receiver != null
+    val canAttach get() = !showing && !consumed
     val guarded = options.checks(VoiceSource.Assistant)
     var denied = false
         private set
@@ -35,22 +44,41 @@ internal class WakeHandoff(val id: Long, val options: VoiceOptions, private val 
         tab === app.runtime.agentHub.activeTab && target?.isCurrent(app.runtime.agentHub) != false &&
         app.hasPermission(Manifest.permission.RECORD_AUDIO) && AssistantRoleHelper.isDefaultAssistant(app)
 
-    fun attach(deliver: (String?) -> Unit) {
-        if (showing || consumed) return
+    fun attach(progress: ((Float, String) -> Unit)? = null, deliver: (String?) -> Unit) {
+        if (!canAttach) return
         receiver = deliver
+        onProgress = progress
+        if (!complete) progress?.invoke(level, preview)
         drain()
+    }
+
+    fun progress(volume: Float, text: String) {
+        if (complete || consumed || finishRequested.get()) return
+        if (!guarded && text != preview && !current()) return WakeListening.cancel(this)
+        level = volume.coerceIn(0f, 1f)
+        preview = if (guarded) "" else text
+        onProgress?.invoke(level, preview)
+    }
+
+    fun finishSpeech() {
+        if (!complete && !consumed && preview.isNotBlank()) finishRequested.set(true)
     }
 
     fun finish(command: String?, score: Double?) {
         if (complete || consumed) return
         complete = true
-        denied = command != null && current() && guarded && !AssistantVoice.accepts(options, score)
-        result = command?.takeIf { current() && !denied }
+        preview = ""
+        onProgress = null
+        val valid = command?.takeIf { current() }
+        denied = valid != null && guarded && !AssistantVoice.accepts(options, score)
+        result = valid?.takeUnless { denied }
         drain()
     }
 
     fun cancel() {
         denied = false
+        preview = ""
+        onProgress = null
         result = null
         complete = true
         drain()
@@ -126,6 +154,12 @@ internal object WakeListening {
         if (!running || recording || pending != null) return
         main.removeCallbacks(again)
         main.postDelayed(again, 350)
+    }
+
+    fun cancel(request: WakeHandoff) {
+        if (pending !== request) return request.cancel()
+        pause()
+        resume()
     }
 
     fun consumed(request: WakeHandoff) {
@@ -220,22 +254,31 @@ internal object WakeListening {
         paused = false
         val unlocked = context.voiceUnlocked()
         val interrupted = AtomicBoolean()
+        val finishRequested = AtomicBoolean()
         fun alive() = id == generation && context.hasPermission(Manifest.permission.RECORD_AUDIO) &&
             context.voiceUnlocked() == unlocked && options.area.listens(home, unlocked) &&
             (if (interrupted.get()) !speaker.speaking else speaker.readout === reading)
         captureThread.execute {
             val result = runCatching {
                 val profile = checkNotNull(Profile.Wake.load(context))
-                detect(context, dir, profile, options, ::alive, unlocked,
-                    record = { consume -> recordVoice(context, reading != null, consume) }) {
+                detect(
+                    context, dir, profile, options, ::alive, unlocked,
+                    record = { consume -> recordVoice(context, reading != null, consume) },
+                    finishRequested = finishRequested::get,
+                    progress = { level, preview ->
+                        main.post {
+                            if (generation == id) pending?.takeIf { it.id == id }?.progress(level, preview)
+                        }
+                    },
+                ) {
                     main.post {
                         if (alive() && AssistantRoleHelper.isDefaultAssistant(context)) {
                             if (reading != null) {
-                                if (speaker.interruptible !== reading || reading.echoes(profile.word)) return@post
+                                if (speaker.interruptible !== reading || reading.echoesWakeWord(profile.word)) return@post
                                 interrupted.set(true)
                                 if (reading.reply) context.runtime.voice.stopReading() else speaker.stop()
                             }
-                            if (unlocked) activate(context, id, options) else service.get()?.notifyLocked()
+                            if (unlocked) activate(context, id, options, finishRequested) else service.get()?.notifyLocked()
                         }
                     }
                 }
@@ -260,9 +303,9 @@ internal object WakeListening {
         }
     }
 
-    private fun activate(context: App, id: Long, options: VoiceOptions) {
+    private fun activate(context: App, id: Long, options: VoiceOptions, finishRequested: AtomicBoolean) {
         if (pending != null) return
-        val request = WakeHandoff(id, options, context)
+        val request = WakeHandoff(id, options, context, finishRequested)
         pending = request
         val show = visible
         if (show != null) show(request)
@@ -286,6 +329,8 @@ internal object WakeListening {
         alive: () -> Boolean,
         unlocked: Boolean,
         record: ((FloatArray) -> Boolean) -> Unit = { recordVoice(context, false, it) },
+        finishRequested: () -> Boolean = { false },
+        progress: (Float, String) -> Unit = { _, _ -> },
         activate: () -> Unit,
     ): Pair<String?, Double?> {
         val frames = mutableListOf<FloatArray>()
@@ -293,6 +338,7 @@ internal object WakeListening {
         var silence = 0
         var ticks = 0
         var decoder: EdgeDecoder? = null
+        var finalized = false
         val result = WakeTranscript(profile.word)
         val announced = AtomicBoolean()
         val audio = if (unlocked && options.checks(VoiceSource.Assistant)) FloatArray(512 * 330) else null
@@ -309,11 +355,26 @@ internal object WakeListening {
                     }
                     current.push(chunk)
                     ticks++
-                    if (result.activated) {
-                        quiet = if (chunk.energy() < 0.003f) quiet + 1 else 0
+                    val volume = chunk.energy()
+                    if (!result.activated && !result.done) {
+                        silence = if (volume < 0.003f) silence + 1 else 0
+                        if (silence >= 18 || ticks >= 140) {
+                            current.finish()
+                            finalized = true
+                            if (!alive() || !unlocked || !result.continueAfterWake()) return@recordVoice false
+                            current.reset()
+                            finalized = false
+                        }
+                    }
+                    if (unlocked && result.activated && !result.done) {
+                        quiet = if (volume < 0.003f) quiet + 1 else 0
+                        if (ticks % 2 == 0) {
+                            progress((volume * 9f).coerceIn(0f, 1f), if (audio == null) result.preview else "")
+                        }
+                        if (finishRequested()) return@recordVoice false
                     }
                     return@recordVoice !result.done && ticks < 320 && quiet < 141 &&
-                        (unlocked || !result.activated) && (result.activated || ticks < 140)
+                        (unlocked || !result.activated)
                 }
                 val quietChunk = chunk.energy() < 0.003f
                 silence = if (quietChunk) silence + 1 else 0
@@ -341,7 +402,7 @@ internal object WakeListening {
                 alive()
             }
             if (!alive()) return null to null
-            decoder?.finish()
+            if (!finalized) decoder?.finish()
             val command = result.command?.takeIf { unlocked }
             val score = if (command != null && audio != null) {
                 val cut = audio.copyOf(length)

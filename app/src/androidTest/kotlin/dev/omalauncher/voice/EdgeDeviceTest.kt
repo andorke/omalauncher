@@ -307,17 +307,31 @@ class EdgeDeviceTest {
             val template = WakeTemplates.template(word)
             assertTrue(template.isNotEmpty())
             val command = record(Profile.Speaker, "Убавь громкость на двадцать процентов")
-            val stream = word + FloatArray(24000) + command + FloatArray(32000)
-            var triggers = 0
-            val result = WakeListening.detect(context, asr, VoiceProfile(heard, List(10) { template }),
-                VoiceOptions(), { true }, true, record = { consume ->
-                    for (i in 0..stream.size - 512 step 512) {
-                        if (!consume(stream.copyOfRange(i, i + 512))) break
-                    }
-                }) { triggers++ }
-            assertEquals(1, triggers)
-            assertFalse(result.first.isNullOrBlank())
-            assertFalse(result.first.orEmpty().startsWith(heard + " ", ignoreCase = true))
+            val profile = VoiceProfile(heard, List(10) { template })
+            fun listen(pause: Int) {
+                val stream = word + FloatArray(pause) + command + FloatArray(32000)
+                val triggers = java.util.concurrent.atomic.AtomicInteger()
+                var peak = 0f
+                val result = WakeListening.detect(context, asr, profile, VoiceOptions(), { true }, true,
+                    record = { consume ->
+                        for (i in 0..stream.size - 512 step 512) {
+                            if (pause > 0 && i == word.size + (pause / 512) * 512) assertEquals(1, triggers.get())
+                            if (!consume(stream.copyOfRange(i, i + 512))) break
+                        }
+                    },
+                    progress = { level, _ ->
+                        assertEquals(1, triggers.get())
+                        peak = maxOf(peak, level)
+                    },
+                ) { triggers.incrementAndGet() }
+                assertEquals(1, triggers.get())
+                if (pause > 0) assertTrue("No voice activity after wake word, peak=$peak", peak > 0.05f)
+                val text = result.first.orEmpty()
+                assertTrue("Missing command after wake word", text.contains("громк", ignoreCase = true))
+                assertNull(WakeTemplates.command(text, heard))
+            }
+            listen(24000)
+            listen(0)
             val phrase = record(Profile.Speaker, "Сегодня хорошая погода")
             assertTrue(OwnerVoice.vector(context, phrase).isNotEmpty())
         }

@@ -127,7 +127,14 @@ internal class OmalauncherVoiceInteractionSession(
                             else -> activeBridge.denial ?: stringResource(R.string.edge_owner)
                         }
                         BasicText(hint, style = Mono.copy(color = Palette.foreground))
-                        if (!activeBridge.isListening) {
+                        if (activeBridge.isListening) {
+                            BasicText(
+                                stringResource(R.string.voice_stop),
+                                Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.stopListening() }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                style = Mono.copy(color = Palette.accent),
+                            )
+                        } else {
                             BasicText(stringResource(R.string.edge_wake_start), Modifier.clickable { activeBridge.startVoiceCapture() }.padding(10.dp),
                                 style = Mono.copy(color = Palette.accent))
                             BasicText(stringResource(R.string.edge_access), Modifier.clickable { activeBridge.requestManual() }.padding(10.dp),
@@ -154,6 +161,7 @@ internal class OmalauncherVoiceInteractionSession(
                 onStartListening = activeBridge::startVoiceCapture,
                 onStopAction = activeBridge::stopActiveTurn,
                 onStopListening = { activeBridge.stopListening() },
+                onFinishListening = activeBridge::finishListening,
                 onApprove = activeBridge::answerApproval,
                 onChoiceSelected = activeBridge::selectChoice,
                 onSendQueuedNow = activeBridge::sendQueuedNow,
@@ -204,6 +212,7 @@ internal class OmalauncherVoiceInteractionSession(
         val id = args?.getLong(WakeListening.EXTRA, 0L) ?: 0L
         val request = WakeListening.pending
         if (!context.voiceUnlocked() || id != 0L && (request?.id != id || !request.current())) {
+            if (request != null && request.id == id) WakeListening.cancel(request)
             if (!context.voiceUnlocked()) android.widget.Toast.makeText(context, R.string.edge_unlock, android.widget.Toast.LENGTH_LONG).show()
             if (!windowShown) hide()
             return
@@ -239,13 +248,12 @@ internal class OmalauncherVoiceInteractionSession(
     private fun handleWake(request: WakeHandoff, fresh: Boolean) {
         val active = bridge
         if (active == null || closing || !windowShown || !request.current()) {
-            request.cancel()
-            WakeListening.consumed(request)
+            WakeListening.cancel(request)
             return
         }
+        if (!request.canAttach) return
         val previous = controller.state.value
         wakeOnly = fresh
-        controller.onSystemActivate(ActivationTrigger.VoiceWake, true)
         active.fromWake(request) {
             if (windowShown && !closing) {
                 if (wakeOnly) hide() else if (previous.sideMinimized) controller.onOutsideTouch()

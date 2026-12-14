@@ -39,25 +39,36 @@ internal fun matchesChallenge(expected: String, heard: String): Boolean {
 }
 
 internal class WakeTranscript(private val word: String) {
-    private val transcript = EdgeTranscript(true)
+    private var transcript = EdgeTranscript(true)
     private var waitingForCommand = false
     @Volatile var activated = false
         private set
     @Volatile var done = false
         private set
+    @Volatile var preview = ""
+        private set
     @Volatile var command: String? = null
         private set
+
+    @Synchronized
+    fun continueAfterWake(): Boolean {
+        if (!waitingForCommand || done) return false
+        transcript = EdgeTranscript(true)
+        return true
+    }
 
     @Synchronized
     fun accept(id: Long, text: String, final: Boolean): String? {
         if (done || transcript.accept(id, text, final) == null) return null
         val content = text.trim()
+        preview = ""
         if (content.isEmpty()) return null
-        val standalone = content.trimEnd('.', '!', '?', ',').equals(word, ignoreCase = true)
+        val standalone = WakeTemplates.sameWord(content.trimEnd('.', '!', '?', ','), word)
         val candidate = if (waitingForCommand) {
             if (standalone) null else WakeTemplates.command(content, word) ?: content.takeIf { it.any(Char::isLetterOrDigit) }
         } else WakeTemplates.command(content, word)
         if (standalone || candidate != null) activated = true
+        preview = candidate.orEmpty()
         if (final) {
             if (standalone && !waitingForCommand) {
                 waitingForCommand = true

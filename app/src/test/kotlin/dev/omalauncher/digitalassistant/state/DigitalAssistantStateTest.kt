@@ -93,6 +93,32 @@ class DigitalAssistantStateTest {
     }
 
     @Test
+    fun cancelVoiceLeavesNoLiveInputAndPreservesTheDraftOnBothSurfaces() {
+        for (edge in DockEdge.entries) {
+            val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "voice-$edge.json")))
+            controller.onDockChanged(edge)
+            controller.updateInputText("draft")
+            controller.onSystemActivate(ActivationTrigger.VoiceWake)
+            controller.updateVoiceInput(.76f, "first")
+            assertEquals("first", controller.state.value.content.liveTranscript)
+            assertEquals(.76f, controller.state.value.voiceAmplitude)
+            controller.endVoiceInput()
+            with(controller.state.value) {
+                assertFalse(mode == PresentationMode.Listening)
+                assertEquals(0f, voiceAmplitude)
+                assertEquals("", content.liveTranscript)
+                assertEquals("draft", inputText)
+                assertEquals(edge, dock)
+            }
+            controller.updateVoiceInput(.85f, "late")
+            assertEquals("", controller.state.value.content.liveTranscript)
+            controller.onSystemActivate(ActivationTrigger.VoiceWake)
+            assertEquals(PresentationMode.Listening, controller.state.value.mode)
+            assertEquals("", controller.state.value.content.liveTranscript)
+        }
+    }
+
+    @Test
     fun wakeReopensExistingConversationAndKeepsAgentWork() {
         val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "wake.json")))
         controller.onSystemActivate()
@@ -109,6 +135,10 @@ class DigitalAssistantStateTest {
             assertEquals(DockEdge.Right, dock)
             assertEquals(PresentationMode.Listening, mode)
         }
+        controller.setMode(PresentationMode.Listening)
+        controller.endVoiceInput()
+        assertTrue(controller.state.value.agentThinking)
+        assertEquals(PresentationMode.Working, controller.state.value.mode)
     }
 
     @Test

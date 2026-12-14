@@ -17,6 +17,8 @@ internal class Readout(val reply: Boolean) {
         spoken = (spoken + " " + words(text)).takeLast(16000)
     }
 
+    fun echoesWakeWord(word: String) = echoes(word) || spoken.splitToSequence(' ').any { WakeTemplates.sameWord(it, word) }
+
     fun echoes(text: String): Boolean {
         val phrase = words(text)
         val current = spoken

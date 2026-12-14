@@ -13,11 +13,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -246,6 +248,7 @@ internal fun SidePocketContent(
     onOpenSettings: () -> Unit,
     state: AssistantOverlayState,
     onEditVoice: () -> Unit,
+    onFinishListening: () -> Unit,
     onInputChanged: (String) -> Unit,
     onSubmitInput: (String) -> Unit,
     onRequestInput: (Boolean) -> Unit,
@@ -265,13 +268,8 @@ internal fun SidePocketContent(
                 horizontalAlignment = align,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                VoiceInputPanel(state, onEditVoice)
-                val spoken = state.content.liveTranscript.trim()
-                ListeningActions(
-                    hasWords = spoken.isNotEmpty(),
-                    onType = onEditVoice,
-                    onAction = { if (spoken.isEmpty()) onStop() else onSubmitInput(spoken) },
-                )
+                VoiceInputPanel(state, onEditVoice, onFinishListening)
+                ListeningActions(onType = onEditVoice, onStop = onStop)
             }
             return@AssistantBlackSpaceTheme
         }
@@ -377,6 +375,7 @@ internal fun SidePocketContent(
 private fun VoiceInputPanel(
     state: AssistantOverlayState,
     onType: () -> Unit,
+    onFinish: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -391,6 +390,27 @@ private fun VoiceInputPanel(
             withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(recent.drop(boundary)) }
         }
     }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        VoiceWave(state, spoken, onType, Modifier.weight(1f))
+        AnimatedVisibility(
+            visible = spoken.isNotEmpty(),
+            enter = fadeIn(tween(if (reduced) 0 else 120)) + expandHorizontally(tween(if (reduced) 0 else 160)),
+            exit = fadeOut(tween(if (reduced) 0 else 100)) + shrinkHorizontally(tween(if (reduced) 0 else 140)),
+        ) {
+            GooseButton(stringResource(R.string.voice_send), onFinish, accent) { SendUpGlyph(Color.Black) }
+        }
+    }
+}
+
+@Composable
+private fun VoiceWave(
+    state: AssistantOverlayState,
+    spoken: AnnotatedString,
+    onType: () -> Unit,
+    modifier: Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    val reduced = LocalReduceMotion.current
     val right = state.dock == DockEdge.Right
     val samples = remember { FloatArray(51) }
     val level by rememberUpdatedState(state.voiceAmplitude)
@@ -448,9 +468,8 @@ private fun VoiceInputPanel(
 
 @Composable
 internal fun ListeningActions(
-    hasWords: Boolean,
     onType: () -> Unit,
-    onAction: () -> Unit,
+    onStop: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -465,9 +484,7 @@ internal fun ListeningActions(
                 drawLine(Color.White, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
             }
         }
-        GooseButton(stringResource(if (hasWords) R.string.voice_send else R.string.voice_stop), onAction, accent) {
-            if (hasWords) SendUpGlyph(Color.Black) else StopGlyph(Color.Black)
-        }
+        GooseButton(stringResource(R.string.voice_stop), onStop, accent) { StopGlyph(Color.Black) }
     }
 }
 
@@ -527,6 +544,7 @@ internal fun BottomBlackSpaceContent(
     keyboardProgress: () -> Float,
     onComposerHeightChanged: (Int) -> Unit,
     onEditVoice: () -> Unit,
+    onFinishListening: () -> Unit,
     onInputChanged: (String) -> Unit,
     onSubmitInput: (String) -> Unit,
     onRequestInput: (Boolean) -> Unit,
@@ -551,7 +569,7 @@ internal fun BottomBlackSpaceContent(
                 val height = minOf(constraints.maxHeight, body.height + 88.dp.roundToPx())
                 layout(body.width, height) { body.placeRelative(0, (height - body.height) / 2) }
             }
-            VoiceInputPanel(state, onEditVoice, voice)
+            VoiceInputPanel(state, onEditVoice, onFinishListening, voice)
             return@AssistantBlackSpaceTheme
         }
         val tab = history.tab
