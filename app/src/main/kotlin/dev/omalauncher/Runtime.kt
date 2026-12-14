@@ -1100,7 +1100,11 @@ class Runtime(
 
     suspend fun evaluateScheduledTasks(triggerTaskId: String? = null) {
         val locked = isDeviceLocked()
-        val canRunLockedDevice = locked && isUserUnlocked() && deviceControl.canRunLockedVirtualScreen()
+        val hasDueDeviceTask =
+            locked &&
+                isUserUnlocked() &&
+                withContext(Dispatchers.IO) { assistantTasks.hasDueDeviceScheduledTasks(triggerTaskId) }
+        val canRunLockedDevice = hasDueDeviceTask && deviceControl.canRunLockedVirtualScreen()
         val actions =
             withContext(Dispatchers.IO) {
                 assistantTasks.claimDueScheduledTasks(

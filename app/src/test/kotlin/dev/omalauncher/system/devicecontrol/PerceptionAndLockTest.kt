@@ -424,7 +424,62 @@ class PerceptionAndLockTest {
         assertEquals(0, tracker.consecutiveCount)
         assertFalse(tracker.record(isBlack = true))
         assertTrue(tracker.record(isBlack = true))
+
+        tracker.reset()
+        assertFalse(tracker.record(isBlack = true, effectiveThreshold = ScreenPerception.LOCKED_BLACK_FRAME_THRESHOLD))
+        assertFalse(tracker.record(isBlack = true, effectiveThreshold = ScreenPerception.LOCKED_BLACK_FRAME_THRESHOLD))
+        assertTrue(tracker.record(isBlack = true, effectiveThreshold = ScreenPerception.LOCKED_BLACK_FRAME_THRESHOLD))
+        assertEquals(3, tracker.consecutiveCount)
     }
+
+    @Test
+    fun recoverBlackVirtualFrameWakesOnceAndRecoversTransientBlackFrame() =
+        runBlocking {
+            var wakes = 0
+            var sleeps = 0
+            val alreadyLit =
+                recoverBlackVirtualFrame(
+                    initialFrame = "lit",
+                    isBlack = { it == "black" },
+                    wakeDisplay = { wakes++ },
+                    readLatest = { "lit" },
+                    sleep = { sleeps++ },
+                )
+            assertEquals("lit", alreadyLit)
+            assertEquals(0, wakes)
+            assertEquals(0, sleeps)
+
+            val transientSeq = ArrayDeque(listOf("black", "lit-recovered", "lit-later"))
+            val recovered =
+                recoverBlackVirtualFrame(
+                    initialFrame = "black",
+                    isBlack = { it == "black" },
+                    retries = 4,
+                    delayMs = 10L,
+                    wakeDisplay = { wakes++ },
+                    readLatest = { transientSeq.removeFirstOrNull() },
+                    sleep = { sleeps++ },
+                )
+            assertEquals("lit-recovered", recovered)
+            assertEquals(1, wakes)
+            assertEquals(2, sleeps)
+
+            wakes = 0
+            sleeps = 0
+            val persistent =
+                recoverBlackVirtualFrame(
+                    initialFrame = "black-0",
+                    isBlack = { it.startsWith("black") },
+                    retries = 3,
+                    delayMs = 10L,
+                    wakeDisplay = { wakes++ },
+                    readLatest = { "black-next" },
+                    sleep = { sleeps++ },
+                )
+            assertEquals("black-next", persistent)
+            assertEquals(1, wakes)
+            assertEquals(3, sleeps)
+        }
 
     @Test
     fun swipeGeometryAndGridOverlaySpecMatchContract() {

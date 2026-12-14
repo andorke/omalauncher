@@ -65,11 +65,14 @@ class BlackFrameTracker(
     val consecutiveCount: Int
         get() = synchronized(lock) { count }
 
-    fun record(isBlack: Boolean): Boolean =
+    fun record(
+        isBlack: Boolean,
+        effectiveThreshold: Int = threshold,
+    ): Boolean =
         synchronized(lock) {
             if (isBlack) {
                 count++
-                count >= threshold
+                count >= effectiveThreshold.coerceAtLeast(1)
             } else {
                 count = 0
                 false
@@ -284,7 +287,7 @@ class ScreenPerception(
         val initialW = rawBitmap?.width ?: spec?.width ?: FALLBACK_WIDTH
         val initialH = rawBitmap?.height ?: spec?.height ?: FALLBACK_HEIGHT
         val service = serviceProvider()
-        val tree =
+        var tree =
             if (service != null) {
                 VdWindowTree.captureVirtual(service, resolvedId, initialW, initialH)
             } else {
@@ -298,6 +301,23 @@ class ScreenPerception(
                     delayMs = REDRAW_FRAME_RETRY_DELAY_MS,
                     readLatest = readLatest,
                 )
+        }
+        val currentBitmap = rawBitmap
+        if (currentBitmap != null && !currentBitmap.isRecycled && VirtualDisplayCapture.isBlack(currentBitmap)) {
+            val recovered =
+                recoverBlackVirtualFrame(
+                    initialFrame = currentBitmap,
+                    isBlack = { VirtualDisplayCapture.isBlack(it) },
+                    isValid = { !it.isRecycled },
+                    retries = BLACK_FRAME_RECOVERY_RETRIES,
+                    delayMs = BLACK_FRAME_RECOVERY_DELAY_MS,
+                    wakeDisplay = { controller.ensureDisplayAwake(resolvedId) },
+                    readLatest = readLatest,
+                )
+            rawBitmap = recovered
+            if (recovered !== currentBitmap && !VirtualDisplayCapture.isBlack(recovered) && tree.nodes.isEmpty() && service != null) {
+                tree = VdWindowTree.captureVirtual(service, resolvedId, recovered.width, recovered.height)
+            }
         }
         val screenW = rawBitmap?.width ?: spec?.width ?: FALLBACK_WIDTH
         val screenH = rawBitmap?.height ?: spec?.height ?: FALLBACK_HEIGHT
@@ -391,9 +411,10 @@ class ScreenPerception(
             }
 
             val luma = computeLumaFromRaw(rawBitmap)
+            val effectiveBlackThreshold = if (screenLocked) LOCKED_BLACK_FRAME_THRESHOLD else BLACK_FRAME_THRESHOLD
             val secureBlack =
                 if (checkBlack) {
-                    tracker.record(VirtualDisplayCapture.isBlack(rawBitmap))
+                    tracker.record(VirtualDisplayCapture.isBlack(rawBitmap), effectiveBlackThreshold)
                 } else {
                     false
                 }
@@ -636,6 +657,9 @@ class ScreenPerception(
         const val MAX_RETAINED_SHOTS = 3
         const val GRID_DIVISIONS = 10
         const val BLACK_FRAME_THRESHOLD = 2
+        const val LOCKED_BLACK_FRAME_THRESHOLD = 3
+        private const val BLACK_FRAME_RECOVERY_RETRIES = 6
+        private const val BLACK_FRAME_RECOVERY_DELAY_MS = 80L
         private const val LUMA_SAMPLE_DIM = 64
         private const val VIRTUAL_FRAME_RETRIES = 8
         private const val VIRTUAL_FRAME_WAKE_ATTEMPT = 2
@@ -645,4 +669,32 @@ class ScreenPerception(
         private const val FALLBACK_WIDTH = 1080
         private const val FALLBACK_HEIGHT = 2400
     }
+}
+
+internal suspend fun <T> recoverBlackVirtualFrame(
+    initialFrame: T,
+    isBlack: (T) -> Boolean,
+    isValid: (T) -> Boolean = { true },
+    retries: Int = 6,
+    delayMs: Long = 80L,
+    wakeDisplay: suspend () -> Unit,
+    readLatest: () -> T?,
+    sleep: suspend (Long) -> Unit = { delay(it) },
+): T {
+    if (!isValid(initialFrame) || !isBlack(initialFrame)) return initialFrame
+    wakeDisplay()
+    var latestValid = initialFrame
+    repeat(retries.coerceAtLeast(1)) {
+        if (delayMs > 0L) {
+            sleep(delayMs)
+        }
+        val candidate = readLatest()
+        if (candidate != null && isValid(candidate)) {
+            latestValid = candidate
+            if (!isBlack(candidate)) {
+                return candidate
+            }
+        }
+    }
+    return latestValid
 }

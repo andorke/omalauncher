@@ -1388,8 +1388,11 @@ class DeviceControlSessionTest {
             }
         }
 
-    private suspend fun startVirtual(session: DeviceControlSession): String {
-        val reply = session.start("pid-1", "test goal", DisplayMode.Auto)
+    private suspend fun startVirtual(
+        session: DeviceControlSession,
+        clientPid: String = "pid-1",
+    ): String {
+        val reply = session.start(clientPid, "test goal", DisplayMode.Auto)
         assertTrue(reply.ok)
         val json = JSONObject(reply.jsonPayload)
         assertEquals("virtual", json.getString("mode"))
@@ -1612,6 +1615,241 @@ class DeviceControlSessionTest {
                 scope.cancel()
             }
         }
+
+    @Test
+    fun lockedAutoNeverFallsBackToMainAndColdStartWakesAndWhitelists() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val noShizuku = FakeSessionBackend(sdkInt = 35, shizukuReady = false, accessibilityReady = true)
+                noShizuku.screenLocked = true
+                val sNoShizuku = DeviceControlSession(noShizuku, newSettings(), scope)
+                val rNoShizuku = sNoShizuku.start("p1", "check delivery", DisplayMode.Auto)
+                assertFalse(rNoShizuku.ok)
+                assertEquals("shizuku_unavailable", JSONObject(rNoShizuku.jsonPayload).getString("status"))
+
+                val vdFail = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                vdFail.screenLocked = true
+                vdFail.failVirtualStart = true
+                val sVdFail = DeviceControlSession(vdFail, newSettings(), scope)
+                val rVdFail = sVdFail.start("p1", "check delivery", DisplayMode.Auto)
+                assertFalse(rVdFail.ok)
+                assertEquals("start_failed", JSONObject(rVdFail.jsonPayload).getString("status"))
+                assertTrue(vdFail.lifecycleEvents.isEmpty())
+
+                val mainLocked = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                mainLocked.screenLocked = true
+                val sMainLocked = DeviceControlSession(mainLocked, newSettings(), scope)
+                val rMainLocked = sMainLocked.start("p1", "open app", DisplayMode.Main)
+                assertFalse(rMainLocked.ok)
+                assertEquals("screen_locked", JSONObject(rMainLocked.jsonPayload).getString("status"))
+
+                val okBackend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                okBackend.screenLocked = true
+                val sOk = DeviceControlSession(okBackend, newSettings(), scope)
+                val rOk = sOk.start("p1", "check delivery", DisplayMode.Auto)
+                assertTrue(rOk.ok)
+                val okJson = JSONObject(rOk.jsonPayload)
+                assertEquals("virtual", okJson.getString("mode"))
+                val displayId = okJson.getInt("display_id")
+                assertTrue(displayId in okBackend.ensureAwakeCalls)
+                assertEquals(1, okBackend.selfDozeWhitelistGrants)
+                sOk.finish(okJson.getString("session_id"), "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun userUnlockAutoResumesLockPauseAndPreservesManualAndSafetyPauses() =
+        runBlocking<Unit> {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
+                backend.screenLocked = true
+                val session = DeviceControlSession(backend, newSettings(), scope)
+
+                val sidHeld = startVirtual(session, clientPid = "p-held")
+                val heldDisplayId = session.displayIdForSession(sidHeld)!!
+                val sidBlocked = startVirtual(session, clientPid = "p-blocked")
+                val blockedDisplayId = session.displayIdForSession(sidBlocked)!!
+                val sidManual = startVirtual(session, clientPid = "p-manual")
+                val sidSafety = startVirtual(session, clientPid = "p-safety")
+
+                backend.nextObservation =
+                    sampleObservation(
+                        mode = DisplayMode.Virtual,
+                        nodes = emptyMap(),
+                        hash = "sec",
+                        lumaByte = 0,
+                        secureBlackFrame = true,
+                        consecutiveBlackFrames = 3,
+                    )
+                val secReply = session.observe(sidHeld, forceGrid = false)
+                assertEquals("secure_black_frame", JSONObject(secReply.jsonPayload).getString("status"))
+                assertTrue(session.sessionsState.value.sessions.first { it.sessionId == sidHeld }.paused)
+
+                val holdReply = session.hold(sidHeld, "needs unlock", "Unlock phone")
+                assertEquals("held", JSONObject(holdReply.jsonPayload).getString("status"))
+
+                backend.nextObservation =
+                    sampleObservation(
+                        mode = DisplayMode.Virtual,
+                        nodes = emptyMap(),
+                        hash = "bio",
+                        lumaByte = 30,
+                        authPromptVisible = true,
+                    )
+                val authReply = session.observe(sidBlocked, forceGrid = false)
+                assertEquals("auth_prompt_requires_unlock", JSONObject(authReply.jsonPayload).getString("status"))
+
+                session.onUserPause(sidManual)
+                session.onLockedSafetyPause("thermal_severe")
+
+                backend.nextObservation =
+                    sampleObservation(
+                        mode = DisplayMode.Virtual,
+                        nodes = emptyMap(),
+                        hash = "ok-after-unlock",
+                        lumaByte = 90,
+                    )
+                val blockedObserve = async { session.observe(sidBlocked, forceGrid = false) }
+                awaitUntil { session.hasActiveWaiter() }
+
+                backend.keepAwakeEvents.clear()
+                backend.blackFrameResets.clear()
+                backend.screenLocked = false
+                session.onUserUnlocked()
+
+                val unblockedReply = blockedObserve.await()
+                assertTrue(unblockedReply.ok)
+                assertEquals("ok", JSONObject(unblockedReply.jsonPayload).getString("status"))
+                assertTrue(blockedDisplayId in backend.blackFrameResets)
+                assertTrue(heldDisplayId in backend.blackFrameResets)
+                awaitUntil { (blockedDisplayId to true) in backend.keepAwakeEvents }
+
+                val heldUiAfterUnlock = session.sessionsState.value.sessions.first { it.sessionId == sidHeld }
+                assertFalse(heldUiAfterUnlock.paused)
+                assertTrue(heldUiAfterUnlock.heldForChat)
+                assertEquals(OverlayPhase.AwaitingUser, heldUiAfterUnlock.phase)
+                assertNull(heldUiAfterUnlock.pendingQuestion)
+
+                val manualUi = session.sessionsState.value.sessions.first { it.sessionId == sidManual }
+                assertTrue(manualUi.paused)
+                val safetyUi = session.sessionsState.value.sessions.first { it.sessionId == sidSafety }
+                assertTrue(safetyUi.paused)
+
+                backend.keepAwakeEvents.clear()
+                val resumed = session.start("p-held", "continue after unlock", DisplayMode.Auto)
+                assertTrue(resumed.ok)
+                assertTrue(JSONObject(resumed.jsonPayload).getBoolean("resumed"))
+                assertTrue((heldDisplayId to true) in backend.keepAwakeEvents)
+                val resumedObserve = session.observe(sidHeld, forceGrid = false)
+                assertTrue(resumedObserve.ok)
+
+                session.finish(sidHeld, "done", "ok", keepAppOnMain = false)
+                session.finish(sidBlocked, "done", "ok", keepAppOnMain = false)
+                session.finish(sidManual, "done", "ok", keepAppOnMain = false)
+                session.finish(sidSafety, "done", "ok", keepAppOnMain = false)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun checkLockedVirtualScreenReadinessAwaitsShizukuAndReenablesAccessibility() =
+        runBlocking<Unit> {
+            assertFalse(
+                checkLockedVirtualScreenReadiness(
+                    allowLocked = false,
+                    sdkInt = 35,
+                    displayMode = DisplayMode.Auto,
+                    userUnlocked = true,
+                    awaitShizukuReady = { true },
+                    isAccessibilityReady = { true },
+                    enableAccessibilityViaShizuku = { true },
+                ),
+            )
+            assertFalse(
+                checkLockedVirtualScreenReadiness(
+                    allowLocked = true,
+                    sdkInt = 35,
+                    displayMode = DisplayMode.Main,
+                    userUnlocked = true,
+                    awaitShizukuReady = { true },
+                    isAccessibilityReady = { true },
+                    enableAccessibilityViaShizuku = { true },
+                ),
+            )
+            assertFalse(
+                checkLockedVirtualScreenReadiness(
+                    allowLocked = true,
+                    sdkInt = 35,
+                    displayMode = DisplayMode.Auto,
+                    userUnlocked = false,
+                    awaitShizukuReady = { true },
+                    isAccessibilityReady = { true },
+                    enableAccessibilityViaShizuku = { true },
+                ),
+            )
+
+            var enableCalls = 0
+            assertTrue(
+                checkLockedVirtualScreenReadiness(
+                    allowLocked = true,
+                    sdkInt = 35,
+                    displayMode = DisplayMode.Auto,
+                    userUnlocked = true,
+                    awaitShizukuReady = { true },
+                    isAccessibilityReady = { true },
+                    enableAccessibilityViaShizuku = {
+                        enableCalls++
+                        true
+                    },
+                ),
+            )
+            assertEquals(0, enableCalls)
+
+            var a11yChecks = 0
+            var sleeps = 0
+            assertTrue(
+                checkLockedVirtualScreenReadiness(
+                    allowLocked = true,
+                    sdkInt = 35,
+                    displayMode = DisplayMode.Auto,
+                    userUnlocked = true,
+                    awaitShizukuReady = { true },
+                    isAccessibilityReady = {
+                        a11yChecks++
+                        a11yChecks >= 4
+                    },
+                    enableAccessibilityViaShizuku = {
+                        enableCalls++
+                        true
+                    },
+                    a11yPollAttempts = 5,
+                    a11yPollDelayMs = 1L,
+                    sleep = { sleeps++ },
+                ),
+            )
+            assertEquals(1, enableCalls)
+            assertEquals(2, sleeps)
+
+            assertFalse(
+                checkLockedVirtualScreenReadiness(
+                    allowLocked = true,
+                    sdkInt = 35,
+                    displayMode = DisplayMode.Auto,
+                    userUnlocked = true,
+                    awaitShizukuReady = { true },
+                    isAccessibilityReady = { false },
+                    enableAccessibilityViaShizuku = { false },
+                    a11yPollAttempts = 2,
+                    a11yPollDelayMs = 1L,
+                    sleep = {},
+                ),
+            )
+        }
 }
 
 private class FakeSessionBackend(
@@ -1653,7 +1891,10 @@ private class FakeSessionBackend(
     val pauseEvents = CopyOnWriteArrayList<Pair<DisplayMode, Boolean>>()
     var screenLocked = false
     val keepAwakeEvents = CopyOnWriteArrayList<Pair<Int?, Boolean>>()
+    val ensureAwakeCalls = CopyOnWriteArrayList<Int?>()
     val dozeWhitelistGrants = CopyOnWriteArrayList<String>()
+    var selfDozeWhitelistGrants = 0
+    val blackFrameResets = CopyOnWriteArrayList<Int?>()
 
     override fun isScreenLocked(): Boolean = screenLocked
 
@@ -1664,8 +1905,20 @@ private class FakeSessionBackend(
         keepAwakeEvents.add(displayId to awake)
     }
 
+    override suspend fun ensureDisplayAwake(displayId: Int?) {
+        ensureAwakeCalls.add(displayId)
+    }
+
     override suspend fun grantTempDozeWhitelist(packageName: String) {
         dozeWhitelistGrants.add(packageName)
+    }
+
+    override suspend fun grantSelfDozeWhitelist() {
+        selfDozeWhitelistGrants++
+    }
+
+    override fun resetBlackFrameCounter(displayId: Int?) {
+        blackFrameResets.add(displayId)
     }
 
     override suspend fun isShizukuReady(): Boolean = shizukuReady

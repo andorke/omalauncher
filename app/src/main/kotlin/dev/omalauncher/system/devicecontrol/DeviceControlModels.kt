@@ -483,7 +483,7 @@ interface DeviceControlHost {
 
     fun framesFlow(sessionId: String): StateFlow<Bitmap?> = MutableStateFlow<Bitmap?>(null).asStateFlow()
 
-    fun canRunLockedVirtualScreen(): Boolean = false
+    suspend fun canRunLockedVirtualScreen(): Boolean = false
 
     suspend fun runDiagnostic(): DiagnosticResult
 }
