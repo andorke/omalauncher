@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -447,7 +448,11 @@ internal fun PixelDockStrip(
             if (pageCount > 1) {
                 val activeColor = surfaces.signal
                 val inactiveColor = surfaces.borderStrong
-                val activeIndex = pagePosition().roundToInt().coerceIn(0, pageCount - 1) + 1
+                val position by remember(pagePosition) { derivedStateOf(pagePosition) }
+                val activeIndex by remember(pageCount, pagePosition) {
+                    derivedStateOf { position.roundToInt().coerceIn(0, pageCount - 1) + 1 }
+                }
+                val widths = remember(pageCount) { FloatArray(pageCount) }
                 val desc = stringResource(R.string.home_page_indicator_desc, activeIndex, pageCount)
                 Canvas(
                     Modifier
@@ -455,13 +460,15 @@ internal fun PixelDockStrip(
                         .height(10.dp)
                         .semantics { contentDescription = desc },
                 ) {
-                    val pos = pagePosition().coerceIn(0f, (pageCount - 1).toFloat())
+                    val pos = position.coerceIn(0f, (pageCount - 1).toFloat())
                     val dotH = 4.dp.toPx()
                     val gap = 5.dp.toPx()
                     val radius = CornerRadius(dotH * 0.5f, dotH * 0.5f)
-                    val widths = FloatArray(pageCount) { i -> pageIndicatorDotWidthDp(i, pos).dp.toPx() }
                     var totalW = (pageCount - 1) * gap
-                    for (w in widths) totalW += w
+                    for (i in widths.indices) {
+                        widths[i] = pageIndicatorDotWidthDp(i, pos).dp.toPx()
+                        totalW += widths[i]
+                    }
                     var x = (size.width - totalW) * 0.5f
                     val y = (size.height - dotH) * 0.5f
                     for (i in 0 until pageCount) {

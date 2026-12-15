@@ -1,5 +1,6 @@
 package dev.omalauncher.ui.home
 
+import dev.omalauncher.voice.OpenUiBlockKey
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.dp
@@ -56,38 +57,45 @@ internal sealed interface DeckFeedItem {
         override val contentType: String get() = "tool-header"
     }
 
+    sealed interface HistoryRow : DeckFeedItem {
+        val messageId: String
+    }
+
     @Immutable
     data class ToolsMore(
         override val key: String,
-        val messageId: String,
+        override val messageId: String,
         val hiddenCount: Int,
-    ) : DeckFeedItem {
+    ) : HistoryRow {
         override val contentType: String get() = "tool-more"
     }
 
     @Immutable
     data class ToolsLess(
         override val key: String,
-        val messageId: String,
-    ) : DeckFeedItem {
+        override val messageId: String,
+    ) : HistoryRow {
         override val contentType: String get() = "tool-more"
     }
 
     @Immutable
     data class ToolStep(
         override val key: String,
+        override val messageId: String,
         val cardKey: String,
         val tool: ToolPart,
         val open: Boolean,
-    ) : DeckFeedItem {
+        val active: Boolean,
+    ) : HistoryRow {
         override val contentType: String get() = "tool-step"
     }
 
     @Immutable
     data class InterimNote(
         override val key: String,
+        override val messageId: String,
         val text: String,
-    ) : DeckFeedItem {
+    ) : HistoryRow {
         override val contentType: String get() = "interim-note"
     }
 
@@ -157,6 +165,40 @@ internal sealed interface DeckFeedItem {
     }
 }
 
+internal fun DeckFeedItem?.isAgentCard(): Boolean = when (this) {
+    is DeckFeedItem.AssistantBubble, is DeckFeedItem.OpenUiCard, is DeckFeedItem.WorkflowPlan,
+    is DeckFeedItem.InputPrompt, is DeckFeedItem.InterimNote, is DeckFeedItem.TurnHeader,
+    is DeckFeedItem.ErrorBanner, DeckFeedItem.TrailingThinking -> true
+    else -> false
+}
+
+internal fun List<DeckFeedItem>.startsGroup(index: Int): Boolean {
+    val previous = getOrNull(index - 1) ?: return false
+    val current = this[index]
+    return when {
+        current is DeckFeedItem.UserTurn -> previous !is DeckFeedItem.UserTurn
+        previous is DeckFeedItem.UserTurn || previous is DeckFeedItem.SystemNote -> true
+        else -> current is DeckFeedItem.SystemNote
+    }
+}
+
+internal fun List<DeckFeedItem>.agentShapeAt(index: Int, continues: Boolean = false): RoundedCornerShape =
+    DeckBubbleShape.shape(false, getOrNull(index - 1).isAgentCard(), getOrNull(index + 1).isAgentCard() || continues)
+
+internal class BubbleParts(
+    private val user: Boolean,
+    private val top: Boolean,
+    private val bottom: Boolean,
+    private val count: Int,
+) {
+    private var next = 0
+
+    fun nextShape(): RoundedCornerShape {
+        val i = next++
+        return DeckBubbleShape.shape(user, top || i > 0, bottom || i + 1 < count)
+    }
+}
+
 @Immutable
 internal data class DeckBubbleCorners(
     val topStartDp: Float,
@@ -210,6 +252,7 @@ internal object DeckBubbleShape {
 internal data class DeckFeedSnapshot(
     val items: List<DeckFeedItem>,
     val tailSignature: Long,
+    val fixed: DeckFeedItem.OpenUiCard? = null,
 )
 
 internal fun normalizeDeckImageKey(
@@ -318,12 +361,14 @@ internal class DeckFeedProjector {
         expandedToolCards: Map<String, Boolean>,
         planExpandedOverrides: Map<String, Boolean>,
         bubblesOnly: Boolean = false,
+        pinned: OpenUiBlockKey? = null,
     ): DeckFeedSnapshot {
         val messages = state.messages
         val lastMessage = messages.lastOrNull()
         val lastAssistantId = messages.lastOrNull { it.role == Role.ASSISTANT && !isSystemNote(it.id) }?.id
+        val responding = tabBusy && state.error == null && state.inputRequests.isEmpty()
         val needsTrailingTyping =
-            tabBusy &&
+            responding &&
                 !hasPendingApprovalOrInput &&
                 (lastMessage?.role != Role.ASSISTANT || isSystemNote(lastMessage.id))
 
@@ -399,8 +444,8 @@ internal class DeckFeedProjector {
                     misses++
                 }
             } else {
-                val isLastAssistant = msg.id == lastAssistantId
-                val effectiveRunning = isLastAssistant && tabBusy && !hasPendingApprovalOrInput
+                val isLastAssistant = msg.id == lastAssistantId && msg === lastMessage
+                val effectiveRunning = isLastAssistant && responding && !hasPendingApprovalOrInput
                 val durationMs = durationForMessage(msg.id)
                 val plan = planForMessage(msg.id).orEmpty()
                 val chronology = chronologyForMessage(msg.id).orEmpty()
@@ -438,7 +483,7 @@ internal class DeckFeedProjector {
                         buildAssistantSlice(
                             msg = msg,
                             isLastAssistant = isLastAssistant,
-                            tabBusy = tabBusy,
+                            tabBusy = responding,
                             hasPendingApprovalOrInput = hasPendingApprovalOrInput,
                             durationMs = durationMs,
                             msgPlan = plan,
@@ -514,12 +559,16 @@ internal class DeckFeedProjector {
         if (bubblesOnly) {
             out.removeAll { item ->
                 when (item) {
-                    is DeckFeedItem.UserTurn, is DeckFeedItem.OpenUiCard -> false
+                    is DeckFeedItem.UserTurn, is DeckFeedItem.SystemNote, is DeckFeedItem.OpenUiCard, is DeckFeedItem.WorkflowPlan -> false
                     is DeckFeedItem.AssistantBubble -> item.renderBlocks.isEmpty() && item.docFiles.isEmpty()
                     else -> true
                 }
             }
         }
+        val fixedIndex = if (pinned == null) -1 else out.indexOfFirst {
+            it is DeckFeedItem.OpenUiCard && it.message.id == pinned.messageId && it.blockIndex == pinned.blockIndex
+        }
+        val fixed = if (fixedIndex < 0) null else out.removeAt(fixedIndex) as DeckFeedItem.OpenUiCard
         linkConsecutiveBubbles(out)
 
         lastCacheHits = hits
@@ -539,104 +588,39 @@ internal class DeckFeedProjector {
                 error = err,
             )
 
-        return DeckFeedSnapshot(items = out, tailSignature = tailSig)
+        return DeckFeedSnapshot(items = out, tailSignature = tailSig, fixed = fixed)
     }
 
     private fun linkConsecutiveBubbles(items: MutableList<DeckFeedItem>) {
         val liveKeys = HashSet<String>(items.size)
         for (i in items.indices) {
             val cur = items[i]
-            val prev = if (i > 0) items[i - 1] else null
-            val next = if (i + 1 < items.size) items[i + 1] else null
-            when (cur) {
-                is DeckFeedItem.UserTurn -> {
-                    liveKeys += cur.key
-                    val connectTop = prev is DeckFeedItem.UserTurn
-                    val connectBottom = next is DeckFeedItem.UserTurn
-                    val topGap = !connectTop && prev != null
-                    if (cur.topGap != topGap || cur.connectTop != connectTop || cur.connectBottom != connectBottom) {
-                        val cached = linkedCache[cur.key]
-                        val linked =
-                            if (cached != null &&
-                                cached.base === cur &&
-                                cached.topGap == topGap &&
-                                cached.connectTop == connectTop &&
-                                cached.connectBottom == connectBottom
-                            ) {
-                                cached.linked
-                            } else {
-                                cur.copy(topGap = topGap, connectTop = connectTop, connectBottom = connectBottom).also {
-                                    linkedCache[cur.key] = LinkedEntry(cur, topGap, connectTop, connectBottom, it)
-                                }
-                            }
-                        items[i] = linked
-                    } else {
-                        linkedCache.remove(cur.key)
-                    }
-                }
-                is DeckFeedItem.AssistantBubble -> {
-                    liveKeys += cur.key
-                    val connectTop = isAssistantBubbleItem(prev)
-                    val connectBottom = isAssistantBubbleItem(next)
-                    val topGap = prev is DeckFeedItem.UserTurn || prev is DeckFeedItem.SystemNote
-                    if (cur.topGap != topGap || cur.connectTop != connectTop || cur.connectBottom != connectBottom) {
-                        val cached = linkedCache[cur.key]
-                        val linked =
-                            if (cached != null &&
-                                cached.base === cur &&
-                                cached.topGap == topGap &&
-                                cached.connectTop == connectTop &&
-                                cached.connectBottom == connectBottom
-                            ) {
-                                cached.linked
-                            } else {
-                                cur.copy(topGap = topGap, connectTop = connectTop, connectBottom = connectBottom).also {
-                                    linkedCache[cur.key] = LinkedEntry(cur, topGap, connectTop, connectBottom, it)
-                                }
-                            }
-                        items[i] = linked
-                    } else {
-                        linkedCache.remove(cur.key)
-                    }
-                }
-                is DeckFeedItem.OpenUiCard -> {
-                    liveKeys += cur.key
-                    val connectTop = isAssistantBubbleItem(prev)
-                    val connectBottom = isAssistantBubbleItem(next)
-                    val topGap = prev is DeckFeedItem.UserTurn || prev is DeckFeedItem.SystemNote
-                    if (cur.topGap != topGap || cur.connectTop != connectTop || cur.connectBottom != connectBottom) {
-                        val cached = linkedCache[cur.key]
-                        val linked =
-                            if (cached != null &&
-                                cached.base === cur &&
-                                cached.topGap == topGap &&
-                                cached.connectTop == connectTop &&
-                                cached.connectBottom == connectBottom
-                            ) {
-                                cached.linked
-                            } else {
-                                cur.copy(topGap = topGap, connectTop = connectTop, connectBottom = connectBottom).also {
-                                    linkedCache[cur.key] = LinkedEntry(cur, topGap, connectTop, connectBottom, it)
-                                }
-                            }
-                        items[i] = linked
-                    } else {
-                        linkedCache.remove(cur.key)
-                    }
-                }
-                else -> Unit
+            val user = cur is DeckFeedItem.UserTurn
+            if (!user && cur !is DeckFeedItem.AssistantBubble && cur !is DeckFeedItem.OpenUiCard) continue
+            liveKeys += cur.key
+            val prev = items.getOrNull(i - 1)
+            val next = items.getOrNull(i + 1)
+            val top = if (user) prev is DeckFeedItem.UserTurn else prev.isAgentCard()
+            val bottom = if (user) next is DeckFeedItem.UserTurn else next.isAgentCard()
+            val gap = items.startsGroup(i)
+            val cached = linkedCache[cur.key]
+            if (cached != null && cached.base === cur && cached.topGap == gap &&
+                cached.connectTop == top && cached.connectBottom == bottom
+            ) {
+                items[i] = cached.linked
+                continue
             }
-        }
-        if (linkedCache.size > liveKeys.size) {
-            val it = linkedCache.keys.iterator()
-            while (it.hasNext()) {
-                if (it.next() !in liveKeys) it.remove()
+            val linked = when (cur) {
+                is DeckFeedItem.UserTurn -> cur.copy(topGap = gap, connectTop = top, connectBottom = bottom)
+                is DeckFeedItem.AssistantBubble -> cur.copy(topGap = gap, connectTop = top, connectBottom = bottom)
+                is DeckFeedItem.OpenUiCard -> cur.copy(topGap = gap, connectTop = top, connectBottom = bottom)
+                else -> continue
             }
+            linkedCache[cur.key] = LinkedEntry(cur, gap, top, bottom, linked)
+            items[i] = linked
         }
+        linkedCache.keys.retainAll(liveKeys)
     }
-
-    private fun isAssistantBubbleItem(item: DeckFeedItem?): Boolean =
-        item is DeckFeedItem.AssistantBubble || item is DeckFeedItem.OpenUiCard
 
     private fun buildUserSlice(
         msg: Message,
@@ -760,6 +744,9 @@ internal class DeckFeedProjector {
                 )
             if (isGroupOpen) {
                 val toolById = hiddenTools.associateBy { it.id }
+                val activeIndex = if (hasRunningTools) logEntries.indexOfLast {
+                    it is DeckTurnLogEntry.Step && it.toolId == activeTool?.id
+                } else -1
                 val (startIdx, hiddenOlderCount) = selectVisibleChronologyRange(logEntries.size, showAll)
                 val singleTool = hiddenTools.size == 1 && logEntries.size == 1
                 if (hiddenOlderCount > 0) {
@@ -776,31 +763,21 @@ internal class DeckFeedProjector {
                                 val isOpen = expandedToolCards[cardKey] ?: singleTool
                                 out +=
                                     DeckFeedItem.ToolStep(
+                                        messageId = msg.id,
                                         key = "tool-${msg.id}-${entry.toolId}-$absIdx",
                                         cardKey = cardKey,
                                         tool = tool,
                                         open = isOpen,
+                                        active = absIdx == activeIndex,
                                     )
                             }
                         }
                         is DeckTurnLogEntry.InterimNote -> {
-                            out += DeckFeedItem.InterimNote(key = "interim-${msg.id}-$absIdx", text = entry.text)
+                            out += DeckFeedItem.InterimNote(messageId = msg.id, key = "interim-${msg.id}-$absIdx", text = entry.text)
                         }
                     }
                 }
             }
-        }
-
-        if (msgPlan.isNotEmpty()) {
-            val planExpanded = planExpandedOverride ?: defaultPlanExpanded(isRunningTurn, msgPlan)
-            out +=
-                DeckFeedItem.WorkflowPlan(
-                    key = "plan-${msg.id}",
-                    messageId = msg.id,
-                    steps = msgPlan,
-                    running = isRunningTurn,
-                    expanded = planExpanded,
-                )
         }
 
         if (hasRealBubbleContent) {
@@ -885,6 +862,18 @@ internal class DeckFeedProjector {
                 }
                 flushChunk(includeApprovals = true, chunkHasLastMd = chunkHasLastMd)
             }
+        }
+
+        if (msgPlan.isNotEmpty()) {
+            val planExpanded = planExpandedOverride ?: defaultPlanExpanded(isRunningTurn, msgPlan)
+            out +=
+                DeckFeedItem.WorkflowPlan(
+                    key = "plan-${msg.id}",
+                    messageId = msg.id,
+                    steps = msgPlan,
+                    running = isRunningTurn,
+                    expanded = planExpanded,
+                )
         }
 
         return out

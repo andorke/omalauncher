@@ -192,6 +192,31 @@ class EdgeDeviceTest {
         }
     }
 
+    @Test fun recordingStopsWithoutWaitingForTheDecoder() {
+        assumeTrue(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+        val mic = android.media.AudioRecord(
+            android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+            android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_FLOAT, 192000,
+        )
+        val recording = RecordingStop()
+        try {
+            val cancelled = RecordingStop()
+            cancelled.request()
+            assertFalse(cancelled.start(mic))
+            assertTrue(recording.start(mic))
+            val started = SystemClock.elapsedRealtime()
+            recording.request()
+            recording.request()
+            while (mic.recordingState == android.media.AudioRecord.RECORDSTATE_RECORDING &&
+                SystemClock.elapsedRealtime() - started < 1000) SystemClock.sleep(4)
+            assertEquals(android.media.AudioRecord.RECORDSTATE_STOPPED, mic.recordingState)
+            Log.i("EdgeDeviceTest", "AudioRecord stopped in ${SystemClock.elapsedRealtime() - started} ms")
+            assertFalse(recording.start(mic))
+        } finally {
+            recording.release(mic)
+        }
+    }
+
     @Test fun microphoneTransferAndRollback() {
         assumeTrue(EdgeNative.available)
         assumeTrue(context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -468,6 +493,68 @@ class EdgeDeviceTest {
         assertEquals(0 to "", capture(Readout(true).apply { append(phrase); append(reference) }))
     }
 
+    @Test fun manualDictationCollectsBothSidesOfALongPause() {
+        assumeTrue(EdgeNative.available)
+        val dir = load(EdgePack.Asr)
+        val chunks = mutableListOf<Float>()
+        EdgeNative.synth(load(EdgePack.Male)).use { voice ->
+            voice.play("Сделай музыку тише.") { chunks.addAll(it.asList()) }
+            chunks.addAll(FloatArray(24000 * 6).asList())
+            voice.play("На двадцать процентов.") { chunks.addAll(it.asList()) }
+        }
+        val stream = FloatArray(chunks.size * 2 / 3) { chunks[it * 3 / 2] } + FloatArray(24000)
+        val completed = CountDownLatch(1)
+        val previews = mutableListOf<String>()
+        var result = ""
+        var blocks = 0
+        EdgeCapture(context, dir, collect = true, enhance = false, readout = null, onInterrupt = null,
+            compare = false, onLevel = { _, _ -> }, onText = { previews.add(it) },
+            onEnd = { text, _, _ -> result = text; completed.countDown() },
+            record = { _, _, accept ->
+                for (i in 0..stream.size - 512 step 512) {
+                    if (!accept(stream.copyOfRange(i, i + 512))) break
+                    blocks++
+                }
+            }).start()
+        assertTrue(completed.await(40, TimeUnit.SECONDS))
+        assertEquals(stream.size / 512, blocks)
+        assertTrue(previews.any { it.contains("музык", ignoreCase = true) })
+        assertTrue(result.contains("музык", ignoreCase = true))
+        assertTrue(result.contains("процент", ignoreCase = true) || result.contains("%"))
+    }
+
+    @Test fun photoAndCaptionStayWithTheirOriginalChat() = kotlinx.coroutines.runBlocking {
+        val runtime = (context.applicationContext as dev.omalauncher.App).runtime
+        val first = AgentTab("first", "First", "test", "/root")
+        val second = AgentTab("second", "Second", "test", "/root")
+        val image = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val store = runtime.deckAttachments(first)
+                first.draft = "caption"
+                second.draft = "other"
+                val other = runtime.deckAttachments(second)
+                assertTrue(store.importBitmap(image, "test"))
+                first.draft = ""
+                assertTrue(dev.omalauncher.ui.home.resolvePromptCanSend(first.draft, store.items.size, false, "send"))
+                assertFalse(dev.omalauncher.ui.home.resolvePromptCanSend(first.draft, store.items.size, true, "send"))
+                assertEquals("other", second.draft)
+                assertTrue(other.items.isEmpty())
+                assertSame(store, runtime.deckAttachments(first))
+                val photo = (store.items.single() as DeckAttachment.Image).hostFile
+                assertTrue(photo.isFile)
+                first.discardAttachments()
+                assertFalse(photo.exists())
+                assertTrue(store.discarded)
+                assertTrue(runtime.deckAttachments(first).items.isEmpty())
+            }
+        } finally {
+            first.discardAttachments()
+            second.discardAttachments()
+            image.recycle()
+        }
+    }
+
     @Test fun agentDeckStopsCurrentSpeechAndClearsQueuedSpeech() {
         assumeTrue(EdgeNative.available)
         load(EdgePack.Third)
@@ -533,6 +620,22 @@ class EdgeDeviceTest {
                 assertNull("Stop button still visible in $appearance", stopButton())
                 assertEquals(height, state.barHeight)
                 assertEquals(appearance.id, tab?.draft ?: state.query)
+                val clear = context.getString(dev.omalauncher.R.string.deck_clear_text)
+                instrumentation.waitForIdleSync()
+                automation.waitForIdle(250, 3000)
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val erase = checkNotNull(find(automation.rootInActiveWindow) { it.contentDescription?.toString() == clear })
+                val clearBounds = Rect().also(erase::getBoundsInScreen)
+                assertTrue("Clear button is unavailable in $appearance", erase.isClickable && erase.isEnabled)
+                assertTrue(clearBounds.width() > 0 && clearBounds.height() > 0)
+                val clearTap = automation.executeShellCommand("input tap ${clearBounds.centerX()} ${clearBounds.centerY()}")
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(clearTap).use { it.readBytes() }
+                instrumentation.waitForIdleSync()
+                val clearedBy = SystemClock.uptimeMillis() + 2000
+                fun clearButton() = find(automation.rootInActiveWindow) { it.contentDescription?.toString() == clear }
+                while (SystemClock.uptimeMillis() < clearedBy && clearButton() != null) SystemClock.sleep(80)
+                assertEquals("", runtime.agentHub.activeTab?.draft ?: state.query)
+                assertNull("Clear button in $appearance after erasing draft. Field size: ${find(automation.rootInActiveWindow) { it.isEditable }?.text?.length}", clearButton())
             }
         } finally {
             instrumentation.runOnMainSync {

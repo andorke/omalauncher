@@ -207,7 +207,6 @@
     <string name="deck_effort_high">Alto</string>
     <string name="deck_effort_max">Max</string>
     <string name="goose_snap_word">✨ SCHIOCCO!</string>
-    <string name="goose_snap_quote">🫰 Schiocco — ritorno in 2D dalla polvere!</string>
     <string name="deck_approval_mode">Approvazioni</string>
     <string name="deck_approval_auto">Auto</string>
     <string name="deck_approval_safe">Solo modifiche</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Condividi</string>
     <string name="deck_plan_title">Piano</string>
     <string name="deck_plan_done">Piano completato</string>
+    <string name="deck_add_media">Aggiungi contenuti multimediali</string>
+    <string name="deck_clear_text">Cancella testo</string>
     <string name="deck_attach_title">Allega</string>
     <string name="deck_attach_gallery">Galleria</string>
     <string name="deck_attach_camera">Fotocamera</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">Copia OpenUI</string>
     <string name="deck_openui_clear">Cancella</string>
     <string name="deck_openui_expand">Espandi</string>
+    <string name="deck_deny_reason">Motivo del rifiuto (facoltativo)</string>
+    <string name="deck_file_unavailable">Impossibile aprire il file</string>
 </resources>

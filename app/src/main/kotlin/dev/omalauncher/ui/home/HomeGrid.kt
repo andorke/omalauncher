@@ -361,6 +361,7 @@ internal fun HomeGrid(
     imeBottomPx: () -> Int = { 0 },
     measureImeBottomPx: () -> Int = imeBottomPx,
     promptBarPx: Int = 0,
+    currentPromptBarPx: () -> Int = { 0 },
     deckSlot: (@Composable (Modifier, () -> Int) -> Unit)? = null,
     folderLift: MutableFloatState? = null,
     overlayAvailable: Boolean = false,
@@ -459,13 +460,10 @@ internal fun HomeGrid(
                 .coerceAtLeast(minDeckPx)
         val navBottomPx = (keepClear.bottom - promptBarPx).coerceAtLeast(0)
         fun deckHeightForIme(ime: Int): Int {
-            val maxAboveKeyboardPx =
-                if (ime > 0) {
-                    (height - maxOf(navBottomPx, ime) - promptBarPx - gap - pad.top).coerceAtLeast(minDeckPx)
-                } else {
-                    null
-                }
-            return computeDeckHeightPx(animatedDeckHeightPx(), maxAboveKeyboardPx, minDeckPx)
+            val available = height - maxOf(navBottomPx, ime) - promptBarPx - gap - pad.top
+            return deckViewportHeight(
+                animatedDeckHeightPx(), minDeckPx, available, currentPromptBarPx() - promptBarPx,
+            )
         }
         val deckHeightProvider = { deckHeightForIme(imeBottomPx()) }
         val deckImeOverlapProvider: () -> Int = {
@@ -1212,3 +1210,6 @@ private class TileAttached(
 
     override fun hashCode() = System.identityHashCode(tile)
 }
+
+internal fun deckViewportHeight(base: Int, minimum: Int, available: Int, growth: Int): Int =
+    computeDeckHeightPx(base, (available - growth.coerceAtLeast(0)).coerceAtLeast(minimum), minimum)

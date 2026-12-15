@@ -1,5 +1,12 @@
 package dev.omalauncher.ui.home.openui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.FlowRow
+import dev.omalauncher.ui.home.ChatAction
+import dev.omalauncher.ui.home.ChatStyle
+import dev.omalauncher.ui.LocalReduceMotion
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.animateContentSize
@@ -252,7 +259,7 @@ internal fun DeckOpenUiBubble(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val reducedMotion = LocalOpenUiReducedMotion.current
+    val reducedMotion = LocalOpenUiReducedMotion.current || LocalReduceMotion.current
     val uriHandler = LocalUriHandler.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -347,6 +354,9 @@ internal fun DeckOpenUiBubble(
         if (summary != null) {
             DeckOpenUiCollapsedPill(
                 summary = summary,
+                shape = bubbleShape,
+                fill = bubbleFill,
+                border = bubbleBorder,
                 onClick = {
                     runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
                     onExpand()
@@ -384,7 +394,7 @@ internal fun DeckOpenUiBubble(
                 border = BorderStroke(1.dp, borderColor),
             ) {
                 Column(
-                    modifier = glow.padding(12.dp),
+                    modifier = glow.padding(ChatStyle.padding),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     if (showFallback) {
@@ -450,7 +460,6 @@ internal fun DeckOpenUiBubble(
 }
 
 private val ConfirmBannerShape = RoundedCornerShape(10.dp)
-private val ConfirmBtnShape = RoundedCornerShape(8.dp)
 
 @Composable
 private fun DeckOpenUiConfirmBanner(
@@ -459,61 +468,16 @@ private fun DeckOpenUiConfirmBanner(
     onAllow: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val denyInteraction = remember { MutableInteractionSource() }
-    val allowInteraction = remember { MutableInteractionSource() }
-    val cmdLabel =
-        if (request.args.isEmpty()) request.command else "${request.command} ${request.args.joinToString(" ")}"
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(ConfirmBannerShape)
-                .background(scheme.onSurface.copy(alpha = 0.06f))
-                .border(1.dp, scheme.outlineVariant.copy(alpha = 0.5f), ConfirmBannerShape)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    val cmdLabel = if (request.args.isEmpty()) request.command else "${request.command} ${request.args.joinToString(" ")}"
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant))
         BasicText(
             stringResource(R.string.deck_openui_confirm_run, cmdLabel),
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
-            style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.sp),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            style = MonoCode.copy(color = scheme.onSurface, fontSize = 12.sp, lineHeight = 17.sp),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier =
-                    Modifier
-                        .heightIn(min = 34.dp)
-                        .openUiPressable(denyInteraction)
-                        .clip(ConfirmBtnShape)
-                        .background(scheme.onSurface.copy(alpha = 0.08f))
-                        .clickable(interactionSource = denyInteraction, indication = null, onClick = onDeny)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    stringResource(R.string.deck_deny),
-                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp, fontWeight = FontWeight.SemiBold),
-                )
-            }
-            Box(
-                modifier =
-                    Modifier
-                        .heightIn(min = 34.dp)
-                        .openUiPressable(allowInteraction)
-                        .clip(ConfirmBtnShape)
-                        .background(scheme.primary)
-                        .clickable(interactionSource = allowInteraction, indication = null, onClick = onAllow)
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    stringResource(R.string.deck_allow),
-                    style = Mono.copy(color = scheme.onPrimary, fontSize = 11.2.sp, fontWeight = FontWeight.Bold),
-                )
-            }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            ChatAction(stringResource(R.string.deck_allow), onAllow)
+            ChatAction(stringResource(R.string.deck_deny), onDeny, scheme.error)
         }
     }
 }
@@ -521,6 +485,9 @@ private fun DeckOpenUiConfirmBanner(
 @Composable
 private fun DeckOpenUiCollapsedPill(
     summary: String,
+    shape: Shape,
+    fill: Color,
+    border: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -530,13 +497,13 @@ private fun DeckOpenUiCollapsedPill(
         modifier =
             modifier
                 .widthIn(max = 324.dp)
-                .heightIn(min = 40.dp)
+                .heightIn(min = 48.dp)
                 .openUiPressable(interaction)
-                .clip(CircleShape)
-                .background(scheme.tertiary.copy(alpha = 0.14f))
-                .border(1.dp, scheme.tertiary.copy(alpha = 0.38f), CircleShape)
+                .clip(shape)
+                .background(fill)
+                .border(1.dp, border, shape)
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(ChatStyle.padding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -544,8 +511,8 @@ private fun DeckOpenUiCollapsedPill(
         BasicText(
             summary,
             modifier = Modifier.weight(1f, fill = false),
-            style = Mono.copy(color = scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1,
+            style = ChatStyle.title,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
         BasicText(
@@ -569,6 +536,7 @@ private fun DeckOpenUiFallback(
                 .fillMaxWidth()
                 .clip(ConfirmBannerShape)
                 .background(scheme.surfaceContainerLowest)
+                .horizontalScroll(rememberScrollState())
                 .padding(10.dp),
         style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp, lineHeight = 15.5.sp),
     )

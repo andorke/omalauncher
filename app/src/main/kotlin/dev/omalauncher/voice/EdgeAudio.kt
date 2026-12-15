@@ -24,7 +24,44 @@ private val modelThread = Executors.newSingleThreadExecutor()
 
 internal fun FloatArray.energy() = sqrt(sumOf { (it * it).toDouble() } / size).toFloat()
 
-internal fun recordVoice(context: Context, echo: Boolean, block: (FloatArray) -> Boolean) {
+internal class RecordingStop {
+    private val requested = java.util.concurrent.atomic.AtomicBoolean()
+    private var active: AudioRecord? = null
+    val stopped get() = requested.get()
+
+    @Synchronized fun start(mic: AudioRecord): Boolean {
+        if (stopped) return false
+        active = mic
+        mic.startRecording()
+        check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        return !stopped
+    }
+
+    fun request() {
+        if (requested.compareAndSet(false, true)) {
+            Thread({ stopActive() }, "dictation-stop").start()
+        }
+    }
+
+    @Synchronized fun stopActive() {
+        val mic = active ?: return
+        active = null
+        try {
+            if (mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) mic.stop()
+        } catch (failure: IllegalStateException) {
+            android.util.Log.w("Speech", "Recorder stop failed", failure)
+            mic.release()
+        }
+    }
+
+    @Synchronized fun release(mic: AudioRecord) {
+        stopActive()
+        if (mic.state != AudioRecord.STATE_UNINITIALIZED) mic.release()
+    }
+}
+
+internal fun recordVoice(context: Context, echo: Boolean, stop: RecordingStop = RecordingStop(), block: (FloatArray) -> Boolean) {
+    if (stop.stopped) return
     check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     val speaker = if (echo) (context.applicationContext as dev.omalauncher.App).runtime.speaker else null
     val needsAec = echo && speaker?.headphones != true
@@ -38,18 +75,18 @@ internal fun recordVoice(context: Context, echo: Boolean, block: (FloatArray) ->
             aec?.enabled = true
             check(aec?.enabled == true)
         }
-        mic.startRecording()
-        check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        if (!stop.start(mic)) return
         val route = mic.routedDevice?.id
         val samples = FloatArray(512)
         do {
             val count = mic.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
+            if (stop.stopped) break
             check(count == samples.size && (route == null || route == mic.routedDevice?.id))
             if (!needsAec && speaker?.speaking == true) check(speaker.headphones)
-        } while (block(samples))
+        } while (block(samples) && !stop.stopped)
     } finally {
+        stop.release(mic)
         aec?.release()
-        mic.release()
     }
 }
 
@@ -64,13 +101,16 @@ internal class EdgeCapture(
     private val onLevel: (Float, Boolean) -> Unit,
     private val onText: (String) -> Unit,
     private val onEnd: (String, String?, Double?) -> Unit,
-    private val record: (Context, Boolean, (FloatArray) -> Boolean) -> Unit = ::recordVoice,
+    private val record: ((Context, Boolean, (FloatArray) -> Boolean) -> Unit)? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var cancelled = false
-    @Volatile private var stopping = false
+    private val microphone = RecordingStop()
+    private val stopping get() = microphone.stopped
     private val erased = AtomicInteger()
     private var score: Double? = null
+    var needsReview = false
+        private set
 
     fun start() = captureThread.execute {
         if (cancelled) return@execute
@@ -80,8 +120,11 @@ internal class EdgeCapture(
         }
     }
 
-    fun stop() { stopping = true }
-    fun cancel() { cancelled = true }
+    fun stop() = microphone.request()
+    fun cancel() {
+        cancelled = true
+        stop()
+    }
     fun erase() { erased.incrementAndGet() }
 
     private fun listen(): String {
@@ -109,12 +152,12 @@ internal class EdgeCapture(
                         main.post { if (!cancelled) onInterrupt?.invoke() }
                     }
                     if (final && readout?.echoes(text) == true) {
-                        stopping = true
+                        stop()
                         return@decoder
                     }
                     val update = transcript.accept(id, text, final) ?: return@decoder
                     main.post { if (!cancelled && at == erased.get()) onText(update) }
-                    if (transcript.done) stopping = true
+                    if (transcript.done || (barge != null && final && stopReadingOnly(update))) stop()
                 }
             }
         }
@@ -129,7 +172,10 @@ internal class EdgeCapture(
         }
         try {
             (if (enhance) EdgeNative.filter(context) else null).use { filter ->
-                record(context, barge != null) capture@{ chunk ->
+                val captureAudio = record ?: { ctx: Context, echo: Boolean, consume: (FloatArray) -> Boolean ->
+                    recordVoice(ctx, echo, microphone, consume)
+                }
+                captureAudio(context, barge != null) capture@{ chunk ->
                     if (cancelled || stopping) return@capture false
                     val input = if (filter != null) {
                         filter.process(chunk, clean)
@@ -196,7 +242,14 @@ internal class EdgeCapture(
                 score = try { OwnerVoice.score(context, part, if (options.protected) options.binding else "") }
                 finally { part.fill(0f) }
             }
-            return synchronized(this) { if (generation == erased.get()) transcript.committed else "" }
+            return synchronized(this) {
+                needsReview = collect && transcript.preview != transcript.committed
+                when {
+                    generation != erased.get() -> ""
+                    needsReview -> transcript.preview
+                    else -> transcript.committed
+                }
+            }
         } finally {
             response?.fill(0f)
             buffered.clear()

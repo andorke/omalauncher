@@ -1,5 +1,9 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.home.ChatStyle
+import dev.omalauncher.ui.home.ChatCard
+import dev.omalauncher.ui.home.ChatAction
+import dev.omalauncher.ui.home.AgentApprovalBubble
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -22,14 +26,16 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,7 +45,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -53,7 +58,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -89,7 +93,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -110,10 +113,11 @@ import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.ui.NothingSurface
 import dev.omalauncher.ui.NothingSurfaceColors
 import dev.omalauncher.ui.Palette
-import dev.omalauncher.ui.home.AgentTypingMatrix
+import dev.omalauncher.ui.home.DeckTurnHeaderPill
+import dev.omalauncher.ui.home.DeckTurnHeaderMode
+import dev.omalauncher.ui.home.AgentQuestionBubble
 import dev.omalauncher.ui.home.ChevronDownGlyph
 import dev.omalauncher.ui.home.DeckBubbleShape
-import dev.omalauncher.ui.home.DeckWorkflowStepperCard
 import dev.omalauncher.ui.home.PromptQueueStrip
 import dev.omalauncher.Runtime
 import dev.omalauncher.ui.LocalReduceMotion
@@ -258,7 +262,6 @@ internal fun SidePocketContent(
     AssistantBlackSpaceTheme {
         val isRight = state.dock == DockEdge.Right
         val align = if (isRight) Alignment.End else Alignment.Start
-        val textAlign = if (isRight) TextAlign.End else TextAlign.Start
         if (state.mode == PresentationMode.Listening) {
             Column(
                 modifier = modifier.width(186.dp),
@@ -291,69 +294,23 @@ internal fun SidePocketContent(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (reading) {
-                val last = history.entries.lastOrNull()
-                val banner = state.content.deviceControlBanner?.takeIf { it.active }
-                val controls = banner != null
-                val step = banner?.stepLabel?.takeIf { it.isNotBlank() }
-                AssistantHistoryList(
-                    history = history,
-                    runtime = runtime,
-                    onOpenFullDeck = onOpenFullDeck,
-                    onOpenSettings = onOpenSettings,
+                AssistantConversation(
+                    history, runtime, state, onOpenFullDeck, onOpenSettings, onChoiceSelected, onApprove,
                     modifier = Modifier.weight(1f, fill = false),
                     pocket = true,
-                    footer = if (last == null || step != null || controls) ({
-                        when {
-                            controls -> AssistantVirtualScreens(runtime.deviceControl, onShowScreens, tabWidth = maxWidth)
-                            step != null -> AssistantBubbleSurface(fillWidth = false) {
-                                BasicText(step, style = MaterialTheme.typography.bodySmall.copy(color = AssistantUserBubbleFg), maxLines = 2)
-                            }
-                            state.content.body.isNotBlank() -> AssistantBubbleSurface(fillWidth = false) {
-                                MarkdownContent(state.content.body)
-                            }
-                        }
-                    }) else null,
+                    controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth) },
                 )
             } else if (state.content.deviceControlBanner?.active == true) {
-                AssistantVirtualScreens(runtime.deviceControl, onShowScreens, tabWidth = maxWidth)
+                AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth)
             } else if (summary.isNotBlank()) {
-                BasicText(
-                    text = summary,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp,
-                        color = AssistantUserBubbleFg,
-                        textAlign = textAlign,
-                    ),
-                    maxLines = if (isWorking || state.content.approval != null) 2 else 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (!isWorking && state.content.approval == null && state.content.agentError != null) {
-                BasicText(
-                    text = failureText(state.content.agentError),
-                    style = MaterialTheme.typography.bodySmall.copy(color = AssistantErrColor, textAlign = textAlign),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (state.content.approval != null) {
-                FlowRow(
-                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp, align),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (state.content.choices.isNotEmpty()) {
-                        state.content.choices.forEach { choice ->
-                            ActionPillButton(choice.label, PillTone.Neutral) { onChoiceSelected(choice.id) }
-                        }
-                    } else {
-                        ActionPillButton(stringResource(R.string.deck_allow), PillTone.Allow) { onApprove(true, false) }
-                        ActionPillButton(stringResource(R.string.deck_deny), PillTone.Deny) { onApprove(false, false) }
-                    }
+                AssistantBubbleSurface(fillWidth = false) {
+                    BasicText(
+                        text = summary,
+                        style = ChatStyle.body,
+                        modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
+                    )
                 }
             }
-            ThinkingIndicator(state.showsThinking)
             CompactPromptComposerRow(
                 host = runtime.deviceControl,
                 state = state,
@@ -379,12 +336,10 @@ private fun VoiceInputPanel(
     val reduced = LocalReduceMotion.current
     val transcript = state.content.liveTranscript.trim()
     val spoken = remember(transcript, accent) {
-        val recent = transcript.takeLast(66)
         buildAnnotatedString {
-            val boundary = recent.indexOfLast(Char::isWhitespace) + 1
-            if (recent.length < transcript.length) append("…")
-            append(recent.take(boundary))
-            withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(recent.drop(boundary)) }
+            val boundary = transcript.indexOfLast(Char::isWhitespace) + 1
+            append(transcript.take(boundary))
+            withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(transcript.drop(boundary)) }
         }
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -418,7 +373,21 @@ private fun VoiceWave(
             modifier = Modifier.fillMaxWidth().height(54.dp),
             fromRight = state.dock == DockEdge.Right,
         )
+        val scroll = rememberScrollState()
+        val reduced = LocalReduceMotion.current
+        var follow by remember { mutableStateOf(true) }
+        val dragging by scroll.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(dragging, scroll.canScrollForward) {
+            if (dragging || !scroll.canScrollForward) follow = !scroll.canScrollForward
+        }
+        LaunchedEffect(scroll.maxValue, follow, dragging) {
+            if (follow && !dragging && scroll.maxValue != Int.MAX_VALUE) {
+                if (reduced) scroll.scrollTo(scroll.maxValue) else scroll.animateScrollTo(scroll.maxValue, tween(125))
+            }
+        }
         BasicText(
+            modifier = Modifier.heightIn(max = 108.dp)
+                .animateContentSize(tween(if (reduced) 0 else 145)).verticalScroll(scroll),
             text = if (spoken.isEmpty()) AnnotatedString(stringResource(R.string.prompt_listening)) else spoken,
             style = MaterialTheme.typography.bodyLarge.copy(
                 color = if (spoken.isEmpty()) AssistantSecondaryColor else AssistantUserBubbleFg,
@@ -426,8 +395,6 @@ private fun VoiceWave(
                 lineHeight = 21.sp,
                 textAlign = TextAlign.Center,
             ),
-            maxLines = 3,
-            overflow = TextOverflow.StartEllipsis,
         )
     }
 }
@@ -450,7 +417,17 @@ internal fun ListeningActions(
                 drawLine(Color.White, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
             }
         }
-        GooseButton(stringResource(R.string.voice_stop), onStop, accent) { StopGlyph(Color.Black) }
+        val stop by rememberUpdatedState(onStop)
+        GooseButton(
+            stringResource(R.string.voice_stop), onStop, accent,
+            Modifier.size(48.dp).pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    down.consume()
+                    stop()
+                }
+            },
+        ) { StopGlyph(Color.Black) }
     }
 }
 
@@ -503,6 +480,7 @@ internal fun SideExpandButton(modifier: Modifier, onExpand: () -> Unit) {
 @Composable
 internal fun BottomBlackSpaceContent(
     history: AssistantHistory,
+    onShowScreens: () -> Unit,
     runtime: Runtime,
     onOpenFullDeck: () -> Unit,
     onImpulse: (String?, Boolean) -> Unit,
@@ -525,10 +503,6 @@ internal fun BottomBlackSpaceContent(
     modifier: Modifier = Modifier,
 ) {
     AssistantBlackSpaceTheme {
-        var planExpanded by remember { mutableStateOf(false) }
-        var toolExpanded by remember { mutableStateOf(false) }
-
-        val isBusy = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
         if (state.mode == PresentationMode.Listening) {
             val voice = modifier.fillMaxWidth().padding(horizontal = 8.dp).layout { measurable, constraints ->
                 val body = measurable.measure(constraints)
@@ -539,7 +513,6 @@ internal fun BottomBlackSpaceContent(
             return@AssistantBlackSpaceTheme
         }
         val tab = history.tab
-        val message = tab?.chat?.state?.messages?.lastOrNull()
         val last = history.entries.lastOrNull()
         val resultKey = when (last) {
             is DeckFeedItem.AssistantBubble -> last.message.id
@@ -549,10 +522,6 @@ internal fun BottomBlackSpaceContent(
         val reduced = LocalReduceMotion.current
         LaunchedEffect(history, resultKey) {
             if (resultKey != null && !reduced) onImpulse("${tab?.bin}:${tab?.chat?.epoch}:$resultKey", false)
-        }
-        LaunchedEffect(message?.id, state.content.approval?.id) {
-            planExpanded = false
-            toolExpanded = false
         }
 
         Column(modifier = modifier.fillMaxWidth()) {
@@ -571,103 +540,25 @@ internal fun BottomBlackSpaceContent(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val content = state.content
-                val controls = content.deviceControlBanner?.active == true
-                val hasStatus = controls || content.planSteps.isNotEmpty() ||
-                    content.activeToolStep != null ||
-                    content.choices.isNotEmpty()
-                val listModifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 24.dp)
-                if (content.approval != null || content.micDenied && last == null && !content.agentUnavailable) {
-                    Column(listModifier.verticalScroll(rememberScrollState())) {
-                        if (state.content.approval != null) {
-                            val approval = state.content.approval
-                            ApprovalBubbleCard(
-                                title = approval.title,
-                                detail = approval.detail,
-                                allowAlways = approval.allowAlways,
-                                onApprove = onApprove,
-                            )
-                        } else if (state.content.micDenied) {
-                            AssistantBubbleSurface {
-                                BasicText(
-                                    text = stringResource(R.string.digital_assistant_mic_denied),
-                                    style = TextStyle(fontSize = 11.5.sp, lineHeight = 15.5.sp, color = AssistantSecondaryColor),
-                                )
-                            }
-                        }
-                    }
-                } else if (last == null && !hasStatus && content.body.isBlank()) {
-                    if (!state.showsThinking && !content.agentUnavailable && content.agentError == null) {
-                        CompactEmptyStage(onQuickSend = onSubmitInput)
-                    }
-                } else {
-                    AssistantHistoryList(
-                        history = history,
-                        runtime = runtime,
-                        onOpenFullDeck = onOpenFullDeck,
-                        onOpenSettings = onOpenSettings,
-                        onSelection = { onImpulse(resultKey, true) },
-                        modifier = listModifier,
-                        footer = if (!hasStatus && last != null) null else ({
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (controls) {
-                                    AssistantVirtualScreens(runtime.deviceControl)
-                                }
-                                if (state.content.planSteps.isNotEmpty()) {
-                                    DeckWorkflowStepperCard(
-                                        steps = state.content.planSteps,
-                                        running = state.content.planRunning,
-                                        expanded = planExpanded,
-                                        onToggle = { planExpanded = !planExpanded },
-                                    )
-                                }
-                                state.content.activeToolStep?.let { step ->
-                                    CompactToolStepCard(
-                                        step = step,
-                                        open = toolExpanded,
-                                        onToggle = { toolExpanded = !toolExpanded },
-                                    )
-                                }
-                                if (last == null && content.body.isNotBlank()) {
-                                    AssistantBubbleSurface {
-                                        MarkdownContent(content.body)
-                                    }
-                                }
-                                if (state.content.choices.isNotEmpty()) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        state.content.choices.forEach { choice ->
-                                            ActionPillButton(
-                                                label = choice.label,
-                                                tone = if (choice.primary) PillTone.Accent else PillTone.Neutral,
-                                                onClick = { onChoiceSelected(choice.id) },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }),
-                    )
-                }
-
-                if (!isBusy && content.approval == null &&
-                    (content.agentUnavailable || content.agentError != null)
+                if (last == null && !state.showsThinking && content.activeToolStep == null &&
+                    content.approval == null && !content.agentUnavailable && content.agentError == null &&
+                    !content.micDenied && content.body.isBlank() && content.deviceControlBanner?.active != true
                 ) {
-                    AssistantBubbleSurface {
-                        BasicText(
-                            text = content.agentError?.let { failureText(it) } ?: stringResource(R.string.digital_assistant_no_agent),
-                            style = TextStyle(fontSize = 13.sp, lineHeight = 17.sp, color = AssistantErrColor),
-                            modifier = Modifier.heightIn(max = 86.dp).verticalScroll(rememberScrollState()),
-                        )
-                    }
+                    CompactEmptyStage(onQuickSend = onSubmitInput)
+                } else {
+                    AssistantConversation(
+                        history, runtime, state, onOpenFullDeck, onOpenSettings, onChoiceSelected, onApprove,
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 24.dp),
+                        onSelection = { onImpulse(resultKey, true) },
+                        controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens) },
+                    )
                 }
                 if (state.content.queuedPrompts.isNotEmpty()) {
                     PromptQueueStrip(
                         items = state.content.queuedPrompts,
                         paused = state.content.queuePaused,
                         onRemove = onRemoveQueued,
-                        onEdit = {},
+                        onEdit = null,
                         onSendNow = onSendQueuedNow,
                         onResume = onResumeQueue,
                     )
@@ -675,7 +566,6 @@ internal fun BottomBlackSpaceContent(
             }
 
             Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
-                ThinkingIndicator(state.showsThinking)
                 CompactPromptComposerRow(
                     host = runtime.deviceControl,
                     state = state,
@@ -702,24 +592,14 @@ private fun CompactEmptyStage(onQuickSend: (String) -> Unit) {
     ) {
         BasicText(
             text = stringResource(R.string.deck_empty_title),
-            style = TextStyle(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AssistantUserBubbleFg,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            style = ChatStyle.title,
         )
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             listOf(q1, q2, q3).forEach { prompt ->
-                ActionPillButton(
-                    label = prompt,
-                    tone = PillTone.Neutral,
-                    onClick = { onQuickSend(prompt) },
-                )
+                ChatAction(prompt, { onQuickSend(prompt) }, MaterialTheme.colorScheme.onSurface, false)
             }
         }
     }
@@ -731,16 +611,7 @@ internal fun AssistantBubbleSurface(
     shape: RoundedCornerShape = DeckBubbleShape.shape(isUser = false, connectTop = false, connectBottom = false),
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        shape = shape,
-        color = AssistantCardFill,
-        border = BorderStroke(1.dp, AssistantBorder),
-        modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(IntrinsicSize.Max),
-    ) {
-        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-            content()
-        }
-    }
+    ChatCard(shape, if (fillWidth) Modifier.fillMaxWidth() else Modifier, content = content)
 }
 
 @Composable
@@ -759,40 +630,57 @@ internal fun PetrBadge(modifier: Modifier) {
 }
 
 @Composable
-private fun ThinkingIndicator(visible: Boolean) {
-    val duration = if (LocalReduceMotion.current) 0 else 140
-    AnimatedVisibility(
-        visible = visible,
-        enter = expandVertically(tween(duration), Alignment.Bottom) + fadeIn(tween(duration)),
-        exit = shrinkVertically(tween(duration), Alignment.Bottom) + fadeOut(tween(duration)),
-    ) {
-        Box(Modifier.padding(bottom = 5.dp)) { CompactThinkingPill() }
+private fun AssistantConversation(
+    history: AssistantHistory,
+    runtime: Runtime,
+    state: AssistantOverlayState,
+    onOpenFullDeck: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onChoiceSelected: (String) -> Unit,
+    onApprove: (Boolean, Boolean) -> Unit,
+    modifier: Modifier,
+    pocket: Boolean = false,
+    onSelection: () -> Unit = {},
+    controls: @Composable () -> Unit,
+) {
+    val content = state.content
+    val approval = content.approval
+    val empty = history.entries.isEmpty()
+    val hasControls = content.deviceControlBanner?.active == true && approval == null
+    val failure = when {
+        approval != null -> null
+        content.agentError != null -> failureText(content.agentError)
+        content.agentUnavailable -> stringResource(R.string.digital_assistant_no_agent)
+        empty && content.micDenied -> stringResource(R.string.digital_assistant_mic_denied)
+        else -> null
     }
-}
-
-@Composable
-private fun CompactThinkingPill() {
-    Row(
-        modifier = Modifier
-            .clip(DeckBubbleShape.shape(false, false, false))
-            .background(AssistantCardFill)
-            .border(1.dp, AssistantBorder, DeckBubbleShape.shape(false, false, false))
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        AgentTypingMatrix()
-        BasicText(
-            text = stringResource(R.string.mascot_act_thinking),
-            style = Mono.copy(
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AssistantUserBubbleFg,
-            ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    val step = content.activeToolStep?.takeIf { it.running || it.error }
+    val fallback = empty && content.body.isNotBlank()
+    val hasCard = approval != null || failure != null || step != null || state.showsThinking || fallback
+    var expanded by remember(history, history.entries.lastOrNull()?.key, step?.summary) { mutableStateOf(false) }
+    AssistantHistoryList(
+        history, runtime, onOpenFullDeck, onOpenSettings, modifier, pocket, onSelection,
+        footerIsCard = hasCard,
+        requestId = approval?.id,
+        footer = if (!hasCard && !hasControls) null else ({ shape ->
+            Column(verticalArrangement = Arrangement.spacedBy(ChatStyle.gap)) {
+                when {
+                    approval != null -> androidx.compose.runtime.key(approval.id) {
+                        ApprovalBubbleCard(approval, content.choices, onChoiceSelected, onApprove, shape)
+                    }
+                    failure != null -> ChatCard(shape, border = AssistantErrColor.copy(alpha = .4f)) {
+                        BasicText(failure, style = ChatStyle.body.copy(color = AssistantErrColor))
+                    }
+                    step != null -> CompactToolStepCard(step, expanded, { expanded = !expanded }, shape)
+                    state.showsThinking -> DeckTurnHeaderPill(
+                        shape = shape, mode = DeckTurnHeaderMode.Thinking, expanded = false, onToggle = null,
+                    )
+                    fallback -> AssistantBubbleSurface(!pocket, shape) { MarkdownContent(content.body) }
+                }
+                if (hasControls) controls()
+            }
+        }),
+    )
 }
 
 @Composable
@@ -800,41 +688,38 @@ private fun CompactToolStepCard(
     step: AssistantToolStepSummary,
     open: Boolean,
     onToggle: () -> Unit,
+    shape: RoundedCornerShape,
 ) {
+    val reduced = LocalReduceMotion.current
     val statusColor = when {
         step.error -> AssistantErrColor
-        step.running -> AssistantGoldColor
-        else -> AssistantOkColor
+        step.running -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusRes = when {
         step.error -> R.string.deck_tool_failed
         step.running -> R.string.deck_tool_running
         else -> R.string.deck_tool_done
     }
-    val shape = remember { RoundedCornerShape(14.dp) }
-    val cardBg by animateColorAsState(
-        targetValue = if (open) Color(0xFF1A1C22) else Color(0xFF14161B),
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
-        label = "toolCardBg",
-    )
+    val cardBg = AssistantCardFill
     val cardBorder by animateColorAsState(
         targetValue = when {
             step.error -> AssistantErrColor.copy(alpha = 0.52f)
             open -> Palette.accent.copy(alpha = 0.48f)
             else -> AssistantBorder
         },
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        animationSpec = tween(if (reduced) 0 else 180, easing = FastOutSlowInEasing),
         label = "toolCardBorder",
     )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .animateContentSize(spring(dampingRatio = 0.82f, stiffness = 460f))
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(cardBg)
             .border(1.dp, cardBorder, shape)
             .clickable(onClick = onToggle)
-            .padding(horizontal = 9.dp, vertical = 7.dp),
+            .padding(ChatStyle.padding),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
@@ -842,10 +727,10 @@ private fun CompactToolStepCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            StatusDot(statusColor, sizeDp = 5.5f, pulsing = step.running)
+            if (step.running) StatusDot(statusColor, sizeDp = 5.5f, pulsing = !reduced)
             BasicText(
                 text = stringResource(step.verbRes),
-                style = MonoCode.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Palette.accent),
+                style = ChatStyle.caption.copy(color = statusColor, fontWeight = FontWeight.SemiBold),
                 maxLines = 1,
             )
             Box(
@@ -865,22 +750,20 @@ private fun CompactToolStepCard(
         }
         BasicText(
             text = step.summary,
-            style = TextStyle(fontSize = 11.sp, lineHeight = 14.5.sp, color = Color(0xE8FFFFFF)),
-            maxLines = if (open) 5 else 2,
+            style = MonoCode.copy(fontSize = 12.sp, lineHeight = 17.sp, color = AssistantUserBubbleFg),
+            maxLines = if (open) Int.MAX_VALUE else 2,
             overflow = TextOverflow.Ellipsis,
         )
         AnimatedVisibility(
             visible = open && step.output.isNotBlank(),
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut(),
+            enter = if (reduced) androidx.compose.animation.EnterTransition.None else expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+            exit = if (reduced) androidx.compose.animation.ExitTransition.None else shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(AssistantBorder))
                 BasicText(
                     text = step.output,
-                    style = TextStyle(fontSize = 10.sp, lineHeight = 13.5.sp, color = AssistantSecondaryColor),
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MonoCode.copy(fontSize = 12.sp, lineHeight = 17.sp, color = AssistantSecondaryColor),
                 )
             }
         }
@@ -890,62 +773,20 @@ private fun CompactToolStepCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ApprovalBubbleCard(
-    title: String,
-    detail: String,
-    allowAlways: Boolean,
-    onApprove: (allow: Boolean, always: Boolean) -> Unit,
+    approval: dev.omalauncher.digitalassistant.state.AssistantApprovalPrompt,
+    choices: List<dev.omalauncher.digitalassistant.state.AssistantChoice>,
+    onChoiceSelected: (String) -> Unit,
+    onApprove: (Boolean, Boolean) -> Unit,
+    shape: RoundedCornerShape,
 ) {
-    val shape = remember { RoundedCornerShape(14.dp) }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Color(0xFF1D1416))
-            .border(1.dp, AssistantErrColor.copy(alpha = 0.55f), shape)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        BasicText(
-            text = title,
-            style = TextStyle(
-                fontSize = 11.5.sp,
-                lineHeight = 15.sp,
-                fontWeight = FontWeight.Medium,
-                color = AssistantUserBubbleFg,
-            ),
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
+    if (approval.isQuestion) {
+        AgentQuestionBubble(
+            title = approval.title, choices = choices.map { it.label }, shape = shape,
+            inlineAnswer = false,
+            onAnswer = { answer -> if (answer != null) onChoiceSelected(answer) else onApprove(false, false) },
         )
-        if (detail.isNotBlank() && detail != title) {
-            BasicText(
-                text = detail,
-                style = TextStyle(fontSize = 10.5.sp, lineHeight = 14.sp, color = AssistantSecondaryColor),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            ActionPillButton(
-                label = stringResource(R.string.deck_allow),
-                tone = PillTone.Allow,
-                onClick = { onApprove(true, false) },
-            )
-            if (allowAlways) {
-                ActionPillButton(
-                    label = stringResource(R.string.deck_always),
-                    tone = PillTone.Always,
-                    onClick = { onApprove(true, true) },
-                )
-            }
-            ActionPillButton(
-                label = stringResource(R.string.deck_deny),
-                tone = PillTone.Deny,
-                onClick = { onApprove(false, false) },
-            )
-        }
+    } else {
+        AgentApprovalBubble(approval.title, approval.detail, shape, approval.allowAlways, onApprove)
     }
 }
 
@@ -1139,50 +980,6 @@ private fun CompactPromptComposerRow(
                 }
             }
         }
-    }
-}
-
-private enum class PillTone { Allow, Always, Deny, Accent, Neutral }
-
-@Composable
-private fun ActionPillButton(
-    label: String,
-    tone: PillTone,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f),
-        label = "assistantPillScale",
-    )
-    val accent = Palette.accent
-    val (bg, border, fg) = when (tone) {
-        PillTone.Allow -> Triple(AssistantOkColor.copy(alpha = 0.16f), AssistantOkColor.copy(alpha = 0.45f), AssistantOkColor)
-        PillTone.Always -> Triple(AssistantGoldColor.copy(alpha = 0.15f), AssistantGoldColor.copy(alpha = 0.42f), AssistantGoldColor)
-        PillTone.Deny -> Triple(AssistantErrColor.copy(alpha = 0.16f), AssistantErrColor.copy(alpha = 0.44f), AssistantErrColor)
-        PillTone.Accent -> Triple(accent.copy(alpha = 0.18f), accent.copy(alpha = 0.48f), accent)
-        PillTone.Neutral -> Triple(AssistantHeaderPillFill, AssistantBorder, AssistantUserBubbleFg)
-    }
-    Box(
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .background(bg)
-            .border(1.dp, border, CircleShape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 4.dp),
-    ) {
-        BasicText(
-            text = label,
-            style = MonoCode.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = fg),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

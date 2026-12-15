@@ -8,6 +8,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.util.lerp
+import dev.omalauncher.digitalassistant.physics.PointF2
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -334,7 +336,7 @@ object GooseFacePainter {
         val sinR = sin(rotRad)
 
         val bottom = inBlackBg && root.wall == PerimeterWall.Bottom && !compact
-        val neckSamples = if (coilJoin != null) emptyList() else if (!inBlackBg) {
+        val neckSamples = if (!inBlackBg) {
             val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(
                 root = root,
                 headX = hx,
@@ -372,6 +374,14 @@ object GooseFacePainter {
                 eMidX = choreo.midDx,
                 eMidY = choreo.midDy,
             )
+            if (coilJoin != null) {
+                val start = hy + cell
+                for (i in cp.indices) {
+                    val x = if (i < 2) coilJoin.x else hx
+                    val y = lerp(coilJoin.y, start, i / 3f)
+                    cp[i] = PointF2(lerp(cp[i].x, x, coilArrival), lerp(cp[i].y, y, coilArrival))
+                }
+            }
             GooseLiquidGeometry.sampleCubicNeckFromHead(
                 p0 = cp[0],
                 p1 = cp[1],
@@ -385,19 +395,6 @@ object GooseFacePainter {
             )
         }
 
-        if (coilJoin != null) {
-            val pitch = 3.84f * density
-            val start = hy + cell
-            val rows = ((coilJoin.y - start) / pitch).roundToInt().coerceAtLeast(1)
-            for (row in 0 until rows) {
-                val f = row.toFloat() / rows
-                val x = hx + (coilJoin.x - hx) * f * f * (3f - 2f * f)
-                for (lane in 0..3) {
-                    drawCircle(if (lane == 0) Color(0xffa6a6b0) else Color.White, pitch * .44f,
-                        Offset(x + (lane - 1.5f) * pitch, start + (coilJoin.y - start) * f))
-                }
-            }
-        }
         val jump = camera?.jump
         if (!inBlackBg) {
             if (jump != null) {

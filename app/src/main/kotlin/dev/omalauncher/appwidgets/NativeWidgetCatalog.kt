@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Process
 import android.os.UserManager
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.graphics.drawable.toBitmap
@@ -53,6 +54,8 @@ class NativeWidgetCatalog(private val context: Context) {
     var loaded by mutableStateOf(false)
         private set
     private var generation = 0
+    internal var revision by mutableIntStateOf(0)
+        private set
 
     suspend fun refresh() {
         val requested = ++generation
@@ -94,6 +97,7 @@ class NativeWidgetCatalog(private val context: Context) {
         infos = discovered.associate { it.first.key to it.second }
         providers = discovered.map { it.first }
         loaded = true
+        revision = requested
     }
 
     fun find(component: String, profile: Long) = providers.firstOrNull { it.component == component && it.profile == profile }

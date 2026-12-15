@@ -207,7 +207,6 @@
     <string name="deck_effort_high">高</string>
     <string name="deck_effort_max">最高</string>
     <string name="goose_snap_word">✨ 啪!</string>
-    <string name="goose_snap_quote">🫰 啪 — 尘埃重聚回 2D！</string>
     <string name="deck_approval_mode">审批模式</string>
     <string name="deck_approval_auto">自动</string>
     <string name="deck_approval_safe">仅改写询问</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">分享</string>
     <string name="deck_plan_title">计划</string>
     <string name="deck_plan_done">计划已完成</string>
+    <string name="deck_add_media">添加媒体</string>
+    <string name="deck_clear_text">清空文本</string>
     <string name="deck_attach_title">添加附件</string>
     <string name="deck_attach_gallery">相册</string>
     <string name="deck_attach_camera">相机</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">复制 OpenUI</string>
     <string name="deck_openui_clear">清除</string>
     <string name="deck_openui_expand">展开</string>
+    <string name="deck_deny_reason">拒绝原因（可选）</string>
+    <string name="deck_file_unavailable">无法打开文件</string>
 </resources>

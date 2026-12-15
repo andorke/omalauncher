@@ -206,8 +206,7 @@
     <string name="deck_effort_medium">Сред</string>
     <string name="deck_effort_high">Выс</string>
     <string name="deck_effort_max">Макс</string>
-    <string name="goose_snap_word">✨ ЩЕЛК!</string>
-    <string name="goose_snap_quote">🫰 «Щёлк — собираю 2D из пыли!»</string>
+    <string name="goose_snap_word">ХУЯК!</string>
     <string name="deck_approval_mode">Режим апрува</string>
     <string name="deck_approval_auto">Авто</string>
     <string name="deck_approval_safe">Опасные</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Поделиться</string>
     <string name="deck_plan_title">План</string>
     <string name="deck_plan_done">План выполнен</string>
+    <string name="deck_add_media">Добавить медиа</string>
+    <string name="deck_clear_text">Очистить текст</string>
     <string name="deck_attach_title">Прикрепить</string>
     <string name="deck_attach_gallery">Галерея</string>
     <string name="deck_attach_camera">Камера</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">Копировать OpenUI</string>
     <string name="deck_openui_clear">Очистить</string>
     <string name="deck_openui_expand">Раскрыть</string>
+    <string name="deck_deny_reason">Причина отказа (по желанию)</string>
+    <string name="deck_file_unavailable">Не удалось открыть файл</string>
 </resources>

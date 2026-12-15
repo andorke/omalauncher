@@ -22,22 +22,22 @@ class DigitalAssistantStateTest {
         controller.onSystemActivate()
         controller.updateInputText("черновик")
         val listening = controller.state.value
-        controller.onVirtualScreensStarted()
+        controller.onScreensStarted()
         assertEquals(listening, controller.state.value)
         controller.requestTextInput(true)
         val composing = controller.state.value
-        controller.onVirtualScreensStarted()
+        controller.onScreensStarted()
         assertEquals(composing, controller.state.value)
         controller.requestTextInput(false)
         controller.setMode(PresentationMode.Working)
         val before = controller.state.value
-        controller.onVirtualScreensStarted()
-        controller.onVirtualScreensStarted()
+        controller.onScreensStarted()
+        controller.onScreensStarted()
         controller.onScreensFinished()
         assertEquals(before.copy(dock = DockEdge.Left), controller.state.value)
         controller.onSessionHidden()
         assertEquals(DockEdge.Bottom, controller.state.value.dock)
-        controller.onVirtualScreensStarted()
+        controller.onScreensStarted()
         assertFalse(controller.isOverlayActive)
     }
 
@@ -61,10 +61,12 @@ class DigitalAssistantStateTest {
         controller.onSystemActivate(ActivationTrigger.LauncherScreens)
         val first = controller.state.value
         assertTrue(first.visible)
-        assertTrue(first.sideMinimized)
+        assertFalse(first.sideMinimized)
+        assertTrue(first.screenCoilsOpen)
+        assertTrue(first.showsSidePocket)
         assertEquals(DockEdge.Left, first.dock)
         assertEquals(.62f, first.dockYFraction)
-        assertEquals(PresentationMode.Idle, first.presentationMode)
+        assertEquals(PresentationMode.Dialog, first.presentationMode)
         assertFalse(first.inputRequested)
         assertFalse(first.content.micDenied)
         assertEquals(DockEdge.Bottom, store.load().lastDock)
@@ -76,6 +78,34 @@ class DigitalAssistantStateTest {
         controller.onSystemActivate()
         assertEquals(DockEdge.Bottom, controller.state.value.dock)
         assertEquals("draft", controller.state.value.inputText)
+    }
+
+    @Test fun openingScreensIsImmediateAndOutsideTouchKeepsThemMinimized() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "coils.json")))
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        controller.setMode(PresentationMode.Idle)
+        assertTrue(controller.state.value.showsSidePocket && controller.state.value.screenCoilsOpen)
+        controller.onOutsideTouch()
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        assertTrue(controller.state.value.sideMinimized)
+        assertFalse(controller.state.value.screenCoilsOpen)
+        controller.onScreensFinished()
+        assertTrue(controller.state.value.dismissRequested)
+    }
+
+    @Test fun invokingDuringTypingKeepsTheSamePocketAndKeyboard() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "typing.json")))
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        controller.openSidePocket()
+        controller.requestTextInput(true)
+        controller.updateInputText("draft")
+        val typing = controller.state.value
+        controller.onSystemActivate()
+        controller.onScreensFinished()
+        assertTrue(controller.state.value.inputRequested)
+        assertEquals(typing.inputText, controller.state.value.inputText)
+        assertEquals(typing.dock, controller.state.value.dock)
+        assertFalse(controller.state.value.dismissRequested)
     }
 
     @Test
@@ -414,5 +444,21 @@ class DigitalAssistantStateTest {
 
         controller.onDockChanged(DockEdge.Right, 0.45f)
         assertFalse(controller.state.value.showsBottomBlackSpace)
+    }
+
+    @Test fun closingTheListAndMinimizingTheSideChatHaveDifferentDestinations() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "pocket.json")))
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        controller.closeScreenCoils()
+        assertTrue(controller.state.value.showsSidePocket)
+        assertFalse(controller.state.value.screenCoilsOpen)
+        controller.onOutsideTouch()
+        assertFalse(controller.state.value.showsSidePocket)
+        controller.onScreensStarted()
+        assertTrue(controller.state.value.screenCoilsOpen)
+        assertTrue(controller.state.value.showsSidePocket)
+        controller.onOutsideTouch()
+        assertFalse(controller.state.value.dismissRequested)
+        assertTrue(controller.state.value.sideMinimized)
     }
 }

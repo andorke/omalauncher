@@ -278,7 +278,8 @@ class Runtime(
         }
     val digitalAssistant: dev.omalauncher.digitalassistant.state.AssistantController by digitalAssistantLazy
 
-    val deckAttachments by lazy { dev.omalauncher.voice.DeckAttachmentStore(context, proot) }
+    internal fun deckAttachments(tab: dev.omalauncher.voice.AgentTab?): dev.omalauncher.voice.DeckAttachmentStore =
+        tab?.attachmentStore ?: dev.omalauncher.voice.DeckAttachmentStore(context, proot).also { tab?.attachmentStore = it }
 
     private val voiceSession =
         lazy {

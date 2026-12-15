@@ -207,7 +207,6 @@
     <string name="deck_effort_high">Cao</string>
     <string name="deck_effort_max">Tối đa</string>
     <string name="goose_snap_word">✨ TÁCH!</string>
-    <string name="goose_snap_quote">🫰 Tách — ghép 2D từ bụi vàng!</string>
     <string name="deck_approval_mode">Phê duyệt</string>
     <string name="deck_approval_auto">Tự động</string>
     <string name="deck_approval_safe">Chỉ sửa đổi</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Chia sẻ</string>
     <string name="deck_plan_title">Kế hoạch</string>
     <string name="deck_plan_done">Xong kế hoạch</string>
+    <string name="deck_add_media">Thêm nội dung đa phương tiện</string>
+    <string name="deck_clear_text">Xóa văn bản</string>
     <string name="deck_attach_title">Đính kèm</string>
     <string name="deck_attach_gallery">Thư viện</string>
     <string name="deck_attach_camera">Máy ảnh</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">Sao chép OpenUI</string>
     <string name="deck_openui_clear">Xóa</string>
     <string name="deck_openui_expand">Mở rộng</string>
+    <string name="deck_deny_reason">Lý do từ chối (không bắt buộc)</string>
+    <string name="deck_file_unavailable">Không thể mở tệp</string>
 </resources>

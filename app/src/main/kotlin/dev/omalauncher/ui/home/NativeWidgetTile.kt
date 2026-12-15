@@ -32,8 +32,10 @@ internal fun NativeWidgetTile(item: NativeWidgetItem, runtime: Runtime, state: L
     val host = runtime.nativeWidgets
     val label = item.record.label.ifEmpty { stringResource(R.string.native_widgets_title) }
     val fits = item.grid?.let { grid -> item.dimensions?.fits(Cell(0, 0, item.size.first, item.size.second), grid) } != false
-    val available = host.available(item.record)
-    if (!fits || !available) {
+    val bindings = host.bindings
+    if (fits && item.record !in bindings) return
+    val info = bindings[item.record]
+    if (!fits || info == null || runtime.androidApps.paused(item.record.profile)) {
         Column(
             modifier.combinedClickable(onClick = { state.pickNativeWidgets(runtime, replacing = item.key) }, onLongClick = { state.editing = item.key }).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
@@ -51,7 +53,7 @@ internal fun NativeWidgetTile(item: NativeWidgetItem, runtime: Runtime, state: L
         val height = maxHeight.value.toInt().coerceAtLeast(1)
         AndroidView(
             factory = { context ->
-                (host.view(context, item.record) ?: NativeWidgetView(context).apply { setAppWidget(item.record.id, null) }).also { touchView[0] = it }
+                host.view(context, item.record, info).also { touchView[0] = it }
             },
             modifier = Modifier.fillMaxSize().motionEventSpy { touchView[0]?.observeTouch(it) },
             update = { view ->

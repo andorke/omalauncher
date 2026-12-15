@@ -1,5 +1,8 @@
 package dev.omalauncher.ui.home
 
+import dev.omalauncher.voice.OpenUiBlockKey
+import dev.omalauncher.voice.AgentTab
+import dev.omalauncher.digitalassistant.ui.assistantHistory
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.runtime.AbstractApplier
@@ -535,6 +538,77 @@ class DeckFeedStabilityTest {
         assertEquals(DeckBubbleCorners(6f, 18f, 18f, 5f), DeckBubbleShape.corners(isUser = false, connectTop = true, connectBottom = false))
     }
 
+    @Test fun onlyTheCurrentStepInExpandedHistoryPulses() {
+        val proj = AgentChatProjection(clock = { 1_000L })
+        proj.onUserPrompt("files")
+        repeat(12) {
+            proj.onStep(Act(Act.Verb.Read, "file$it"), "read $it", sub = false, callId = "id$it")
+        }
+        val id = proj.state.messages.last().id
+        val projector = DeckFeedProjector()
+        fun steps(open: Boolean, all: Boolean = false) =
+            projector.project(
+                state = proj.state, tabBusy = true, hasPendingApprovalOrInput = false, cwd = "/root",
+                durationForMessage = { proj.messageDurationsMs[it] },
+                planForMessage = { proj.messagePlans[it] },
+                chronologyForMessage = { proj.messageChronology[it] },
+                isSystemNote = { false },
+                expandedToolGroups = mapOf(id to open), showAllToolGroups = mapOf(id to all),
+                expandedToolCards = emptyMap(), planExpandedOverrides = emptyMap(),
+            ).items.filterIsInstance<DeckFeedItem.ToolStep>()
+
+        assertTrue(steps(false).isEmpty())
+        val recent = steps(true)
+        assertSame(recent.last(), recent.single { it.active })
+        val all = steps(true, all = true)
+        assertTrue(steps(false).isEmpty())
+        assertEquals(recent.map { it.key }, steps(true).map { it.key })
+        assertEquals(all.map { it.key }, steps(true, all = true).map { it.key })
+        assertEquals(12, all.size)
+        assertEquals(recent.last().key, all.single { it.active }.key)
+        proj.onStepUpdate(callId = "id11", error = "cancelled", done = true)
+        assertTrue(steps(true).none { it.active })
+    }
+
+    @Test fun nextPromptCannotRestartThePreviousAnswerOrDuplicateThinking() {
+        val proj = AgentChatProjection(clock = { 1_000L })
+        proj.onUserPrompt("first")
+        proj.onText("done")
+        proj.onDone(error = null, cancelled = false)
+        proj.onUserPrompt("next")
+        val projector = DeckFeedProjector()
+        val emptyMap = emptyMap<String, Boolean>()
+        fun projectNow(includeReply: Boolean = true): List<DeckFeedItem> =
+            projector.project(
+                state = if (includeReply) proj.state else proj.state.copy(messages = proj.state.messages.dropLast(1)),
+                tabBusy = true,
+                hasPendingApprovalOrInput = false,
+                cwd = "/root",
+                durationForMessage = { proj.messageDurationsMs[it] },
+                planForMessage = { proj.messagePlans[it] },
+                chronologyForMessage = { proj.messageChronology[it] },
+                isSystemNote = { proj.systemNoteMessageIds[it] == true },
+                expandedToolGroups = emptyMap,
+                showAllToolGroups = emptyMap,
+                expandedToolCards = emptyMap,
+                planExpandedOverrides = emptyMap,
+            ).items
+
+        val pending = projectNow(includeReply = false)
+        assertSame(DeckFeedItem.TrailingThinking, pending.last())
+        assertFalse(pending.any { it is DeckFeedItem.TurnHeader && it.mode == DeckTurnHeaderMode.Thinking })
+        assertEquals(1, projectNow().count { it is DeckFeedItem.TurnHeader && it.mode == DeckTurnHeaderMode.Thinking })
+        proj.onText("answer")
+        val response = projectNow()
+        assertFalse(response.contains(DeckFeedItem.TrailingThinking))
+        assertTrue(response.filterIsInstance<DeckFeedItem.AssistantBubble>().last().connectTop)
+        proj.onQuestion(dev.omalauncher.voice.VoiceSession.Approval("q", Act(Act.Verb.Tool), "Which?", "", "", "", listOf("A", "B")))
+        val question = projectNow()
+        assertTrue(question.last() is DeckFeedItem.InputPrompt)
+        assertFalse(question.any { it is DeckFeedItem.TurnHeader && it.mode == DeckTurnHeaderMode.Thinking })
+        assertTrue(question.filterIsInstance<DeckFeedItem.AssistantBubble>().last().connectBottom)
+    }
+
     @Test fun feedProjectorLinksConsecutiveSameSenderBubblesAndPreservesIdentity() {
         val proj = AgentChatProjection(clock = { 1_000L })
         proj.onUserPrompt("First user line")
@@ -615,7 +689,7 @@ class DeckFeedStabilityTest {
 
         val projector = DeckFeedProjector()
         val emptyMap = emptyMap<String, Boolean>()
-        fun projectNow(): DeckFeedSnapshot =
+        fun projectNow(pinned: OpenUiBlockKey? = null): DeckFeedSnapshot =
             projector.project(
                 state = proj.state,
                 tabBusy = false,
@@ -629,6 +703,7 @@ class DeckFeedStabilityTest {
                 showAllToolGroups = emptyMap,
                 expandedToolCards = emptyMap,
                 planExpandedOverrides = emptyMap,
+                pinned = pinned,
             )
 
         val snap = projectNow()
@@ -677,5 +752,40 @@ class DeckFeedStabilityTest {
         for (i in snap.items.indices) {
             assertSame("OpenUI linked item at $i should keep identity", snap.items[i], second.items[i])
         }
+
+        val mixed = projectNow(OpenUiBlockKey(mixedOpenUi.message.id, mixedOpenUi.blockIndex))
+        assertEquals(mixedOpenUi.key, mixed.fixed?.key)
+        assertFalse(mixed.items.any { it.key == mixedOpenUi.key })
+        assertTrue(mixed.items.filterIsInstance<DeckFeedItem.AssistantBubble>().first().connectBottom)
+        val pure = projectNow(OpenUiBlockKey(pureOpenUi.message.id, pureOpenUi.blockIndex))
+        assertFalse(pure.items.filterIsInstance<DeckFeedItem.UserTurn>().last().connectBottom)
+        assertEquals(snap.items.map { it.key }, projectNow().items.map { it.key })
+    }
+
+    @Test fun assistantGroupsOnlyVisiblePartsAndRespectsSystemNotes() {
+        val tab = AgentTab("ag", "Agent", "test", "/root")
+        val chat = tab.chat
+        chat.onUserPrompt("files")
+        chat.onText("hello")
+        repeat(5) { chat.onImage("/tmp/$it.png", "/root/$it.png") }
+        chat.onDone(null, false)
+        chat.onNote("new context")
+        chat.onUserPrompt("next")
+        chat.onText("result")
+        chat.onFailed("offline")
+        val items = DeckFeedProjector().assistantHistory(tab)
+        val first = items.filterIsInstance<DeckFeedItem.AssistantBubble>().first()
+        assertEquals(5, first.renderBlocks.filterIsInstance<DeckRenderBlock.Images>().single().items.size)
+        assertFalse(first.connectBottom)
+        val note = items.indexOfFirst { it is DeckFeedItem.SystemNote }
+        assertTrue(note > 0)
+        assertTrue(items.startsGroup(note))
+        assertTrue(items.startsGroup(note + 1))
+        assertTrue(items.startsGroup(items.lastIndex))
+        assertFalse(items.filterIsInstance<DeckFeedItem.AssistantBubble>().last().connectBottom)
+        val parts = BubbleParts(false, false, false, 3)
+        assertEquals(DeckBubbleShape.shape(false, false, true), parts.nextShape())
+        assertEquals(DeckBubbleShape.shape(false, true, true), parts.nextShape())
+        assertEquals(DeckBubbleShape.shape(false, true, false), parts.nextShape())
     }
 }

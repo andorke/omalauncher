@@ -94,6 +94,11 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -102,11 +107,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.PopupPositionProvider
 import androidx.core.content.FileProvider
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
@@ -121,9 +121,7 @@ import java.io.File
 import androidx.compose.foundation.gestures.detectTapGestures
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.theme.LocalDotField
-import dev.omalauncher.ui.ChoicePopup
 import dev.omalauncher.ui.EdgeGap
-import dev.omalauncher.ui.Glyph
 import dev.omalauncher.ui.HomeGap
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LocalNothingSurfaceColors
@@ -135,7 +133,6 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.NothingTokens
 import dev.omalauncher.ui.Palette
-import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.keyActivated
 import dev.omalauncher.ui.settings.SettingsPage
@@ -198,41 +195,48 @@ internal fun PromptBar(
     val dotField = LocalDotField.current
     val hostView = LocalView.current
     val attachScope = rememberCoroutineScope()
-    val attachStore = runtime.deckAttachments
-    var attachSheetOpen by remember { mutableStateOf(false) }
+    val panelShown = state.drawerBarActive
+    val deckDirect = state.agentDeckActive && !panelShown
+    val draftOwner = runtime.agentHub.activeTab.takeIf { deckDirect }
+    val attachStore = if (draftOwner == null) remember(runtime) { runtime.deckAttachments(null) } else runtime.deckAttachments(draftOwner)
+    var attachSheetOpen by remember(attachStore) { mutableStateOf(false) }
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingImport by remember { mutableStateOf<dev.omalauncher.voice.AgentTab?>(null) }
+    var pendingStore by remember { mutableStateOf<dev.omalauncher.voice.DeckAttachmentStore?>(null) }
+    fun beginImport() {
+        pendingImport = draftOwner
+        pendingStore = attachStore
+    }
+    fun importMedia(uris: List<android.net.Uri>, photo: File? = null) {
+        val tab = pendingImport
+        val target = pendingStore
+        pendingImport = null
+        pendingStore = null
+        if (tab == null || target == null || target.discarded || tab.attachmentStore !== target) {
+            photo?.delete()
+            return
+        }
+        attachScope.launch {
+            var added = photo?.let { target.importCameraFile(it) } == true
+            for (uri in uris) {
+                if (target.discarded) break
+                if (target.importUri(uri)) added = true
+            }
+            if (added && !target.discarded) tab.gooseActions.tryEmit(GooseAction.Attachment)
+        }
+    }
     val galleryPicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
-            val tab = runtime.agentHub.activeTab
-            attachScope.launch {
-                var added = false
-                for (uri in uris) if (attachStore.importUri(uri)) added = true
-                if (added) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
-            }
-        }
+        rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { importMedia(it) }
     val filePicker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-            val tab = runtime.agentHub.activeTab
-            attachScope.launch {
-                var added = false
-                for (uri in uris) if (attachStore.importUri(uri)) added = true
-                if (added) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
-            }
-        }
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { importMedia(it) }
     val cameraLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
             val file = pendingCameraFile
             pendingCameraFile = null
-            if (saved && file != null) {
-                val tab = runtime.agentHub.activeTab
-                attachScope.launch {
-                    if (attachStore.importCameraFile(file)) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
-                }
-            } else {
-                file?.delete()
-            }
+            if (!saved) file?.delete()
+            importMedia(emptyList(), file.takeIf { saved })
         }
-    LaunchedEffect(attachStore.lastError) {
+    LaunchedEffect(attachStore, attachStore.lastError) {
         if (attachStore.lastError != null) {
             delay(2_600L)
             attachStore.lastError = null
@@ -240,9 +244,6 @@ internal fun PromptBar(
     }
     var focused by remember { mutableStateOf(false) }
     var drawerOwnsInput by remember { mutableStateOf(false) }
-    val panelShown = state.drawerBarActive
-    val deckDirect = state.agentDeckActive && !panelShown
-    val draftOwner = runtime.agentHub.activeTab.takeIf { deckDirect }
     fun promptText() = draftOwner?.draft ?: state.query
     fun updatePrompt(value: String) {
         if (draftOwner == null) state.query = value else draftOwner.draft = value
@@ -283,7 +284,8 @@ internal fun PromptBar(
                 state.show(SettingsPage.Agents)
                 return
             }
-            val stagedAttachments = attachStore.items.toList()
+            if (draftOwner != null && (activeTab !== draftOwner || attachStore.discarded)) return
+            val stagedAttachments = if (draftOwner != null) attachStore.items.toList() else emptyList()
             val willQueue = activeTab.modelChange != null || activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.isNotEmpty() && !activeTab.queuePaused)
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
@@ -351,7 +353,12 @@ internal fun PromptBar(
             attachStore.lastError = AttachmentErrorKind.Failed
             return
         }
-        runCatching { cameraLauncher.launch(uri) }.onFailure {
+        runCatching {
+            beginImport()
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            pendingImport = null
+            pendingStore = null
             f.delete()
             pendingCameraFile = null
             attachStore.lastError = AttachmentErrorKind.Failed
@@ -362,6 +369,7 @@ internal fun PromptBar(
         attachSheetOpen = false
         attachScope.launch {
             delay(220L)
+            if (draftOwner == null || draftOwner !== runtime.agentHub.activeTab || attachStore.discarded) return@launch
             val root = hostView.rootView
             val w = root.width
             val h = root.height
@@ -377,9 +385,11 @@ internal fun PromptBar(
                     out
                 }.getOrNull()
             if (bmp != null) {
-                val tab = runtime.agentHub.activeTab
-                if (attachStore.importBitmap(bmp, "screen")) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
-                bmp.recycle()
+                try {
+                    if (attachStore.importBitmap(bmp, "screen")) draftOwner.gooseActions.tryEmit(GooseAction.Attachment)
+                } finally {
+                    bmp.recycle()
+                }
             } else {
                 attachStore.lastError = AttachmentErrorKind.Failed
             }
@@ -437,16 +447,12 @@ internal fun PromptBar(
 
     fun drawerKey(key: String) = drawer()?.key(key) == true
 
-    var agentsOpen by remember { mutableStateOf(false) }
-
-    fun manageAgents() = if (linux) state.show(SettingsPage.Agents) else offerLinux()
-
     var sendWhenDone by remember { mutableStateOf(false) }
 
     fun listen(hold: Boolean) {
         focusManager.clearFocus()
         keyboard?.hide()
-        sendWhenDone = hold
+        sendWhenDone = false
         val typed = promptText()
         val tab = runtime.agentHub.activeTab
         val target = tab?.let { dev.omalauncher.voice.VoiceSession.AssistantTarget(it) }
@@ -454,15 +460,21 @@ internal fun PromptBar(
         val edge = speech.edgeAvailable
         val guarded = EdgePrefs.enabled(context, "guard") || dev.omalauncher.voice.AssistantVoice.options(context).checks(dev.omalauncher.voice.VoiceSource.Home)
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        speech.start(hold, command = hold) { heard ->
+        speech.start(hold = true, command = hold || guarded) { heard ->
             val full = listOf(typed, heard).filter { it.isNotBlank() }.joinToString(" ") { it.trim() }
-            if (tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false || promptText() != typed) return@start
-            if (!sendWhenDone || heard.isEmpty()) return@start updatePrompt(full)
+            if (tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false || promptText() != typed) {
+                if (tab != null && target?.sameConversation() == true && tab.draft == typed && deckDirect &&
+                    context.voiceUnlocked() && dev.omalauncher.voice.AssistantVoice.options(context) == speech.startedWith
+                ) tab.draft = full
+                return@start
+            }
+            if (!sendWhenDone || heard.isEmpty() || speech.error != null || speech.needsReview) return@start updatePrompt(full)
             val current = speech.startedWith
             val allowed = {
                 context.voiceUnlocked() && current == dev.omalauncher.voice.AssistantVoice.options(context) &&
                     tab === runtime.agentHub.activeTab && target?.isCurrent(runtime.agentHub) != false
             }
+            if (!allowed()) return@start
             if (edge && standalone && attachStore.items.isEmpty() && runtime.routeVoice(context, attachScope, heard, allowed)) return@start
             if (guarded && (!deckDirect || !linux || tab?.approvals?.isNotEmpty() == true)) return@start updatePrompt(full)
             send(full, guarded = guarded, admission = allowed.takeIf { current.checks(dev.omalauncher.voice.VoiceSource.Home) })
@@ -528,13 +540,9 @@ internal fun PromptBar(
     BackHandler(enabled = speech.listening) { speech.cancel() }
 
     val listening = speech.listening
-    var frame by remember { mutableIntStateOf(0) }
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
     val deckSpeech = LocalDeckSpeech.current
-    LaunchedEffect(frame, panelShown, gap, edge) {
-        if (frame > 0 && !panelShown) state.barHeight = frame + gap + edge
-    }
     Column(
         modifier
             .fillMaxWidth()
@@ -566,10 +574,46 @@ internal fun PromptBar(
             if (runtime.speaker.readout?.reply == true) runtime.voice.stopReading() else runtime.speaker.stop()
         }
         val nothing = LauncherStyle.isNothing
-        val activeAccent = if (nothing) LauncherStyle.signalColor else Palette.accent
+        val activeAccent = if (nothing) LocalNothingSurfaceColors.current.signal else Palette.accent
         val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
         val attachCount = if (deckDirect) attachStore.items.size else 0
         val hasSend = resolvePromptCanSend(text, attachCount, listening, enter)
+        val canAttach = draftOwner != null && deckAgent != null && linux
+        @Composable
+        fun LeadingAction() {
+            if (!listening) {
+                if (canAttach) {
+                    ComposerMediaButton(attachSheetOpen, attachCount > 0, activeAccent) {
+                        keyboard?.hide()
+                        if (ime.getBottom(density) <= 0) focusManager.clearFocus()
+                        attachSheetOpen = !attachSheetOpen
+                    }
+                } else {
+                    val apps = stringResource(R.string.home_prompt_hint_short)
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = apps, role = Role.Button) {
+                            if (panelShown) focus.requestFocus() else state.open()
+                        }.semantics { contentDescription = apps },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (panelShown) {
+                            Canvas(Modifier.size(20.dp)) {
+                                val u = size.width / 20
+                                drawCircle(activeAccent, 6f * u, Offset(8f * u, 8f * u), style = Stroke(1.8f * u))
+                                drawLine(activeAccent, Offset(12.5f * u, 12.5f * u), Offset(18f * u, 18f * u), 1.8f * u, StrokeCap.Round)
+                            }
+                        } else AppsGridGlyph(activeAccent)
+                    }
+                }
+            }
+            if (deckDirect) SpeechActionSlot(reading, stopReading) { Spacer(Modifier.width(0.dp)) }
+        }
+        @Composable
+        fun ClearAction() {
+            ComposerClearButton(text.isNotEmpty() && !listening, activeAccent) {
+                if (!speech.listening) updatePrompt("")
+            }
+        }
         val queueTab = if (deckDirect) runtime.agentHub.activeTab else null
         if (queueTab != null) {
             PromptQueueStrip(
@@ -604,9 +648,19 @@ internal fun PromptBar(
         val stopDeck: () -> Unit = {
             activeDeckTab?.let { runtime.agentHub.cancel(it.bin) }
         }
-        val latestSubmit by rememberUpdatedState { submit() }
+        val stopRecording: () -> Unit = {
+            sendWhenDone = false
+            speech.stop()
+        }
+        val latestSubmit by rememberUpdatedState {
+            if (!speech.listening) submit()
+            else if (!sendWhenDone && speech.text.isNotBlank()) {
+                sendWhenDone = true
+                speech.stop()
+            }
+        }
         val latestStopDeck by rememberUpdatedState(stopDeck)
-        val shown = if (listening) speech.text else text
+        val shown = if (listening) listOf(text, speech.text).filter(String::isNotBlank).joinToString(" ") else text
         val hint =
             when {
                 listening -> stringResource(R.string.prompt_listening)
@@ -651,7 +705,9 @@ internal fun PromptBar(
                     true
                 }
 
-        Box(Modifier.onSizeChanged { frame = it.height }) {
+        Box(Modifier.onSizeChanged { size ->
+            if (!panelShown && size.height > 0) state.barHeight = size.height + gap + edge
+        }) {
             if (nothing) {
                 val scheme = MaterialTheme.colorScheme
                 val surfaces = LocalNothingSurfaceColors.current
@@ -698,29 +754,7 @@ internal fun PromptBar(
                             .padding(start = if (deckDirect) 2.dp else 6.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (deckDirect) {
-                            SpeechActionSlot(reading, stopReading) {
-                                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                    Box(
-                                        Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(surfaces.headerPillFill)
-                                            .border(1.dp, surfaces.border, CircleShape)
-                                            .graphicsLayer {
-                                                val p = state.drawerProgress.coerceIn(0f, 1f)
-                                                alpha = (1f - p * 0.35f).coerceIn(0.65f, 1f)
-                                            }
-                                            .tactilePress(onTap = { if (!reading) state.open() }, hapticOnTap = true),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        AppsGridGlyph(surfaces.signal)
-                                    }
-                                }
-                            }
-                        } else {
-                            AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
-                        }
+                        LeadingAction()
                         BasicTextField(
                             value = shown,
                             onValueChange = {
@@ -749,54 +783,17 @@ internal fun PromptBar(
                                 }
                             },
                         )
-                        AnimatedVisibility(
-                            visible = text.isNotEmpty() && !listening,
-                            enter = scaleIn(tween(150), initialScale = 0.7f) + fadeIn(tween(120)),
-                            exit = scaleOut(tween(120), targetScale = 0.7f) + fadeOut(tween(100)),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(scheme.surfaceContainerHighest)
-                                    .tactilePress(onTap = { updatePrompt("") }, hapticOnTap = true),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Symbol(Glyph.Close, scheme.onSurfaceVariant, fontSize = 14.sp)
-                            }
-                        }
-                        if (deckDirect && !listening) {
-                            Box(
-                                Modifier
-                                    .clip(CircleShape)
-                                    .tactilePress(
-                                        onTap = {
-                                            keyboard?.hide()
-                                            if (shouldClearPromptFocusImmediately(deckDirect = true, imeBottomPx = ime.getBottom(density))) {
-                                                focusManager.clearFocus()
-                                            }
-                                            attachSheetOpen = !attachSheetOpen
-                                        },
-                                        hapticOnTap = true,
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                AttachClipGlyph(
-                                    color = if (attachSheetOpen || attachCount > 0) scheme.primary else scheme.onSurfaceVariant,
-                                    rotated = attachSheetOpen,
-                                    count = attachCount,
-                                )
-                            }
-                        }
+                        ClearAction()
                     }
 
+                    DictationSubmit(listening && speech.text.isNotBlank(), scheme.primary) { latestSubmit() }
                     ComposerOrb(
                         orbMode = orbMode,
                         listening = listening,
                         opensVoice = opensVoice,
                         onSubmit = { latestSubmit() },
                         onStop = { latestStopDeck() },
-                        onTapMic = { if (speech.listening) speech.stop() else tapMic() },
+                        onTapMic = { if (listening) stopRecording() else if (!speech.listening) tapMic() },
                         onHoldMic = { talk(hold = true) },
                         onReleaseMic = { if (speech.listening) speech.stop() },
                         onCancelMic = {
@@ -814,11 +811,7 @@ internal fun PromptBar(
                         .padding(start = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (!deckDirect) {
-                        AgentName(runtime, deckDirect, agentsOpen, onToggle = { agentsOpen = !agentsOpen }, onManage = ::manageAgents)
-                    } else {
-                        SpeechActionSlot(reading, stopReading) { Spacer(Modifier.width(10.dp)) }
-                    }
+                    LeadingAction()
                     BasicTextField(
                         value = shown,
                         onValueChange = {
@@ -847,6 +840,8 @@ internal fun PromptBar(
                             }
                         },
                     )
+                    ClearAction()
+                    DictationSubmit(listening && speech.text.isNotBlank(), Palette.accent) { latestSubmit() }
                     if (hasSend) {
                         Box(
                             Modifier.clickable { latestSubmit() }.padding(horizontal = 10.dp, vertical = 12.dp),
@@ -867,7 +862,7 @@ internal fun PromptBar(
                             listening = listening,
                             voice = opensVoice,
                             standaloneOrb = false,
-                            onTap = { if (speech.listening) speech.stop() else tapMic() },
+                            onTap = { if (listening) stopRecording() else if (!speech.listening) tapMic() },
                             onHold = { talk(hold = true) },
                             onRelease = { if (speech.listening) speech.stop() },
                             onCancel = {
@@ -878,8 +873,7 @@ internal fun PromptBar(
                     }
                 }
             }
-            if (agentsOpen) AgentsMenu(runtime, onDismiss = { agentsOpen = false }, onManage = ::manageAgents)
-            if (attachSheetOpen && deckDirect) {
+            if (attachSheetOpen && canAttach && !listening) {
                 PromptAttachSheet(
                     store = attachStore,
                     prootHome = runtime.proot.home,
@@ -888,8 +882,13 @@ internal fun PromptBar(
                     onPickGallery = {
                         attachSheetOpen = false
                         runCatching {
+                            beginImport()
                             galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }.onFailure { attachStore.lastError = AttachmentErrorKind.Failed }
+                        }.onFailure {
+                            pendingImport = null
+                            pendingStore = null
+                            attachStore.lastError = AttachmentErrorKind.Failed
+                        }
                     },
                     onTakePhoto = {
                         attachSheetOpen = false
@@ -898,8 +897,13 @@ internal fun PromptBar(
                     onPickFiles = {
                         attachSheetOpen = false
                         runCatching {
+                            beginImport()
                             filePicker.launch(arrayOf("*/*"))
-                        }.onFailure { attachStore.lastError = AttachmentErrorKind.Failed }
+                        }.onFailure {
+                            pendingImport = null
+                            pendingStore = null
+                            attachStore.lastError = AttachmentErrorKind.Failed
+                        }
                     },
                     onCaptureScreen = ::captureCurrentScreen,
                     onPasteClipboard = ::pasteFromClipboard,
@@ -915,6 +919,21 @@ internal fun PromptBar(
 }
 
 private const val HOLD_MILLIS = 250L
+
+@Composable
+private fun DictationSubmit(visible: Boolean, color: Color, onClick: () -> Unit) {
+    AnimatedVisibility(
+        visible,
+        enter = fadeIn(tween(110)) + scaleIn(initialScale = 0.6f) + androidx.compose.animation.expandHorizontally(),
+        exit = fadeOut(tween(90)) + androidx.compose.animation.shrinkHorizontally(),
+    ) {
+        Box(
+            Modifier.size(PromptBarHeight).clip(CircleShape)
+                .clickable(onClickLabel = stringResource(R.string.voice_send), onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { SendArrowIcon(color) }
+    }
+}
 
 @Composable
 private fun ComposerOrb(
@@ -1035,6 +1054,8 @@ private fun MicButton(
     onCancel: () -> Unit,
 ) {
     val tap by rememberUpdatedState(onTap)
+    val recording by rememberUpdatedState(listening)
+    val stopLabel = stringResource(R.string.voice_stop)
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
     val cancel by rememberUpdatedState(onCancel)
@@ -1050,11 +1071,23 @@ private fun MicButton(
         Modifier
             .size(PromptBarHeight)
             .then(if (standaloneOrb) Modifier else Modifier.background(if (listening) Palette.red else Color.Transparent))
+            .semantics {
+                if (listening) {
+                    role = Role.Button
+                    contentDescription = stopLabel
+                    onClick { onTap(); true }
+                }
+            }
             .keyActivated({ tap() }, null, ring = true)
             .pointerInput(Unit) {
                 val slop = 64.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    if (recording) {
+                        down.consume()
+                        tap()
+                        return@awaitEachGesture
+                    }
                     val early =
                         withTimeoutOrNull<Boolean>(HOLD_MILLIS) {
                             while (true) {
@@ -1091,11 +1124,19 @@ private fun MicButton(
                 }
             },
         contentAlignment = Alignment.Center,
-    ) { if (voice && !listening) VoiceIcon(iconColor) else MicIcon(iconColor) }
+    ) {
+        AnimatedContent(targetState = listening, label = "recordOrSave") { recording ->
+            when {
+                recording -> StopSquareIcon(iconColor)
+                voice -> VoiceIcon(iconColor)
+                else -> MicIcon(iconColor)
+            }
+        }
+    }
 }
 
 @Composable
-private fun AppsGridGlyph(color: Color) {
+internal fun AppsGridGlyph(color: Color) {
     Canvas(Modifier.size(18.dp)) {
         val u = size.width / 18f
         val r = 2.1f * u
@@ -1175,95 +1216,6 @@ internal fun MicIcon(color: Color) {
             style = stroke,
         )
     }
-}
-
-@Composable
-private fun AgentName(
-    runtime: Runtime,
-    deckActive: Boolean,
-    open: Boolean,
-    onToggle: () -> Unit,
-    onManage: () -> Unit,
-) {
-    val agent = runtime.agents.default
-    val label = if (deckActive) runtime.agentHub.activeTab?.bin ?: agent?.bin else agent?.bin
-    val nothing = LauncherStyle.isNothing
-    if (nothing) {
-        val scheme = MaterialTheme.colorScheme
-        val surfaces = LocalNothingSurfaceColors.current
-        Row(
-            Modifier
-                .padding(start = 2.dp, end = 4.dp)
-                .height(34.dp)
-                .clip(CircleShape)
-                .background(if (open) surfaces.userBubbleFill else surfaces.headerPillFill)
-                .border(1.dp, if (open) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
-                .tactilePress(onTap = { if (agent == null && label == null) onManage() else onToggle() }, hapticOnTap = true)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val fg = if (open) surfaces.userBubbleFg else scheme.onSurface
-            BasicText(label ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = fg, fontSize = TextSize.Small))
-            Symbol(if (open) Glyph.ChevronUp else Glyph.ChevronDown, fg, Modifier.padding(start = 4.dp), fontSize = 12.sp)
-        }
-        return
-    }
-    Row(
-        Modifier
-            .clickable { if (agent == null && label == null) onManage() else onToggle() }
-            .padding(start = 10.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicText(label ?: stringResource(R.string.prompt_agent), style = Mono.copy(color = if (label == null) Palette.muted else Palette.accent))
-        Symbol(if (open) Glyph.ChevronUp else Glyph.ChevronDown, Palette.muted, Modifier.padding(start = 4.dp))
-    }
-}
-
-@Composable
-private fun AgentsMenu(
-    runtime: Runtime,
-    onDismiss: () -> Unit,
-    onManage: () -> Unit,
-) {
-    val store = runtime.agents
-    val gap = with(LocalDensity.current) { 8.dp.roundToPx() }
-    ChoicePopup(
-        store.installed,
-        store.installed.firstOrNull { it.bin == store.default?.bin },
-        remember(gap) { AboveAnchor(gap) },
-        onDismiss = onDismiss,
-        onPick = { picked ->
-            store.choose(picked)
-            runtime.agentHub.selectTab(picked.bin)
-        },
-        label = { it.name },
-        minWidth = 200.dp,
-        sublabel = { it.bin },
-    ) {
-        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(1.dp).background(Palette.border))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .clickable {
-                    onDismiss()
-                    onManage()
-                }.padding(horizontal = 10.dp, vertical = 10.dp),
-        ) { BasicText(stringResource(R.string.prompt_manage_agents), style = Mono.copy(color = Palette.muted)) }
-    }
-}
-
-private class AboveAnchor(
-    private val gap: Int,
-) : PopupPositionProvider {
-    override fun calculatePosition(
-        anchorBounds: IntRect,
-        windowSize: IntSize,
-        layoutDirection: LayoutDirection,
-        popupContentSize: IntSize,
-    ) = IntOffset(
-        (if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left else anchorBounds.right - popupContentSize.width).coerceAtMost(windowSize.width - popupContentSize.width).coerceAtLeast(0),
-        (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0),
-    )
 }
 
 /** Asking means package manager calls; a recognizer may have been installed or picked meanwhile. */

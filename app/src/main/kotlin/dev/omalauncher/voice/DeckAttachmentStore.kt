@@ -196,7 +196,17 @@ class DeckAttachmentStore(
     private val context: Context,
     private val proot: Proot,
 ) {
-    private val seq = AtomicLong(1L)
+    private companion object {
+        val seq = AtomicLong(1L)
+    }
+
+    var discarded = false
+        private set
+
+    fun discard() {
+        discarded = true
+        clear(deleteOwned = true)
+    }
     private val attachmentsDir: File get() = File(proot.home, ".cache/omalauncher/attachments")
 
     val items = mutableStateListOf<DeckAttachment>()
@@ -271,6 +281,7 @@ class DeckAttachmentStore(
             }
         } finally {
             loadingCount = (loadingCount - 1).coerceAtLeast(0)
+            if (discarded) clear(deleteOwned = true)
         }
     }
 
@@ -308,6 +319,7 @@ class DeckAttachmentStore(
             }
         } finally {
             loadingCount = (loadingCount - 1).coerceAtLeast(0)
+            if (discarded) clear(deleteOwned = true)
         }
     }
 
@@ -346,6 +358,7 @@ class DeckAttachmentStore(
             }
         } finally {
             loadingCount = (loadingCount - 1).coerceAtLeast(0)
+            if (discarded) clear(deleteOwned = true)
         }
     }
 

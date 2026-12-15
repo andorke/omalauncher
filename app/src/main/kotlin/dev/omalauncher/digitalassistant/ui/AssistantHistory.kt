@@ -1,5 +1,13 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.home.BubbleParts
+import dev.omalauncher.ui.home.ChatStyle
+import dev.omalauncher.ui.home.startsGroup
+import dev.omalauncher.ui.home.isAgentCard
+import dev.omalauncher.ui.home.chatArrival
+import dev.omalauncher.ui.home.LocalCompactChat
+import dev.omalauncher.ui.home.DeckInlineImageCard
+import dev.omalauncher.ui.home.DeckSystemNoteRow
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +18,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import dev.omalauncher.ui.home.agentShapeAt
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -31,7 +40,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import dev.ai.elements.ui.markdown.MarkdownContent
 import dev.omalauncher.Runtime
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.PresentationMode
@@ -42,6 +50,7 @@ import dev.omalauncher.ui.home.DeckFeedProjector
 import dev.omalauncher.ui.home.DeckFileAttachmentCard
 import dev.omalauncher.ui.home.DeckImagePeekCarousel
 import dev.omalauncher.ui.home.DeckRenderBlock
+import dev.omalauncher.ui.home.DeckWorkflowStepperCard
 import dev.omalauncher.ui.home.DeckUserBubble
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
 import dev.omalauncher.ui.home.openui.LocalOpenUiRevealRegistry
@@ -49,36 +58,41 @@ import dev.omalauncher.ui.home.openui.LocalOpenUiSessionPool
 import dev.omalauncher.ui.home.openui.OpenUiRevealRegistry
 import dev.omalauncher.ui.home.openui.OpenUiSessionPool
 import dev.omalauncher.ui.home.resolveDeckImageFile
-import dev.omalauncher.ui.home.splitFrozenMarkdownPrefix
+import dev.omalauncher.ui.home.ReplyMarkdown
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.OpenUiBlockKey
 
-internal fun DeckFeedProjector.assistantHistory(tab: AgentTab): List<DeckFeedItem> =
+internal fun DeckFeedProjector.assistantHistory(tab: AgentTab, expanded: Map<String, Boolean> = emptyMap()): List<DeckFeedItem> =
     project(
         state = tab.chat.state,
         tabBusy = tab.busy,
-        hasPendingApprovalOrInput = false,
+        hasPendingApprovalOrInput = tab.approvals.isNotEmpty() || tab.chat.state.inputRequests.isNotEmpty(),
         cwd = tab.activeCwd,
         durationForMessage = { null },
-        planForMessage = { null },
+        planForMessage = { tab.chat.messagePlans[it] },
         chronologyForMessage = { null },
         isSystemNote = { tab.chat.systemNoteMessageIds[it] == true },
         expandedToolGroups = emptyMap(),
         showAllToolGroups = emptyMap(),
         expandedToolCards = emptyMap(),
-        planExpandedOverrides = emptyMap(),
+        planExpandedOverrides = expanded,
         bubblesOnly = true,
     ).items
 
 internal class AssistantHistory(val tab: AgentTab?) {
     private val projector = DeckFeedProjector()
-    val entries by derivedStateOf { if (tab == null) emptyList() else projector.assistantHistory(tab) }
+    private val expanded = mutableStateMapOf<String, Boolean>()
+    val entries by derivedStateOf { if (tab == null) emptyList() else projector.assistantHistory(tab, expanded) }
+    fun togglePlan(plan: DeckFeedItem.WorkflowPlan) {
+        expanded[plan.messageId] = !plan.expanded
+    }
+
     private val hasEntries by derivedStateOf { entries.isNotEmpty() }
 
     fun showSideHistory(state: AssistantOverlayState): Boolean =
-        state.showsSidePocket && state.mode != PresentationMode.Listening && state.mode != PresentationMode.Approval &&
-            state.content.approval == null &&
-            (hasEntries || state.content.body.isNotBlank() || state.mode == PresentationMode.Working)
+        state.showsSidePocket && state.mode != PresentationMode.Listening &&
+            (hasEntries || state.content.body.isNotBlank() || state.mode == PresentationMode.Working ||
+                state.content.approval != null || state.content.agentError != null || state.content.agentUnavailable)
 
     private val lastQuestion by derivedStateOf { entries.indexOfLast { it is DeckFeedItem.UserTurn } }
     val turnStart by derivedStateOf {
@@ -111,10 +125,17 @@ internal fun AssistantHistoryList(
     modifier: Modifier = Modifier,
     pocket: Boolean = false,
     onSelection: () -> Unit = {},
-    footer: (@Composable () -> Unit)? = null,
+    footerIsCard: Boolean = false,
+    requestId: String? = null,
+    footer: (@Composable (RoundedCornerShape) -> Unit)? = null,
 ) {
     val tab = history.tab
     val entries = history.entries
+    val seen = remember(history) { entries.mapTo(hashSetOf()) { it.key } }
+    val continues = footer != null && footerIsCard
+    LaunchedEffect(history, requestId) {
+        if (requestId != null && history.replyAnchor != null) history.scroll.requestScrollToItem(entries.size)
+    }
     val scroll = history.scroll
     val pool = remember(history) { OpenUiSessionPool() }
     val reveals = remember(history) { OpenUiRevealRegistry() }
@@ -139,11 +160,12 @@ internal fun AssistantHistoryList(
         reveals.retainMessageIds(live)
     }
     CompositionLocalProvider(
+        LocalCompactChat provides pocket,
         LocalOpenUiSessionPool provides pool,
         LocalOpenUiRevealRegistry provides reveals,
     ) {
         val fillWidth = !pocket || scroll.canScrollBackward || scroll.canScrollForward
-        val spacing = 3.dp
+        val spacing = ChatStyle.gap
         val inset = 5.dp
         val question = history.turnStart
         val compact = question >= 0 && history.replyAnchor != null
@@ -174,22 +196,32 @@ internal fun AssistantHistoryList(
             contentPadding = PaddingValues(vertical = inset),
         ) {
             if (tab != null) {
-                items(entries, key = { it.key }, contentType = { it.contentType }) { entry ->
-                    val newGroup = when (entry) {
-                        is DeckFeedItem.UserTurn -> entry.topGap
-                        is DeckFeedItem.AssistantBubble -> entry.topGap
-                        is DeckFeedItem.OpenUiCard -> entry.topGap
-                        else -> false
-                    }
+                itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry -> entry.contentType }) { index, entry ->
+                    val newGroup = entries.startsGroup(index)
+                    val arrived = seen.add(entry.key)
+                    val tail = continues && index == entries.lastIndex
                     val measured = if (compact) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier
-                    Box(if (newGroup) measured.padding(top = 5.dp) else measured) {
-                        AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth)
+                    Box(measured.padding(top = if (newGroup) ChatStyle.groupInset else 0.dp)
+                        .chatArrival(entry.key, arrived && entry !is DeckFeedItem.AssistantBubble)) {
+                        if (entry is DeckFeedItem.WorkflowPlan) {
+                            DeckWorkflowStepperCard(
+                                entry.steps, entry.running, entry.expanded, { history.togglePlan(entry) },
+                                shape = entries.agentShapeAt(index, tail),
+                                fill = AssistantCardFill,
+                                border = AssistantBorder,
+                            )
+                        } else {
+                            AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth, arrived, tail)
+                        }
                     }
                 }
             }
             if (footer != null) item(key = "assistant-status") {
-                Box(if (compact) Modifier.onSizeChanged { heights["assistant-status"] = it.height } else Modifier) {
-                    footer()
+                val previous = entries.lastOrNull()
+                val gap = if (previous is DeckFeedItem.UserTurn || previous is DeckFeedItem.SystemNote) ChatStyle.groupInset else 0.dp
+                val measured = if (compact) Modifier.onSizeChanged { heights["assistant-status"] = it.height } else Modifier
+                Box(measured.padding(top = gap)) {
+                    footer(DeckBubbleShape.shape(false, footerIsCard && previous.isAgentCard(), false))
                 }
             }
         }
@@ -205,12 +237,15 @@ private fun AssistantHistoryEntry(
     onOpenSettings: () -> Unit,
     onSelection: () -> Unit,
     fillWidth: Boolean,
+    arrived: Boolean,
+    continues: Boolean,
 ) {
     val cwd = tab.activeCwd
     val resolveFile = remember(runtime, cwd) {
         { source: String -> resolveDeckImageFile(runtime, source, cwd) }
     }
     when (entry) {
+        is DeckFeedItem.SystemNote -> DeckSystemNoteRow(entry.text)
         is DeckFeedItem.UserTurn -> DeckUserBubble(
             item = entry,
             resolveImageFile = resolveFile,
@@ -219,35 +254,39 @@ private fun AssistantHistoryEntry(
         )
         is DeckFeedItem.AssistantBubble -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val slots = entry.docFiles.size + entry.renderBlocks.count { it !is DeckRenderBlock.OpenUi }
-            var slot = 0
-            fun nextShape(): RoundedCornerShape {
-                val index = slot++
-                return DeckBubbleShape.shape(
-                    isUser = false,
-                    connectTop = entry.connectTop || index > 0,
-                    connectBottom = entry.connectBottom || index < slots - 1,
-                )
-            }
+            val parts = BubbleParts(false, entry.connectTop, entry.connectBottom || continues, slots)
             for (file in entry.docFiles) {
-                DeckFileAttachmentCard(file, resolveFile, shape = nextShape())
+                DeckFileAttachmentCard(file, resolveFile, shape = parts.nextShape())
             }
-            for (block in entry.renderBlocks) {
+            val lastMarkdown = entry.renderBlocks.indexOfLast { it is DeckRenderBlock.Markdown }
+            for ((index, block) in entry.renderBlocks.withIndex()) {
                 when (block) {
-                    is DeckRenderBlock.Markdown -> AssistantBubbleSurface(fillWidth, nextShape()) {
-                        val (finished, tail) = remember(block.text) { splitFrozenMarkdownPrefix(block.text) }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (part in finished) {
-                                MarkdownContent(markdown = part, citations = entry.sources)
-                            }
-                            if (tail.isNotBlank()) MarkdownContent(markdown = tail, citations = entry.sources)
+                    is DeckRenderBlock.Markdown -> AssistantBubbleSurface(fillWidth, parts.nextShape()) {
+                        key(entry.key, index) {
+                            ReplyMarkdown(block.text, entry.sources, entry.isStreaming && index == lastMarkdown,
+                                arrived && index == lastMarkdown)
                         }
                     }
-                    is DeckRenderBlock.Images -> DeckImagePeekCarousel(
-                        items = block.items,
-                        shape = nextShape(),
-                        resolveLocalFile = resolveFile,
-                        onOpenGallery = { _, _ -> onOpenFullDeck() },
-                    )
+                    is DeckRenderBlock.Images -> {
+                        val image = block.items.singleOrNull()
+                        val shape = parts.nextShape()
+                        if (image != null) {
+                            DeckInlineImageCard(
+                                source = image.source,
+                                alt = image.alt,
+                                shape = shape,
+                                resolveLocalFile = resolveFile,
+                                onExpand = { _, _ -> onOpenFullDeck() },
+                            )
+                        } else {
+                            DeckImagePeekCarousel(
+                                items = block.items,
+                                shape = shape,
+                                resolveLocalFile = resolveFile,
+                                onOpenGallery = { _, _ -> onOpenFullDeck() },
+                            )
+                        }
+                    }
                     is DeckRenderBlock.OpenUi -> Unit
                 }
             }
@@ -265,7 +304,7 @@ private fun AssistantHistoryEntry(
                     savedStateJson = interaction.snapshot,
                     collapsedSummary = tab.chat.openUiCollapsed[key],
                     approvalMode = runtime.agentHub.approvalMode,
-                    bubbleShape = DeckBubbleShape.shape(false, entry.connectTop, entry.connectBottom),
+                    bubbleShape = DeckBubbleShape.shape(false, entry.connectTop, entry.connectBottom || continues),
                     bubbleFill = AssistantCardFill,
                     bubbleBorder = AssistantBorder,
                     onSaveState = { json ->

@@ -14,6 +14,8 @@ import dev.omalauncher.widgets.NativeWidgetItem
 import dev.omalauncher.widgets.Shortcut
 import dev.omalauncher.ui.home.openui.CardInteraction
 import dev.omalauncher.ui.home.openui.RunPhone
+import dev.omalauncher.voice.PlanStep
+import dev.omalauncher.voice.PlanStepStatus
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTabSpec
 import dev.omalauncher.voice.DeckTarget
@@ -143,6 +145,30 @@ class PrilivTest {
         tab.chat.onText("answer")
         assertEquals(8, history.replyAnchor)
         assertEquals(6, history.turnStart)
+    }
+
+    @Test fun historyKeepsOnePlanAtTheEndOfItsOwnReplyEvenWithoutText() {
+        val tab = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root")),
+            launcher = { _, _, _ -> null },
+        ).activeTab!!
+        val feed = DeckFeedProjector()
+        val step = PlanStep("1", "Read", PlanStepStatus.InProgress)
+        tab.chat.onUserPrompt("first")
+        tab.chat.onPlanUpdate(listOf(step))
+        val key = feed.assistantHistory(tab).filterIsInstance<DeckFeedItem.WorkflowPlan>().single().key
+        tab.chat.onText("answer")
+        tab.chat.onPlanUpdate(listOf(step.copy(status = PlanStepStatus.Completed)))
+        tab.chat.onDone(null, false)
+        val card = feed.assistantHistory(tab).last() as DeckFeedItem.WorkflowPlan
+        assertEquals(key, card.key)
+        assertEquals(PlanStepStatus.Completed, card.steps.single().status)
+        tab.chat.onUserPrompt("next")
+        tab.chat.onText("other")
+        tab.chat.onDone(null, false)
+        val items = feed.assistantHistory(tab)
+        assertEquals(card.key, items.filterIsInstance<DeckFeedItem.WorkflowPlan>().single().key)
+        assertTrue(items.last() is DeckFeedItem.AssistantBubble)
     }
 
     @Test fun assistantKeepsAllMarkdownBubblesAroundWidgetsThroughCompletion() {

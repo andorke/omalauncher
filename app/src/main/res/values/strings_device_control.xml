@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">type your reply</string>
     <string name="device_control_send">send</string>
 
+    <string name="device_control_channel_quiet">Virtual screens with Petr visible</string>
     <string name="device_control_channel_ongoing">virtual screen</string>
     <string name="device_control_channel_ongoing_desc">active agent sessions on the virtual screen</string>
     <string name="device_control_channel_alert">agent confirmations</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">work while screen is locked</string>
     <string name="device_control_allow_locked_desc">keep virtual screen tasks running and start scheduled ones with the screen off</string>
     <string name="device_control_screens">Virtual screens</string>
+    <string name="device_control_main_screen">Main screen</string>
+    <string name="device_control_all_screens">Screens</string>
+    <string name="device_control_starting_main">Getting started…</string>
 </resources>

@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">schreib deine antwort</string>
     <string name="device_control_send">senden</string>
 
+    <string name="device_control_channel_quiet">virtuelle bildschirme mit sichtbarem Petr</string>
     <string name="device_control_channel_ongoing">virtueller bildschirm</string>
     <string name="device_control_channel_ongoing_desc">aktive agenten-sitzungen auf dem virtuellen bildschirm</string>
     <string name="device_control_channel_alert">agenten-bestätigungen</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">bei gesperrtem bildschirm weiterarbeiten</string>
     <string name="device_control_allow_locked_desc">virtuellen bildschirm weiterlaufen lassen und geplante aufgaben bei ausgeschaltetem bildschirm starten</string>
     <string name="device_control_screens">virtuelle bildschirme</string>
+    <string name="device_control_main_screen">Hauptbildschirm</string>
+    <string name="device_control_all_screens">Bildschirme</string>
+    <string name="device_control_starting_main">lege los…</string>
 </resources>

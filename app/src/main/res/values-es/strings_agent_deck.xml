@@ -207,7 +207,6 @@
     <string name="deck_effort_high">Alto</string>
     <string name="deck_effort_max">Máx</string>
     <string name="goose_snap_word">✨ ¡CHAS!</string>
-    <string name="goose_snap_quote">🫰 ¡Chas — armando 2D desde polvo!</string>
     <string name="deck_approval_mode">Aprobaciones</string>
     <string name="deck_approval_auto">Auto</string>
     <string name="deck_approval_safe">Solo cambios</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Compartir</string>
     <string name="deck_plan_title">Plan</string>
     <string name="deck_plan_done">Plan completado</string>
+    <string name="deck_add_media">Añadir contenido multimedia</string>
+    <string name="deck_clear_text">Borrar texto</string>
     <string name="deck_attach_title">Adjuntar</string>
     <string name="deck_attach_gallery">Galería</string>
     <string name="deck_attach_camera">Cámara</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">Copiar OpenUI</string>
     <string name="deck_openui_clear">Borrar</string>
     <string name="deck_openui_expand">Expandir</string>
+    <string name="deck_deny_reason">Motivo del rechazo (opcional)</string>
+    <string name="deck_file_unavailable">No se puede abrir el archivo</string>
 </resources>

@@ -1,7 +1,6 @@
 package dev.omalauncher.digitalassistant.state
 
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
-import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.QueuedPrompt
 
 enum class DockEdge(val id: String) {
@@ -77,6 +76,7 @@ data class AssistantApprovalPrompt(
     val title: String,
     val detail: String,
     val allowAlways: Boolean = true,
+    val isQuestion: Boolean = false,
 )
 
 data class AssistantCodeBlock(
@@ -129,7 +129,6 @@ data class AssistantContent(
     val agentUnavailable: Boolean = false,
     val agentError: AssistantFailure? = null,
     val feed: List<AssistantFeedEntry> = emptyList(),
-    val planSteps: List<PlanStep> = emptyList(),
     val planRunning: Boolean = false,
     val activeToolStep: AssistantToolStepSummary? = null,
     val queuedPrompts: List<QueuedPrompt> = emptyList(),
@@ -155,6 +154,7 @@ data class AssistantOverlayState(
     val mode: PresentationMode = PresentationMode.Idle,
     val agentThinking: Boolean = false,
     val sideMinimized: Boolean = false,
+    val screenCoilsOpen: Boolean = false,
     val dismissRequested: Boolean = false,
     val inputRequested: Boolean = false,
     val inputText: String = "",
@@ -168,9 +168,12 @@ data class AssistantOverlayState(
     val prefs: AssistantPrefs = AssistantPrefs(),
     val content: AssistantContent = AssistantContent(),
 ) {
+    internal val preserveInteraction: Boolean
+        get() = visible && !dismissRequested && (inputRequested || mode == PresentationMode.Listening ||
+            mode == PresentationMode.Approval || content.approval != null)
     internal val canMoveForScreens: Boolean
         get() = !dismissRequested && !inputRequested && savedDockBeforeIme == null &&
-            mode != PresentationMode.Listening && mode != PresentationMode.Approval
+            mode != PresentationMode.Listening && mode != PresentationMode.Approval && content.approval == null
     internal val launcherDock: Boolean get() = lastTrigger == ActivationTrigger.LauncherScreens
     val isSideDocked: Boolean get() = dock == DockEdge.Left || dock == DockEdge.Right
 

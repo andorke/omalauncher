@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">nhập câu trả lời</string>
     <string name="device_control_send">gửi</string>
 
+    <string name="device_control_channel_quiet">Màn hình ảo khi Petr hiển thị</string>
     <string name="device_control_channel_ongoing">màn hình ảo</string>
     <string name="device_control_channel_ongoing_desc">phiên tác nhân đang chạy trên màn hình ảo</string>
     <string name="device_control_channel_alert">xác nhận của tác nhân</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">hoạt động khi khóa màn hình</string>
     <string name="device_control_allow_locked_desc">tiếp tục tác vụ màn hình ảo và chạy tác vụ hẹn giờ khi tắt màn hình</string>
     <string name="device_control_screens">Màn hình ảo</string>
+    <string name="device_control_main_screen">Màn hình chính</string>
+    <string name="device_control_all_screens">Màn hình</string>
+    <string name="device_control_starting_main">Đang bắt đầu…</string>
 </resources>

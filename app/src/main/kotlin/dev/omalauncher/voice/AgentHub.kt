@@ -346,6 +346,21 @@ class AgentTab(
 
     val chat = AgentChatProjection()
     internal var draft by mutableStateOf("")
+    internal var attachmentStore by mutableStateOf<DeckAttachmentStore?>(null)
+
+    internal fun discardAttachments() {
+        attachmentStore?.discard()
+        attachmentStore = null
+    }
+
+    internal var assistantDraft by mutableStateOf("")
+
+    internal fun finishAssistantDraft(original: String, submitted: String, sent: Boolean) {
+        if (assistantDraft != original) return
+        if (sent && original.trim() == submitted) assistantDraft = ""
+        if (!sent && original.isBlank()) assistantDraft = submitted
+    }
+
     internal var arrival by mutableStateOf(0L)
 
     val steps = mutableStateListOf<String>()
@@ -535,7 +550,10 @@ class AgentHub(
             }
         val keepBins = specs.mapTo(HashSet()) { it.bin }
         for (old in tabs) {
-            if (old.bin !in keepBins) closeTab(old)
+            if (old.bin !in keepBins) {
+                old.discardAttachments()
+                closeTab(old)
+            }
         }
         if (tabs.map { it.bin } != next.map { it.bin }) {
             tabs = next
@@ -1097,7 +1115,9 @@ class AgentHub(
         t.textCoalescer?.clear()
         t.transcript.clear()
         t.chat.reset()
+        t.discardAttachments()
         t.draft = ""
+        t.assistantDraft = ""
         t.model = null
         t.steps.clear()
         t.approvals.clear()
@@ -1154,7 +1174,9 @@ class AgentHub(
         val t = tab(bin) ?: return
         closeTab(t)
         if (id != t.sessionId) {
+            t.discardAttachments()
             t.draft = ""
+            t.assistantDraft = ""
             t.model = null
 
         }

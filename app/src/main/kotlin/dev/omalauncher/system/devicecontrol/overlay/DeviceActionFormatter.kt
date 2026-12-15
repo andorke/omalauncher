@@ -4,6 +4,7 @@ import android.content.Context
 import dev.omalauncher.R
 import dev.omalauncher.system.devicecontrol.DeviceActionKind
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
+import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
 
 object DeviceActionFormatter {
@@ -23,6 +24,11 @@ object DeviceActionFormatter {
         }
         if (state.paused || state.phase == OverlayPhase.Manual) {
             return context.getString(R.string.device_control_paused_short)
+        }
+        if (state.mode == DisplayMode.Main &&
+            (state.actionKind == DeviceActionKind.Starting || state.actionKind == DeviceActionKind.Opening && state.actionTarget.isBlank())
+        ) {
+            return context.getString(R.string.device_control_starting_main)
         }
         return formatActionOnly(
             context = context,

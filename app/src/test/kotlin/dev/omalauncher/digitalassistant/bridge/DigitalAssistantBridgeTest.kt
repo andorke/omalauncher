@@ -16,6 +16,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DigitalAssistantBridgeTest {
+    @Test
+    fun assistantSubmissionDoesNotReplaceTheDesktopOrANewerDraft() {
+        val tab = AgentTab("agy", "agy", "ACP", "/root")
+        tab.draft = "дома"
+        tab.assistantDraft = "у Петра"
+        val draft = tab.assistantDraft
+        tab.assistantDraft = "дописываю"
+        tab.finishAssistantDraft(draft, draft, sent = true)
+        assertEquals("дописываю", tab.assistantDraft)
+        tab.finishAssistantDraft("дописываю", "дописываю", sent = true)
+        assertEquals("", tab.assistantDraft)
+        tab.finishAssistantDraft("", "повтор", sent = false)
+        assertEquals("повтор", tab.assistantDraft)
+        assertEquals("дома", tab.draft)
+    }
+
     @org.junit.Test
     fun screenOffInvalidatesPriorRecognitionEvenAfterUnlock() {
         val options = dev.omalauncher.voice.VoiceOptions(protected = true)

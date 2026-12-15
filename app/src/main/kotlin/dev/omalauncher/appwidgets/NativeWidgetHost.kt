@@ -20,6 +20,8 @@ import dev.omalauncher.widgets.Cell
 import dev.omalauncher.widgets.NativeWidgetItem
 import dev.omalauncher.widgets.Screen
 import dev.omalauncher.widgets.WidgetEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class NativeWidgetHost(private val context: Context, private val engine: () -> WidgetEngine) : NativeWidgetGateway {
     val catalog = NativeWidgetCatalog(context)
@@ -80,10 +82,25 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
         return NativeWidgetItem(record, layout.pageOn(record.key, 1, screen), size, dimensions, grid)
     }
 
-    fun available(record: NativeWidgetRecord): Boolean {
-        val user = users.getUserForSerialNumber(record.profile) ?: return false
-        if (runCatching { users.isQuietModeEnabled(user) || !users.isUserUnlocked(user) }.getOrDefault(true)) return false
-        return runCatching { matches(record) }.getOrDefault(false)
+    internal var bindings by mutableStateOf<Map<NativeWidgetRecord, AppWidgetProviderInfo?>>(emptyMap())
+        private set
+
+    internal suspend fun refreshBindings(records: List<NativeWidgetRecord>) {
+        bindings = withContext(Dispatchers.IO) {
+            val active = records.filterNot { it.removing }
+            if (active.isEmpty()) return@withContext emptyMap()
+            val ids = runCatching { host.appWidgetIds.toSet() }.getOrDefault(emptySet())
+            val profiles = active.map { it.profile }.distinct().associateWith { serial ->
+                runCatching {
+                    users.getUserForSerialNumber(serial)?.takeIf { !users.isQuietModeEnabled(it) && users.isUserUnlocked(it) }
+                }.getOrNull()
+            }
+            active.associateWith { record ->
+                val user = profiles[record.profile] ?: return@associateWith null
+                if (record.id !in ids) return@associateWith null
+                runCatching { providerInfo(record)?.takeIf { it.profile == user } }.getOrNull()
+            }
+        }
     }
 
     fun started() {
@@ -109,10 +126,13 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
         })
     }
 
+    private fun providerInfo(record: NativeWidgetRecord) =
+        manager.getAppWidgetInfo(record.id)?.takeIf { it.provider.flattenToString() == record.provider }
+
     override fun matches(record: NativeWidgetRecord): Boolean {
         if (record.id <= 0 || record.id !in host.appWidgetIds) return false
-        val info = manager.getAppWidgetInfo(record.id) ?: return false
-        return info.provider.flattenToString() == record.provider && users.getSerialNumberForUser(info.profile) == record.profile
+        val info = providerInfo(record) ?: return false
+        return users.getSerialNumberForUser(info.profile) == record.profile
     }
 
     override fun place(attempt: NativeWidgetAttempt): Boolean {
@@ -147,9 +167,7 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
 
     fun focus(record: NativeWidgetRecord) { views[record.id]?.requestFocus() }
 
-    fun view(activityContext: Context, record: NativeWidgetRecord): NativeWidgetView? {
-        if (!available(record)) return null
-        val info = manager.getAppWidgetInfo(record.id) ?: return null
+    internal fun view(activityContext: Context, record: NativeWidgetRecord, info: AppWidgetProviderInfo): NativeWidgetView {
         val view = views[record.id]?.takeIf { it.hostContext === activityContext }
             ?: (host.createView(activityContext, record.id, info) as NativeWidgetView).also { views[record.id] = it }
         (view.parent as? ViewGroup)?.removeView(view)

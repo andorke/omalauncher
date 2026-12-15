@@ -31,6 +31,34 @@ import java.util.Locale
 import kotlin.random.Random
 
 class AgentDeckRoutingTest {
+    @Test fun liveReplyRevealsWordsAndFinishesTheEntireBacklog() {
+        val typing = ReplyTyping()
+        val first = typing.advance("", "Пётр выбрал пиджак", true)
+        assertEquals("Пётр ", first)
+        val target = "Пётр выбрал пиджак " + "для корпоратива 🪿 ".repeat(120)
+        var visible = first
+        repeat(9) {
+            val next = typing.advance(visible, target, false)
+            assertTrue(next.startsWith(visible))
+            assertFalse(next.last().isHighSurrogate())
+            visible = next
+        }
+        assertEquals(target, visible)
+        assertEquals("Другой ответ", typing.advance(visible, "Другой ответ", true))
+    }
+
+    @Test fun tableRowsAppearTogether() {
+        val row = "| Рубашка | 990 ₽ |\n"
+        assertEquals(row, ReplyTyping().advance("", row + "| Пиджак | 1500 ₽ |", true))
+    }
+
+    @Test fun multilineBarOnlyConsumesSpaceThatWouldOverlapTheDeck() {
+        assertEquals(500, deckViewportHeight(500, 140, 720, 78))
+        assertEquals(422, deckViewportHeight(500, 140, 500, 78))
+        assertEquals(140, deckViewportHeight(500, 140, 190, 100))
+        assertEquals(500, deckViewportHeight(500, 140, 500, -30))
+    }
+
     @Test fun agentDeckActiveExcludesFacePagesNonHomePagesAndOpenDrawer() {
         assertTrue(isAgentDeckActive(true, faceShowing = false, activePage = 1, homePage = 1, panelShown = false))
         assertFalse(isAgentDeckActive(false, faceShowing = false, activePage = 1, homePage = 1, panelShown = false))

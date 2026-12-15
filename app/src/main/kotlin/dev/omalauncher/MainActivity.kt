@@ -111,6 +111,10 @@ class MainActivity : ComponentActivity() {
             val nativeAttempt = runtime.widgets.nativeStore.pending
             val nativeCatalog = runtime.nativeWidgets.catalog
             LaunchedEffect(runtime.androidApps.apps.toList(), runtime.androidApps.pausedProfiles) { nativeCatalog.refresh() }
+            val nativeRecords = runtime.widgets.nativeStore.entries.toList()
+            LaunchedEffect(nativeRecords, nativeCatalog.revision) {
+                runtime.nativeWidgets.refreshBindings(nativeRecords)
+            }
             val nativeGrid = nativeAttempt?.let { runtime.nativeWidgets.grid(it.screen, it.record.provider) }
             LaunchedEffect(nativeAttempt, nativeCatalog.loaded, nativeCatalog.providers, runtime.widgets.loaded, nativeGrid, runtime.nativeWidgets.geometryReady) {
                 runtime.nativeWidgets.launch(this@MainActivity)

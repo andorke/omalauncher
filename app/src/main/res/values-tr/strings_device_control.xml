@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">yanıtını yaz</string>
     <string name="device_control_send">gönder</string>
 
+    <string name="device_control_channel_quiet">Petr görünürken sanal ekranlar</string>
     <string name="device_control_channel_ongoing">sanal ekran</string>
     <string name="device_control_channel_ongoing_desc">sanal ekrandaki etkin ajan oturumları</string>
     <string name="device_control_channel_alert">ajan onayları</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">ekran kilitliyken çalış</string>
     <string name="device_control_allow_locked_desc">sanal ekran görevlerini sürdür ve ekran kapalıyken planlanan görevleri başlat</string>
     <string name="device_control_screens">Sanal ekranlar</string>
+    <string name="device_control_main_screen">Ana ekran</string>
+    <string name="device_control_all_screens">Ekranlar</string>
+    <string name="device_control_starting_main">Başlıyorum…</string>
 </resources>

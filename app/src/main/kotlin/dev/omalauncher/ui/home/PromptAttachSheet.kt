@@ -777,62 +777,6 @@ private fun GuestFilePickerRow(
 }
 
 @Composable
-internal fun AttachClipGlyph(
-    color: Color,
-    rotated: Boolean,
-    count: Int,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val angle by animateFloatAsState(
-        targetValue = if (rotated) -35f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
-        label = "clipRotate",
-    )
-    Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-        Canvas(
-            Modifier
-                .size(18.dp)
-                .graphicsLayer { rotationZ = angle },
-        ) {
-            val u = size.width / 18f
-            val stroke = Stroke(width = 1.65f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val p =
-                Path().apply {
-                    moveTo(13.5f * u, 6.5f * u)
-                    lineTo(7.2f * u, 12.8f * u)
-                    cubicTo(5.6f * u, 14.4f * u, 3.0f * u, 14.4f * u, 1.8f * u, 12.8f * u)
-                    cubicTo(0.8f * u, 11.4f * u, 1.0f * u, 9.2f * u, 2.4f * u, 7.8f * u)
-                    lineTo(9.8f * u, 2.2f * u)
-                    cubicTo(11.8f * u, 0.8f * u, 14.8f * u, 1.4f * u, 15.8f * u, 3.6f * u)
-                    cubicTo(16.8f * u, 5.6f * u, 16.0f * u, 8.2f * u, 14.2f * u, 9.8f * u)
-                    lineTo(8.2f * u, 15.2f * u)
-                }
-            drawPath(p, color, style = stroke)
-        }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = count > 0,
-            enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = 540f)) + fadeIn(tween(120)),
-            exit = scaleOut(tween(100)) + fadeOut(tween(100)),
-            modifier = Modifier.align(Alignment.TopEnd),
-        ) {
-            Box(
-                Modifier
-                    .size(15.dp)
-                    .clip(CircleShape)
-                    .background(scheme.primary),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    count.coerceAtMost(9).toString(),
-                    style = MonoCode.copy(color = scheme.onPrimary, fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun attachmentExtColor(ext: String): Color {
     val scheme = MaterialTheme.colorScheme
     return when (ext) {

@@ -207,7 +207,6 @@
     <string name="deck_effort_high">عالٍ</string>
     <string name="deck_effort_max">أقصى</string>
     <string name="goose_snap_word">✨ طق!</string>
-    <string name="goose_snap_quote">🫰 طق — تجميع 2D من الغبار!</string>
     <string name="deck_approval_mode">الموافقات</string>
     <string name="deck_approval_auto">تلقائي</string>
     <string name="deck_approval_safe">التعديلات فقط</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">مشاركة</string>
     <string name="deck_plan_title">الخطة</string>
     <string name="deck_plan_done">اكتملت الخطة</string>
+    <string name="deck_add_media">إضافة وسائط</string>
+    <string name="deck_clear_text">مسح النص</string>
     <string name="deck_attach_title">إرفاق</string>
     <string name="deck_attach_gallery">المعرض</string>
     <string name="deck_attach_camera">الكاميرا</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">نسخ OpenUI</string>
     <string name="deck_openui_clear">مسح</string>
     <string name="deck_openui_expand">توسيع</string>
+    <string name="deck_deny_reason">سبب الرفض (اختياري)</string>
+    <string name="deck_file_unavailable">تعذر فتح الملف</string>
 </resources>

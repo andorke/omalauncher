@@ -207,7 +207,6 @@
     <string name="deck_effort_high">Tinggi</string>
     <string name="deck_effort_max">Maks</string>
     <string name="goose_snap_word">✨ JENTIK!</string>
-    <string name="goose_snap_quote">🫰 Jentik — menyusun 2D dari debu!</string>
     <string name="deck_approval_mode">Persetujuan</string>
     <string name="deck_approval_auto">Otomatis</string>
     <string name="deck_approval_safe">Hanya ubah</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Bagikan</string>
     <string name="deck_plan_title">Rencana</string>
     <string name="deck_plan_done">Rencana selesai</string>
+    <string name="deck_add_media">Tambahkan media</string>
+    <string name="deck_clear_text">Hapus teks</string>
     <string name="deck_attach_title">Lampirkan</string>
     <string name="deck_attach_gallery">Galeri</string>
     <string name="deck_attach_camera">Kamera</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">Salin OpenUI</string>
     <string name="deck_openui_clear">Hapus</string>
     <string name="deck_openui_expand">Bentangkan</string>
+    <string name="deck_deny_reason">Alasan menolak (opsional)</string>
+    <string name="deck_file_unavailable">File tidak dapat dibuka</string>
 </resources>

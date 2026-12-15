@@ -1,5 +1,10 @@
 package dev.omalauncher.ui.home
 
+import dev.omalauncher.ui.LocalReduceMotion
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -50,7 +55,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -59,11 +63,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.R
 import dev.omalauncher.ui.Mono
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.PlanStepStatus
-
-private val PlanCardShape = RoundedCornerShape(15.dp)
 
 internal fun summarizePlanProgress(steps: List<PlanStep>): Pair<Int, Int> {
     val done = steps.count { it.status == PlanStepStatus.Completed || it.status == PlanStepStatus.Skipped }
@@ -84,58 +87,52 @@ internal fun DeckWorkflowStepperCard(
     running: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
+    shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
+    fill: Color = LocalNothingSurfaceColors.current.cardFill,
+    border: Color = LocalNothingSurfaceColors.current.border,
 ) {
     if (steps.isEmpty()) return
+    val reduced = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     val (done, total) = remember(steps) { summarizePlanProgress(steps) }
     val hasFailed = remember(steps) { steps.any { it.status == PlanStepStatus.Failed } }
-    val hasInProgress = remember(steps) { steps.any { it.status == PlanStepStatus.InProgress } }
-    val allDone = total > 0 && done == total && !running && !hasFailed
+    val allDone = done == total && !running && steps.any { it.status == PlanStepStatus.Completed }
     val activeStep = remember(steps) { steps.firstOrNull { it.status == PlanStepStatus.InProgress } }
     val progressTarget = if (total > 0) done.toFloat() / total.toFloat() else 0f
     val animatedProgressState =
         animateFloatAsState(
             targetValue = progressTarget,
-            animationSpec = spring(dampingRatio = 0.84f, stiffness = 420f),
+            animationSpec = if (reduced) snap() else spring(dampingRatio = 0.84f, stiffness = 420f),
             label = "planProgress",
         )
     val accentTarget =
         when {
             hasFailed -> scheme.error
-            allDone -> scheme.tertiary
+            allDone || !running -> ChatStyle.caption.color
             else -> scheme.primary
         }
     val accentCol by animateColorAsState(
         targetValue = accentTarget,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        animationSpec = tween(if (reduced) 0 else 160, easing = FastOutSlowInEasing),
         label = "planAccent",
     )
-    val bg by animateColorAsState(
-        targetValue = lerp(scheme.surfaceContainerLow, scheme.primaryContainer, if (running) 0.14f else 0.08f),
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "planBg",
-    )
-    val borderCol by animateColorAsState(
-        targetValue = lerp(scheme.outlineVariant, accentTarget, if (running || hasFailed) 0.48f else 0.30f),
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
-        label = "planBorder",
-    )
-    val pulseState = rememberSharedPlanPulse(active = running || hasInProgress)
+    val pulseState = rememberSharedPlanPulse(active = running && !reduced)
 
     Column(
         modifier
             .widthIn(max = 324.dp)
             .fillMaxWidth()
-            .clip(PlanCardShape)
-            .background(bg)
-            .border(1.dp, borderCol, PlanCardShape),
+            .clip(shape)
+            .background(fill)
+            .border(1.dp, border, shape),
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onToggle)
-                .padding(horizontal = 11.dp, vertical = 8.dp),
+                .heightIn(min = 48.dp)
+                .padding(ChatStyle.padding),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
@@ -144,19 +141,22 @@ internal fun DeckWorkflowStepperCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    Modifier.weight(1f).padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (running) {
-                        PlanPulseDot(color = accentCol, pulseState = pulseState)
-                    } else {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(accentCol))
+                    if (running) PlanPulseDot(color = accentCol, pulseState = pulseState)
+                    AnimatedContent(
+                        targetState = allDone,
+                        modifier = Modifier.weight(1f, fill = false),
+                        transitionSpec = { fadeIn(tween(if (reduced) 0 else 120)) togetherWith fadeOut(tween(if (reduced) 0 else 120)) },
+                        label = "planTitle",
+                    ) { completed ->
+                        BasicText(
+                            stringResource(if (completed) R.string.deck_plan_done else R.string.deck_plan_title),
+                            style = ChatStyle.title,
+                        )
                     }
-                    BasicText(
-                        stringResource(if (allDone) R.string.deck_plan_done else R.string.deck_plan_title),
-                        style = Mono.copy(color = scheme.onSurface, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                    )
                     Box(
                         Modifier
                             .clip(CircleShape)
@@ -174,12 +174,12 @@ internal fun DeckWorkflowStepperCard(
             }
             AnimatedVisibility(
                 visible = !expanded && running && activeStep != null,
-                enter =
+                enter = if (reduced) EnterTransition.None else
                     expandVertically(
                         animationSpec = spring(dampingRatio = 0.88f, stiffness = 480f),
                         expandFrom = Alignment.Top,
                     ) + fadeIn(tween(150, easing = FastOutSlowInEasing)),
-                exit =
+                exit = if (reduced) ExitTransition.None else
                     shrinkVertically(
                         animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
                         shrinkTowards = Alignment.Top,
@@ -189,7 +189,7 @@ internal fun DeckWorkflowStepperCard(
                 if (preview.isNotEmpty()) {
                     BasicText(
                         preview,
-                        style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
+                        style = ChatStyle.caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -204,12 +204,12 @@ internal fun DeckWorkflowStepperCard(
 
         AnimatedVisibility(
             visible = expanded,
-            enter =
+            enter = if (reduced) EnterTransition.None else
                 expandVertically(
                     animationSpec = spring(dampingRatio = 0.86f, stiffness = 440f),
                     expandFrom = Alignment.Top,
                 ) + fadeIn(tween(160, easing = FastOutSlowInEasing)),
-            exit =
+            exit = if (reduced) ExitTransition.None else
                 shrinkVertically(
                     animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
                     shrinkTowards = Alignment.Top,
@@ -241,18 +241,17 @@ private fun PlanStepRow(
     step: PlanStep,
     pulseState: State<Float>?,
 ) {
+    val reduced = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     val labelTarget =
         when (step.status) {
-            PlanStepStatus.Completed -> scheme.onSurfaceVariant
-            PlanStepStatus.Skipped -> scheme.onSurfaceVariant.copy(alpha = 0.60f)
+            PlanStepStatus.Completed, PlanStepStatus.Skipped, PlanStepStatus.Pending -> ChatStyle.caption.color
             PlanStepStatus.InProgress -> scheme.onSurface
             PlanStepStatus.Failed -> scheme.error
-            PlanStepStatus.Pending -> scheme.onSurfaceVariant.copy(alpha = 0.78f)
         }
     val labelColor by animateColorAsState(
         targetValue = labelTarget,
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        animationSpec = tween(if (reduced) 0 else 160, easing = FastOutSlowInEasing),
         label = "planStepLabel",
     )
     Row(
@@ -267,23 +266,21 @@ private fun PlanStepRow(
                 style =
                     Mono.copy(
                         color = labelColor,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.5.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         fontWeight = if (step.status == PlanStepStatus.InProgress) FontWeight.SemiBold else FontWeight.Normal,
                         textDecoration = if (step.status == PlanStepStatus.Skipped) TextDecoration.LineThrough else TextDecoration.None,
                     ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             val detail = step.detail
             AnimatedVisibility(
                 visible = step.status == PlanStepStatus.InProgress && !detail.isNullOrBlank(),
-                enter =
+                enter = if (reduced) EnterTransition.None else
                     expandVertically(
                         animationSpec = spring(dampingRatio = 0.88f, stiffness = 500f),
                         expandFrom = Alignment.Top,
                     ) + fadeIn(tween(140)),
-                exit =
+                exit = if (reduced) ExitTransition.None else
                     shrinkVertically(
                         animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
                         shrinkTowards = Alignment.Top,
@@ -349,11 +346,13 @@ private fun PlanStepBadge(
     status: PlanStepStatus,
     pulseState: State<Float>?,
 ) {
+    val reduced = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     AnimatedContent(
         targetState = status,
         transitionSpec = {
-            (fadeIn(tween(140, easing = FastOutSlowInEasing)) + scaleIn(tween(140, easing = FastOutSlowInEasing), initialScale = 0.78f)) togetherWith
+            if (reduced) EnterTransition.None togetherWith ExitTransition.None
+            else (fadeIn(tween(140, easing = FastOutSlowInEasing)) + scaleIn(tween(140, easing = FastOutSlowInEasing), initialScale = 0.78f)) togetherWith
                 (fadeOut(tween(100)) + scaleOut(tween(100), targetScale = 0.84f))
         },
         label = "planStepBadge",
@@ -466,7 +465,7 @@ private fun PlanChevronGlyph(
     val rotationState =
         animateFloatAsState(
             targetValue = if (flipped) 180f else 0f,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+            animationSpec = if (LocalReduceMotion.current) snap() else spring(dampingRatio = 0.82f, stiffness = 460f),
             label = "planChevron",
         )
     Canvas(

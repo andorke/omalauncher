@@ -207,7 +207,6 @@
     <string name="deck_effort_high">Вис</string>
     <string name="deck_effort_max">Макс</string>
     <string name="goose_snap_word">✨ КЛАЦ!</string>
-    <string name="goose_snap_quote">🫰 «Клац — збираю 2D із пилу!»</string>
     <string name="deck_approval_mode">Режим апруву</string>
     <string name="deck_approval_auto">Авто</string>
     <string name="deck_approval_safe">Небезпечні</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Поділитися</string>
     <string name="deck_plan_title">План</string>
     <string name="deck_plan_done">План виконано</string>
+    <string name="deck_add_media">Додати медіа</string>
+    <string name="deck_clear_text">Очистити текст</string>
     <string name="deck_attach_title">Прикріпити</string>
     <string name="deck_attach_gallery">Галерея</string>
     <string name="deck_attach_camera">Камера</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">Копіювати OpenUI</string>
     <string name="deck_openui_clear">Очистити</string>
     <string name="deck_openui_expand">Розгорнути</string>
+    <string name="deck_deny_reason">Причина відмови (необов’язково)</string>
+    <string name="deck_file_unavailable">Не вдалося відкрити файл</string>
 </resources>

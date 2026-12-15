@@ -34,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -326,44 +327,60 @@ class DeviceControlHostImpl(
 
     private val destroyed = AtomicBoolean(false)
     private var receiverRegistered = false
+    private val sideGooseVisible = MutableStateFlow(false)
+
     private suspend fun watchScreenAssistant() {
         val app = appContext as? App ?: return
-        val active = session.sessionsState.map { it.virtualSessions.isNotEmpty() }.distinctUntilChanged()
-        combine(active, screenLockedFlow, viewerVisible, OmalauncherVoiceInteractionService.ready) {
-            running, locked, viewing, ready ->
-            if (!running || viewing || locked) null else ready
-        }.distinctUntilChanged().collectLatest { ready ->
-            if (ready == null) {
-                bridge.notifications.checkProgress()
-                return@collectLatest
-            }
+        val active = session.sessionsState.map { it.hasActiveSession }.distinctUntilChanged()
+        active.collectLatest { running ->
+            if (!running) return@collectLatest
             val controller = app.runtime.digitalAssistant
-            val state = controller.state.first { !it.visible || it.canMoveForScreens }
-            if (!app.voiceUnlocked() || viewer.value || session.sessionsState.value.virtualSessions.isEmpty()) {
-                return@collectLatest
-            }
-            if (state.visible) {
-                controller.onVirtualScreensStarted()
-            } else if (ready) {
-                OmalauncherVoiceInteractionService.current()?.requestLauncherScreens()
-            }
-            if (state.visible || ready) {
-                val drawn = withTimeoutOrNull(900L) { controller.windowDrawn.first { it } }
-                if (drawn == true) {
-                    controller.windowDrawn.first { !it }
-                    bridge.notifications.checkProgress()
-                    return@collectLatest
+            try {
+                coroutineScope {
+                    launch {
+                        val side = controller.state.map { it.visible && it.isSideDocked }.distinctUntilChanged()
+                        combine(side, controller.windowDrawn, viewerVisible) { docked, drawn, viewer ->
+                            !viewer && drawn && docked
+                        }.collect { sideGooseVisible.value = it }
+                    }
+                    var presented = false
+                    combine(screenLockedFlow, viewerVisible, OmalauncherVoiceInteractionService.ready, controller.screenGooseDismissed) {
+                        locked, viewing, ready, dismissed ->
+                        if (viewing || locked || dismissed) null else ready
+                    }.distinctUntilChanged().collectLatest { ready ->
+                        if (ready != null && (!presented || !controller.state.value.visible)) {
+                            showScreenAssistant(app, ready)
+                            presented = controller.state.value.visible
+                        } else {
+                            bridge.notifications.checkProgress()
+                        }
+                    }
                 }
-            }
-            bridge.notifications.checkProgress()
-            combine(PhoneControlService.connected, controller.launcherShowingScreens, controller.windowDrawn) {
-                service, home, drawn -> service.takeUnless { home || drawn }
-            }.distinctUntilChanged().collectLatest { service ->
-                if (service != null && !viewer.value && session.sessionsState.value.virtualSessions.isNotEmpty()) {
-                    showScreenGooseWindow(service, this@DeviceControlHostImpl, controller.state.value)
-                }
+            } finally {
+                sideGooseVisible.value = false
+                controller.screenGooseDismissed.value = false
             }
         }
+    }
+
+    private suspend fun showScreenAssistant(app: App, ready: Boolean) {
+        val controller = app.runtime.digitalAssistant
+        val state = controller.state.first { !it.visible || it.canMoveForScreens }
+        if (!app.voiceUnlocked() || viewer.value || !session.sessionsState.value.hasActiveSession) {
+            return
+        }
+        if (state.visible) {
+            controller.onScreensStarted()
+        } else if (ready) {
+            val service = OmalauncherVoiceInteractionService.current() ?: return
+            service.requestLauncherScreens()
+            if (withTimeoutOrNull(1200L) { controller.windowDrawn.first { it } } == null &&
+                !controller.state.value.visible && !controller.screenGooseDismissed.value &&
+                session.sessionsState.value.hasActiveSession && !viewer.value &&
+                app.voiceUnlocked() && service === OmalauncherVoiceInteractionService.current()
+            ) service.requestLauncherScreens()
+        }
+        bridge.notifications.checkProgress()
     }
 
     private val serviceObserverJob: Job
@@ -394,9 +411,9 @@ class DeviceControlHostImpl(
                 launch { watchScreenAssistant() }
                 mainNotification.clear()
                 var running = false
-                combine(session.sessionsState, screenLockedFlow) { ui, locked ->
+                combine(session.sessionsState, screenLockedFlow, sideGooseVisible) { ui, locked, sideVisible ->
                     mainNotification.update(ui.mainSession)
-                    VdNotificationPlanner.plan(ui, screenLocked = locked)
+                    VdNotificationPlanner.plan(ui, screenLocked = locked, sideGooseVisible = sideVisible)
                 }.distinctUntilChanged().collect { plan ->
                     bridge.notifications.update(plan)
                     if (running != plan.active) {

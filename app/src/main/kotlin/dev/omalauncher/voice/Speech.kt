@@ -77,6 +77,17 @@ class Speech(
     private var onDone: ((String) -> Unit)? = null
 
     private var held = false
+    private var stopping = false
+    private val finishStopped = Runnable {
+        if (stopping && capturing) {
+            needsReview = true
+            edge?.cancel()
+            parakeet?.cancel()
+            finish()
+        }
+    }
+    internal var needsReview = false
+        private set
 
     private var quietStop: Long? = null
 
@@ -142,6 +153,7 @@ class Speech(
             return
         }
         held = hold
+        needsReview = false
         val model = current.engines(source).asr(context, wanted())
         this.quietStop = if (model == null) quietStop else null
         this.waitStop = if (model == null) waitStop else null
@@ -193,7 +205,8 @@ class Speech(
                         } else if (edge === capture) {
                             comparison = score
                             error = failure
-                            text = final
+                            needsReview = capture.needsReview || failure != null
+                            if (failure == null || requireOwner) text = final
                             finish()
                         }
                     },
@@ -239,7 +252,10 @@ class Speech(
 
                     override fun ended(error: String?) {
                         if (!current) return
-                        if (error != null && this@Speech.text.isBlank()) this@Speech.error = error
+                        if (error != null) {
+                            this@Speech.error = error
+                            needsReview = true
+                        }
                         finish()
                     }
                 },
@@ -271,12 +287,19 @@ class Speech(
     }
 
     fun stop() {
+        if (!capturing || stopping) return
+        stopping = true
         held = false
+        main.removeCallbacks(quiet)
+        main.postDelayed(finishStopped, 1500L)
         edge?.let { return it.stop() }
         parakeet?.let { return it.stop() }
-        if (listening && recognizer == null && pending == null && speakingNow != null) return
         val r = recognizer?.takeIf { pending == null } ?: return finish()
-        r.stopListening()
+        runCatching { r.stopListening() }.onFailure {
+            needsReview = true
+            error = context.getString(R.string.voice_failed)
+            finish()
+        }
     }
 
     /** Android's recognizers: the session going on would bring the words back with its next partial result. */
@@ -307,13 +330,24 @@ class Speech(
         pausing = false
         parakeet?.cancel()
         parakeet = null
-        recognizer?.destroy()
-        recognizer = null
-        pending = null
+        closeRecognizer()
         capturing = false
         monitoring = false
         level = 0f
         releaseMic()
+    }
+
+    private fun closeRecognizer() {
+        main.removeCallbacks(finishStopped)
+        stopping = false
+        if (active === this) speakingNow = null
+        val current = recognizer
+        recognizer = null
+        pending = null
+        if (current != null) {
+            runCatching { current.cancel() }
+            runCatching { current.destroy() }
+        }
     }
 
     private fun releaseMic() {
@@ -413,7 +447,8 @@ class Speech(
                 onDevice = false
                 return listen()
             }
-            if (text.isBlank()) error = context.getString(R.string.prompt_speech_refused)
+            needsReview = true
+            error = context.getString(R.string.prompt_speech_refused)
             finish()
         }
     }
@@ -484,9 +519,7 @@ class Speech(
         main.removeCallbacks(quiet)
         preparing = false
         parakeet = null
-        recognizer?.destroy()
-        recognizer = null
-        pending = null
+        closeRecognizer()
         capturing = false
         monitoring = false
         level = 0f
@@ -517,7 +550,9 @@ class Speech(
 
         override fun onResults(results: Bundle) {
             if (!current) return
-            finished = join(finished, results.best().ifEmpty { partial })
+            val result = results.best()
+            if (result.isBlank() && partial.isNotBlank()) needsReview = true
+            finished = join(finished, result.ifEmpty { partial })
             partial = ""
             text = finished
             retried = false
@@ -526,18 +561,24 @@ class Speech(
 
         override fun onError(code: Int) {
             if (!current) return
+            if (stopping) {
+                needsReview = true
+                finish()
+                return
+            }
             when (code) {
                 // The other Speech's recognizer, just destroyed as this one started, can take the connection to the
                 // service down with it: once it's gone, this one starts over on a new one.
                 ERROR_SERVER_DISCONNECTED ->
                     if (!retried) {
                         retried = true
-                        main.postDelayed({ if (r === recognizer) listen() }, RETRY_MS)
+                        main.postDelayed({ if (r === recognizer && !stopping) listen() }, RETRY_MS)
                     } else {
                         fail(code, R.string.prompt_speech_failed)
                     }
                 // A segment can end so after partial results, the Pixel's recognizer for one: those words stay.
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                    if (partial.isNotBlank()) needsReview = true
                     finished = join(finished, partial)
                     partial = ""
                     text = finished
@@ -581,7 +622,8 @@ class Speech(
             @StringRes message: Int,
         ) {
             Log.w(TAG, "speech recognition failed ($code)")
-            if (text.isBlank()) error = context.getString(message, code)
+            needsReview = true
+            error = context.getString(message, code)
             finish()
         }
 
@@ -591,7 +633,9 @@ class Speech(
 
         override fun onSegmentResults(segmentResults: Bundle) {
             if (!current) return
-            finished = join(finished, segmentResults.best().ifEmpty { partial })
+            val result = segmentResults.best()
+            if (result.isBlank() && partial.isNotBlank()) needsReview = true
+            finished = join(finished, result.ifEmpty { partial })
             partial = ""
             text = finished
             retried = false
@@ -599,6 +643,7 @@ class Speech(
 
         override fun onEndOfSegmentedSession() {
             if (!current) return
+            if (partial.isNotBlank()) needsReview = true
             finished = join(finished, partial)
             partial = ""
             text = finished

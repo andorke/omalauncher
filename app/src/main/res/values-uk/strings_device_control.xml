@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">введіть відповідь</string>
     <string name="device_control_send">надіслати</string>
 
+    <string name="device_control_channel_quiet">Віртуальні екрани, коли Петро збоку</string>
     <string name="device_control_channel_ongoing">віртуальний екран</string>
     <string name="device_control_channel_ongoing_desc">активні сесії агента на віртуальному екрані</string>
     <string name="device_control_channel_alert">підтвердження агента</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">робота за заблокованого екрана</string>
     <string name="device_control_allow_locked_desc">продовжувати завдання на віртуальному екрані та запускати відкладені при вимкненому екрані</string>
     <string name="device_control_screens">Віртуальні екрани</string>
+    <string name="device_control_main_screen">Основний екран</string>
+    <string name="device_control_all_screens">Екрани</string>
+    <string name="device_control_starting_main">Починаю роботу…</string>
 </resources>

@@ -208,6 +208,7 @@ data class VdNotificationPlan(
     val question: PendingQuestion? = null,
     val alertWaitId: String? = null,
     val screenLocked: Boolean = false,
+    val quietProgress: Boolean = false,
 )
 
 enum class LockedPowerGuardDecision {
@@ -477,6 +478,7 @@ object VdNotificationPlanner {
     fun plan(
         ui: DeviceControlUiState,
         screenLocked: Boolean = false,
+        sideGooseVisible: Boolean = false,
     ): VdNotificationPlan {
         val virtuals = ui.virtualSessions
         if (virtuals.isEmpty()) {
@@ -495,6 +497,7 @@ object VdNotificationPlanner {
             activeCount = virtuals.size,
             otherApps = others,
             screenLocked = screenLocked,
+            quietProgress = sideGooseVisible && !screenLocked,
         )
     }
 
@@ -947,7 +950,7 @@ internal class VdSessionNotifications(context: Context) : ContextWrapper(context
 
     fun foreground(plan: VdNotificationPlan): Notification? = runCatching {
         prepare(manager ?: return null)
-        buildProgressNotification(plan)
+        buildProgressNotification(plan.copy(quietProgress = !plan.screenLocked && current?.quietProgress == true))
     }.onFailure { android.util.Log.w(TAG, "Cannot build virtual screen notification", it) }.getOrNull()
 
     fun update(plan: VdNotificationPlan) {
@@ -1000,6 +1003,17 @@ internal class VdSessionNotifications(context: Context) : ContextWrapper(context
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_PROGRESS) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_PROGRESS_V1) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ALERTS) }
+        val quietChannel =
+            NotificationChannel(
+                CHANNEL_QUIET,
+                getString(R.string.device_control_channel_quiet),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
+            }
         val progressChannel =
             NotificationChannel(
                 CHANNEL_PROGRESS,
@@ -1024,6 +1038,7 @@ internal class VdSessionNotifications(context: Context) : ContextWrapper(context
                 enableVibration(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
+        nm.createNotificationChannel(quietChannel)
         nm.createNotificationChannel(progressChannel)
         nm.createNotificationChannel(alertChannel)
     }
@@ -1059,7 +1074,7 @@ internal class VdSessionNotifications(context: Context) : ContextWrapper(context
         val startedAt = sessionStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
         val builder =
             Notification
-                .Builder(this, CHANNEL_PROGRESS)
+                .Builder(this, if (plan.quietProgress) CHANNEL_QUIET else CHANNEL_PROGRESS)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setSubText(subText)
@@ -1087,7 +1102,7 @@ internal class VdSessionNotifications(context: Context) : ContextWrapper(context
         if (!text.isNullOrBlank()) {
             builder.setContentText(text)
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+        return if (!plan.quietProgress && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             buildLiveUpdateNotification(builder, plan.kind, model)
         } else {
             builder.setProgress(plan.maxSteps.coerceAtLeast(1), plan.step.coerceAtLeast(0), model.indeterminate)
@@ -1339,6 +1354,7 @@ internal class VdSessionNotifications(context: Context) : ContextWrapper(context
 
     companion object {
         private const val TAG = "VdNotifications"
+        private const val CHANNEL_QUIET = "vd_session_quiet_progress"
         const val CHANNEL_PROGRESS = "vd_session_live_progress_v2"
         private const val LEGACY_CHANNEL_PROGRESS = "vd_session_progress"
         private const val LEGACY_CHANNEL_PROGRESS_V1 = "vd_session_live_progress"

@@ -224,10 +224,11 @@ fun HomeScreen(
         showPage = lastPage[screen] ?: homePage()
     }
     val listed = remember { arrayOf(slots) }
-    LaunchedEffect(pager.currentPage, slots, engine.loaded) {
+    val settledPage = pager.settledPage
+    LaunchedEffect(settledPage, slots, engine.loaded) {
         if (!engine.loaded) return@LaunchedEffect
         if (slots != listed[0]) {
-            if (listed[0].isEmpty()) engine.activePage = slots.getOrNull(pager.currentPage)?.first() ?: 1
+            if (listed[0].isEmpty()) engine.activePage = slots.getOrNull(settledPage)?.first() ?: 1
             listed[0] = slots
             val i = slotOf(engine.activePage)
             if (showPage == null && i >= 0 && i != pager.currentPage) {
@@ -235,11 +236,11 @@ fun HomeScreen(
                 return@LaunchedEffect
             }
         }
-        engine.activePage = slots.getOrNull(pager.currentPage)?.first() ?: 1
+        engine.activePage = slots.getOrNull(settledPage)?.first() ?: 1
         if (engine.layout.screen == shownScreen && showPage == null) lastPage[shownScreen] = engine.activePage
         state.currentPage = engine.activePage.takeIf { !full(it) } ?: homePage().takeIf { !full(it) } ?: 1
     }
-    val shown = slots.getOrElse(pager.currentPage) { listOf(1) }
+    val shown = slots.getOrElse(settledPage) { listOf(1) }
     val faceTyping = shown.mapNotNull(::faceOn).any { f -> engine.instance(f.spec)?.let(terminals::typingIn) == true }
     val faceShowing = shown.all(::full)
     val statusBarAway = shown.all { faceOn(it)?.let { f -> engine.instance(f.spec) }?.showsStatusBar() == false }
@@ -309,7 +310,7 @@ fun HomeScreen(
             }
         }
     }
-    LaunchedEffect(pager.currentPage) { terminals.deactivate() }
+    LaunchedEffect(settledPage) { terminals.deactivate() }
     val typing = terminals.active != null
     LaunchedEffect(typing) { if (!typing) terminals.keyboard?.hide() }
     DisposableEffect(state) {
@@ -384,7 +385,9 @@ fun HomeScreen(
         }
     }
     val sideRoom = sideWidth(runtime)
-    val barRoom = with(density) { state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + HomeGap + EdgeGap) }
+    val barRoom = with(density) {
+        if (deckActive || state.barHeight == 0) PromptBarHeight + HomeGap + EdgeGap else state.barHeight.toDp()
+    }
     LaunchedEffect(extraKeys) { if (!extraKeys) terminals.extraKeys = null }
     Box(
         modifier
@@ -532,6 +535,7 @@ fun HomeScreen(
             imeBottomPx = { if (deckActive && !state.drawerShown && !terminals.typing) ime.getBottom(density) else 0 },
             measureImeBottomPx = { if (deckActive && !state.drawerShown && !terminals.typing) deckMeasureIme.value else 0 },
             promptBarPx = with(density) { barRoom.roundToPx() },
+            currentPromptBarPx = { if (deckActive && side == null) state.barHeight else 0 },
             deckSlot = { deckMod, deckImeOverlap ->
                 LauncherDirection {
                     AgentDeckView(
@@ -540,7 +544,8 @@ fun HomeScreen(
                         glance = runtime.glance,
                         mode = deckMode,
                         onModeChange = { deckMode = it },
-                        onOpenAgents = { state.show(SettingsPage.Agents) },
+                        onOpenAgents = { state.show(if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux) },
+                        onOpenApps = { state.open() },
                         onSwipeDownShade = {
                             if (runtime.swipeDownTarget() is SwipeDownTarget.Notifications) {
                                 runtime.expandNotificationShade()

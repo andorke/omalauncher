@@ -207,7 +207,6 @@
     <string name="deck_effort_high">Haut</string>
     <string name="deck_effort_max">Max</string>
     <string name="goose_snap_word">✨ CLAC !</string>
-    <string name="goose_snap_quote">🫰 Clac — retour en 2D par poussière !</string>
     <string name="deck_approval_mode">Validations</string>
     <string name="deck_approval_auto">Auto</string>
     <string name="deck_approval_safe">Modifs seules</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Partager</string>
     <string name="deck_plan_title">Plan</string>
     <string name="deck_plan_done">Plan terminé</string>
+    <string name="deck_add_media">Ajouter un média</string>
+    <string name="deck_clear_text">Effacer le texte</string>
     <string name="deck_attach_title">Joindre</string>
     <string name="deck_attach_gallery">Galerie</string>
     <string name="deck_attach_camera">Caméra</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">Copier OpenUI</string>
     <string name="deck_openui_clear">Effacer</string>
     <string name="deck_openui_expand">Déplier</string>
+    <string name="deck_deny_reason">Motif du refus (facultatif)</string>
+    <string name="deck_file_unavailable">Impossible d’ouvrir le fichier</string>
 </resources>

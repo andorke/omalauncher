@@ -85,9 +85,9 @@ class DigitalAssistantVisTest {
 
     @Test
     fun backgroundActivityClosingKeepsTheOtherVirtualScreensVisible() {
-        assertFalse(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = false, hasVirtualScreens = true))
-        assertTrue(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = true, hasVirtualScreens = true))
-        assertTrue(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = false, hasVirtualScreens = false))
+        assertFalse(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = false, hasActiveScreens = true))
+        assertTrue(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = true, hasActiveScreens = true))
+        assertTrue(VisSessionLifecyclePolicy.shouldHandleInvisible(focused = false, hasActiveScreens = false))
     }
 
     @Test

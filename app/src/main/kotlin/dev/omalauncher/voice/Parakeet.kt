@@ -61,13 +61,16 @@ internal class Parakeet(
 
     fun start() = thread.start()
 
+    private val microphone = RecordingStop()
+
     fun stop() {
         stopping = true
+        microphone.request()
     }
 
     fun cancel() {
         cancelled = true
-        stopping = true
+        stop()
     }
 
     @Volatile private var erased = 0
@@ -105,11 +108,12 @@ internal class Parakeet(
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) { "no microphone permission" }
         val size = maxOf(AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT), RATE * 4 * BUFFER_S)
         val record = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_FLOAT, size)
-        check(record.state == AudioRecord.STATE_INITIALIZED) { "the microphone can't be opened" }
-        val vad = Vad(null, VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(model = File(ParakeetModel.dir(context), ParakeetModel.VAD).path, threshold = 0.5f, minSilenceDuration = PAUSE_S, minSpeechDuration = 0.15f, windowSize = WINDOW, maxSpeechDuration = 20f), sampleRate = RATE, numThreads = 1))
+        var detector: Vad? = null
         try {
+            check(record.state == AudioRecord.STATE_INITIALIZED) { "the microphone can't be opened" }
+            val vad = Vad(null, VadModelConfig(sileroVadModelConfig = SileroVadModelConfig(model = File(ParakeetModel.dir(context), ParakeetModel.VAD).path, threshold = 0.5f, minSilenceDuration = PAUSE_S, minSpeechDuration = 0.15f, windowSize = WINDOW, maxSpeechDuration = 20f), sampleRate = RATE, numThreads = 1)).also { detector = it }
             val began = SystemClock.elapsedRealtime()
-            record.startRecording()
+            if (!microphone.start(record)) return
             loadStarted = true
             Thread(loading, "parakeet-load").start()
             Log.i(TAG, "listening${if (hold) ", held" else ""}")
@@ -139,6 +143,7 @@ internal class Parakeet(
                     partialEvery = PARTIAL_MS
                 }
                 val n = record.read(chunk, 0, WINDOW, AudioRecord.READ_BLOCKING)
+                if (microphone.stopped) break
                 if (n <= 0) error("the microphone stopped ($n)")
                 val level = loudness(chunk, n)
                 loudest = maxOf(loudest, level)
@@ -187,7 +192,7 @@ internal class Parakeet(
             }
             Log.i(TAG, "stopped after ${SystemClock.elapsedRealtime() - began}ms, loudest %.2f".format(loudest))
             if (cancelled) return
-            record.stop()
+            microphone.stopActive()
             vad.flush()
             val last = if (speaking || !vad.empty()) phrase.copyOf(length) else null
             if (waiting.isEmpty() && last == null) return
@@ -195,8 +200,8 @@ internal class Parakeet(
             for (w in waiting) decode(r, w).first.let { postText(at) { phrase(it) } }
             if (last != null) decode(r, last).first.ifBlank { lastText }.let { postText(at) { phrase(it) } }
         } finally {
-            record.release()
-            vad.release()
+            microphone.release(record)
+            detector?.release()
         }
     }
 

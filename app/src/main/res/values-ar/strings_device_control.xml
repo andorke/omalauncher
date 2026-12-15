@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">اكتب ردك</string>
     <string name="device_control_send">إرسال</string>
 
+    <string name="device_control_channel_quiet">الشاشات الافتراضية عند ظهور بيتر</string>
     <string name="device_control_channel_ongoing">الشاشة الافتراضية</string>
     <string name="device_control_channel_ongoing_desc">جلسات الوكيل النشطة على الشاشة الافتراضية</string>
     <string name="device_control_channel_alert">تأكيدات الوكيل</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">العمل أثناء قفل الشاشة</string>
     <string name="device_control_allow_locked_desc">إبقاء مهام الشاشة الافتراضية قيد التشغيل وبدء المهام المجدولة والشاشة مطفأة</string>
     <string name="device_control_screens">الشاشات الافتراضية</string>
+    <string name="device_control_main_screen">الشاشة الرئيسية</string>
+    <string name="device_control_all_screens">الشاشات</string>
+    <string name="device_control_starting_main">جارٍ البدء…</string>
 </resources>

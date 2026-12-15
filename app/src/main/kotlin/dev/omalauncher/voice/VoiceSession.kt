@@ -522,8 +522,9 @@ class VoiceSession(
         private val epoch = tab.chat.epoch
         private val approval = tab.approvals.firstOrNull()
 
-        fun isCurrent(hub: AgentHub): Boolean =
-            hub.activeTab === tab && tab.chat.epoch == epoch && tab.approvals.firstOrNull() === approval
+        fun sameConversation() = tab.chat.epoch == epoch && tab.approvals.firstOrNull() === approval
+
+        fun isCurrent(hub: AgentHub): Boolean = hub.activeTab === tab && sameConversation()
 
         fun resolve(hub: AgentHub, installed: List<Agent>): Agent? {
             if (!isCurrent(hub)) return null
@@ -1447,7 +1448,7 @@ class VoiceSession(
 
         private const val MAX_PICTURES = 30
 
-        const val DEFAULT_RATE = 1.25f
+        const val DEFAULT_RATE = 1f
 
         val SEND_AFTER = listOf(0L, 1_000L, 2_000L, 4_000L)
 
@@ -1572,6 +1573,32 @@ class VoiceSession(
             return inOpenUi
         }
 
+        private val price = Regex("""(?<![\d.,])(\d+(?:[ \u00a0\u202f]\d{3})*)\s*₽""")
+        private val clockTime = Regex("""(?<![\d:])([01]?\d|2[0-3]):([0-5]\d)(?![\d:])""")
+
+        private fun counted(digits: String, one: String, few: String, many: String): String {
+            val n = digits.takeLast(2).toInt()
+            val word = when {
+                n in 11..14 -> many
+                n % 10 == 1 -> one
+                n % 10 in 2..4 -> few
+                else -> many
+            }
+            return "$digits $word"
+        }
+
+        private fun pronounce(text: String): String {
+            if ('₽' !in text && text.none { it in 'А'..'я' }) return text
+            val amounts = price.replace(text) { match ->
+                counted(match.groupValues[1].filter(Char::isDigit), "рубль", "рубля", "рублей")
+            }
+            return clockTime.replace(amounts) { match ->
+                val hours = counted(match.groupValues[1].toInt().toString(), "час", "часа", "часов")
+                val minutes = match.groupValues[2].toInt()
+                if (minutes == 0) hours else hours + " " + counted(minutes.toString(), "минута", "минуты", "минут")
+            }
+        }
+
         fun spokenText(s: String): String =
             dev.omalauncher.ui.home.stripOpenUiBlocks(s)
                 .replace(Regex("```.*?```", RegexOption.DOT_MATCHES_ALL), " ")
@@ -1582,5 +1609,6 @@ class VoiceSession(
                 .split(Regex("\\s+"))
                 .filter { it.isNotEmpty() }
                 .joinToString(" ")
+                .let(::pronounce)
     }
 }

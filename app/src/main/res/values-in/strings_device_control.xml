@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">ketik jawabanmu</string>
     <string name="device_control_send">kirim</string>
 
+    <string name="device_control_channel_quiet">Layar virtual saat Petr terlihat</string>
     <string name="device_control_channel_ongoing">layar virtual</string>
     <string name="device_control_channel_ongoing_desc">sesi agen aktif di layar virtual</string>
     <string name="device_control_channel_alert">konfirmasi agen</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">bekerja saat layar terkunci</string>
     <string name="device_control_allow_locked_desc">lanjutkan tugas layar virtual dan mulai tugas terjadwal saat layar mati</string>
     <string name="device_control_screens">Layar virtual</string>
+    <string name="device_control_main_screen">Layar utama</string>
+    <string name="device_control_all_screens">Layar</string>
+    <string name="device_control_starting_main">Memulai…</string>
 </resources>

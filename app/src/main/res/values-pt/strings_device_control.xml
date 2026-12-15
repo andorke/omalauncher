@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">digite sua resposta</string>
     <string name="device_control_send">enviar</string>
 
+    <string name="device_control_channel_quiet">Telas virtuais com Petr visível</string>
     <string name="device_control_channel_ongoing">tela virtual</string>
     <string name="device_control_channel_ongoing_desc">sessões ativas do agente na tela virtual</string>
     <string name="device_control_channel_alert">confirmações do agente</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">trabalhar com a tela bloqueada</string>
     <string name="device_control_allow_locked_desc">manter tarefas na tela virtual e iniciar as agendadas com a tela desligada</string>
     <string name="device_control_screens">Telas virtuais</string>
+    <string name="device_control_main_screen">Tela principal</string>
+    <string name="device_control_all_screens">Telas</string>
+    <string name="device_control_starting_main">Iniciando…</string>
 </resources>

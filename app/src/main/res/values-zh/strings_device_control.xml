@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">输入回复</string>
     <string name="device_control_send">发送</string>
 
+    <string name="device_control_channel_quiet">彼得在侧边时的虚拟屏幕</string>
     <string name="device_control_channel_ongoing">虚拟屏幕</string>
     <string name="device_control_channel_ongoing_desc">在虚拟屏幕上运行的智能体会话</string>
     <string name="device_control_channel_alert">智能体确认</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">锁屏时继续运行</string>
     <string name="device_control_allow_locked_desc">熄屏时保持虚拟屏幕任务运行并启动定时任务</string>
     <string name="device_control_screens">虚拟屏幕</string>
+    <string name="device_control_main_screen">主屏幕</string>
+    <string name="device_control_all_screens">屏幕</string>
+    <string name="device_control_starting_main">正在开始…</string>
 </resources>

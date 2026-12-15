@@ -24,6 +24,7 @@ internal class WakeHandoff(
     val options: VoiceOptions,
     private val app: App,
     private val finishRequested: AtomicBoolean = AtomicBoolean(),
+    private val microphone: RecordingStop? = null,
 ) {
     private val tab = app.runtime.agentHub.activeTab
     private val target = tab?.let { VoiceSession.AssistantTarget(it) }
@@ -37,6 +38,8 @@ internal class WakeHandoff(
     val showing get() = receiver != null
     val canAttach get() = !showing && !consumed
     val guarded = options.checks(VoiceSource.Assistant)
+    var needsReview = false
+        private set
     var denied = false
         private set
 
@@ -60,22 +63,29 @@ internal class WakeHandoff(
         onProgress?.invoke(level, preview)
     }
 
+    val canSend get() = !complete && !consumed && (guarded || preview.isNotBlank())
+
     fun finishSpeech() {
-        if (!complete && !consumed && preview.isNotBlank()) finishRequested.set(true)
+        if (!complete && !consumed) {
+            finishRequested.set(true)
+            microphone?.request()
+        }
     }
 
-    fun finish(command: String?, score: Double?) {
+    fun finish(command: String?, score: Double?, draft: String? = null) {
         if (complete || consumed) return
         complete = true
         preview = ""
         onProgress = null
-        val valid = command?.takeIf { current() }
+        needsReview = command == null && !guarded && !draft.isNullOrBlank()
+        val valid = (if (needsReview) draft else command)?.takeIf { current() }
         denied = valid != null && guarded && !AssistantVoice.accepts(options, score)
         result = valid?.takeUnless { denied }
         drain()
     }
 
     fun cancel() {
+        microphone?.request()
         denied = false
         preview = ""
         onProgress = null
@@ -113,6 +123,7 @@ internal object WakeListening {
     @Volatile private var generation = 0L
     private var service = java.lang.ref.WeakReference<WakeService>(null)
     private var app: App? = null
+    private var microphone: RecordingStop? = null
     private var recording = false
     private var failedReading: Readout? = null
     var home = false
@@ -143,6 +154,8 @@ internal object WakeListening {
     fun pause() {
         main.removeCallbacks(again)
         generation++
+        microphone?.request()
+        microphone = null
         recording = false
         val old = pending
         pending = null
@@ -250,11 +263,14 @@ internal object WakeListening {
             return resume()
         }
         val id = ++generation
+        val recorder = RecordingStop()
+        microphone = recorder
         recording = true
         paused = false
         val unlocked = context.voiceUnlocked()
         val interrupted = AtomicBoolean()
         val finishRequested = AtomicBoolean()
+        var incomplete: String? = null
         fun alive() = id == generation && context.hasPermission(Manifest.permission.RECORD_AUDIO) &&
             context.voiceUnlocked() == unlocked && options.area.listens(home, unlocked) &&
             (if (interrupted.get()) !speaker.speaking else speaker.readout === reading)
@@ -263,8 +279,9 @@ internal object WakeListening {
                 val profile = checkNotNull(Profile.Wake.load(context))
                 detect(
                     context, dir, profile, options, ::alive, unlocked,
-                    record = { consume -> recordVoice(context, reading != null, consume) },
+                    record = { consume -> recordVoice(context, reading != null, recorder, consume) },
                     finishRequested = finishRequested::get,
+                    onIncomplete = { incomplete = it },
                     progress = { level, preview ->
                         main.post {
                             if (generation == id) pending?.takeIf { it.id == id }?.progress(level, preview)
@@ -285,6 +302,7 @@ internal object WakeListening {
             }
             main.post {
                 if (id != generation) return@post
+                microphone = null
                 recording = false
                 if (result.isFailure && reading != null && !interrupted.get()) {
                     failedReading = reading
@@ -296,7 +314,7 @@ internal object WakeListening {
                 } else {
                     val (text, score) = result.getOrThrow()
                     val command = text?.takeUnless { interrupted.get() && (stopReadingOnly(it) || reading?.echoes(it) == true) }
-                    pending?.takeIf { it.id == id }?.finish(command.takeIf { alive() }, score)
+                    pending?.takeIf { it.id == id }?.finish(command.takeIf { alive() }, score, incomplete.takeIf { alive() && !interrupted.get() })
                     resume()
                 }
             }
@@ -305,7 +323,7 @@ internal object WakeListening {
 
     private fun activate(context: App, id: Long, options: VoiceOptions, finishRequested: AtomicBoolean) {
         if (pending != null) return
-        val request = WakeHandoff(id, options, context, finishRequested)
+        val request = WakeHandoff(id, options, context, finishRequested, microphone)
         pending = request
         val show = visible
         if (show != null) show(request)
@@ -328,8 +346,9 @@ internal object WakeListening {
         options: VoiceOptions,
         alive: () -> Boolean,
         unlocked: Boolean,
-        record: ((FloatArray) -> Boolean) -> Unit = { recordVoice(context, false, it) },
+        record: ((FloatArray) -> Boolean) -> Unit = { recordVoice(context, false, block = it) },
         finishRequested: () -> Boolean = { false },
+        onIncomplete: (String) -> Unit = {},
         progress: (Float, String) -> Unit = { _, _ -> },
         activate: () -> Unit,
     ): Pair<String?, Double?> {
@@ -341,7 +360,7 @@ internal object WakeListening {
         var finalized = false
         val result = WakeTranscript(profile.word)
         val announced = AtomicBoolean()
-        val audio = if (unlocked && options.checks(VoiceSource.Assistant)) FloatArray(512 * 330) else null
+        val audio = if (unlocked && options.checks(VoiceSource.Assistant)) FloatArray(512 * 1900) else null
         var length = 0
         var quiet = 0
         try {
@@ -373,8 +392,10 @@ internal object WakeListening {
                         }
                         if (finishRequested()) return@recordVoice false
                     }
-                    return@recordVoice !result.done && ticks < 320 && quiet < 141 &&
-                        (unlocked || !result.activated)
+                    if (result.activated && !unlocked) return@recordVoice false
+                    if (result.done || (audio != null && ticks >= 1900)) return@recordVoice false
+                    if (!result.activated) return@recordVoice ticks < 320
+                    return@recordVoice quiet < 1900
                 }
                 val quietChunk = chunk.energy() < 0.003f
                 silence = if (quietChunk) silence + 1 else 0
@@ -404,6 +425,7 @@ internal object WakeListening {
             if (!alive()) return null to null
             if (!finalized) decoder?.finish()
             val command = result.command?.takeIf { unlocked }
+            if (unlocked && audio == null && command == null && result.preview.isNotBlank()) onIncomplete(result.preview)
             val score = if (command != null && audio != null) {
                 val cut = audio.copyOf(length)
                 try { OwnerVoice.score(context, cut, options.binding) } finally { cut.fill(0f) }

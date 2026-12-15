@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">پاسخ خود را بنویسید</string>
     <string name="device_control_send">ارسال</string>
 
+    <string name="device_control_channel_quiet">نمایشگرهای مجازی هنگام نمایش پتر</string>
     <string name="device_control_channel_ongoing">صفحه مجازی</string>
     <string name="device_control_channel_ongoing_desc">نشست‌های فعال عامل روی صفحه مجازی</string>
     <string name="device_control_channel_alert">تأییدهای عامل</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">کار هنگام قفل بودن صفحه</string>
     <string name="device_control_allow_locked_desc">ادامه کارهای صفحه مجازی و اجرای کارهای زمان‌بندی‌شده وقتی صفحه خاموش است</string>
     <string name="device_control_screens">صفحه‌های مجازی</string>
+    <string name="device_control_main_screen">صفحهٔ اصلی</string>
+    <string name="device_control_all_screens">صفحه‌ها</string>
+    <string name="device_control_starting_main">در حال شروع…</string>
 </resources>

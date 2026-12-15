@@ -129,6 +129,14 @@ internal class OmalauncherVoiceInteractionSession(
                         }
                         BasicText(hint, style = Mono.copy(color = Palette.foreground))
                         if (activeBridge.isListening) {
+                            if (activeBridge.prompt.isEmpty()) {
+                                BasicText(
+                                    stringResource(R.string.voice_send),
+                                    Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.finishListening() }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    style = Mono.copy(color = Palette.accent),
+                                )
+                            }
                             BasicText(
                                 stringResource(R.string.voice_stop),
                                 Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.stopListening() }
@@ -163,6 +171,8 @@ internal class OmalauncherVoiceInteractionSession(
                 onStopAction = activeBridge::stopActiveTurn,
                 onStopListening = { activeBridge.stopListening() },
                 onFinishListening = activeBridge::finishListening,
+                onEditListening = activeBridge::editListening,
+                onSaveListening = activeBridge::saveListening,
                 onApprove = activeBridge::answerApproval,
                 onChoiceSelected = activeBridge::selectChoice,
                 onSendQueuedNow = activeBridge::sendQueuedNow,
@@ -170,7 +180,12 @@ internal class OmalauncherVoiceInteractionSession(
                 onResumeQueue = activeBridge::resumeQueue,
                 onOpenFullDeck = activeBridge::openFullAgentDeck,
                 onOpenSettings = activeBridge::openAssistantOrAgentSettings,
-                onDismissOverlay = { hide() },
+                onDismissOverlay = {
+                    if (controller.state.value.isSideDocked && runtime.deviceControl.sessionsState.value.hasActiveSession) {
+                        controller.screenGooseDismissed.value = true
+                    }
+                    hide()
+                },
                 )
             }
         }
@@ -180,6 +195,7 @@ internal class OmalauncherVoiceInteractionSession(
         super.onPrepareShow(args, showFlags)
         if (args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true) return
         val isRecapture = args?.getBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, false) == true
+        if (!isRecapture && windowShown && controller.state.value.preserveInteraction) return
         if (!isRecapture && bridge?.isListening != true && args?.containsKey(WakeListening.EXTRA) != true) bridge?.revoke()
         if (!context.voiceUnlocked() || bridge?.locked == true) {
             screenContext.clear()
@@ -202,8 +218,8 @@ internal class OmalauncherVoiceInteractionSession(
         val launcherScreens = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true
         if (launcherScreens) {
             if (windowShown) return
-            if (!context.voiceUnlocked() || runtime.deviceControl.viewerVisible.value ||
-                runtime.deviceControl.sessionsState.value.virtualSessions.isEmpty()
+            if (controller.screenGooseDismissed.value || !context.voiceUnlocked() || runtime.deviceControl.viewerVisible.value ||
+                !runtime.deviceControl.sessionsState.value.hasActiveSession
             ) {
                 hide()
                 return
@@ -227,7 +243,8 @@ internal class OmalauncherVoiceInteractionSession(
         closing = false
         shownAtUptimeMs = SystemClock.uptimeMillis()
         watchActivityChanges()
-        if (!launcherScreens) screenContext.onSurfaceShown(launchSeq)
+        val preserve = !fresh && controller.state.value.preserveInteraction
+        if (!launcherScreens && !preserve) screenContext.onSurfaceShown(launchSeq)
         composeHost?.onShow()
         hostWindow()?.decorView?.doOnPreDraw { view ->
             if (windowShown && !closing && view.isShown) controller.windowDrawn.value = true
@@ -235,7 +252,10 @@ internal class OmalauncherVoiceInteractionSession(
         bridge?.attach()
 
         WakeListening.visible = wakeReceiver
-        if (id != 0L && request != null) {
+        if (preserve && !isRecapture) {
+            if (id != 0L && request != null) WakeListening.cancel(request)
+            controller.onSystemActivate(ActivationTrigger.SystemAssist)
+        } else if (id != 0L && request != null) {
             handleWake(request, fresh)
         } else if (!launcherScreens && !isRecapture && bridge?.isListening != true) {
             wakeOnly = false
@@ -259,6 +279,10 @@ internal class OmalauncherVoiceInteractionSession(
         }
         if (!request.canAttach) return
         val previous = controller.state.value
+        if (previous.preserveInteraction) {
+            WakeListening.cancel(request)
+            return
+        }
         wakeOnly = fresh
         active.fromWake(request) {
             if (windowShown && !closing) {
@@ -308,7 +332,7 @@ internal class OmalauncherVoiceInteractionSession(
                 val focused = activityId == focusedActivity
                 if (focused) focusedActivity = null
                 if (!VisSessionLifecyclePolicy.shouldHandleInvisible(
-                        focused, runtime.deviceControl.sessionsState.value.virtualSessions.isNotEmpty(),
+                        focused, runtime.deviceControl.sessionsState.value.hasActiveSession,
                     )
                 ) {
                     if (focusedActivity == null) screenContext.clear()
@@ -326,7 +350,9 @@ internal class OmalauncherVoiceInteractionSession(
         val state = controller.state.value
         if (!state.visible || state.dismissRequested) return
         screenContext.clear()
-        controller.onSystemNavigation()
+        if (state.isSideDocked && runtime.deviceControl.sessionsState.value.hasActiveSession) {
+            controller.onOutsideTouch()
+        } else controller.onSystemNavigation()
         bridge?.stopListening()
         bridge?.revoke()
         if (state.inputRequested) hideKeyboard()

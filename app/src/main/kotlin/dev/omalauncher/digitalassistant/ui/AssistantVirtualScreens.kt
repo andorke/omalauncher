@@ -1,15 +1,8 @@
 package dev.omalauncher.digitalassistant.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,13 +35,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -58,12 +49,11 @@ import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
+import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
 import dev.omalauncher.system.devicecontrol.overlay.DeviceActionFormatter
-import dev.omalauncher.system.devicecontrol.virtualTabColumns
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.DeckBubbleShape
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 internal val DeviceSessionUiState.needsResponse: Boolean
     get() = pendingQuestion != null || pendingApproval != null || heldForChat
@@ -75,146 +65,103 @@ internal fun List<DeviceSessionUiState>.adjacentScreen(id: String?, previous: Li
     firstOrNull { it.sessionId == id } ?: getOrNull(previous.indexOf(id).coerceAtMost(lastIndex).coerceAtLeast(0))
 
 @Composable
-internal fun LauncherMainControls(runtime: Runtime) {
+internal fun ScreenAccessActions(runtime: Runtime) {
     val host = runtime.deviceControl
     if (!host.available) return
-    val main by remember(host) {
-        host.sessionsState.map { it.mainSession }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = null)
-    val session = main ?: return
-    val inAssistant by remember(runtime) {
-        runtime.digitalAssistant.state.map { it.visible }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = runtime.digitalAssistant.isOverlayActive)
-    if (!inAssistant) MainSessionActions(host, session, Modifier.padding(6.dp))
-}
-
-@Composable
-private fun MainSessionActions(host: DeviceControlHost, main: DeviceSessionUiState, modifier: Modifier = Modifier) {
-    key(main.sessionId) {
-        Row(
-            modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(AssistantCardFill).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SessionActions(host, main)
+    val sessions by host.sessionsState.collectAsStateWithLifecycle()
+    if (!sessions.hasActiveSession) return
+    val drawn by runtime.digitalAssistant.windowDrawn.collectAsStateWithLifecycle()
+    if (drawn) return
+    val ids = sessions.assistantScreens.mapTo(mutableSetOf()) { it.sessionId }
+    var confirm by remember(ids) { mutableStateOf(false) }
+    val scheme = MaterialTheme.colorScheme
+    if (confirm) {
+        StopAllConfirmation({ confirm = false }) {
+            if (host.activeSessionIds() == ids) host.stopAllSessions(ids)
+            confirm = false
         }
-    }
-}
-
-@Composable
-internal fun AssistantVirtualScreens(
-    host: DeviceControlHost,
-    showCoils: (() -> Unit)? = null,
-    tabWidth: Dp = Dp.Infinity,
-) {
-    val ui by host.sessionsState.collectAsState()
-    ui.mainSession?.let { MainSessionActions(host, it) }
-    val screens = ui.virtualSessions
-    if (screens.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
-    val angle by animateFloatAsState(if (showCoils != null) -90f else if (expanded) 180f else 0f, spring(dampingRatio = .8f), label = "screensChevron")
-    val accent = Color(0xffcbbaff)
-    val label = stringResource(R.string.device_control_screens)
-    val waiting = screens.count { it.needsResponse }
-    Column(
-        Modifier.clip(DeckBubbleShape.shape(false, false, false))
-            .background(AssistantCardFill)
-            .then(if (showCoils == null) Modifier.animateContentSize() else Modifier),
-    ) {
-        Row(
-            Modifier.clickable(role = Role.Button) {
-                if (showCoils == null) expanded = !expanded else showCoils()
-            }.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showCoils != null && tabWidth >= 248.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f) {
-                ScreenStack(screens, waiting > 0)
-            } else ScreenCounter(screens.size, waiting > 0)
-            BasicText(
-                label, Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.labelLarge.copy(color = accent),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Canvas(Modifier.size(16.dp).graphicsLayer { rotationZ = angle }) {
-                val u = size.width / 16f
-                drawLine(accent, Offset(3 * u, 6 * u), Offset(8 * u, 11 * u), 2 * u, StrokeCap.Round)
-                drawLine(accent, Offset(8 * u, 11 * u), Offset(13 * u, 6 * u), 2 * u, StrokeCap.Round)
-            }
-        }
-        AnimatedVisibility(
-            visible = expanded,
-            enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-            exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
-        ) {
-            VirtualScreenTabs(host, ui.focusedSessionId, screens, Dp.Infinity, tabWidth)
-        }
-    }
-}
-
-@Composable
-internal fun VirtualScreenTabs(
-    host: DeviceControlHost,
-    focusedSessionId: String?,
-    screens: List<DeviceSessionUiState>,
-    availableHeight: Dp,
-    tabWidth: Dp,
-) {
-    val current = screens.adjacentScreen(focusedSessionId, emptyList()) ?: return
-    val accent = Color(0xffcbbaff)
-    Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        val useIcons = screens.size > 3 && availableHeight < 360.dp && tabWidth >= 48.dp * screens.size
-        if (screens.size > 1) {
-            val columns = if (useIcons) screens.size else virtualTabColumns(screens.size)
-            screens.chunked(columns).forEach { group ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (useIcons) 0.dp else 4.dp)) {
-                    group.forEach { screen ->
-                        key(screen.sessionId) {
-                            val index = screens.indexOf(screen) + 1
-                            val label = screen.label(index)
-                            val active = current.sessionId == screen.sessionId
-                            val fill by animateColorAsState(if (active) accent else Color.White.copy(.08f), label = "screenTab")
-                            Box(
-                                Modifier.weight(1f).clip(CircleShape).background(fill)
-                                    .semantics {
-                                        selected = active
-                                        if (useIcons) contentDescription = label
-                                    }
-                                    .clickable(role = Role.Tab) { host.focusSession(screen.sessionId) }
-                                    .heightIn(min = 48.dp).padding(horizontal = 4.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (useIcons) {
-                                    AppMedallion(screen.currentPackage, index)
-                                } else {
-                                    BasicText(
-                                        label,
-                                        style = MaterialTheme.typography.labelMedium.copy(color = if (active) Color.Black else Color.White),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
+    } else {
+        sessions.mainSession?.let { main ->
+            key(main.sessionId) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AssistantCardFill).padding(8.dp)) {
+                    BasicText(stringResource(R.string.device_control_main_screen), style = MaterialTheme.typography.titleSmall.copy(color = Color.White))
+                    PhoneControls(host, main)
                 }
             }
         }
-        val rows = when {
-            screens.size == 1 -> 0
-            useIcons || screens.size <= 3 -> 1
-            else -> 2
+        SessionTextButton(stringResource(R.string.digital_assistant_open_role_settings), scheme.primary) {
+            runtime.openSettings(dev.omalauncher.ui.settings.SettingsPage.DigitalAssistant)
         }
-        val reserved = 48.dp + (53.dp * rows) + 17.dp
-        key(current.sessionId) {
-            VirtualPreview(host, current, screens.size, frameHeight = (availableHeight - reserved).coerceIn(56.dp, 132.dp))
+        if (sessions.virtualSessions.isNotEmpty()) {
+            SessionTextButton(stringResource(R.string.device_control_stop_all), scheme.error) { confirm = true }
         }
+    }
+}
+
+@Composable
+internal fun screensTitle(screens: List<DeviceSessionUiState>): String = stringResource(
+    when {
+        screens.firstOrNull()?.mode != DisplayMode.Main -> R.string.device_control_screens
+        screens.size == 1 -> R.string.device_control_main_screen
+        else -> R.string.device_control_all_screens
+    },
+)
+
+@Composable
+internal fun AssistantScreensButton(
+    host: DeviceControlHost,
+    showCoils: () -> Unit,
+    tabWidth: Dp = Dp.Infinity,
+) {
+    val ui by host.sessionsState.collectAsState()
+    val screens = ui.assistantScreens
+    if (screens.isEmpty()) return
+    val accent = Color(0xffcbbaff)
+    val waiting = screens.any { it.needsResponse }
+    Row(
+        Modifier.clip(DeckBubbleShape.shape(false, false, false)).background(AssistantCardFill)
+            .clickable(role = Role.Button, onClick = showCoils)
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (screens.size > 1 && tabWidth >= 248.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.15f) {
+            ScreenStack(screens, waiting)
+        } else ScreenBadge(screens, waiting)
+        BasicText(
+            screensTitle(screens), Modifier.weight(1f, fill = false),
+            style = MaterialTheme.typography.labelLarge.copy(color = accent),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Canvas(Modifier.size(16.dp)) {
+            val u = size.width / 16f
+            drawLine(accent, Offset(6 * u, 3 * u), Offset(11 * u, 8 * u), 2 * u, StrokeCap.Round)
+            drawLine(accent, Offset(11 * u, 8 * u), Offset(6 * u, 13 * u), 2 * u, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+internal fun PhoneControls(host: DeviceControlHost, screen: DeviceSessionUiState) {
+    if (screen.currentAppLabel.isNotBlank()) {
+        BasicText(screen.currentAppLabel, style = MaterialTheme.typography.bodyMedium.copy(color = Color.White))
+    }
+    BasicText(
+        DeviceActionFormatter.format(LocalContext.current, screen),
+        style = MaterialTheme.typography.bodySmall.copy(color = if (screen.needsResponse) Color(0xffffce7b) else Color.White.copy(.84f)),
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        SessionActions(host, screen)
     }
 }
 
 @Composable
 internal fun DeviceSessionUiState.label(index: Int): String =
-    currentAppLabel.ifBlank { goal }.ifBlank { stringResource(R.string.device_control_screen_n, index) }
+    if (mode == DisplayMode.Main) stringResource(R.string.device_control_main_screen)
+    else currentAppLabel.ifBlank { goal }.ifBlank { stringResource(R.string.device_control_screen_n, index) }
 
 @Composable
 internal fun VirtualPreview(
@@ -278,7 +225,7 @@ private fun PreviewFrame(host: DeviceControlHost, screen: DeviceSessionUiState) 
 }
 
 internal fun DeviceControlHost.activeSessionIds(): Set<String> =
-    sessionsState.value.sessions.filter { it.active }.mapTo(mutableSetOf()) { it.sessionId }
+    sessionsState.value.assistantScreens.mapTo(mutableSetOf()) { it.sessionId }
 
 @Composable
 internal fun StopAllConfirmation(onCancel: () -> Unit, onConfirm: () -> Unit) {
@@ -301,22 +248,29 @@ private fun SessionTextButton(text: String, color: Color, onClick: () -> Unit) {
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.SessionActions(host: DeviceControlHost, screen: DeviceSessionUiState) {
-    val step = DeviceActionFormatter.format(LocalContext.current, screen)
     val paused = screen.isPaused
     val id = screen.sessionId
     val action = stringResource(if (paused) R.string.device_control_resume else R.string.device_control_pause)
     val stop = stringResource(R.string.device_control_stop)
-    BasicText(
-        if (host.automaticStepLabels || screen.needsResponse || paused) step else screen.label(1),
-        Modifier.weight(1f).padding(horizontal = 5.dp),
-        style = MaterialTheme.typography.labelSmall.copy(color = if (screen.needsResponse) Color(0xffffce7b) else Color.White.copy(.84f)),
-        maxLines = 3,
-        overflow = TextOverflow.Ellipsis,
-    )
+    if (screen.mode == DisplayMode.Virtual) {
+        val step = DeviceActionFormatter.format(LocalContext.current, screen)
+        BasicText(
+            if (host.automaticStepLabels || screen.needsResponse || paused) step else screen.label(1),
+            Modifier.weight(1f).padding(horizontal = 5.dp),
+            style = MaterialTheme.typography.labelSmall.copy(color = if (screen.needsResponse) Color(0xffffce7b) else Color.White.copy(.84f)),
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
     if (!screen.needsResponse) {
-        val morph by animateFloatAsState(if (paused) 1f else 0f, label = "resume")
+        val morph by animateFloatAsState(if (paused) 1f else 0f, tween(if (LocalReduceMotion.current) 0 else 160), label = "resume")
         Canvas(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = action }
-            .clickable(role = Role.Button) { if (paused) host.resumeSession(id) else host.pauseSession(id) }) {
+            .clickable(role = Role.Button) {
+                val current = host.sessionsState.value.actionTarget(id) ?: return@clickable
+                if (!current.needsResponse && current.isPaused == paused) {
+                    if (paused) host.resumeSession(id) else host.pauseSession(id)
+                }
+            }) {
             val tint = Color(0xffcebaff)
             drawCircle(tint.copy(.14f), 18.dp.toPx())
             val unit = 6.dp.toPx()
@@ -329,7 +283,9 @@ private fun androidx.compose.foundation.layout.RowScope.SessionActions(host: Dev
         }
     }
     Canvas(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = stop }
-        .clickable(role = Role.Button) { host.stopSession(id) }) {
+        .clickable(role = Role.Button) {
+            if (host.sessionsState.value.actionTarget(id) != null) host.stopSession(id)
+        }) {
         val tint = Color(0xffffa79f)
         drawCircle(tint.copy(.13f), 18.dp.toPx())
         val half = 6.dp.toPx()

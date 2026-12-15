@@ -36,7 +36,7 @@ class EdgeVoiceTest {
         val head = floatArrayOf(0.1f, 0.003f) + FloatArray(110)
         assertArrayEquals(head, limiter.trim(head.copyOf()), 0f)
         val tail = limiter.trim(FloatArray(400) + floatArrayOf(-0.02f, 0.002f) + FloatArray(60))
-        assertArrayEquals(FloatArray(70) + floatArrayOf(-0.02f, 0.002f) + FloatArray(60), tail, 0f)
+        assertArrayEquals(FloatArray(310) + floatArrayOf(-0.02f, 0.002f) + FloatArray(60), tail, 0f)
     }
 
     @Test fun tapThenPauseDoesNotFinishBeforeTheFirstWord() {
@@ -79,6 +79,17 @@ class EdgeVoiceTest {
         assertEquals(R.string.edge_loud, reason(64 to 1f, 20 to 0f))
     }
 
+    @Test fun anUnfinishedTailCannotBeSentAsAConfirmedPhrase() {
+        val split = WakeTranscript("ома")
+        split.accept(0, "Ома, добавь", true)
+        split.accept(1, "два", false)
+        assertEquals("добавь два", split.preview)
+        assertNull(split.command)
+        split.accept(1, "три", true)
+        assertEquals("добавь три", split.command)
+        assertNull(split.accept(0, "late", true))
+    }
+
     @Test fun wakePrefixIsRemovedOnceAcrossARealPause() {
         val split = WakeTranscript("ома")
         assertNull(split.accept(0, "Ома.", true))
@@ -87,11 +98,14 @@ class EdgeVoiceTest {
         assertEquals("тише", split.accept(1, "тише", false))
         split.accept(1, "тише на двадцать", true)
         assertEquals("тише на двадцать", split.command)
-        assertTrue(split.done)
-        assertNull(split.accept(2, "громче", true))
+        assertFalse(split.done)
+        assertEquals("тише на двадцать эээ", split.accept(2, "эээ", false))
+        assertEquals("тише на двадцать процентов", split.accept(2, "процентов", true))
+        assertNull(split.accept(2, "late", true))
         val joined = WakeTranscript("ома")
         joined.accept(1, "Ома, тише на двадцать", true)
-        assertEquals(split.command, joined.command)
+        assertEquals("тише на двадцать", joined.command)
+        assertEquals("тише на двадцать процентов", split.command)
         val different = WakeTranscript("ома")
         different.accept(0, "Омар, тише", true)
         assertNull(different.command)

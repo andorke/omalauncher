@@ -33,6 +33,7 @@ object VirtualScreenFlags {
     const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
     const val FLAG_SUPPORTS_TOUCH = 1 shl 6
     const val FLAG_ROTATES_WITH_CONTENT = 1 shl 7
+    const val FLAG_DESTROY_CONTENT_ON_REMOVAL = 1 shl 8
     const val FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS = 1 shl 9
     const val FLAG_TRUSTED = 1 shl 10
     const val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
@@ -47,6 +48,7 @@ object VirtualScreenFlags {
             FLAG_PUBLIC or
                 FLAG_PRESENTATION or
                 FLAG_OWN_CONTENT_ONLY or
+                FLAG_DESTROY_CONTENT_ON_REMOVAL or
                 FLAG_SUPPORTS_TOUCH or
                 FLAG_ROTATES_WITH_CONTENT
         if (sdk >= Build.VERSION_CODES.TIRAMISU) {

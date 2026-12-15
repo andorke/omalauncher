@@ -39,7 +39,7 @@ internal class BargeIn(private val reading: Readout) {
 }
 
 internal class SpeechPauses(rate: Int) {
-    private val limit = rate * 180 / 1000
+    private val limit = rate * 420 / 1000
     private var quiet = 0
 
     fun trim(samples: FloatArray): FloatArray {

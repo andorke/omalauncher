@@ -9,6 +9,14 @@ import java.io.File
 
 class AttachmentsTest {
     @Test
+    fun russianSpeechKeepsTimesAndAmountsTogether() {
+        assertEquals("В 9 часов 5 минут возьми 3000 рублей.", VoiceSession.spokenText("В 9:05 возьми 3 000 ₽."))
+        assertEquals("21 рубль, 12 рублей, 24 рубля", VoiceSession.spokenText("21 ₽, 12 ₽, 24 ₽"))
+        assertEquals("https", VoiceSession.spokenText("https"))
+        assertEquals(1f, VoiceSession.DEFAULT_RATE, 0f)
+    }
+
+    @Test
     fun aPictureAloneIsSomethingSaid() {
         assertTrue(VoiceSession.said(listOf(VoiceSession.Entry("you-image", "/x/a.png|/root/a.png"), VoiceSession.Entry("agent", "a cat"))))
         assertTrue(VoiceSession.said(listOf(VoiceSession.Entry("you", "hi"))))

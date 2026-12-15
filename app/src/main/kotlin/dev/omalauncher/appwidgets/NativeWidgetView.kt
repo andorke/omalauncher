@@ -10,6 +10,10 @@ import android.view.ViewConfiguration
 class NativeWidgetView(val hostContext: Context) : AppWidgetHostView(NativeWidgetContext(hostContext)) {
     var onEdit: (() -> Unit)? = null
     var editing = false
+        set(value) {
+            if (value && !field) cancelGesture()
+            field = value
+        }
     var reportedSize: Pair<Int, Int>? = null
     private val touch = NativeWidgetTouch(ViewConfiguration.get(context).scaledTouchSlop.toFloat())
     private var downTime = 0L
@@ -30,23 +34,15 @@ class NativeWidgetView(val hostContext: Context) : AppWidgetHostView(NativeWidge
     }
 
     fun observeTouch(event: MotionEvent) {
-        if (editing) return
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                touch.down(event.rawX, event.rawY)
-                parent?.requestDisallowInterceptTouchEvent(false)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                touch.move(event.rawX, event.rawY)
-                if (touch.target != NativeWidgetTouchTarget.Undecided) removeCallbacks(hold)
-                parent?.requestDisallowInterceptTouchEvent(touch.target == NativeWidgetTouchTarget.Widget)
-            }
-            MotionEvent.ACTION_POINTER_DOWN -> {
+        if (editing || event.actionMasked != MotionEvent.ACTION_MOVE || touch.target != NativeWidgetTouchTarget.Undecided) return
+        touch.move(event.rawX, event.rawY)
+        when (touch.target) {
+            NativeWidgetTouchTarget.Pages -> cancelGesture()
+            NativeWidgetTouchTarget.Widget -> {
                 removeCallbacks(hold)
-                touch.cancel()
-                cancelChild()
-                parent?.requestDisallowInterceptTouchEvent(false)
+                parent?.requestDisallowInterceptTouchEvent(true)
             }
+            else -> Unit
         }
     }
 
@@ -58,19 +54,33 @@ class NativeWidgetView(val hostContext: Context) : AppWidgetHostView(NativeWidge
         if (editing) return false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelGesture()
+                touch.down(event.rawX, event.rawY)
                 downTime = event.downTime
                 downX = event.x
                 downY = event.y
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                removeCallbacks(hold)
-                parent?.requestDisallowInterceptTouchEvent(false)
-            }
+            MotionEvent.ACTION_MOVE -> observeTouch(event)
+            MotionEvent.ACTION_POINTER_DOWN -> cancelGesture()
         }
-        val handled = if (touch.target == NativeWidgetTouchTarget.Editing || touch.target == NativeWidgetTouchTarget.Cancelled && event.actionMasked != MotionEvent.ACTION_CANCEL) true else super.dispatchTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) touch.cancel()
-        return handled
+        if (touch.target != NativeWidgetTouchTarget.Cancelled && touch.target != NativeWidgetTouchTarget.Editing) {
+            super.dispatchTouchEvent(event)
+        }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) finishGesture()
+        return true
+    }
+
+    private fun cancelGesture() {
+        if (touch.target == NativeWidgetTouchTarget.Cancelled) return
+        if (touch.target != NativeWidgetTouchTarget.Editing) cancelChild()
+        finishGesture()
+    }
+
+    private fun finishGesture() {
+        removeCallbacks(hold)
+        touch.cancel()
+        parent?.requestDisallowInterceptTouchEvent(false)
     }
 
     private fun cancelChild() {
@@ -80,9 +90,7 @@ class NativeWidgetView(val hostContext: Context) : AppWidgetHostView(NativeWidge
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(hold)
-        touch.cancel()
-        parent?.requestDisallowInterceptTouchEvent(false)
+        cancelGesture()
         super.onDetachedFromWindow()
     }
 }

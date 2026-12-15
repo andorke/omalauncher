@@ -153,7 +153,6 @@ fun LauncherRoot(
                 if (runtime.speaker.speaking) speech?.stop()
             }
             CompositionLocalProvider(LocalDeckSpeech provides speech) { DesktopScreen(runtime, state) }
-            dev.omalauncher.digitalassistant.ui.LauncherScreenGoose(runtime)
         } else {
             SetupScreen(runtime)
         }
@@ -365,12 +364,15 @@ private fun DesktopScreen(
         val imeTarget = WindowInsets.imeAnimationTarget
         val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
         if ((!runtime.terminals.typing || runtime.terminals.keyboardLeaving) && LauncherStyle.recentApps) {
-            val dockBottomPad = with(LocalDensity.current) { state.barHeight.takeIf { it > 0 }?.toDp() ?: (PromptBarHeight + HomeGap + EdgeGap) }
+            val dockBottomPad = PromptBarHeight + HomeGap + EdgeGap
             Box(
                 Modifier
                     .fillMaxSize()
                     .safePadding()
-                    .padding(bottom = dockBottomPad),
+                    .padding(bottom = dockBottomPad)
+                    .graphicsLayer {
+                        translationY = -(state.barHeight - dockBottomPad.roundToPx()).coerceAtLeast(0).toFloat()
+                    },
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
@@ -429,7 +431,7 @@ private fun DesktopScreen(
                 dotController = dotController,
                 imeTarget = imeTarget,
                 bars = bars,
-                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().stableDrawerSize(state),
             )
             if (!runtime.terminals.typing || runtime.terminals.keyboardLeaving) {
                 Column(
@@ -832,7 +834,7 @@ private fun SideRailLayer(
                 dotController = dotController,
                 imeTarget = imeTarget,
                 bars = bars,
-                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds().stableDrawerSize(state),
             )
             if (!runtime.terminals.typing || runtime.terminals.keyboardLeaving) {
                 Column(
@@ -849,4 +851,14 @@ private fun SideRailLayer(
             }
         }
     }
+}
+
+private fun Modifier.stableDrawerSize(state: LauncherState): Modifier = layout { measurable, constraints ->
+    val reserve = (PromptBarHeight + HomeGap + EdgeGap).roundToPx()
+    val extra = if (state.agentDeckActive && !state.drawerShown && !state.drawerDragging) {
+        (state.barHeight - reserve).coerceAtLeast(0)
+    } else 0
+    val height = constraints.maxHeight + extra
+    val panel = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(panel.width, constraints.maxHeight) { panel.place(0, 0) }
 }

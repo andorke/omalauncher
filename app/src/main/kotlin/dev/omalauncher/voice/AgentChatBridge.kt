@@ -815,6 +815,13 @@ class AgentChatProjection(
     companion object {
         const val QUESTION_FIELD = "answer"
 
+        fun questionChoices(request: InputRequest): List<String> {
+            val fields = request.schema?.get("properties") as? kotlinx.serialization.json.JsonObject
+            val answer = fields?.get(QUESTION_FIELD) as? kotlinx.serialization.json.JsonObject
+            val values = answer?.get("enum") as? JsonArray
+            return values.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        }
+
         fun extractAnswer(response: InputResponse): String? =
             when (response) {
                 is InputResponse.Accept -> response.content?.get(QUESTION_FIELD)?.jsonPrimitive?.contentOrNull

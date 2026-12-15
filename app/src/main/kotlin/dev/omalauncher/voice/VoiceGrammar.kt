@@ -9,12 +9,15 @@ internal class EdgeTranscript(private val collect: Boolean) {
         private set
     @Volatile var done = false
         private set
+    @Volatile var preview = ""
+        private set
     private var last = Long.MIN_VALUE
 
     @Synchronized
     fun accept(id: Long, text: String, final: Boolean): String? {
         if (done || id <= last) return null
         val current = listOf(committed, text.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        preview = current
         if (final) {
             last = id
             committed = current
@@ -40,19 +43,19 @@ internal fun matchesChallenge(expected: String, heard: String): Boolean {
 
 internal class WakeTranscript(private val word: String) {
     private var transcript = EdgeTranscript(true)
-    private var waitingForCommand = false
+    private var confirmed = false
     @Volatile var activated = false
         private set
     @Volatile var done = false
         private set
     @Volatile var preview = ""
         private set
-    @Volatile var command: String? = null
-        private set
+    @Volatile private var committed: String? = null
+    val command get() = committed?.takeIf { it == preview }
 
     @Synchronized
     fun continueAfterWake(): Boolean {
-        if (!waitingForCommand || done) return false
+        if (!confirmed || done || committed != null) return false
         transcript = EdgeTranscript(true)
         return true
     }
@@ -61,23 +64,20 @@ internal class WakeTranscript(private val word: String) {
     fun accept(id: Long, text: String, final: Boolean): String? {
         if (done || transcript.accept(id, text, final) == null) return null
         val content = text.trim()
-        preview = ""
-        if (content.isEmpty()) return null
         val standalone = WakeTemplates.sameWord(content.trimEnd('.', '!', '?', ','), word)
-        val candidate = if (waitingForCommand) {
-            if (standalone) null else WakeTemplates.command(content, word) ?: content.takeIf { it.any(Char::isLetterOrDigit) }
-        } else WakeTemplates.command(content, word)
-        if (standalone || candidate != null) activated = true
-        preview = candidate.orEmpty()
-        if (final) {
-            if (standalone && !waitingForCommand) {
-                waitingForCommand = true
-            } else {
-                command = candidate
-                done = true
-            }
+        val candidate = when {
+            standalone && committed == null -> null
+            confirmed -> content.takeIf { it.any(Char::isLetterOrDigit) }
+            else -> WakeTemplates.command(content, word)
         }
-        return candidate
+        if (standalone || candidate != null) activated = true
+        preview = listOfNotNull(committed, candidate).joinToString(" ")
+        if (final) {
+            if (!confirmed && !standalone && candidate == null) done = true
+            confirmed = confirmed || standalone || candidate != null
+            committed = preview.takeIf { it.isNotBlank() }
+        }
+        return preview.takeIf { it.isNotEmpty() }
     }
 }
 

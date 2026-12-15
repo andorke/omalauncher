@@ -58,8 +58,10 @@ class DigitalAssistantUiTest {
 
     @Test
     fun coilsOnlyGrowWithLiveTasksAndClipToWholeTouchTargets() {
-        for (n in 1..6) {
+        for (n in 1..7) {
             val height = CoilLayout.height(n, false)
+            val top = CoilLayout.top(710f, 35f, 790f, panelHeight = height.toFloat())
+            org.junit.Assert.assertTrue(top >= 35f && top + height <= 790f)
             org.junit.Assert.assertEquals(n * CoilLayout.pitch.toFloat(), CoilLayout.stripHeight(n, height.toFloat()), .01f)
             org.junit.Assert.assertTrue(CoilLayout.pitch >= 48)
             org.junit.Assert.assertTrue(CoilLayout.height(n, true) >= height)
@@ -77,5 +79,21 @@ class DigitalAssistantUiTest {
         org.junit.Assert.assertEquals("s1", tasks.reversed().adjacentScreen(ui.focusedSessionId, ids)?.sessionId)
         org.junit.Assert.assertEquals("s2", tasks.filterNot { it.sessionId == "s1" }.adjacentScreen(ui.focusedSessionId, ids)?.sessionId)
         org.junit.Assert.assertNull(tasks.take(0).adjacentScreen(ui.focusedSessionId, ids))
+    }
+
+    @Test fun compactCounterOpensInPlaceAndStaysInsideTheVisiblePanel() {
+        org.junit.Assert.assertEquals(172, CoilLayout.compactHeight)
+        val center = CoilLayout.counterTop(CoilLayout.compactHeight.toFloat()).toInt() + CoilLayout.buttonHeight / 2
+        org.junit.Assert.assertEquals(129, center)
+        assertTrue(kotlin.math.abs(center - (CoilLayout.head + CoilLayout.pitch / 2)) <= 2)
+        assertTrue(CoilLayout.buttonHeight >= 48)
+        for (height in listOf(54f, 78f, 158f, 172f, 340f)) {
+            val button = CoilLayout.counterTop(height)
+            assertTrue(button >= 0f && button + CoilLayout.buttonHeight <= height)
+        }
+        for (height in listOf(172f, 260f, 508f)) {
+            val top = CoilLayout.top(700f, 42f, 600f, false, height)
+            assertTrue(top >= 42f && top + height <= 600f)
+        }
     }
 }

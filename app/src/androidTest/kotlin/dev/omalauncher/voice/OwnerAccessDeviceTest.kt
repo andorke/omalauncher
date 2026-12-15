@@ -63,6 +63,19 @@ class OwnerAccessDeviceTest {
                     assertEquals("черновик", controller.state.value.inputText)
                     assertEquals("", controller.state.value.content.liveTranscript)
                     assertEquals(0f, controller.state.value.voiceAmplitude, .001f)
+                    val saved = tab?.assistantDraft
+                    try {
+                        val passive = WakeHandoff(43, options, app)
+                        bridge.fromWake(passive) { dismissed = true }
+                        passive.progress(.4f, "первая часть")
+                        passive.finish("первая часть и продолжение", null)
+                        val draft = tab?.assistantDraft ?: controller.state.value.inputText
+                        assertTrue(draft.endsWith("первая часть и продолжение"))
+                        assertEquals(turns, app.runtime.voice.turns)
+                        assertEquals(queue, tab?.queue?.size)
+                    } finally {
+                        if (tab != null) tab.assistantDraft = saved.orEmpty()
+                    }
                     val second = WakeHandoff(41, options, app, finish)
                     bridge.fromWake(second) { dismissed = true }
                     first.progress(.9f, "поздно")

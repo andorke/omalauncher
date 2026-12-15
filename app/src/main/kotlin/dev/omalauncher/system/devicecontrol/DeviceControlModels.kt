@@ -8,8 +8,6 @@ import kotlinx.coroutines.flow.asStateFlow
 
 const val MAX_VIRTUAL_SESSIONS = 6
 
-internal fun virtualTabColumns(count: Int): Int = if (count <= 3) count else (count + 1) / 2
-
 enum class DisplayMode {
     Auto,
     Virtual,
@@ -148,30 +146,25 @@ data class DeviceControlUiState(
                 ?: DeviceSessionUiState(palette = palette, paletteVersion = paletteVersion)
 
     val virtualSessions: List<DeviceSessionUiState>
-        get() =
-            sessions.filter {
-                it.active &&
-                    it.mode == DisplayMode.Virtual &&
-                    it.phase != OverlayPhase.Exit &&
-                    it.phase != OverlayPhase.Idle
-            }
+        get() = sessions.filter { it.running && it.mode == DisplayMode.Virtual }
 
     val mainSession: DeviceSessionUiState?
-        get() =
-            sessions.firstOrNull {
-                it.active &&
-                    it.mode == DisplayMode.Main &&
-                    it.phase != OverlayPhase.Exit &&
-                    it.phase != OverlayPhase.Idle
-            }
+        get() = sessions.firstOrNull { it.running && it.mode == DisplayMode.Main }
 
-    fun actionTarget(id: String?): DeviceSessionUiState? =
-        if (id.isNullOrBlank()) null else sessions.firstOrNull {
-            it.sessionId == id && it.active && it.phase != OverlayPhase.Exit && it.phase != OverlayPhase.Idle
+    val assistantScreens: List<DeviceSessionUiState>
+        get() = buildList {
+            mainSession?.let { add(it) }
+            sessions.filterTo(this) { it.running && it.mode == DisplayMode.Virtual }
         }
 
+    fun actionTarget(id: String?): DeviceSessionUiState? =
+        if (id.isNullOrBlank()) null else sessions.firstOrNull { it.sessionId == id && it.running }
+
     val hasActiveSession: Boolean
-        get() = sessions.any { it.active && it.phase != OverlayPhase.Exit && it.phase != OverlayPhase.Idle }
+        get() = sessions.any { it.running }
+
+    private val DeviceSessionUiState.running: Boolean
+        get() = active && phase != OverlayPhase.Exit && phase != OverlayPhase.Idle
 }
 
 object ScreenContextExtractor {

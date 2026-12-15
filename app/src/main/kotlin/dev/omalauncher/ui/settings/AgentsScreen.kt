@@ -97,6 +97,8 @@ fun AgentsScreen(
                 AgentRow(
                     agent = agent,
                     installed = agent in store.installed,
+                    preferred = agent == store.default,
+                    onPrefer = { store.choose(agent) },
                     state = store.states[agent.bin] ?: JobState.Idle,
                     extraStatus = gigaStatus,
                     onConfigure = if (isOpenCode) ({ gigaChatDialogOpen = true }) else null,
@@ -113,6 +115,8 @@ fun AgentsScreen(
 private fun AgentRow(
     agent: Agent,
     installed: Boolean,
+    preferred: Boolean,
+    onPrefer: () -> Unit,
     state: JobState,
     extraStatus: String?,
     onConfigure: (() -> Unit)?,
@@ -145,6 +149,11 @@ private fun AgentRow(
         ) {
             Column {
                 BasicText(agent.name, style = Mono.copy(fontSize = TextSize.Item))
+                if (installed) {
+                    val mark = stringResource(R.string.voice_default)
+                    if (preferred) BasicText(mark, style = Mono.copy(color = Palette.green, fontSize = TextSize.Small))
+                    else BracketAction(mark, Palette.accent, Modifier.passesKeys(), onPrefer)
+                }
                 BasicText(stringResource(agent.description), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
                 if (extraStatus != null) {
                     BasicText(extraStatus, style = Mono.copy(color = Palette.green, fontSize = TextSize.Small))

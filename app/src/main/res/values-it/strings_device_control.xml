@@ -17,6 +17,7 @@
     <string name="device_control_reply_hint">scrivi la tua risposta</string>
     <string name="device_control_send">invia</string>
 
+    <string name="device_control_channel_quiet">Schermi virtuali con Petr visibile</string>
     <string name="device_control_channel_ongoing">schermo virtuale</string>
     <string name="device_control_channel_ongoing_desc">sessioni attive dell\'agente sullo schermo virtuale</string>
     <string name="device_control_channel_alert">conferme dell\'agente</string>
@@ -98,4 +99,7 @@
     <string name="device_control_allow_locked">lavora a schermo bloccato</string>
     <string name="device_control_allow_locked_desc">mantieni attive le attività su schermo virtuale e avvia quelle pianificate a schermo spento</string>
     <string name="device_control_screens">Schermi virtuali</string>
+    <string name="device_control_main_screen">Schermo principale</string>
+    <string name="device_control_all_screens">Schermi</string>
+    <string name="device_control_starting_main">Avvio…</string>
 </resources>

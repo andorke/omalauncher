@@ -12,8 +12,28 @@ import java.io.File
 
 class OverlayStateTest {
     @Test
-    fun sixVirtualTabsFitInTwoRowsWithAtMostThreeNamesPerRow() {
-        assertEquals(listOf(2, 3, 2, 3, 3), (2..6).map(::virtualTabColumns))
+    fun phoneAndSixVirtualScreensShareOneOrderedListWithoutCountingFinishedTasks() {
+        val phone = DeviceSessionUiState(sessionId = "phone", active = true, mode = DisplayMode.Main, phase = OverlayPhase.Acting)
+        val apps = (1..6).map { phone.copy(sessionId = "vd$it", mode = DisplayMode.Virtual) }
+        val both = DeviceControlUiState(apps + phone + listOf(
+            phone.copy(sessionId = "done", phase = OverlayPhase.Exit),
+            apps.first().copy(sessionId = "hidden", active = false),
+            apps.last().copy(sessionId = "idle", phase = OverlayPhase.Idle),
+        ))
+        assertEquals(listOf(phone) + apps, both.assistantScreens)
+        assertEquals(apps, both.virtualSessions)
+        assertEquals(phone, both.actionTarget("phone"))
+        assertNull(both.actionTarget("done"))
+        assertNull(both.actionTarget("idle"))
+        assertNull(both.actionTarget("hidden"))
+        assertEquals(apps, both.copy(sessions = apps).assistantScreens)
+        val alone = both.copy(sessions = listOf(phone.copy(paused = true)))
+        assertTrue(alone.hasActiveSession)
+        assertTrue(alone.virtualSessions.isEmpty())
+        assertEquals("phone", alone.assistantScreens.single().sessionId)
+        val next = alone.copy(sessions = listOf(phone.copy(sessionId = "new")))
+        assertNull(next.actionTarget("phone"))
+        assertFalse(next.copy(sessions = emptyList()).hasActiveSession)
     }
 
     @Test

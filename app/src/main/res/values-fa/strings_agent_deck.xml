@@ -207,7 +207,6 @@
     <string name="deck_effort_high">زیاد</string>
     <string name="deck_effort_max">حداکثر</string>
     <string name="goose_snap_word">✨ بشکن!</string>
-    <string name="goose_snap_quote">🫰 بشکن — ساخت ۲بعدی از غبار!</string>
     <string name="deck_approval_mode">تأییدها</string>
     <string name="deck_approval_auto">خودکار</string>
     <string name="deck_approval_safe">فقط تغییرات</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">اشتراک‌گذاری</string>
     <string name="deck_plan_title">برنامه</string>
     <string name="deck_plan_done">برنامه انجام شد</string>
+    <string name="deck_add_media">افزودن رسانه</string>
+    <string name="deck_clear_text">پاک کردن متن</string>
     <string name="deck_attach_title">پیوست</string>
     <string name="deck_attach_gallery">گالری</string>
     <string name="deck_attach_camera">دوربین</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">کپی OpenUI</string>
     <string name="deck_openui_clear">پاک کردن</string>
     <string name="deck_openui_expand">باز کردن</string>
+    <string name="deck_deny_reason">دلیل رد (اختیاری)</string>
+    <string name="deck_file_unavailable">باز کردن فایل ممکن نیست</string>
 </resources>

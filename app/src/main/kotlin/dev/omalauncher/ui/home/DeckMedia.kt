@@ -1,5 +1,8 @@
 package dev.omalauncher.ui.home
 
+import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -552,7 +555,7 @@ private fun DeckImageFrame(
         modifier = card,
         shape = shape,
         color = scheme.surfaceContainerLowest,
-        border = BorderStroke(1.dp, borderColor ?: lerp(scheme.outlineVariant, scheme.primary, 0.32f)),
+        border = BorderStroke(1.dp, borderColor ?: LocalNothingSurfaceColors.current.border),
     ) {
         Box(Modifier.fillMaxSize()) {
             when (state) {
@@ -567,7 +570,8 @@ private fun DeckImageFrame(
                         )
                     }
                 is DeckImageLoadState.Ready -> {
-                    val reveal = remember(state.bitmap) { Animatable(if (state.cached) 1f else 0f) }
+                    val reduced = LocalReduceMotion.current
+                    val reveal = remember(state.bitmap, reduced) { Animatable(if (state.cached || reduced) 1f else 0f) }
                     LaunchedEffect(reveal) {
                         if (reveal.value < 1f) reveal.animateTo(1f, tween(180))
                     }
@@ -693,13 +697,14 @@ internal fun DeckImagePeekCarousel(
     val pagerState = rememberPagerState(pageCount = { items.size })
     val scope = rememberCoroutineScope()
     val multiple = items.size > 1
+    val reduced = LocalReduceMotion.current
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(end = 44.dp),
+            contentPadding = PaddingValues(end = if (!multiple) 0.dp else if (LocalCompactChat.current) 24.dp else 44.dp),
             pageSpacing = 8.dp,
             beyondViewportPageCount = 1,
             key = { items[it].pageKey },
@@ -712,7 +717,7 @@ internal fun DeckImagePeekCarousel(
                 resolveLocalFile = resolveLocalFile,
                 onExpand = { onOpenGallery(items, page) },
                 modifier = Modifier.deckImageFrame(aspect).graphicsLayer {
-                    val distance = abs(pagerState.getOffsetDistanceInPages(page)).coerceIn(0f, 1f)
+                    val distance = if (reduced) 0f else abs(pagerState.getOffsetDistanceInPages(page)).coerceIn(0f, 1f)
                     val scale = 1f - 0.055f * distance
                     scaleX = scale
                     scaleY = scale
@@ -742,7 +747,7 @@ internal fun DeckImagePeekCarousel(
                             .width(dotWidth.coerceAtLeast(0.dp))
                             .clip(CircleShape)
                             .background(if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.72f))
-                            .clickable { scope.launch { pagerState.animateScrollToPage(i) } },
+                            .clickable { scope.launch { if (reduced) pagerState.scrollToPage(i) else pagerState.animateScrollToPage(i) } },
                     )
                 }
             }
@@ -1048,6 +1053,8 @@ internal fun DeckFileAttachmentCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
+    val failed = remember(file.url) { mutableStateOf(false) }
+    val opening = remember(file.url) { mutableStateOf(false) }
     val displayName = file.filename?.takeIf { it.isNotBlank() } ?: file.url.substringAfterLast('/')
     val ext = displayName.substringAfterLast('.', "").uppercase(Locale.ROOT).take(5).ifEmpty { "FILE" }
     val badgeColor =
@@ -1062,12 +1069,20 @@ internal fun DeckFileAttachmentCard(
         modifier
             .widthIn(max = 300.dp)
             .clip(shape)
-            .background(lerp(scheme.surfaceContainerLow, scheme.surfaceContainerHigh, 0.45f))
-            .border(1.dp, borderColor ?: lerp(scheme.outlineVariant, scheme.primary, 0.30f), shape)
-            .clickable {
-                scope.launch { openDeckFileAttachment(context, file, resolveLocalFile) }
+            .background(LocalNothingSurfaceColors.current.cardFill)
+            .border(1.dp, if (failed.value) scheme.error.copy(.4f) else borderColor ?: LocalNothingSurfaceColors.current.border, shape)
+            .clickable(enabled = !opening.value) {
+                opening.value = true
+                scope.launch {
+                    try {
+                        failed.value = !openDeckFileAttachment(context, file, resolveLocalFile)
+                    } finally {
+                        opening.value = false
+                    }
+                }
             }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .heightIn(min = 48.dp)
+            .padding(ChatStyle.padding),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1089,20 +1104,20 @@ internal fun DeckFileAttachmentCard(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BasicText(
                 displayName,
-                style = Mono.copy(color = scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
+                style = ChatStyle.title,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             BasicText(
-                file.mediaType.ifBlank { stringResource(R.string.deck_file_open) },
-                style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.sp),
-                maxLines = 1,
+                if (failed.value) stringResource(R.string.deck_file_unavailable) else file.mediaType.ifBlank { displayName.substringAfterLast('.', "") },
+                style = ChatStyle.caption.copy(color = if (failed.value) scheme.error else scheme.onSurfaceVariant),
+                maxLines = if (failed.value) Int.MAX_VALUE else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         BasicText(
-            stringResource(R.string.deck_file_open),
-            style = MonoCode.copy(color = scheme.primary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+            stringResource(if (failed.value) R.string.home_retry else R.string.deck_file_open),
+            style = ChatStyle.caption.copy(color = scheme.primary, fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             softWrap = false,
         )
@@ -1113,10 +1128,10 @@ private suspend fun openDeckFileAttachment(
     context: Context,
     file: FilePart,
     resolveLocalFile: (String) -> File?,
-) {
+): Boolean {
     val (target, mime) =
         withContext(Dispatchers.IO) {
-            val local = resolveLocalFile(file.url) ?: return@withContext null
+            val local = resolveLocalFile(file.url)?.takeIf { it.isFile && it.canRead() } ?: return@withContext null
             val mime =
                 if (isDeckHtmlFile(file.filename, file.mediaType) || isDeckHtmlFile(local.name)) DECK_HTML_MIME else file.mediaType.ifBlank { "*/*" }
             runCatching {
@@ -1129,8 +1144,8 @@ private suspend fun openDeckFileAttachment(
                     }
                 uri to mime
             }.getOrNull()
-        } ?: return
-    openDeckFileInAndroid(context, target, mime)
+        } ?: return false
+    return openDeckFileInAndroid(context, target, mime)
 }
 
 @Composable

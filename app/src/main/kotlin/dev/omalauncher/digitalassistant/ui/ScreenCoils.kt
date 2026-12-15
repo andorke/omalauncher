@@ -15,14 +15,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -61,7 +62,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,12 +77,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
-import dev.omalauncher.R
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
+import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.overlay.DeviceActionFormatter
+import dev.omalauncher.ui.LocalReduceMotion
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -205,22 +205,22 @@ internal fun ScreenCounter(count: Int, waiting: Boolean, animated: Boolean = fal
             translationY = -2.dp.toPx() * lift
         }.padding(top = 2.dp).size(23.dp, 19.dp).border(2.dp, tint, RoundedCornerShape(6.dp)))
         Box(Modifier.padding(bottom = 2.dp).size(23.dp, 20.dp).background(tint, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-            AnimatedContent(count, label = "screenCount") { n ->
-                BasicText(n.toString(), style = MaterialTheme.typography.labelMedium.copy(color = Ink))
-            }
+            val style = MaterialTheme.typography.labelMedium.copy(color = Ink)
+            if (LocalReduceMotion.current) BasicText(count.toString(), style = style)
+            else AnimatedContent(count, label = "screenCount") { n -> BasicText(n.toString(), style = style) }
         }
     }
 }
 
 @Composable
-internal fun EdgeScreens(count: Int, waiting: Boolean, reduced: Boolean, open: () -> Unit, iconOnly: Boolean, modifier: Modifier) {
-    val label = stringResource(R.string.device_control_screens)
+internal fun EdgeScreens(screens: List<DeviceSessionUiState>, waiting: Boolean, reduced: Boolean, open: () -> Unit, iconOnly: Boolean, modifier: Modifier) {
+    val label = screensTitle(screens)
     if (iconOnly) {
         Box(
             modifier.clip(CircleShape).semantics { contentDescription = label }.clickable(role = Role.Button, onClick = open),
             contentAlignment = Alignment.Center,
         ) {
-            ScreenCounter(count, waiting, animated = !reduced)
+            ScreenBadge(screens, waiting, animated = !reduced)
         }
         return
     }
@@ -230,7 +230,7 @@ internal fun EdgeScreens(count: Int, waiting: Boolean, reduced: Boolean, open: (
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ScreenCounter(count, waiting, animated = !reduced)
+        ScreenBadge(screens, waiting, animated = !reduced)
         val split = label.indexOf(' ')
         val text = buildAnnotatedString {
             if (split < 0) append(label) else {
@@ -291,12 +291,12 @@ internal fun ScreenCoils(
             }
             val label = screen.label(index + 1)
             val action = DeviceActionFormatter.format(LocalContext.current, screen)
-            val description = listOf(label, screen.goal, action).filter { it.isNotBlank() }.distinct().joinToString(", ")
+            val description = listOf(label, screen.currentAppLabel, screen.goal, action).filter { it.isNotBlank() }.distinct().joinToString(", ")
             val active = chosen == id
             val latestSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
             val latestHint by androidx.compose.runtime.rememberUpdatedState(onHint)
             val sign = if (right == (index % 2 == 0)) 1f else -1f
-            val icon = rememberScreenIcon(screen.currentPackage)
+            val icon = if (screen.mode == DisplayMode.Main) null else rememberScreenIcon(screen.currentPackage)
             val accent = if (screen.needsResponse) Amber else icon?.color ?: Lilac
             val paused = screen.isPaused
             val phase = if (reduced || paused) null else clock
@@ -389,7 +389,9 @@ internal fun ScreenCoils(
                     }.clip(CircleShape).background(Ink),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (icon == null) {
+                    if (screen.mode == DisplayMode.Main) {
+                        PhoneGlyph(accent, Modifier.size(36.dp))
+                    } else if (icon == null) {
                         BasicText((index + 1).toString(), style = MaterialTheme.typography.labelLarge.copy(color = Lilac))
                     } else {
                         Image(icon.bitmap, null, Modifier.size(39.dp))
@@ -425,17 +427,21 @@ private val icons = android.util.LruCache<String, ScreenIcon>(12)
 
 @Composable
 internal fun ScreenStack(screens: List<DeviceSessionUiState>, waiting: Boolean) {
-    val step = 10.dp
+    val step = minOf(13f, 42f / (screens.size - 1).coerceAtLeast(1)).dp
     Box(Modifier.width(90.dp).height(30.dp)) {
         screens.forEachIndexed { index, screen ->
             key(screen.sessionId) {
-                val icon = rememberScreenIcon(screen.currentPackage)
-                val shift by androidx.compose.animation.core.animateDpAsState(step * index, label = "stackIndex")
+                val icon = if (screen.mode == DisplayMode.Main) null else rememberScreenIcon(screen.currentPackage)
+                val shift by androidx.compose.animation.core.animateDpAsState(
+                    step * index, tween(if (LocalReduceMotion.current) 0 else 180), label = "stackIndex",
+                )
                 Box(
                     Modifier.offset(x = shift).size(28.dp).clip(CircleShape).background(Ink).padding(2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (icon == null) {
+                    if (screen.mode == DisplayMode.Main) {
+                        PhoneGlyph(Lilac, Modifier.size(23.dp))
+                    } else if (icon == null) {
                         BasicText((index + 1).toString(), style = MaterialTheme.typography.labelSmall.copy(color = Lilac))
                     } else {
                         Image(icon.bitmap, null, Modifier.size(24.dp).clip(CircleShape))
@@ -484,18 +490,37 @@ private fun rememberScreenIcon(pkg: String): ScreenIcon? {
 }
 
 @Composable
-internal fun AppMedallion(pkg: String, index: Int) {
-    val icon = rememberScreenIcon(pkg)
-    if (icon == null) {
-        BasicText(index.toString(), style = MaterialTheme.typography.labelLarge.copy(color = Lilac))
+internal fun ScreenBadge(screens: List<DeviceSessionUiState>, waiting: Boolean, animated: Boolean = false) {
+    if (screens.singleOrNull()?.mode == DisplayMode.Main) {
+        PhoneGlyph(if (waiting) Amber else Lilac, Modifier.size(30.dp))
     } else {
-        Image(icon.bitmap, null, Modifier.size(32.dp).clip(CircleShape))
+        ScreenCounter(screens.size, waiting, animated)
+    }
+}
+
+@Composable
+private fun PhoneGlyph(ink: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val u = size.minDimension / 32f
+        drawRoundRect(
+            ink, Offset(7f * u, 2f * u), Size(18f * u, 28f * u), CornerRadius(4f * u),
+            style = Stroke(width = 2.2f * u),
+        )
+        drawCircle(ink, 1.15f * u, Offset(16f * u, 5.7f * u))
+        drawRoundRect(ink, Offset(12f * u, 25.5f * u), Size(8f * u, 1.9f * u), CornerRadius(u))
     }
 }
 
 internal object CoilLayout {
-    fun top(dock: Float, upper: Float, lower: Float, expanded: Boolean = true): Float {
-        val room = if (expanded) height(1, true) else compactHeight
+    fun top(
+        dock: Float,
+        upper: Float,
+        lower: Float,
+        expanded: Boolean = true,
+        panelHeight: Float = 0f,
+        expansion: Float = if (expanded) 1f else 0f,
+    ): Float {
+        val room = maxOf(panelHeight, compactHeight + (height(1, true) - compactHeight) * expansion)
         return (dock - 60f).coerceIn(upper, maxOf(upper, lower - room))
     }
 
@@ -505,10 +530,14 @@ internal object CoilLayout {
     const val railWidth = 110
     const val head = 90
     const val tail = 28
-    const val compactHeight = 188
     const val compactWidth = 172
     const val buttonHeight = 54
     const val buttonBottom = 16
+    const val counterCenter = head + pitch / 2 + 2
+    const val compactHeight = counterCenter + buttonHeight / 2 + buttonBottom
+
+    fun counterTop(height: Float) = minOf(counterCenter - buttonHeight * .5f, height - buttonHeight - buttonBottom).coerceAtLeast(0f)
+    fun rootOffset(height: Float) = height * .5f - (buttonBottom + buttonHeight + 28)
 
     fun height(count: Int, preview: Boolean): Int =
         maxOf(head + pitch * count + tail, if (preview) 278 else 0)
@@ -591,6 +620,8 @@ internal fun CoilPanel(
                         if (hint != null) {
                             BasicText(DeviceActionFormatter.format(LocalContext.current, subject), style = MaterialTheme.typography.bodySmall.copy(color = Lilac))
                             if (subject.goal.isNotBlank()) BasicText(subject.goal, style = MaterialTheme.typography.labelSmall.copy(color = Color.White), maxLines = 3)
+                        } else if (subject.mode == DisplayMode.Main) {
+                            PhoneControls(host, subject)
                         } else {
                             VirtualPreview(host, subject, screens.size, onChat)
                         }

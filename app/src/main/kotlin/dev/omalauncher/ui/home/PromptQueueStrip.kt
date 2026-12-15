@@ -1,5 +1,14 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
+import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -24,14 +33,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.R
-import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
 import dev.omalauncher.voice.QueuedPrompt
 
@@ -40,101 +46,59 @@ internal fun PromptQueueStrip(
     items: List<QueuedPrompt>,
     paused: Boolean,
     onRemove: (String) -> Unit,
-    onEdit: (String) -> Unit,
+    onEdit: ((String) -> Unit)?,
     onSendNow: (String) -> Unit,
     onResume: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
+    val colors = LocalNothingSurfaceColors.current
+    val reduced = LocalReduceMotion.current
+    val shape = RoundedCornerShape(DeckBubbleShape.OUTER_DP.dp)
+    val remove = stringResource(R.string.home_remove)
     Column(
-        modifier
-            .fillMaxWidth()
-            .padding(bottom = 6.dp)
-            .clip(shape)
-            .background(lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.08f).copy(alpha = 0.96f))
-            .border(1.dp, lerp(scheme.outlineVariant, scheme.primary, if (paused) 0.18f else 0.32f), shape)
-            .animateContentSize(spring(dampingRatio = 0.86f, stiffness = 520f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier.fillMaxWidth().padding(bottom = 6.dp)
+            .clip(shape).background(colors.cardFill).border(1.dp, colors.border, shape)
+            .then(if (reduced) Modifier else Modifier.animateContentSize(spring(dampingRatio = .9f, stiffness = 520f)))
+            .heightIn(max = 206.dp).verticalScroll(rememberScrollState()).padding(ChatStyle.padding),
+        verticalArrangement = Arrangement.spacedBy(ChatStyle.gap),
     ) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(
-                    Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(if (paused) scheme.onSurfaceVariant else scheme.primary),
-                )
-                BasicText(
-                    stringResource(if (paused) R.string.deck_queue_paused else R.string.deck_queue_title, items.size),
-                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                )
-            }
-            if (paused) {
-                BasicText(
-                    stringResource(R.string.deck_queue_resume),
-                    Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onResume)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    style = MonoCode.copy(color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                )
-            }
+            BasicText(
+                stringResource(if (paused) R.string.deck_queue_paused else R.string.deck_queue_title, items.size),
+                Modifier.weight(1f), style = ChatStyle.title,
+            )
+            if (paused) ChatAction(stringResource(R.string.deck_queue_resume), onResume)
         }
-        for (item in items.take(3)) {
-            val label =
-                item.displayText?.trim().orEmpty().ifEmpty { item.text.trim() }.ifEmpty {
-                    item.attachments.joinToString(", ") { it.displayName }
-                }
+        for (item in items.take(3)) key(item.id) {
+            val label = item.displayText?.trim().orEmpty().ifEmpty { item.text.trim() }.ifEmpty {
+                item.attachments.joinToString(", ") { it.displayName }
+            }
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable { onEdit(item.id) }
-                    .padding(vertical = 2.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                BasicText(
-                    label,
-                    Modifier.weight(1f),
-                    style = Mono.copy(color = scheme.onSurface, fontSize = 13.sp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (item.attachments.isNotEmpty()) {
-                    BasicText(
-                        "+${item.attachments.size}",
-                        style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
-                        maxLines = 1,
-                    )
-                }
-                BasicText(
-                    stringResource(R.string.deck_queue_send_now),
-                    Modifier
-                        .clip(CircleShape)
-                        .clickable { onSendNow(item.id) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    style = MonoCode.copy(color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                )
-                Box(
-                    Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .clickable { onRemove(item.id) },
-                    contentAlignment = Alignment.Center,
+                Column(
+                    Modifier.weight(1f)
+                        .then(if (onEdit == null) Modifier else Modifier.clickable(role = Role.Button) { onEdit(item.id) })
+                        .heightIn(min = 48.dp),
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    QueueRemoveGlyph(scheme.onSurfaceVariant)
+                    BasicText(label, style = ChatStyle.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (item.attachments.isNotEmpty()) BasicText("+${item.attachments.size}", style = ChatStyle.caption)
                 }
+                ChatAction(stringResource(R.string.deck_queue_send_now), { onSendNow(item.id) })
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = remove }
+                        .clickable(role = Role.Button) { onRemove(item.id) },
+                    contentAlignment = Alignment.Center,
+                ) { QueueRemoveGlyph(scheme.onSurfaceVariant) }
             }
         }
         if (items.size > 3) {

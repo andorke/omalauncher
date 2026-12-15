@@ -25,7 +25,7 @@ class AssistantController(
     val state: StateFlow<AssistantOverlayState> = _state.asStateFlow()
 
     internal val windowDrawn = MutableStateFlow(false)
-    internal val launcherShowingScreens = MutableStateFlow(false)
+    internal val screenGooseDismissed = MutableStateFlow(false)
 
     val isOverlayActive: Boolean
         get() = _state.value.visible
@@ -37,8 +37,11 @@ class AssistantController(
         _state.update { cur ->
             val fromLauncher = trigger == ActivationTrigger.LauncherScreens
             if (fromLauncher && cur.visible) return@update cur
+            if (cur.preserveInteraction && (micAvailable || cur.mode != PresentationMode.Listening) && (trigger == ActivationTrigger.SystemAssist || trigger == ActivationTrigger.VoiceWake)) {
+                return@update cur.copy(sideMinimized = false, lastTrigger = trigger)
+            }
             val nextMode = when {
-                fromLauncher -> PresentationMode.Idle
+                fromLauncher -> PresentationMode.Dialog
                 trigger == ActivationTrigger.TaskAlert -> PresentationMode.Speaking
                 trigger == ActivationTrigger.DeviceControl -> PresentationMode.Working
                 micAvailable -> PresentationMode.Listening
@@ -49,7 +52,8 @@ class AssistantController(
                 visible = true,
                 dock = if (fromLauncher) cur.lastSideEdge else cur.dock,
                 savedDockBeforeIme = if (fromLauncher) null else cur.savedDockBeforeIme,
-                sideMinimized = fromLauncher,
+                sideMinimized = false,
+                screenCoilsOpen = fromLauncher,
                 dismissRequested = false,
                 mode = nextMode,
                 agentThinking = cur.agentThinking && cur.visible,
@@ -62,19 +66,27 @@ class AssistantController(
         }
     }
 
-    internal fun onVirtualScreensStarted() {
+    internal fun onScreensStarted() {
         _state.update { cur ->
-            if (cur.visible && !cur.isSideDocked && cur.canMoveForScreens) {
-                cur.copy(dock = cur.lastSideEdge)
-            } else cur
+            if (!cur.visible || !cur.canMoveForScreens) return@update cur
+            cur.copy(
+                dock = if (cur.isSideDocked) cur.dock else cur.lastSideEdge,
+                sideMinimized = false,
+                screenCoilsOpen = true,
+                mode = if (cur.mode == PresentationMode.Idle || cur.mode == PresentationMode.Stealth) PresentationMode.Dialog else cur.mode,
+            )
         }
+    }
+
+    internal fun closeScreenCoils() {
+        _state.update { it.copy(screenCoilsOpen = false) }
     }
 
     internal fun onScreensFinished(coilsOpen: Boolean = false) {
         _state.update { cur ->
             if (cur.launcherDock && cur.visible && cur.isSideDocked &&
-                (cur.sideMinimized || coilsOpen) && !cur.inputRequested
-            ) cur.copy(dismissRequested = true) else cur
+                (cur.sideMinimized || coilsOpen || cur.screenCoilsOpen) && cur.canMoveForScreens
+            ) cur.copy(dismissRequested = true, screenCoilsOpen = false) else cur.copy(screenCoilsOpen = false)
         }
     }
 
@@ -87,7 +99,7 @@ class AssistantController(
             when {
                 !cur.visible || cur.dismissRequested -> cur
                 cur.isSideDocked && (!systemNavigation || cur.prefs.alwaysOn) ->
-                    cur.copy(sideMinimized = true, inputRequested = false)
+                    cur.copy(sideMinimized = true, inputRequested = false, screenCoilsOpen = false)
                 else -> cur.copy(dismissRequested = true, inputRequested = false)
             }
         }
@@ -109,6 +121,7 @@ class AssistantController(
         _state.update { cur ->
             cur.copy(
                 visible = false,
+                screenCoilsOpen = false,
                 sideMinimized = false,
                 dismissRequested = false,
                 dock = cur.prefs.lastDock,
@@ -145,6 +158,7 @@ class AssistantController(
             cur.copy(
                 dock = edge,
                 sideMinimized = cur.sideMinimized && edge != DockEdge.Bottom,
+                screenCoilsOpen = cur.screenCoilsOpen && edge != DockEdge.Bottom,
                 lastSideEdge = nextSide,
                 dockYFraction = clampedY,
                 savedDockBeforeIme = null,
@@ -199,7 +213,8 @@ class AssistantController(
     fun setMode(mode: PresentationMode) {
         _state.update { cur ->
             cur.copy(
-                mode = mode,
+                mode = if (cur.screenCoilsOpen && mode == PresentationMode.Idle) PresentationMode.Dialog else mode,
+                screenCoilsOpen = cur.screenCoilsOpen && mode != PresentationMode.Listening && mode != PresentationMode.Approval,
                 agentThinking = cur.agentThinking && (mode == PresentationMode.Working || mode == PresentationMode.Listening),
                 inputRequested = if (mode == PresentationMode.Idle || mode == PresentationMode.Stealth) false else cur.inputRequested,
             )
@@ -260,6 +275,7 @@ class AssistantController(
             cur.copy(
                 inputRequested = open,
                 sideMinimized = cur.sideMinimized && !open,
+                screenCoilsOpen = cur.screenCoilsOpen && !open,
                 mode = nextMode,
             )
         }

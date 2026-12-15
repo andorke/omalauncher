@@ -96,6 +96,7 @@ class AgentChatBridgeTest {
         proj.onQuestion(q, now = 2300L)
         assertEquals(1, proj.state.inputRequests.size)
         assertEquals("q-1", proj.state.inputRequests.single().id)
+        assertEquals(listOf("foss", "play"), AgentChatProjection.questionChoices(proj.state.inputRequests.single()))
 
         val extracted = AgentChatProjection.extractAnswer(InputResponse.Accept(buildJsonObject { put("answer", "foss") }))
         assertEquals("foss", extracted)

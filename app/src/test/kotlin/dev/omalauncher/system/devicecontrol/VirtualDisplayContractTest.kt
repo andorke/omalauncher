@@ -35,6 +35,9 @@ import java.util.concurrent.atomic.AtomicReference
 class VirtualDisplayContractTest {
     @Test
     fun displayFlagsMatchAndroid15SafeSet() {
+        for (api in listOf(28, 32, 34, 35, 37)) {
+            assertTrue(VirtualScreenFlags.forSdk(api) and (1 shl 8) != 0)
+        }
         val flags = VirtualScreenFlags.forSdk(35)
         assertTrue((flags and VirtualScreenFlags.FLAG_PUBLIC) != 0)
         assertTrue((flags and VirtualScreenFlags.FLAG_PRESENTATION) != 0)
@@ -213,9 +216,10 @@ class VirtualDisplayContractTest {
                     engine.frames.first { it == "frame-2" }
                 }
 
-                nextFrame.set("frame-3")
                 engine.invalidate()
                 assertNull(engine.frames.value)
+                nextFrame.set("frame-3")
+                engine.invalidate()
                 withTimeout(1_000L) {
                     engine.frames.first { it == "frame-3" }
                 }

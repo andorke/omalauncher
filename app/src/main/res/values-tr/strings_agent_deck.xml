@@ -207,7 +207,6 @@
     <string name="deck_effort_high">Yüksek</string>
     <string name="deck_effort_max">Maks</string>
     <string name="goose_snap_word">✨ ŞIK!</string>
-    <string name="goose_snap_quote">🫰 Şık — tozdan 2D oluşuyor!</string>
     <string name="deck_approval_mode">Onay modu</string>
     <string name="deck_approval_auto">Otomatik</string>
     <string name="deck_approval_safe">Sadece düzenle</string>
@@ -242,6 +241,8 @@
     <string name="deck_gallery_share">Paylaş</string>
     <string name="deck_plan_title">Plan</string>
     <string name="deck_plan_done">Plan tamamlandı</string>
+    <string name="deck_add_media">Medya ekle</string>
+    <string name="deck_clear_text">Metni temizle</string>
     <string name="deck_attach_title">Ekle</string>
     <string name="deck_attach_gallery">Galeri</string>
     <string name="deck_attach_camera">Kamera</string>
@@ -327,4 +328,6 @@
     <string name="deck_action_copy_openui">OpenUI kopyala</string>
     <string name="deck_openui_clear">Temizle</string>
     <string name="deck_openui_expand">Genişlet</string>
+    <string name="deck_deny_reason">Reddetme nedeni (isteğe bağlı)</string>
+    <string name="deck_file_unavailable">Dosya açılamadı</string>
 </resources>
