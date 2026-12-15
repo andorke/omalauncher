@@ -14,5 +14,6 @@ interface IVirtualScreenService {
     boolean ensureDisplayAwake(int displayId) = 8;
     void setDisplayKeepAwake(int displayId, boolean awake) = 9;
     boolean grantTempDozeWhitelist(String packageName, long durationMs) = 10;
+    boolean typeText(int displayId, String text) = 11;
     void destroy() = 16777114;
 }

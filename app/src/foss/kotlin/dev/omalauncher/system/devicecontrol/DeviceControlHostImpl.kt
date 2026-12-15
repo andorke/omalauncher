@@ -7,9 +7,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.SystemClock
 import android.os.UserManager
+import android.view.Display
 import androidx.core.content.ContextCompat
 import dev.omalauncher.App
 import dev.omalauncher.MainActivity
@@ -101,7 +103,7 @@ class DeviceControlHostImpl(
             framePumpPool = framePumpPool,
             perception = perception,
             actuator = actuator,
-            screenLockedProvider = { screenLockedFlow.value || isDeviceLocked() },
+            screenLockedProvider = ::isScreenLockedNow,
         )
 
     private val session =
@@ -398,7 +400,7 @@ class DeviceControlHostImpl(
                     appContext,
                     screenReceiver,
                     filter,
-                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                    ContextCompat.RECEIVER_EXPORTED,
                 )
                 true
             }.getOrDefault(false)
@@ -528,6 +530,23 @@ class DeviceControlHostImpl(
             val km = appContext.getSystemService(KeyguardManager::class.java)
             km?.isKeyguardLocked == true
         }.getOrDefault(false)
+
+    private fun isDefaultDisplayOn(): Boolean =
+        runCatching {
+            val dm = appContext.getSystemService(DisplayManager::class.java)
+            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON
+        }.getOrDefault(false)
+
+    private fun isScreenLockedNow(): Boolean {
+        val keyguardLocked = isDeviceLocked()
+        if (!keyguardLocked && isDefaultDisplayOn()) {
+            if (screenLockedFlow.value) {
+                screenLockedFlow.value = false
+            }
+            return false
+        }
+        return keyguardLocked || screenLockedFlow.value
+    }
 
     private fun openMainChat() {
         val intent =

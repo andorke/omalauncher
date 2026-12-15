@@ -1190,7 +1190,7 @@ class Runtime(
                     context,
                     unlockReceiver,
                     IntentFilter(Intent.ACTION_USER_PRESENT),
-                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                    ContextCompat.RECEIVER_EXPORTED,
                 )
                 true
             }.getOrDefault(false)
