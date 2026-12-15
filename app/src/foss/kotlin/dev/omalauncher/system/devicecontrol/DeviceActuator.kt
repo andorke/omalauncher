@@ -155,6 +155,8 @@ internal interface ActuatorPlatform {
 
     suspend fun pasteVirtualText(text: String): Boolean? = null
 
+    suspend fun typeVirtualText(text: String): Boolean? = null
+
     fun captureLiveTree(
         mode: DisplayMode,
         screenWidth: Int,
@@ -522,14 +524,27 @@ class DeviceActuator internal constructor(
         displayId: Int? = null,
     ): ActResult {
         val targetPlatform = platform.forDisplay(displayId)
-        val liveTree = targetPlatform.captureLiveTree(mode, screenWidth, screenHeight)
+        var liveTree = targetPlatform.captureLiveTree(mode, screenWidth, screenHeight)
         val cachedTarget = index?.let { cachedNodes[it] }
-        val target =
+        var target =
             when {
                 cachedTarget != null -> resolveLiveEquivalent(cachedTarget, liveTree.nodes.values) ?: cachedTarget
                 else -> liveTree.nodes.values.firstOrNull { it.editable }
             }
-        val editableTarget = target?.takeIf { it.editable }
+        var editableTarget = target?.takeIf { it.editable }
+        if (mode == DisplayMode.Virtual && editableTarget == null && typeSettleMs > 0L) {
+            repeat(TYPE_TARGET_RETRIES) {
+                delay(TYPE_TARGET_RETRY_DELAY_MS)
+                liveTree = targetPlatform.captureLiveTree(mode, screenWidth, screenHeight)
+                target =
+                    when {
+                        cachedTarget != null -> resolveLiveEquivalent(cachedTarget, liveTree.nodes.values) ?: cachedTarget
+                        else -> liveTree.nodes.values.firstOrNull { it.editable }
+                    }
+                editableTarget = target?.takeIf { it.editable }
+                if (editableTarget != null) return@repeat
+            }
+        }
         val tapCoords =
             target?.takeIf { !it.bounds.isEmpty }?.let {
                 clampCoord(it.bounds.centerX, screenWidth) to clampCoord(it.bounds.centerY, screenHeight)
@@ -587,6 +602,16 @@ class DeviceActuator internal constructor(
                     if (submit) submitInput(targetPlatform, mode, editableTarget)
                     return ActResult(ok = true, summary = "typed via clipboard ACTION_PASTE", tappedAt = tapCoords)
                 }
+            }
+        }
+
+        val directTypeOk = targetPlatform.typeVirtualText(text)
+        if (directTypeOk != null) {
+            if (directTypeOk && typeSettleMs > 0L) delay(typeSettleMs)
+            val verifiedDirect = isTypedVerified(targetPlatform.readFocusedText(mode, editableTarget), text, actionSucceeded = directTypeOk)
+            if (directTypeOk && verifiedDirect) {
+                if (submit) submitInput(targetPlatform, mode, editableTarget)
+                return ActResult(ok = true, summary = "typed via key events", tappedAt = tapCoords)
             }
         }
 
@@ -877,6 +902,8 @@ class DeviceActuator internal constructor(
     companion object {
         const val VERIFY_CLICK_DELAY_MS = 280L
         const val TYPE_SETTLE_DELAY_MS = 80L
+        private const val TYPE_TARGET_RETRIES = 4
+        private const val TYPE_TARGET_RETRY_DELAY_MS = 150L
     }
 }
 
@@ -911,6 +938,11 @@ internal class AndroidActuatorPlatform(
     override suspend fun pasteVirtualText(text: String): Boolean? {
         val id = virtualDisplayId() ?: return false
         return controllerProvider()?.pasteText(id, text) == true
+    }
+
+    override suspend fun typeVirtualText(text: String): Boolean? {
+        val id = virtualDisplayId() ?: return false
+        return controllerProvider()?.typeText(id, text) == true
     }
 
     override fun captureLiveTree(

@@ -321,6 +321,33 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         }
     }
 
+    override fun typeText(
+        displayId: Int,
+        text: String?,
+    ): Boolean {
+        if (!hasDisplay(displayId) || text == null) return false
+        if (text.isEmpty()) return true
+        powerCoordinator.noteUserActivity(displayId)
+        val kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
+        val directEvents = runCatching { kcm.getEvents(text.toCharArray()) }.getOrNull()
+        if (directEvents != null && directEvents.isNotEmpty()) {
+            var allOk = true
+            for (ev in directEvents) {
+                val timed = KeyEvent.changeTimeRepeat(ev, SystemClock.uptimeMillis(), 0)
+                if (!injectEvent(timed, displayId)) {
+                    allOk = false
+                }
+                if (ev.action == KeyEvent.ACTION_UP) {
+                    SystemClock.sleep(TYPE_KEY_STEP_MS)
+                }
+            }
+            return allOk
+        }
+        @Suppress("DEPRECATION")
+        val unicodeEvent = KeyEvent(SystemClock.uptimeMillis(), text, KeyCharacterMap.VIRTUAL_KEYBOARD, 0)
+        return injectEvent(unicodeEvent, displayId)
+    }
+
     private fun setClipboardLocked(text: String): Boolean =
         runCatching {
             val cm = clipboardManagerLocked() ?: return false
@@ -634,6 +661,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         const val MIN_SWIPE_DURATION_MS = 24L
         const val SETTLE_MOVES = 5
         const val SETTLE_STEP_MS = 28L
+        private const val TYPE_KEY_STEP_MS = 10L
         private const val DISPLAY_IME_POLICY_HIDE = 2
         private const val ACTIVITY_TASK_SERVICE = "activity_task"
         private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0

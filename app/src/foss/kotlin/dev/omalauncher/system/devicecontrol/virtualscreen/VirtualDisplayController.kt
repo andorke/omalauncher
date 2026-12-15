@@ -286,6 +286,11 @@ class VirtualDisplayController(
         text: String,
     ): Boolean = invokeInput(displayId) { it.pasteText(displayId, text) }
 
+    suspend fun typeText(
+        displayId: Int,
+        text: String,
+    ): Boolean = invokeInput(displayId) { it.typeText(displayId, text) }
+
     suspend fun setClipboard(text: String): Boolean = invokeServiceCall { it.setClipboard(text) }
 
     suspend fun ensureDisplayAwake(displayId: Int): Boolean = invokeInput(displayId) { it.ensureDisplayAwake(displayId) }

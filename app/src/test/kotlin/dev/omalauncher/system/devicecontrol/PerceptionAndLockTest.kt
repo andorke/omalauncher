@@ -653,6 +653,19 @@ class PerceptionAndLockTest {
             assertTrue(mainType.ok)
             assertTrue(fake.softKeyboardHiddenCalls.contains(true))
             assertEquals(1, fake.taps.size)
+
+            fake.resetCalls()
+            fake.focusedState = FocusedTextState(rawText = "", isPassword = false, length = 0)
+            fake.setTextBehavior = { false }
+            fake.actionPasteBehavior = { false }
+            fake.typeVirtualBehavior = { txt ->
+                fake.focusedState = FocusedTextState(rawText = txt, isPassword = false, length = txt.length)
+                true
+            }
+            val viaKeyEvents = actuator.type(DisplayMode.Virtual, text = "Bluetooth", index = 1, submit = false, cachedNodes = mapOf(1 to inputNode), screenWidth = 1000, screenHeight = 2000)
+            assertTrue(viaKeyEvents.ok)
+            assertEquals("typed via key events", viaKeyEvents.summary)
+            assertEquals(listOf("Bluetooth"), fake.typedVirtualTexts)
         }
 
     @Test
@@ -1373,10 +1386,12 @@ class PerceptionAndLockTest {
         val setTextTargets = mutableListOf<UiNode?>()
         var setTextBehavior: (String) -> Boolean = { true }
         var actionPasteBehavior: () -> Boolean = { true }
+        var typeVirtualBehavior: ((String) -> Boolean)? = null
         var imeEnterResult = true
         var keyBehavior: (Int) -> Boolean = { true }
         var focusedState: FocusedTextState? = null
         val clipboardSets = mutableListOf<String>()
+        val typedVirtualTexts = mutableListOf<String>()
         var actionPastes = 0
         val keys = mutableListOf<Int>()
         val softKeyboardHiddenCalls = mutableListOf<Boolean>()
@@ -1394,6 +1409,7 @@ class PerceptionAndLockTest {
             tapResults.clear()
             actionClicks = 0
             clipboardSets.clear()
+            typedVirtualTexts.clear()
             actionPastes = 0
             keys.clear()
             softKeyboardHiddenCalls.clear()
@@ -1453,6 +1469,12 @@ class PerceptionAndLockTest {
         override suspend fun setVirtualClipboard(text: String): Boolean {
             clipboardSets += text
             return true
+        }
+
+        override suspend fun typeVirtualText(text: String): Boolean? {
+            val behavior = typeVirtualBehavior ?: return null
+            typedVirtualTexts += text
+            return behavior(text)
         }
 
         override fun performActionPaste(

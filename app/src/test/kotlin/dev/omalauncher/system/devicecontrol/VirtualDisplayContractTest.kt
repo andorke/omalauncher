@@ -301,6 +301,7 @@ class VirtualDisplayContractTest {
         assertTrue("ensureDisplayAwake(int displayId) = 8;" in aidlText)
         assertTrue("setDisplayKeepAwake(int displayId, boolean awake) = 9;" in aidlText)
         assertTrue("grantTempDozeWhitelist(String packageName, long durationMs) = 10;" in aidlText)
+        assertTrue("typeText(int displayId, String text) = 11;" in aidlText)
         assertFalse(File("src/main/aidl/dev/omalauncher/system/devicecontrol/IVirtualScreenService.aidl").exists())
         assertFalse(File("src/play/aidl/dev/omalauncher/system/devicecontrol/IVirtualScreenService.aidl").exists())
     }
