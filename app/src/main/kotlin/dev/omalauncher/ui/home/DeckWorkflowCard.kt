@@ -88,6 +88,7 @@ internal fun DeckWorkflowStepperCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     shape: RoundedCornerShape,
+    arrived: Boolean = false,
     modifier: Modifier = Modifier,
     fill: Color = LocalNothingSurfaceColors.current.cardFill,
     border: Color = LocalNothingSurfaceColors.current.border,
@@ -96,6 +97,7 @@ internal fun DeckWorkflowStepperCard(
     val reduced = LocalReduceMotion.current
     val scheme = MaterialTheme.colorScheme
     val (done, total) = remember(steps) { summarizePlanProgress(steps) }
+    val seenSteps = remember { if (arrived) hashSetOf() else steps.mapTo(hashSetOf()) { it.id } }
     val hasFailed = remember(steps) { steps.any { it.status == PlanStepStatus.Failed } }
     val allDone = done == total && !running && steps.any { it.status == PlanStepStatus.Completed }
     val activeStep = remember(steps) { steps.firstOrNull { it.status == PlanStepStatus.InProgress } }
@@ -188,7 +190,7 @@ internal fun DeckWorkflowStepperCard(
                 val preview = activeStep?.detail?.takeIf { it.isNotBlank() } ?: activeStep?.label.orEmpty()
                 if (preview.isNotEmpty()) {
                     BasicText(
-                        preview,
+                        typedReply(preview, seenSteps.add(activeStep?.id ?: steps.first().id)),
                         style = ChatStyle.caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -226,6 +228,7 @@ internal fun DeckWorkflowStepperCard(
                         PlanStepRow(
                             index = idx + 1,
                             step = step,
+                            arrived = seenSteps.add(step.id),
                             pulseState = pulseState,
                         )
                     }
@@ -239,6 +242,7 @@ internal fun DeckWorkflowStepperCard(
 private fun PlanStepRow(
     index: Int,
     step: PlanStep,
+    arrived: Boolean,
     pulseState: State<Float>?,
 ) {
     val reduced = LocalReduceMotion.current
@@ -262,7 +266,7 @@ private fun PlanStepRow(
         PlanStepBadge(index = index, status = step.status, pulseState = pulseState)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             BasicText(
-                step.label,
+                typedReply(step.label, arrived),
                 style =
                     Mono.copy(
                         color = labelColor,
@@ -288,7 +292,7 @@ private fun PlanStepRow(
             ) {
                 if (!detail.isNullOrBlank()) {
                     BasicText(
-                        detail,
+                        typedReply(detail, arrived),
                         style = MonoCode.copy(color = scheme.primary, fontSize = 10.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

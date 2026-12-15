@@ -1,9 +1,12 @@
 package dev.omalauncher.digitalassistant.state
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
 class AssistantController(
@@ -63,6 +66,29 @@ class AssistantController(
                 voiceAmplitude = 0f,
                 content = cur.content.copy(micDenied = !fromLauncher && !micAvailable, liveTranscript = ""),
             )
+        }
+    }
+
+    internal suspend fun maintainScreenWindow(request: () -> Boolean) {
+        var attempts = 0
+        while (!screenGooseDismissed.value) {
+            if (!windowDrawn.value) {
+                val current = state.first { !it.visible || it.canMoveForScreens }
+                if (screenGooseDismissed.value) return
+                if (current.visible && !current.isSideDocked) onScreensStarted()
+                if (attempts < SCREEN_SHOW_ATTEMPTS) {
+                    if (!request()) return
+                    attempts++
+                    if (withTimeoutOrNull(SCREEN_FRAME_TIMEOUT_MS) { windowDrawn.first { it } } == null) continue
+                } else {
+                    windowDrawn.first { it }
+                }
+            }
+            if (withTimeoutOrNull(SCREEN_FRAME_TIMEOUT_MS) { windowDrawn.first { !it } } == null) {
+                attempts = 0
+                windowDrawn.first { !it }
+            }
+            delay(180L)
         }
     }
 
@@ -376,6 +402,8 @@ class AssistantController(
     }
 
     companion object {
+        private const val SCREEN_SHOW_ATTEMPTS = 3
+        private const val SCREEN_FRAME_TIMEOUT_MS = 1200L
         const val MAX_FEED_ENTRIES = 30
         private const val DEVICE_STEP_TAG = "CONTROL"
     }

@@ -3587,8 +3587,8 @@ private fun CleanConversation(
             }
         }
     }
-    val seenFeedKeys = remember(tabBin) { HashSet<String>() }
-    val feedSeeded = remember(tabBin) { BooleanArray(1) }
+    val seenFeedKeys = remember(tabBin, chatProjection, chatProjection.epoch) { HashSet<String>() }
+    val feedSeeded = remember(tabBin, chatProjection, chatProjection.epoch) { BooleanArray(1) }
     if (!feedSeeded[0]) {
         for (it in feedItems) seenFeedKeys += it.key
         feedSeeded[0] = true
@@ -3791,6 +3791,8 @@ private fun CleanConversation(
                             DeckInterimNoteCard(
                                 shape = feedItems.agentShapeAt(position),
                                 text = item.text,
+                                arrived = isNew && reveal == null && item.messageId == state.messages.lastOrNull()?.id &&
+                                    showAllToolGroups[item.messageId] != true,
                                 modifier = Modifier.widthIn(max = 324.dp),
                             )
                         }
@@ -3801,6 +3803,7 @@ private fun CleanConversation(
                                 }
                             DeckWorkflowStepperCard(
                                 shape = feedItems.agentShapeAt(position),
+                                arrived = isNew && item.messageId == state.messages.lastOrNull()?.id,
                                 steps = item.steps,
                                 running = item.running,
                                 expanded = item.expanded,
@@ -3810,7 +3813,6 @@ private fun CleanConversation(
                         is DeckFeedItem.AssistantBubble -> {
                             DeckAssistantBubble(
                                 item = item,
-                                arrived = isNew,
                                 chatProjection = chatProjection,
                                 approvalMode = approvalMode,
                                 actions = actions,
@@ -3841,6 +3843,7 @@ private fun CleanConversation(
                                 key(tabBin, pending.id) {
                                     AgentQuestionBubble(
                                         title = request.message.orEmpty(),
+                                        arrived = isNew,
                                         choices = pending.choices,
                                         shape = feedItems.agentShapeAt(position),
                                         onAnswer = { answer -> actions.onInputResponse(pending, answer) },
@@ -3973,12 +3976,13 @@ internal fun DeckSystemNoteRow(
 private fun DeckInterimNoteCard(
     shape: RoundedCornerShape,
     text: String,
+    arrived: Boolean,
     modifier: Modifier = Modifier,
 ) {
     ChatCard(shape, modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(ChatStyle.gap)) {
             BasicText(stringResource(R.string.deck_interim_note), style = ChatStyle.caption)
-            BasicText(text, style = ChatStyle.body)
+            BasicText(typedReply(text, arrived), style = ChatStyle.body)
         }
     }
 }
@@ -4486,7 +4490,6 @@ private fun DeckOpenUiFeedCard(
 @Composable
 private fun DeckAssistantBubble(
     item: DeckFeedItem.AssistantBubble,
-    arrived: Boolean,
     chatProjection: AgentChatProjection,
     approvalMode: ApprovalMode,
     actions: DeckFeedActions,
@@ -4542,7 +4545,10 @@ private fun DeckAssistantBubble(
                         DisableSelection {
                             Box(Modifier.padding(ChatStyle.padding)) {
                                 key(message.id, idx) {
-                                    ReplyMarkdown(block.text, item.sources, streamingThis, arrived && idx == lastMdIndex)
+                                    val cursor = remember(chatProjection, item.key, idx) {
+                                        chatProjection.replyCursor(message.id, item.key, idx)
+                                    }
+                                    ReplyMarkdown(block.text, item.sources, streamingThis, cursor = cursor)
                                 }
                             }
                         }

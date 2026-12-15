@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,7 @@ import dev.ai.elements.core.model.SourcePart
 import dev.ai.elements.ui.markdown.MarkdownContent
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
+import dev.omalauncher.voice.ReplyCursor
 import java.text.BreakIterator
 import kotlinx.coroutines.delay
 
@@ -34,14 +36,15 @@ internal class ReplyTyping {
             words.setText(text)
             target = text
         }
-        val frames = if (streaming) 14 else 9
+        val frames = if (streaming) 48 else ReplyCursor.MAX_FRAMES
         step = maxOf(step, (pending + frames - 1) / frames)
         val candidate = (shown.length + step).coerceAtMost(text.length)
         var end = words.following(candidate - 1)
         if (end == BreakIterator.DONE) end = text.length
         val rowStart = text.lastIndexOf('\n', end - 1) + 1
         val rowEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
-        if (rowStart < end && text.indexOf('|', rowStart) in rowStart until rowEnd) {
+        val pipe = text.indexOf('|', rowStart)
+        if (rowStart < end && pipe in rowStart until rowEnd && text.indexOf('|', pipe + 1) in rowStart until rowEnd) {
             end = (rowEnd + 1).coerceAtMost(text.length)
         }
         if (end >= text.length) {
@@ -57,11 +60,14 @@ internal fun ReplyMarkdown(
     text: String,
     sources: List<SourcePart>,
     streaming: Boolean,
-    arrived: Boolean,
+    arrived: Boolean = false,
+    cursor: ReplyCursor? = null,
 ) {
-    val reduced = LocalReduceMotion.current || LocalOpenUiReducedMotion.current
-    val animate = remember { arrived || streaming }
-    val visible = if (animate && !reduced) typedReply(text, streaming, arrived) else text
+    val visible = typedReply(text, arrived || cursor != null, streaming, cursor?.visible)
+    if (cursor != null) SideEffect {
+        val previous = cursor.visible
+        if (previous == null || !text.startsWith(previous) || visible.length > previous.length) cursor.visible = visible
+    }
     val live = streaming || visible.length < text.length
     if (!live) {
         MarkdownContent(markdown = text, citations = sources, streaming = false)
@@ -79,16 +85,24 @@ internal fun ReplyMarkdown(
 }
 
 @Composable
-private fun typedReply(text: String, streaming: Boolean, arrived: Boolean): String {
+internal fun typedReply(text: String, arrived: Boolean, streaming: Boolean = false, previous: String? = null): String {
+    if (LocalReduceMotion.current || LocalOpenUiReducedMotion.current) return text
     val target by rememberUpdatedState(text)
     val live by rememberUpdatedState(streaming)
     val typing = remember { ReplyTyping() }
-    var shown by remember { mutableStateOf(if (arrived) typing.advance("", text, streaming) else text) }
+    var shown by remember {
+        val initial = when {
+            previous != null -> if (text.startsWith(previous)) previous else text
+            arrived -> typing.advance("", text, streaming)
+            else -> text
+        }
+        mutableStateOf(initial)
+    }
     if (shown != text) {
         LaunchedEffect(Unit) {
             snapshotFlow { target }.collect {
                 while (shown != target) {
-                    if (target.startsWith(shown)) delay(if (live) 40L else 32L)
+                    if (target.startsWith(shown)) delay(ReplyCursor.FRAME_MS)
                     shown = typing.advance(shown, target, live)
                 }
             }

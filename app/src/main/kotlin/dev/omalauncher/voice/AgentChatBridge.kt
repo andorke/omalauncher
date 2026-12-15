@@ -48,6 +48,15 @@ data class OpenUiBlockKey(
 
 internal class DeckTarget(val messageId: String, val blockIndex: Int?, val epoch: Long)
 
+internal class ReplyCursor {
+    var visible: String? = null
+
+    companion object {
+        const val FRAME_MS = 40L
+        const val MAX_FRAMES = 60
+    }
+}
+
 @Stable
 class AgentChatProjection(
     private val clock: () -> Long = System::currentTimeMillis,
@@ -73,7 +82,22 @@ class AgentChatProjection(
         interactions.values.forEach { it.dismiss() }
     }
 
+    private val replyCursors = mutableMapOf<Pair<String, Int>, ReplyCursor>()
+    private var replyId: String? = null
+    private var lastChunkAt = 0L
+
+    internal fun replyCursor(messageId: String, key: String, index: Int): ReplyCursor? {
+        if (messageId != replyId || clock() - lastChunkAt !in 0L..(ReplyCursor.FRAME_MS * ReplyCursor.MAX_FRAMES)) return null
+        return replyCursors.getOrPut(key to index) { ReplyCursor() }
+    }
+
+    private fun resetReply() {
+        replyId = null
+        replyCursors.clear()
+    }
+
     private fun resetCards() {
+        resetReply()
         interactions.values.forEach { it.invalidate() }
         interactions.clear()
         openUiCollapsed.clear()
@@ -247,6 +271,7 @@ class AgentChatProjection(
         model: String? = null,
     ) {
         clearConfirmations()
+        resetReply()
         if (activeAssistantId != null) finishActive(now, error = null, markRunningAsError = false)
         val seenUrls = HashSet<String>()
         val parts =
@@ -317,6 +342,11 @@ class AgentChatProjection(
     ) {
         if (chunk.isEmpty()) return
         ensureActiveAssistant(now)
+        if (replyId != activeAssistantId) {
+            resetReply()
+            replyId = activeAssistantId
+        }
+        lastChunkAt = now
         closeReasoning(now)
         completeRunningTool(now)
         val tid = activeTextId ?: nextId("t").also { activeTextId = it }

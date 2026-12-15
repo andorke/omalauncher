@@ -181,7 +181,7 @@ internal class OmalauncherVoiceInteractionSession(
                 onOpenFullDeck = activeBridge::openFullAgentDeck,
                 onOpenSettings = activeBridge::openAssistantOrAgentSettings,
                 onDismissOverlay = {
-                    if (controller.state.value.isSideDocked && runtime.deviceControl.sessionsState.value.hasActiveSession) {
+                    if (!controller.state.value.dismissRequested && runtime.deviceControl.sessionsState.value.hasActiveSession) {
                         controller.screenGooseDismissed.value = true
                     }
                     hide()
@@ -217,11 +217,16 @@ internal class OmalauncherVoiceInteractionSession(
         super.onShow(args, showFlags)
         val launcherScreens = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true
         if (launcherScreens) {
-            if (windowShown) return
+            if (windowShown && controller.windowDrawn.value) return
             if (controller.screenGooseDismissed.value || !context.voiceUnlocked() || runtime.deviceControl.viewerVisible.value ||
                 !runtime.deviceControl.sessionsState.value.hasActiveSession
             ) {
                 hide()
+                return
+            }
+            if (windowShown) {
+                watchFirstFrame()
+                composeHost?.requestLayout()
                 return
             }
             screenContext.clear()
@@ -246,9 +251,7 @@ internal class OmalauncherVoiceInteractionSession(
         val preserve = !fresh && controller.state.value.preserveInteraction
         if (!launcherScreens && !preserve) screenContext.onSurfaceShown(launchSeq)
         composeHost?.onShow()
-        hostWindow()?.decorView?.doOnPreDraw { view ->
-            if (windowShown && !closing && view.isShown) controller.windowDrawn.value = true
-        }
+        watchFirstFrame()
         bridge?.attach()
 
         WakeListening.visible = wakeReceiver
@@ -269,6 +272,15 @@ internal class OmalauncherVoiceInteractionSession(
             }
         }
         composeHost?.requestLayout()
+    }
+
+    private fun watchFirstFrame() {
+        hostWindow()?.decorView?.doOnPreDraw { view ->
+            if (windowShown && !closing && view.isShown) {
+                if (controller.state.value.launcherDock) android.util.Log.i("ScreenGoose", "Window ready")
+                controller.windowDrawn.value = true
+            }
+        }
     }
 
     private fun handleWake(request: WakeHandoff, fresh: Boolean) {

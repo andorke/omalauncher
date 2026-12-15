@@ -99,7 +99,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.ai.elements.ui.markdown.MarkdownContent
+import dev.omalauncher.ui.home.ReplyMarkdown
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.R
 import dev.omalauncher.digitalassistant.state.AssistantFailure
@@ -656,6 +656,8 @@ private fun AssistantConversation(
     }
     val step = content.activeToolStep?.takeIf { it.running || it.error }
     val fallback = empty && content.body.isNotBlank()
+    val initialApproval = remember(history) { approval?.id }
+    val initialBody = remember(history) { content.body }
     val hasCard = approval != null || failure != null || step != null || state.showsThinking || fallback
     var expanded by remember(history, history.entries.lastOrNull()?.key, step?.summary) { mutableStateOf(false) }
     AssistantHistoryList(
@@ -666,7 +668,7 @@ private fun AssistantConversation(
             Column(verticalArrangement = Arrangement.spacedBy(ChatStyle.gap)) {
                 when {
                     approval != null -> androidx.compose.runtime.key(approval.id) {
-                        ApprovalBubbleCard(approval, content.choices, onChoiceSelected, onApprove, shape)
+                        ApprovalBubbleCard(approval, content.choices, onChoiceSelected, onApprove, shape, approval.id != initialApproval)
                     }
                     failure != null -> ChatCard(shape, border = AssistantErrColor.copy(alpha = .4f)) {
                         BasicText(failure, style = ChatStyle.body.copy(color = AssistantErrColor))
@@ -675,7 +677,9 @@ private fun AssistantConversation(
                     state.showsThinking -> DeckTurnHeaderPill(
                         shape = shape, mode = DeckTurnHeaderMode.Thinking, expanded = false, onToggle = null,
                     )
-                    fallback -> AssistantBubbleSurface(!pocket, shape) { MarkdownContent(content.body) }
+                    fallback -> AssistantBubbleSurface(!pocket, shape) {
+                        ReplyMarkdown(content.body, emptyList(), state.agentThinking, initialBody != content.body)
+                    }
                 }
                 if (hasControls) controls()
             }
@@ -778,11 +782,13 @@ private fun ApprovalBubbleCard(
     onChoiceSelected: (String) -> Unit,
     onApprove: (Boolean, Boolean) -> Unit,
     shape: RoundedCornerShape,
+    arrived: Boolean,
 ) {
     if (approval.isQuestion) {
         AgentQuestionBubble(
             title = approval.title, choices = choices.map { it.label }, shape = shape,
             inlineAnswer = false,
+            arrived = arrived,
             onAnswer = { answer -> if (answer != null) onChoiceSelected(answer) else onApprove(false, false) },
         )
     } else {

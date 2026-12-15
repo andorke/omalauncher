@@ -40,12 +40,13 @@ internal fun AgentQuestionBubble(
     fill: Color = LocalNothingSurfaceColors.current.cardFill,
     border: Color = LocalNothingSurfaceColors.current.border,
     inlineAnswer: Boolean = true,
+    arrived: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
     var answer by rememberSaveable(title, choices) { mutableStateOf("") }
     ChatCard(shape, modifier, fill, border) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            BasicText(title, style = ChatStyle.body)
+            BasicText(typedReply(title, arrived), style = ChatStyle.body)
             if (inlineAnswer && choices.isEmpty()) {
                 ResponseField(answer, { answer = it }, stringResource(R.string.device_control_reply_hint))
             }

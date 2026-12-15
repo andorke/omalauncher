@@ -37,7 +37,7 @@ class AgentDeckRoutingTest {
         assertEquals("Пётр ", first)
         val target = "Пётр выбрал пиджак " + "для корпоратива 🪿 ".repeat(120)
         var visible = first
-        repeat(9) {
+        repeat(65) {
             val next = typing.advance(visible, target, false)
             assertTrue(next.startsWith(visible))
             assertFalse(next.last().isHighSurrogate())
@@ -45,6 +45,26 @@ class AgentDeckRoutingTest {
         }
         assertEquals(target, visible)
         assertEquals("Другой ответ", typing.advance(visible, "Другой ответ", true))
+    }
+
+    @Test fun deliveredResponseDoesNotFlashPastAndKeepsWordBoundaries() {
+        val typing = ReplyTyping()
+        val message = "Пётр выбрал пиджак и ботинки для корпоратива. ".repeat(9)
+        var shown = ""
+        repeat(10) {
+            shown = typing.advance(shown, message, false)
+            assertTrue(shown.endsWith(" "))
+        }
+        assertTrue(shown.length in 1 until message.length / 2)
+        repeat(60) { shown = typing.advance(shown, message, false) }
+        assertEquals(message, shown)
+    }
+
+    @Test fun singlePipeIsTextAndChunkUpdatesKeepThePrintedPrefix() {
+        val typing = ReplyTyping()
+        val first = typing.advance("", "Пётр | отвечает на вопрос", true)
+        assertEquals("Пётр ", first)
+        assertEquals("Пётр | ", typing.advance(first, "Пётр | отвечает на вопрос про 🪿", false))
     }
 
     @Test fun tableRowsAppearTogether() {

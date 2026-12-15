@@ -47,7 +47,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -335,6 +334,7 @@ class DeviceControlHostImpl(
         active.collectLatest { running ->
             if (!running) return@collectLatest
             val controller = app.runtime.digitalAssistant
+            if (app.voiceUnlocked()) screenLockedFlow.value = false
             try {
                 coroutineScope {
                     launch {
@@ -345,14 +345,23 @@ class DeviceControlHostImpl(
                     }
                     var presented = false
                     combine(screenLockedFlow, viewerVisible, OmalauncherVoiceInteractionService.ready, controller.screenGooseDismissed) {
-                        locked, viewing, ready, dismissed ->
-                        if (viewing || locked || dismissed) null else ready
-                    }.distinctUntilChanged().collectLatest { ready ->
-                        if (ready != null && (!presented || !controller.state.value.visible)) {
-                            showScreenAssistant(app, ready)
-                            presented = controller.state.value.visible
-                        } else {
-                            bridge.notifications.checkProgress()
+                        locked, viewing, service, dismissed ->
+                        if (viewing || locked || dismissed) null else service
+                    }.distinctUntilChanged().collectLatest observe@{ service ->
+                        bridge.notifications.checkProgress()
+                        if (service == null) return@observe
+                        val state = controller.state.first { !it.visible || it.canMoveForScreens }
+                        if (!presented && state.visible) controller.onScreensStarted()
+                        presented = true
+                        controller.maintainScreenWindow {
+                            if (viewer.value || !session.sessionsState.value.hasActiveSession ||
+                                service !== OmalauncherVoiceInteractionService.current()
+                            ) return@maintainScreenWindow false
+                            if (app.voiceUnlocked()) {
+                                android.util.Log.i("ScreenGoose", "Requesting session for active screens")
+                                service.requestLauncherScreens()
+                            }
+                            true
                         }
                     }
                 }
@@ -361,26 +370,6 @@ class DeviceControlHostImpl(
                 controller.screenGooseDismissed.value = false
             }
         }
-    }
-
-    private suspend fun showScreenAssistant(app: App, ready: Boolean) {
-        val controller = app.runtime.digitalAssistant
-        val state = controller.state.first { !it.visible || it.canMoveForScreens }
-        if (!app.voiceUnlocked() || viewer.value || !session.sessionsState.value.hasActiveSession) {
-            return
-        }
-        if (state.visible) {
-            controller.onScreensStarted()
-        } else if (ready) {
-            val service = OmalauncherVoiceInteractionService.current() ?: return
-            service.requestLauncherScreens()
-            if (withTimeoutOrNull(1200L) { controller.windowDrawn.first { it } } == null &&
-                !controller.state.value.visible && !controller.screenGooseDismissed.value &&
-                session.sessionsState.value.hasActiveSession && !viewer.value &&
-                app.voiceUnlocked() && service === OmalauncherVoiceInteractionService.current()
-            ) service.requestLauncherScreens()
-        }
-        bridge.notifications.checkProgress()
     }
 
     private val serviceObserverJob: Job

@@ -1,5 +1,10 @@
 package dev.omalauncher.digitalassistant.state
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -460,5 +465,49 @@ class DigitalAssistantStateTest {
         controller.onOutsideTouch()
         assertFalse(controller.state.value.dismissRequested)
         assertTrue(controller.state.value.sideMinimized)
+    }
+
+    @Test fun missingSideWindowIsRestoredOnlyWhileRequested() = runBlocking {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "lost-window.json")))
+        val requests = Channel<Unit>(Channel.UNLIMITED)
+        val watch = launch {
+            controller.maintainScreenWindow {
+                requests.trySend(Unit)
+                controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+                controller.windowDrawn.value = true
+                true
+            }
+        }
+        withTimeout(3000) {
+            requests.receive()
+            controller.onOutsideTouch()
+            assertTrue(controller.state.value.sideMinimized)
+            controller.onSessionHidden()
+            requests.receive()
+        }
+        assertTrue(controller.state.value.showsSidePocket)
+        controller.screenGooseDismissed.value = true
+        controller.onSessionHidden()
+        withTimeout(2000) { watch.join() }
+        assertTrue(requests.tryReceive().isFailure)
+    }
+
+    @Test fun logicalVisibilityDoesNotReplaceTheFirstFrameAndCancellationStopsRetries() = runBlocking {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "first-frame.json")))
+        val requests = Channel<Unit>(Channel.UNLIMITED)
+        val watch = launch {
+            controller.maintainScreenWindow {
+                controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+                requests.trySend(Unit)
+                true
+            }
+        }
+        withTimeout(4000) {
+            requests.receive()
+            requests.receive()
+        }
+        assertFalse(controller.windowDrawn.value)
+        watch.cancelAndJoin()
+        assertTrue(requests.tryReceive().isFailure)
     }
 }

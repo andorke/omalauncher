@@ -33,6 +33,7 @@ import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.ui.AssistantHistory
+import dev.omalauncher.digitalassistant.ui.AssistantHistoryList
 import dev.omalauncher.digitalassistant.ui.BottomBlackSpaceContent
 import dev.omalauncher.digitalassistant.ui.SidePocketContent
 import dev.omalauncher.theme.Style
@@ -336,6 +337,94 @@ class ChatCardsDeviceTest {
             } finally {
                 android.os.Trace.endSection()
             }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test fun deliveredReplyTypesInDeckAndBothPocketsWithoutReplayingHistory() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val automation = instrumentation.uiAutomation
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val runtime = (context.applicationContext as App).runtime
+        val hub = AgentHub(listOf(AgentTabSpec("type", "Type", "test", "/root")), launcher = { _, _, _ -> null })
+        val tab = checkNotNull(hub.activeTab)
+        val outfit = "нашёл чёрный пиджак, рубашку и туфли. " +
+            "Весь комплект стоит две тысячи восемьсот рублей. На оставшиеся деньги можно купить носки."
+        var reply = ""
+        fun read(node: AccessibilityNodeInfo?): String? {
+            node ?: return null
+            val text = node.text?.toString()?.trim()
+            if (!text.isNullOrEmpty() && text.startsWith("Пётр ") && reply.startsWith(text)) return text
+            for (i in 0 until node.childCount) read(node.getChild(i))?.let { return it }
+            return null
+        }
+        fun checkReply(animated: Boolean, label: String) {
+            val end = SystemClock.uptimeMillis() + 5000
+            var previous = ""
+            while (SystemClock.uptimeMillis() < end) {
+                val text = read(automation.rootInActiveWindow)
+                if (text != null) {
+                    assertTrue("$label lost the prefix", text.startsWith(previous))
+                    if (text == reply) {
+                        assertEquals(label, animated, previous.isNotEmpty())
+                        return
+                    }
+                    previous = text
+                }
+                SystemClock.sleep(24)
+            }
+            fail("$label stopped at $previous")
+        }
+        fun show(dock: DockEdge?, reduced: Boolean = false) {
+            val controller = DeckScrollController()
+            val history = AssistantHistory(tab)
+            instrumentation.runOnMainSync {
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        CompositionLocalProvider(LocalReduceMotion provides reduced) {
+                            Box(Modifier.fillMaxSize().padding(vertical = 48.dp)) {
+                                if (dock == null) {
+                                    AgentTabFeed(tab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
+                                } else {
+                                    val side = dock != DockEdge.Bottom
+                                    AssistantHistoryList(history, runtime, {}, {},
+                                        Modifier.widthIn(max = if (side) 238.dp else 360.dp), pocket = side)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            instrumentation.waitForIdleSync()
+            automation.waitForIdle(160, 3000)
+        }
+        try {
+            for ((index, dock) in listOf(null, DockEdge.Bottom, DockEdge.Right).withIndex()) {
+                reply = "Пётр за ${index + 1} мин. $outfit"
+                instrumentation.runOnMainSync {
+                    tab.chat.reset()
+                    tab.chat.onUserPrompt("Сколько стоит комплект?")
+                }
+                show(dock)
+                instrumentation.runOnMainSync {
+                    tab.chat.onText(reply)
+                    tab.chat.onDone(null, false)
+                }
+                checkReply(true, "$dock")
+            }
+            show(null)
+            checkReply(false, "history")
+            instrumentation.runOnMainSync {
+                tab.chat.reset()
+                tab.chat.onUserPrompt("Сколько стоит комплект?")
+            }
+            show(DockEdge.Left, reduced = true)
+            instrumentation.runOnMainSync { tab.chat.onText(reply) }
+            checkReply(false, "reduced motion")
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }

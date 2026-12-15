@@ -207,11 +207,12 @@ internal fun AssistantHistoryList(
                             DeckWorkflowStepperCard(
                                 entry.steps, entry.running, entry.expanded, { history.togglePlan(entry) },
                                 shape = entries.agentShapeAt(index, tail),
+                                arrived = arrived && entry.messageId == tab.chat.state.messages.lastOrNull()?.id,
                                 fill = AssistantCardFill,
                                 border = AssistantBorder,
                             )
                         } else {
-                            AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth, arrived, tail)
+                            AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth, tail)
                         }
                     }
                 }
@@ -237,7 +238,6 @@ private fun AssistantHistoryEntry(
     onOpenSettings: () -> Unit,
     onSelection: () -> Unit,
     fillWidth: Boolean,
-    arrived: Boolean,
     continues: Boolean,
 ) {
     val cwd = tab.activeCwd
@@ -263,8 +263,10 @@ private fun AssistantHistoryEntry(
                 when (block) {
                     is DeckRenderBlock.Markdown -> AssistantBubbleSurface(fillWidth, parts.nextShape()) {
                         key(entry.key, index) {
-                            ReplyMarkdown(block.text, entry.sources, entry.isStreaming && index == lastMarkdown,
-                                arrived && index == lastMarkdown)
+                            val cursor = remember(tab.chat, entry.key, index) {
+                                tab.chat.replyCursor(entry.message.id, entry.key, index)
+                            }
+                            ReplyMarkdown(block.text, entry.sources, entry.isStreaming && index == lastMarkdown, cursor = cursor)
                         }
                     }
                     is DeckRenderBlock.Images -> {

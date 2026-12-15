@@ -18,6 +18,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentChatBridgeTest {
+    @Test fun liveReplyResumesAcrossSurfacesButHistoryAndOtherBlocksDoNotReplay() {
+        var now = 1000L
+        val chat = AgentChatProjection { now }
+        chat.onUserPrompt("Сколько стоит?")
+        chat.onText("Пётр нашёл")
+        val id = chat.state.messages.last().id
+        val cursor = checkNotNull(chat.replyCursor(id, "a-$id", 0))
+        cursor.visible = "Пётр "
+        now += 80L
+        chat.onText(" комплект")
+        chat.onDone(null, false)
+        assertEquals("Пётр ", chat.replyCursor(id, "a-$id", 0)?.visible)
+        assertNull(chat.replyCursor(id, "a-$id", 1)?.visible)
+        assertNull(chat.replyCursor(id, "a-$id-p1", 0)?.visible)
+        now += 3000L
+        assertNull(chat.replyCursor(id, "a-$id", 0))
+        chat.onUserPrompt("Дальше")
+        chat.onText("Новый ответ")
+        assertNull(chat.replyCursor(id, "a-$id", 0))
+        val next = chat.state.messages.last().id
+        chat.reset()
+        assertNull(chat.replyCursor(next, "a-$next", 0))
+    }
+
     @Test
     fun streamsUserAndAssistantMarkdownAndReasoningParts() {
         var now = 1000L

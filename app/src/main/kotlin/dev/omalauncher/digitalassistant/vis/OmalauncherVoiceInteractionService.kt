@@ -5,13 +5,11 @@ import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.lang.ref.WeakReference
 
 class OmalauncherVoiceInteractionService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
-        activeService = WeakReference(this)
-        readyState.value = true
+        readyState.value = this
         dev.omalauncher.voice.WakeListening.sync(this)
     }
 
@@ -30,12 +28,17 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
     }
 
     override fun onShutdown() {
-        if (activeService.get() === this) {
-            activeService.clear()
-            readyState.value = false
-            dev.omalauncher.voice.WakeListening.stop()
-        }
+        disconnect()
         super.onShutdown()
+    }
+
+    override fun onDestroy() {
+        disconnect()
+        super.onDestroy()
+    }
+
+    private fun disconnect() {
+        if (readyState.compareAndSet(this, null)) dev.omalauncher.voice.WakeListening.stop()
     }
 
     fun requestRecaptureScreenContext(): Boolean {
@@ -54,12 +57,9 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
     companion object {
         internal const val EXTRA_LAUNCHER_SCREENS = "dev.omalauncher.extra.LAUNCHER_SCREENS"
 
-        private val readyState = MutableStateFlow(false)
+        private val readyState = MutableStateFlow<OmalauncherVoiceInteractionService?>(null)
         internal val ready = readyState.asStateFlow()
 
-        @Volatile
-        private var activeService = WeakReference<OmalauncherVoiceInteractionService>(null)
-
-        fun current(): OmalauncherVoiceInteractionService? = activeService.get()
+        fun current(): OmalauncherVoiceInteractionService? = readyState.value
     }
 }
