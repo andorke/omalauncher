@@ -105,6 +105,8 @@ class Speaker(
     internal var readout by mutableStateOf<Readout?>(null)
         private set
 
+    internal fun playbackLevel() = if (speaking && edgeSpeaking) edge.playbackLevel() else 0f
+
     internal val headphones get() = edgeSpeaking && edge.headphones
 
     internal val interruptible: Readout?

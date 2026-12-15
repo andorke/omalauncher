@@ -274,9 +274,18 @@ internal class EdgePlayback(private val level: (Float) -> Unit, private val ende
         else -> false
     }
 
+    fun playbackLevel(): Float {
+        val audio = output ?: return 0f
+        if (audio.id != generation.get()) return 0f
+        val player = audio.track ?: return 0f
+        val head = runCatching { player.playbackHeadPosition.toLong() and 0xffffffffL }.getOrNull() ?: return 0f
+        return audio.envelope.at(head)
+    }
+
     private class Output(val id: Int, val dir: File, val speed: Float) {
         val synth = EdgeNative.synth(dir)
         private val rate = synth.rate
+        val envelope = PlaybackEnvelope(rate)
         private val pauses = SpeechPauses(rate)
         var written = 0L
         var pending = 0
@@ -307,6 +316,7 @@ internal class EdgePlayback(private val level: (Float) -> Unit, private val ende
                     Thread.sleep(8)
                 } else {
                     lastWrite = SystemClock.elapsedRealtime()
+                    envelope.append(chunk, offset, n)
                     offset += n
                     written += n
                 }
@@ -371,6 +381,7 @@ internal class EdgePlayback(private val level: (Float) -> Unit, private val ende
             audio.track?.release()
             audio.track = null
             audio.written = 0
+            audio.envelope.clear()
             audio.closeLater = queue.schedule({ release(audio) }, 10, java.util.concurrent.TimeUnit.SECONDS)
         }
     }

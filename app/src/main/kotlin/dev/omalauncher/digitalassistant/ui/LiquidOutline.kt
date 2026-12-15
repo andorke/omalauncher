@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.asAndroidPath
+import dev.omalauncher.digitalassistant.physics.ContourOp
 import kotlin.math.roundToInt
 
 internal class LiquidOutline {
@@ -15,7 +16,13 @@ internal class LiquidOutline {
     private val point = FloatArray(2)
     private var samples = FloatArray(1024)
 
-    fun join(body: Path, density: Float, stretched: Boolean): Path {
+    private var cached: List<ContourOp>? = null
+    private var cachedDensity = 0f
+
+    fun join(body: Path, density: Float, stretched: Boolean, contour: List<ContourOp>?): Path {
+        val stable = if (wave.isEmpty && !stretched) contour else null
+        if (stable != null && stable === cached && density == cachedDensity) return rounded
+        cached = null
         val outline = when {
             wave.isEmpty -> body
             body.isEmpty -> wave
@@ -58,6 +65,8 @@ internal class LiquidOutline {
             }
             rounded.close()
         } while (measure.nextContour())
+        cached = stable
+        cachedDensity = density
         return rounded
     }
 }

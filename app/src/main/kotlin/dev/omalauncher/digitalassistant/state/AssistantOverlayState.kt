@@ -117,7 +117,6 @@ sealed interface AssistantFailure {
 data class AssistantContent(
     val headline: String = "",
     val body: String = "",
-    val activeWordIndex: Int = -1,
     val liveTranscript: String = "",
     val choices: List<AssistantChoice> = emptyList(),
     val approval: AssistantApprovalPrompt? = null,
@@ -159,6 +158,7 @@ data class AssistantOverlayState(
     val inputRequested: Boolean = false,
     val inputText: String = "",
     val voiceAmplitude: Float = 0f,
+    val voiceSequence: Long = 0L,
     val imeOpenInHostApp: Boolean = false,
     val savedDockBeforeIme: DockEdge? = null,
     val fullscreenMedia: Boolean = false,

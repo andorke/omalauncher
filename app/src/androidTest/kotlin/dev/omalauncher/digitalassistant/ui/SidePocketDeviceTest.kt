@@ -22,6 +22,9 @@ import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
 import dev.omalauncher.ui.OmalauncherExpressiveTheme
+import dev.omalauncher.voice.Engines
+import dev.omalauncher.voice.OutputEngine
+import dev.omalauncher.voice.Speaker
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
@@ -142,6 +145,118 @@ class SidePocketDeviceTest {
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
             prefs.delete()
+        }
+    }
+
+    private fun withVoiceStage(check: (AssistantController, Speaker) -> Unit) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val runtime = (context.applicationContext as App).runtime
+        val prefs = File(context.cacheDir, "pocket-test-" + SystemClock.uptimeMillis())
+        val controller = AssistantController(AssistantPrefsStore(prefs))
+        val region = VisTouchRegion { _, _ -> }
+        try {
+            instrumentation.runOnMainSync {
+                controller.onDockChanged(DockEdge.Bottom)
+                controller.onSystemActivate(ActivationTrigger.VoiceWake)
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        GooseAssistantStage(
+                            controller, runtime, region, { ScreenCornerRadii.uniform(0f) },
+                            onConnectKeyboard = {}, onHideKeyboard = {}, onUpdateSideExclusion = {},
+                            onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
+                            onFinishListening = {}, onEditListening = {}, onSaveListening = {},
+                            onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
+                            onResumeQueue = {}, onOpenFullDeck = {}, onOpenSettings = {}, onDismissOverlay = {},
+                        )
+                    }
+                }
+            }
+            check(controller, runtime.speaker)
+        } finally {
+            instrumentation.runOnMainSync { activity.finish() }
+            prefs.delete()
+        }
+    }
+
+    @Test fun voiceAccentsLeaveOnlyTheTranscriptReadable() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val phrase = "Петь, ты тут?"
+        withVoiceStage { controller, _ ->
+            for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
+                instrumentation.runOnMainSync {
+                    controller.onDockChanged(edge, .5f)
+                    controller.setMode(PresentationMode.Listening)
+                    controller.updateVoiceInput(0f, phrase)
+                }
+                SystemClock.sleep(if (edge == DockEdge.Bottom) 1750 else 900)
+                val onset = SystemClock.uptimeMillis()
+                for ((offset, level) in listOf(0 to .9f, 105 to 0f, 232 to .88f, 350 to 0f, 2220 to .86f)) {
+                    SystemClock.sleep((onset + offset - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+                    instrumentation.runOnMainSync { controller.updateVoiceInput(level, phrase) }
+                }
+                SystemClock.sleep(800)
+                val spoken = mutableListOf<String>()
+                fun collect(node: AccessibilityNodeInfo?) {
+                    if (node == null) return
+                    node.text?.let { spoken.add(it.toString()) }
+                    node.contentDescription?.let { spoken.add(it.toString()) }
+                    for (i in 0 until node.childCount) collect(node.getChild(i))
+                }
+                collect(automation.rootInActiveWindow)
+                assertTrue("$edge $spoken", spoken.any { phrase in it })
+                assertTrue(spoken.none { it in listOf("ГА", "ГАГА", "АРРР") })
+                instrumentation.runOnMainSync {
+                    controller.endVoiceInput()
+                    controller.updateVoiceInput(.96f, "late")
+                    assertTrue(controller.state.value.voiceAmplitude == 0f)
+                    controller.setMode(PresentationMode.Listening)
+                }
+            }
+            instrumentation.runOnMainSync { controller.endVoiceInput() }
+            assertTrue(controller.state.value.content.liveTranscript.isEmpty())
+        }
+    }
+
+    @Test fun stoppingPlaybackAndStartingDictationDoesNotCarryThePreviousLevel() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val engines = Engines(output = OutputEngine.Vits3, language = "ru")
+        org.junit.Assume.assumeNotNull(engines.tts(instrumentation.targetContext, java.util.Locale("ru")))
+        withVoiceStage { controller, speaker ->
+            val answer = "Я здесь. Слышу тебя. Что делаем дальше?"
+            try {
+                for (edge in listOf(DockEdge.Bottom, DockEdge.Right, DockEdge.Left)) {
+                    instrumentation.runOnMainSync {
+                        controller.onDockChanged(edge, .5f)
+                        controller.endVoiceInput()
+                        controller.updateContent { it.copy(body = answer) }
+                        controller.setMode(PresentationMode.Speaking)
+                        speaker.speakWith(answer.repeat(3), engines, reply = true)
+                    }
+                    val end = SystemClock.uptimeMillis() + 15000
+                    var peak = 0f
+                    while (peak < .05f && SystemClock.uptimeMillis() < end) {
+                        instrumentation.runOnMainSync { peak = maxOf(peak, speaker.playbackLevel()) }
+                        SystemClock.sleep(24)
+                    }
+                    assertTrue("No audio on $edge", peak >= .05f)
+                    SystemClock.sleep(1600)
+                    instrumentation.runOnMainSync {
+                        speaker.stop()
+                        controller.setMode(PresentationMode.Listening)
+                        controller.updateVoiceInput(0f, "Петь?")
+                    }
+                    SystemClock.sleep(450)
+                    assertTrue(!speaker.speaking && speaker.playbackLevel() == 0f)
+                    assertTrue(controller.state.value.content.liveTranscript == "Петь?")
+                }
+            } finally {
+                instrumentation.runOnMainSync { speaker.stop() }
+            }
         }
     }
 }

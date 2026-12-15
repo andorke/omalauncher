@@ -150,16 +150,6 @@ object GooseMotionController {
         return sin(p * 4f * PI).toFloat() * 7f * d * env
     }
 
-    fun voiceEnvelopeStep(
-        current: Float,
-        target: Float,
-        dt: Float,
-    ): Float {
-        val rate = if (target > current) 18f else 7.5f
-        val alpha = 1f - exp(-rate * dt.coerceIn(0.001f, 0.05f))
-        return (current + (target - current) * alpha).coerceIn(0f, 1f)
-    }
-
     fun approachValue(
         current: Float,
         target: Float,

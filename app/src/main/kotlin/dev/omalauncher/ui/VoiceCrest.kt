@@ -34,6 +34,13 @@ internal class VoiceTrace {
     private var carry = 0f
     private var energy = 0f
 
+    fun clear() {
+        samples.fill(0f)
+        head = 0
+        carry = 0f
+        energy = 0f
+    }
+
     fun push(raw: Float, milliseconds: Float) {
         val dt = milliseconds.coerceIn(0f, 80f)
         val level = if (raw.isFinite()) sqrt(((raw - .018f) / .982f).coerceIn(0f, 1f)) else 0f

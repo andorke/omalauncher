@@ -7,7 +7,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.util.lerp
 import dev.omalauncher.digitalassistant.physics.PointF2
 import androidx.compose.ui.graphics.StrokeCap
@@ -97,14 +98,37 @@ object GooseEmotionResolver {
     }
 }
 
+internal class LedPoints(capacity: Int) {
+    private var xy = FloatArray(capacity * 2)
+    private var size = 0
+
+    fun add(x: Float, y: Float) {
+        if (size == xy.size) xy = xy.copyOf(size * 2)
+        xy[size++] = x
+        xy[size++] = y
+    }
+
+    fun clear() { size = 0 }
+
+    fun draw(canvas: android.graphics.Canvas, paint: android.graphics.Paint, ink: Color, diameter: Float) {
+        if (size == 0) return
+        paint.color = ink.toArgb()
+        paint.strokeWidth = diameter
+        canvas.drawPoints(xy, 0, size, paint)
+    }
+}
+
 class LedDotScratch {
-    val buckets: Array<ArrayList<Offset>> = Array(9) { ArrayList(64) }
-    val glowBuckets: Array<ArrayList<Offset>> = Array(9) { ArrayList(48) }
-    val smallBuckets: Array<ArrayList<Offset>> = Array(9) { ArrayList(24) }
+    internal val buckets = Array(9) { LedPoints(64) }
+    internal val glowBuckets = Array(9) { LedPoints(24) }
+    internal val smallBuckets = Array(9) { LedPoints(12) }
+    internal val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        strokeCap = android.graphics.Paint.Cap.ROUND
+    }
     internal val liquid = LiquidOutline()
     val casingPath: Path = Path()
     internal val jumpPath = Path()
-    internal val jumpBuckets = Array(9) { ArrayList<Offset>() }
+    internal val jumpBuckets = Array(9) { LedPoints(16) }
 
     fun clearDots() {
         for (list in buckets) list.clear()
@@ -132,6 +156,9 @@ object GooseFacePainter {
     private val ColorBeak = Color(0xFFFF7E29)
     private val ColorCheek = Color(0xFFE03A44)
     private val ColorOk = Color(0xFF7CE38B)
+
+    private val drawOrder = intArrayOf(FG, DIM, OFF, SIGNAL, ERROR, CROWN, BEAK, CHEEK, OK)
+    private val palette = listOf(ObsidianFill, ColorFg, ColorDim, Color.Unspecified, ColorError, ColorCrown, ColorBeak, ColorCheek, ColorOk)
 
     private val HeadRows = arrayOf(
         " WWWW ",
@@ -282,8 +309,13 @@ object GooseFacePainter {
         }
     }
 
-    fun DrawScope.drawObsidianPath(scratch: LedDotScratch, stretched: Boolean = false) {
-        drawPath(scratch.liquid.join(scratch.casingPath, density, stretched), ObsidianFill)
+    fun DrawScope.drawObsidianPath(
+        scratch: LedDotScratch,
+        stretched: Boolean = false,
+        body: Path = scratch.casingPath,
+        contour: List<ContourOp>? = null,
+    ) {
+        drawPath(scratch.liquid.join(body, density, stretched, contour), ObsidianFill)
     }
 
     internal fun DrawScope.drawLedWhiteNeckPetr(
@@ -313,6 +345,7 @@ object GooseFacePainter {
         worldRotRad: Float = 0f,
         edgeInsetPx: Float = 0f,
         camera: CameraCatch? = null,
+        wave: BeakWave? = null,
     ) {
         if (cell <= 0.4f) return
         val t = timeSec
@@ -327,11 +360,14 @@ object GooseFacePainter {
         )
 
         val range = if (compact) 0.48f else ((root.y - headY) / (cell * 26f)).coerceIn(0.35f, 1f)
-        val reach = choreo.headDx * dir / cell + neckPose.reach * range
-        val drop = choreo.headDy / cell + neckPose.drop * range
+        val accentNod = wave?.nod ?: 0f
+        val stretch = wave?.stretch ?: 0f
+        val reach = choreo.headDx * dir / cell + neckPose.reach * range - accentNod + stretch * 1.35f
+        val drop = choreo.headDy / cell + neckPose.drop * range - .5f * accentNod - .85f * stretch
         val hx = headX + reach.coerceIn(-3.4f, MAX_FORWARD_HEAD_EXCURSION_CELLS) * dir * cell
         val hy = headY + drop.coerceAtLeast(-2.2f) * cell
-        val rotRad = worldRotRad + (choreo.pitchRad + neckPose.pitch * range + expression.tilt) * dir
+        val rotation = choreo.pitchRad + neckPose.pitch * range + expression.tilt
+        val rotRad = worldRotRad + (rotation - accentNod * .085f - stretch * .05f) * dir
         val cosR = cos(rotRad)
         val sinR = sin(rotRad)
 
@@ -407,14 +443,13 @@ object GooseFacePainter {
         }
         scratch.clearDots()
         fun addDot(x: Float, y: Float, code: Int, glow: Boolean = true, small: Boolean = false) {
-            val pt = Offset(x, y)
             if (small) {
-                scratch.smallBuckets[code].add(pt)
+                scratch.smallBuckets[code].add(x, y)
             } else {
-                scratch.buckets[code].add(pt)
+                scratch.buckets[code].add(x, y)
             }
             if (glow && code >= SIGNAL) {
-                scratch.glowBuckets[code].add(pt)
+                scratch.glowBuckets[code].add(x, y)
             }
         }
 
@@ -495,7 +530,12 @@ object GooseFacePainter {
             }
         }
 
-        val openBill = max(expression.beak, beakOpenAmount).coerceIn(0f, 1f)
+        val openBill = maxOf(expression.beak, beakOpenAmount, accentNod * .5f, stretch * .86f).coerceIn(0f, 1f)
+        if (wave != null) {
+            val bx = 5.18f * dir * cell
+            val by = openBill * .42f * cell
+            wave.draw(this, hx + bx * cosR - by * sinR, hy + bx * sinR + by * cosR, dir, cell, cosR, sinR)
+        }
         for (i in 0..3) {
             put(3f + i, -.5f - openBill * i * .24f, BEAK)
             if (i < 3) put(3f + i, .5f + openBill * i * .66f, BEAK)
@@ -516,7 +556,7 @@ object GooseFacePainter {
             GooseEmotion.Cool -> -0.95f
             GooseEmotion.Think -> -0.85f
             GooseEmotion.Party -> sin(t * 13.6f) * 0.8f
-            else -> crownRotRad * 2.2f
+            else -> crownRotRad * 2.2f + (wave?.crown ?: 0f) * .19f
         }
         val extraLift = when (emotion) {
             GooseEmotion.Shock -> -1.4f + sin(t * 12f) * 0.35f
@@ -537,7 +577,7 @@ object GooseFacePainter {
         } else {
             -1
         }
-        val cBaseY = -3.4f + (crownYOffsetPx / max(1f, cell)) * 0.35f + extraLift - 1.65f * flinch
+        val cBaseY = -3.4f + (crownYOffsetPx / max(1f, cell)) * 0.35f + extraLift - 1.65f * flinch - (wave?.crown ?: 0f)
         val spin = ((coilArrival - .28f) / .64f).coerceIn(0f, 1f)
         val angle = 6.2831855f * spin * spin * (3f - 2f * spin)
         val lift = if (spin > 0f && spin < 1f) 4.1f * sin(spin * 3.1415927f) else 0f
@@ -557,75 +597,31 @@ object GooseFacePainter {
         }
 
         val dot = cell * 0.84f
-        val palette = arrayOf(
-            ObsidianFill,
-            ColorFg,
-            ColorDim,
-            accentColor,
-            ColorError,
-            ColorCrown,
-            ColorBeak,
-            ColorCheek,
-            ColorOk,
-        )
-
-        val drawOrder = intArrayOf(FG, DIM, OFF, SIGNAL, ERROR, CROWN, BEAK, CHEEK, OK)
-        for (code in drawOrder) {
-            val color = palette[code]
-            if (jump != null && scratch.jumpBuckets[code].isNotEmpty()) {
-                drawPoints(
-                    points = scratch.jumpBuckets[code],
-                    pointMode = PointMode.Points,
-                    color = color,
-                    strokeWidth = jump.cell * 0.84f,
-                    cap = StrokeCap.Round,
-                )
+        val canvas = drawContext.canvas.nativeCanvas
+        val paint = scratch.paint
+        if (jump != null) {
+            for (code in drawOrder) {
+                val color = if (code == SIGNAL) accentColor else palette[code]
+                scratch.jumpBuckets[code].draw(canvas, paint, color, jump.cell * 0.84f)
             }
         }
         for (code in drawOrder) {
-            val color = palette[code]
-            val glowPts = scratch.glowBuckets[code]
-            if (glowPts.isNotEmpty()) {
-                drawPoints(
-                    points = glowPts,
-                    pointMode = PointMode.Points,
-                    color = color.copy(alpha = 0.27f),
-                    strokeWidth = dot * 1.44f,
-                    cap = StrokeCap.Round,
-                )
+            val color = if (code == SIGNAL) accentColor else palette[code]
+            val diameter = when (code) {
+                DIM -> dot * 0.90f
+                OFF -> dot * 1.08f
+                else -> dot
             }
-            val pts = scratch.buckets[code]
-            if (pts.isNotEmpty()) {
-                val diameter = when (code) {
-                    DIM -> dot * 0.90f
-                    OFF -> dot * 1.08f
-                    else -> dot
-                }
-                drawPoints(
-                    points = pts,
-                    pointMode = PointMode.Points,
-                    color = color,
-                    strokeWidth = diameter,
-                    cap = StrokeCap.Round,
-                )
-            }
-            val smallPts = scratch.smallBuckets[code]
-            if (smallPts.isNotEmpty()) {
-                drawPoints(
-                    points = smallPts,
-                    pointMode = PointMode.Points,
-                    color = color,
-                    strokeWidth = dot * 0.72f,
-                    cap = StrokeCap.Round,
-                )
-            }
+            scratch.glowBuckets[code].draw(canvas, paint, color.copy(alpha = 0.27f), dot * 1.44f)
+            scratch.buckets[code].draw(canvas, paint, color, diameter)
+            scratch.smallBuckets[code].draw(canvas, paint, color, dot * 0.72f)
         }
         withTransform({
             translate(hx, hy)
             rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
             scale(dir * cell, cell, Offset.Zero)
         }) {
-            drawEye(expression, t, gazeX * dir, gazeY, flinch)
+            drawEye(expression, t, gazeX * dir, gazeY, max(flinch, max(accentNod, stretch * .62f)))
         }
     }
 
@@ -643,7 +639,7 @@ object GooseFacePainter {
             val dx = point.x - camera.cx
             val dy = point.y - camera.cy
             if (dx * dx + dy * dy < clearance * clearance) return false
-            scratch.jumpBuckets[code].add(point)
+            scratch.jumpBuckets[code].add(point.x, point.y)
             return true
         }
         for ((row, line) in JumpBody.withIndex()) {

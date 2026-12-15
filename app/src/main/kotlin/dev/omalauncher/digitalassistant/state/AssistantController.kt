@@ -63,6 +63,7 @@ class AssistantController(
                 inputRequested = nextInput,
                 activationSeq = if (cur.prefs.activationRipple) cur.activationSeq + 1L else cur.activationSeq,
                 lastTrigger = trigger,
+                voiceSequence = cur.voiceSequence + 1,
                 voiceAmplitude = 0f,
                 content = cur.content.copy(micDenied = !fromLauncher && !micAvailable, liveTranscript = ""),
             )
@@ -239,6 +240,7 @@ class AssistantController(
     fun setMode(mode: PresentationMode) {
         _state.update { cur ->
             cur.copy(
+                voiceAmplitude = if (mode == PresentationMode.Listening && cur.mode == mode) cur.voiceAmplitude else 0f,
                 mode = if (cur.screenCoilsOpen && mode == PresentationMode.Idle) PresentationMode.Dialog else mode,
                 screenCoilsOpen = cur.screenCoilsOpen && mode != PresentationMode.Listening && mode != PresentationMode.Approval,
                 agentThinking = cur.agentThinking && (mode == PresentationMode.Working || mode == PresentationMode.Listening),
@@ -311,11 +313,16 @@ class AssistantController(
         _state.update { it.copy(inputText = text) }
     }
 
+    internal val voiceLevels = VoiceInputLevels()
+
     internal fun updateVoiceInput(level: Float, text: String) {
+        val input = _state.value
+        if (!input.visible || input.mode != PresentationMode.Listening || input.sideMinimized || input.dismissRequested) return
+        voiceLevels.record(System.nanoTime() / 1_000_000L, level)
         _state.update { cur ->
             if (!cur.visible || cur.mode != PresentationMode.Listening || cur.sideMinimized || cur.dismissRequested) cur
             else cur.copy(
-                voiceAmplitude = level.coerceIn(0f, 1f),
+                voiceAmplitude = if (level.isFinite()) level.coerceIn(0f, 1f) else 0f,
                 content = if (text == cur.content.liveTranscript) cur.content else cur.content.copy(liveTranscript = text),
             )
         }
@@ -330,12 +337,9 @@ class AssistantController(
                 cur.inputRequested -> PresentationMode.Dialog
                 else -> PresentationMode.Idle
             }
-            cur.copy(mode = mode, voiceAmplitude = 0f, content = cur.content.copy(liveTranscript = ""))
+            cur.copy(mode = mode, voiceAmplitude = 0f, voiceSequence = cur.voiceSequence + 1,
+                content = cur.content.copy(liveTranscript = ""))
         }
-    }
-
-    fun updateVoiceAmplitude(amplitude: Float) {
-        _state.update { it.copy(voiceAmplitude = amplitude.coerceIn(0f, 1f)) }
     }
 
     fun updateContent(transform: (AssistantContent) -> AssistantContent) {

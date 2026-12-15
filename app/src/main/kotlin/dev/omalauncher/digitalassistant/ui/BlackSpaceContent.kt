@@ -121,7 +121,7 @@ import dev.omalauncher.ui.home.DeckBubbleShape
 import dev.omalauncher.ui.home.PromptQueueStrip
 import dev.omalauncher.Runtime
 import dev.omalauncher.ui.LocalReduceMotion
-import dev.omalauncher.ui.VoiceCrest
+import androidx.compose.foundation.layout.Spacer
 import dev.omalauncher.ui.composerHeight
 import dev.omalauncher.ui.home.DeckFeedItem
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
@@ -258,6 +258,7 @@ internal fun SidePocketContent(
     onStop: () -> Unit,
     onApprove: (allow: Boolean, always: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    voiceLane: Modifier = Modifier,
 ) {
     AssistantBlackSpaceTheme {
         val isRight = state.dock == DockEdge.Right
@@ -268,7 +269,7 @@ internal fun SidePocketContent(
                 horizontalAlignment = align,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                VoiceInputPanel(state, onEditVoice, onFinishListening)
+                VoiceInputPanel(state, onEditVoice, onFinishListening, lane = voiceLane)
                 ListeningActions(onType = onEditVoice, onStop = onStop)
             }
             return@AssistantBlackSpaceTheme
@@ -331,6 +332,7 @@ private fun VoiceInputPanel(
     onType: () -> Unit,
     onFinish: () -> Unit,
     modifier: Modifier = Modifier,
+    lane: Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val reduced = LocalReduceMotion.current
@@ -342,37 +344,38 @@ private fun VoiceInputPanel(
             withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(transcript.drop(boundary)) }
         }
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        VoiceWave(state, spoken, onType, Modifier.weight(1f))
-        AnimatedVisibility(
-            visible = spoken.isNotEmpty(),
-            enter = fadeIn(tween(if (reduced) 0 else 120)) + expandHorizontally(tween(if (reduced) 0 else 160)),
-            exit = fadeOut(tween(if (reduced) 0 else 100)) + shrinkHorizontally(tween(if (reduced) 0 else 140)),
-        ) {
-            GooseButton(stringResource(R.string.voice_send), onFinish, accent) { SendUpGlyph(Color.Black) }
+    val direction = LocalLayoutDirection.current
+    val facing = if (state.dock == DockEdge.Right) LayoutDirection.Rtl else LayoutDirection.Ltr
+    CompositionLocalProvider(LocalLayoutDirection provides facing) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                VoiceTranscript(state, spoken, onType, Modifier.weight(1f), lane)
+            }
+            AnimatedVisibility(
+                visible = spoken.isNotEmpty(),
+                enter = fadeIn(tween(if (reduced) 0 else 120)) + expandHorizontally(tween(if (reduced) 0 else 160)),
+                exit = fadeOut(tween(if (reduced) 0 else 100)) + shrinkHorizontally(tween(if (reduced) 0 else 140)),
+            ) {
+                GooseButton(stringResource(R.string.voice_send), onFinish, accent) { SendUpGlyph(Color.Black) }
+            }
         }
     }
 }
 
 @Composable
-private fun VoiceWave(
+private fun VoiceTranscript(
     state: AssistantOverlayState,
     spoken: AnnotatedString,
     onType: () -> Unit,
     modifier: Modifier,
+    lane: Modifier,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
     Column(
         modifier = modifier.clickable(onClickLabel = stringResource(R.string.voice_type), role = Role.Button, onClick = onType),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        VoiceCrest(
-            amplitude = { state.voiceAmplitude },
-            color = accent,
-            modifier = Modifier.fillMaxWidth().height(54.dp),
-            fromRight = state.dock == DockEdge.Right,
-        )
+        Spacer(Modifier.fillMaxWidth().height(54.dp).then(lane))
         val scroll = rememberScrollState()
         val reduced = LocalReduceMotion.current
         var follow by remember { mutableStateOf(true) }
@@ -501,6 +504,7 @@ internal fun BottomBlackSpaceContent(
     onResumeQueue: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    voiceLane: Modifier = Modifier,
 ) {
     AssistantBlackSpaceTheme {
         if (state.mode == PresentationMode.Listening) {
@@ -509,7 +513,7 @@ internal fun BottomBlackSpaceContent(
                 val height = minOf(constraints.maxHeight, body.height + 88.dp.roundToPx())
                 layout(body.width, height) { body.placeRelative(0, (height - body.height) / 2) }
             }
-            VoiceInputPanel(state, onEditVoice, onFinishListening, voice)
+            VoiceInputPanel(state, onEditVoice, onFinishListening, voice, voiceLane)
             return@AssistantBlackSpaceTheme
         }
         val tab = history.tab

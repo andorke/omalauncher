@@ -373,11 +373,6 @@ internal class AssistantAgentBridge(
                         controller.setMode(nextMode)
                     }
                 }
-                if (snap.speaking && !listening) {
-                    controller.updateVoiceAmplitude(if (speaker.edgeSpeaking) speaker.amplitude else 0.75f)
-                } else if (!listening) {
-                    controller.updateVoiceAmplitude(0f)
-                }
                 controller.updateContent { prev ->
                     prev.copy(
                         headline = snap.lastStep,
@@ -395,12 +390,6 @@ internal class AssistantAgentBridge(
                         turnDurationMs = snap.turnDurationMs,
                     )
                 }
-            }
-        }
-
-        activeScope.launch {
-            snapshotFlow { if (speaker.speaking) speaker.words else -1 }.collectLatest { index ->
-                controller.updateContent { it.copy(activeWordIndex = index) }
             }
         }
 
@@ -424,14 +413,10 @@ internal class AssistantAgentBridge(
 
         speechJob = activeScope.launch {
             snapshotFlow {
-                Triple(activeSpeech.listening, activeSpeech.text, if (activeSpeech.listening) activeSpeech.level else if (speaker.edgeSpeaking) speaker.amplitude else if (speaker.speaking) 0.75f else 0f)
+                Triple(activeSpeech.listening, activeSpeech.text, if (activeSpeech.listening) activeSpeech.level else 0f)
             }.collectLatest { (listening, transcript, level) ->
                 if (wakeRequest != null) return@collectLatest
-                if (listening) controller.updateVoiceInput(level, transcript)
-                else {
-                    controller.updateVoiceAmplitude(level.coerceIn(0f, 1f))
-                    controller.updateContent { it.copy(liveTranscript = "") }
-                }
+                controller.updateVoiceInput(level, if (listening) transcript else "")
             }
         }
 
@@ -523,7 +508,9 @@ internal class AssistantAgentBridge(
         originalDraft = runtime.agentHub.activeTab?.assistantDraft ?: controller.state.value.inputText
         wakeRequest = request
         controller.onSystemActivate(ActivationTrigger.VoiceWake)
-        request.attach(progress = controller::updateVoiceInput) { text ->
+        request.attach(progress = { level, transcript ->
+            if (at == generation && wakeRequest === request) controller.updateVoiceInput(level, transcript)
+        }) { text ->
             if (at != generation || wakeRequest !== request) return@attach
             wakeRequest = null
             controller.endVoiceInput()
