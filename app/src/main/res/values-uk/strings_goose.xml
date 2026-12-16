@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Утримуй застосунок, додай на екран і перетягни сюди.</string>
+    <string name="goose_bad_signature">Хибний підпис Linux. Завантаж знову.</string>
+    <string name="goose_proxy">HTTP-проксі (необов’язково)</string>
+    <string name="goose_proxy_error">Перевір адресу, порт і HTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">Перевірка не вдалася. Список міг застаріти.</string>
+    <string name="goose_mise_failed">mise · Перевірка не вдалася. Список міг застаріти.</string>
+    <string name="goose_deck_tip">Утримуй застосунок і додай на екран. Перетягни на інший значок для папки, униз у док або до правого краю для зміни сторінки.</string>
+    <string name="goose_agent_offer">Для чату з Гусем установи Linux і вибери агента. Деякі попросять увійти.</string>
+    <string name="goose_shizuku_add">За бажанням. Установи й запусти Shizuku та повернися сюди.</string>
+    <string name="goose_shizuku_start">Служба зупинена. Відкрий Shizuku та виконай інструкції.</string>
+    <string name="goose_shizuku_grant">Служба активна. Дозволь доступ GooseLauncher у Shizuku.</string>
+    <string name="goose_shizuku_guide">Як запустити</string>
+    <string name="goose_shizuku_old">Онови Shizuku.</string>
+    <string name="goose_tools">Агенти й інструменти · mise</string>
+    <string name="goose_permissions">Shizuku, мікрофон, файли та інші дозволи</string>
+    <string name="goose_connection">Перевір мережу або проксі та спробуй знову. Робочий стіл готовий.</string>
+    <string name="goose_proxy_help">Якщо проксі немає або працює VPN, залиш поле порожнім. Для Linux вкажи адресу й порт проксі без пароля.</string>
+    <string name="goose_set_default">Зробити основним</string>
+    <string name="goose_signin_hint">Для входу натисни «Відкрити». Після входу повернися до чату.</string>
+    <string name="goose_login_needed">Увійди в обліковий запис агента й повтори запит.</string>
+    <string name="goose_manual_proxy">Проксі вказано в proxy.json. Вимкни його у файлі, перш ніж ввести адресу тут.</string>
+    <string name="goose_no_network">Немає мережі</string>
+</resources>

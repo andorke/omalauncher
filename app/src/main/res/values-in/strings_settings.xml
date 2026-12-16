@@ -27,7 +27,7 @@
     <string name="settings_packages">paket</string>
     <string name="settings_packages_subtitle">instal aplikasi dan alat Linux dengan pacman dan AUR</string>
     <string name="settings_home_app">aplikasi beranda default</string>
-    <string name="settings_home_app_subtitle">jadikan Omalauncher layar utama kamu</string>
+    <string name="settings_home_app_subtitle">jadikan GooseLauncher layar utama kamu</string>
     <string name="settings_local_network">jaringan lokal</string>
     <string name="settings_local_network_subtitle">izinkan widget dan linux mengakses printer, home assistant, …</string>
     <string name="settings_permissions">izin</string>
@@ -77,7 +77,7 @@
     <string name="settings_android">setelan android</string>
     <string name="settings_android_subtitle">setelan sistem ponsel</string>
     <string name="settings_licenses">lisensi</string>
-    <string name="settings_licenses_subtitle">perangkat lunak open source di Omalauncher</string>
+    <string name="settings_licenses_subtitle">perangkat lunak open source di GooseLauncher</string>
 
     <string name="settings_system_updating">memperbarui sistem: %1$s…</string>
     <string name="settings_system_update_failed">pembaruan sistem tidak selesai</string>
@@ -85,9 +85,9 @@
     <string name="settings_system_updates">pembaruan sistem</string>
     <string name="settings_widget_updates">widget</string>
     <string name="settings_launcher_updates">launcher</string>
-    <string name="settings_launcher_update_available">Omalauncher baru tersedia di Google Play</string>
-    <string name="settings_launcher_update_failed">Google Play tidak dapat memperbarui Omalauncher</string>
-    <string name="settings_launcher_update_github">Omalauncher %1$s → %2$s di GitHub</string>
+    <string name="settings_launcher_update_available">GooseLauncher baru tersedia di Google Play</string>
+    <string name="settings_launcher_update_failed">Google Play tidak dapat memperbarui GooseLauncher</string>
+    <string name="settings_launcher_update_github">GooseLauncher %1$s → %2$s di GitHub</string>
     <string name="settings_update_all">perbarui semua</string>
     <string name="settings_check">periksa</string>
     <string name="settings_update">perbarui</string>

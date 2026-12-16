@@ -73,12 +73,12 @@
     <string name="linux_agent_amp">Агент для програмування від ampcode.com</string>
     <string name="linux_agent_commandcode">Агент для програмування від commandcode.ai</string>
 
-    <string name="linux_welcome_title">omarchy на головному екрані</string>
-    <string name="linux_welcome_body">Теми й шпалери Omarchy, ваші Android-додатки та віджети на головному екрані. Arch Linux додасть термінальні додатки та ШІ-агентів — зараз або пізніше в налаштуваннях.</string>
+    <string name="linux_welcome_title">Твій новий робочий стіл</string>
+    <string name="linux_welcome_body">Проведи вгору й утримуй застосунок, щоб додати його. «Додому» відкриває попередній лаунчер. Linux і агенти необов’язкові.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">також налаштувати Arch Linux</string>
     <string name="linux_welcome_choice_detail">термінальні додатки, агенти, pacman · ~1 ГБ завантаження, 3 ГБ місця</string>
-    <string name="linux_welcome_start">почати</string>
+    <string name="linux_welcome_start">Відкрити робочий стіл</string>
     <string name="linux_welcome_start_linux">почати й налаштувати linux</string>
     <string name="linux_welcome_start_hint">Зараз завантажуються шпалери теми, а інші теми Omarchy (близько 70 МБ) — у фоні.</string>
     <string name="linux_welcome_start_linux_hint">Linux завантажує близько 1 ГБ, тож краще через Wi-Fi, і займає 3 ГБ місця. Він встановлюється у фоні за 10–20 хвилин; головний екран готовий одразу.</string>
@@ -170,7 +170,7 @@
     <string name="packages_install">встановити</string>
 
     <string name="licenses_title">ліцензії</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\nДо нього входить відкрите ПЗ, перелічене нижче.</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\nДо нього входить відкрите ПЗ, перелічене нижче.</string>
     <string name="licenses_website">вебсайт</string>
     <string name="licenses_source">вихідний код</string>
     <string name="licenses_use_proot">запускає необов\'язкову систему Linux</string>

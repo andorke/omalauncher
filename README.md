@@ -1,20 +1,55 @@
-# Omalauncher
+# GooseLauncher
 
-An Android home screen with the look of [Omarchy](https://omarchy.org), and an
-optional Arch Linux ARM system next to your phone apps. Omalauncher runs the
-system under proot, without root, and is its Wayland compositor: every Linux
-window opens as its own Android task, with its own card in Recents.
+Android-лаунчер на базе [Omalauncher](https://github.com/SimonSchubert/omalauncher) с рабочими столами, чатом с Петром и опциональным Arch Linux ARM. Кандидат 0.1.1 работает на Android 10 и новее с arm64-v8a. У GooseLauncher отдельный пакет `dev.gooselauncher`. Данные старого лаунчера остаются у него.
 
-<a href="https://play.google.com/store/apps/details?id=dev.omalauncher"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
+## Быстрый старт
 
-![The home screen in twelve Omarchy themes, each with different widgets](art/collage.png)
+1. Установи проверенный APK GooseLauncher и открой его по значку. Для пробы оставь прежний домашний экран. Если Android просит разрешить установку из этого источника, проверь источник и после установки отключи разрешение.
+2. Выбери тему. Для обычного рабочего стола можно пропустить Linux. Для чата отметь Linux и выбери агента, например OpenCode. Если интернет работает, пропусти настройку прокси. Понадобятся сеть и несколько гигабайт свободного места. Загрузка продолжится в фоне. Установку можно начать позже в «Настройки → Linux».
+3. Проведи вверх, зажми приложение и выбери «На экран». Под Петром два ряда по пять мест. Перетащи значок на другой, открой папку и коснись названия. Для дока потяни ярлык вниз. Для нового стола задержи ярлык или папку у правого края и отпусти на свободном месте. Порядок меняется в «Настройки → Страницы». Свайп вправо с крайнего левого стола открывает подключённую ленту. Если Google отказывает во встроенной ленте, тот же жест открывает приложение Google. Наличие новостей зависит от сервиса. В «Настройки → Оформление → Лента слева» можно сменить источник или выключить жест.
+4. Открой «Настройки → Разрешения». Выдай доступ только нужным функциям. Для команд Android через Shizuku [скачай приложение](https://shizuku.rikka.app/download/), [запусти службу](https://shizuku.rikka.app/guide/setup/) через беспроводную отладку или компьютер, вернись, нажми «Проверить» и разреши доступ GooseLauncher. После перезагрузки может понадобиться повторный запуск. Для папок и дока Shizuku не нужен.
+5. Дождись установки агента, при необходимости войди в его аккаунт и попроси Петра написать «готово». Терминал доступен из меню AgentDeck. При ошибке открой вывод в «Настройки → Linux», проверь сеть, место и прокси, затем повтори установку. Изменения прокси действуют для новых процессов. Отдельные программы могут игнорировать системные переменные прокси.
+6. Когда всё устроит, выбери «Настройки → Лаунчер по умолчанию» и подтверди GooseLauncher в Android. Для возврата открой настройки Android, найди выбор домашнего приложения и укажи прежний лаунчер. Ярлыки собираются вручную. Чаты, ключи, настройки и Linux старого лаунчера не копируются.
 
 <p>
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/01.png" width="24%" alt="Screenshot">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/02.png" width="24%" alt="Screenshot">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/03.png" width="24%" alt="Screenshot">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/04.png" width="24%" alt="Screenshot">
+  <img src="art/gooselauncher/start.png" width="24%" alt="Выбор темы и Linux">
+  <img src="art/gooselauncher/folder.png" width="24%" alt="Папка под AgentDeck">
+  <img src="art/gooselauncher/permissions.png" width="24%" alt="Разрешения и Shizuku">
+  <img src="art/gooselauncher/chat.png" width="24%" alt="Ответ агента в AgentDeck">
 </p>
+
+В «Обновлениях системы» сначала нажми «Проверить». Разверни список, сохрани работу и сделай копию важных файлов. Linux обновляет пакеты Arch, инструменты обновляют программы mise. Проверяй терминал и ответ агента после каждого этапа. Старый список при ошибке проверки нельзя применить. Автоматического отката нет. Виджеты обновляются отдельно. В FOSS выключены обновления APK из репозитория оригинала. APK Omalauncher не подходит для обновления GooseLauncher.
+
+## Как подключить агента
+
+Свайп вверх → «Настройки» → «ИИ-агенты». Нажми «Установить» напротив нужного агента и дождись «Открыть». Если установка остановилась, разверни вывод и проверь сеть и свободное место.
+
+Нажми «Открыть». Если внизу терминала нет клавиатуры, нажми её значок справа внизу. Выбирай стрелками ↑ и ↓, подтверждай клавишей Enter.
+
+1. [Claude Code](https://code.claude.com/docs/en/quickstart) — выбери цветовую тему и нажми Enter. Для личной подписки выбери Claude account, для оплаты API через Anthropic — Console. В первом случае откроется `claude.ai`.
+2. [Antigravity](https://antigravity.google/docs/install/?tab=cli) — выбери Continue with Google. На `accounts.google.com` проверь название Google Antigravity. Для корпоративной учётной записи может потребоваться SSO. Имя в терминале и в списке чата — `agy`.
+3. [Codex](https://developers.openai.com/codex/auth/) — выбери Sign in with ChatGPT. В браузере откроется `auth.openai.com`. Если нужен другой браузер и доступен вход по коду устройства, выбери Sign in with Device Code.
+
+Заверши вход в браузере. Если сервис попросит перенести код, вернись в тот же терминал. Не отправляй пароли, коды и ссылки для входа в чат.
+
+На главном экране нажми на имя агента слева вверху. Выбери нужного и отправь «Ответь одним словом — готово». Если уже есть запрос с кнопкой «Войти», после авторизации вернись к нему и нажми «Повторить». Доступ к моделям зависит от аккаунта.
+
+## Сеть
+
+1. **Обычный интернет** — ничего не заполняй.
+2. **VPN** — включи свой VPN в Android. Проверь, что GooseLauncher входит в список приложений, которые используют туннель. Отдельный прокси внутри лаунчера не требуется. После смены сети запусти новый запрос. [Как Android направляет трафик приложений через VPN](https://developer.android.com/develop/connectivity/vpn).
+3. **Свой прокси** — в «Настройки → Linux» нажми «HTTP-прокси». Введи выданные владельцем сервера адрес и порт в формате `host:port`, нажми «Проверить», затем «Сохранить». Подходит HTTP CONNECT без пароля. Адрес 127.0.0.1 указывает на само устройство и подходит только при наличии локальной службы. Для отключения нажми на сохранённый адрес и выбери «Выключить».
+
+## Quick start
+
+1. Install the trusted GooseLauncher APK alongside your current launcher. Open it from the app list. Pick a theme and skip Linux for a home screen only. For chat, select Linux and an agent such as OpenCode. A CONNECT proxy is optional. Installation continues in the background. You can resume from Settings → Linux.
+2. Swipe up, hold an app and pin it. Drag onto another icon to make a folder, down to the dock or to the right edge to create a page. Swipe right from the leftmost page for a connected feed. If Google rejects the embedded feed, a full swipe opens the Google app. Stories depend on the service. Arrange your own shortcuts. Previous apps keep their private data.
+3. In Settings → Permissions, choose the features you need. For Android shell access, install and start Shizuku using the [official guide](https://shizuku.rikka.app/guide/setup/), return and grant access. Sign in if required by the agent and send a test message.
+4. Use Settings → Default launcher to switch. Choose your old home app in Android settings to go back. Back up your work before updating Linux and tools separately. The original launcher APK cannot update this fork.
+
+[Установка с компьютера](INSTALL_AGENT.md) · [Состав кандидата](docs/releases/gooselauncher-0.1.1.md) · [Выпуск](docs/RELEASING.md)
+
+## Features
 
 - **Themes**: all 23 Omarchy themes, with their wallpapers, applied to the
   launcher and to the Linux apps, plus the community themes from
@@ -174,55 +209,26 @@ itself, so Omarchy's Super+Space and Super+Enter can't be used.
 
 ## Building
 
+Use JDK 17 for Sherpa and an Android SDK configured for this checkout.
+
 ```sh
-./scripts/fetch-proot.sh          # Termux's proot, built with patches/proot -> app/src/main/jniLibs (needs bsdtar, python3)
-JAVA_HOME=<JDK 17> ./scripts/fetch-sherpa.sh  # sherpa-onnx, voice's speech recognition -> app/libs (needs unzip)
+./scripts/fetch-proot.sh
+./scripts/fetch-ghostty-vt.sh
+./scripts/fetch-sherpa.sh
 ./gradlew :app:assembleFossDebug
-python3 scripts/deploy-foss.py --serial SERIAL --apk app/build/outputs/apk/foss/debug/app-foss-debug.apk
-# optional: skip the 830 MB download on the device
-adb push ArchLinuxARM-aarch64-latest.tar.gz /sdcard/Android/data/dev.omalauncher/files/
 ```
 
-Для обновления уже установленного подписанного `fossRelease` оставь экран разблокированным и выполни
-
-```sh
-python3 scripts/deploy-foss.py --serial SERIAL --release --apk app/build/outputs/apk/foss/release/app-foss-release.apk
-```
-
-Команда сохраняет данные и сверяет SHA-256 установленного APK. Если Omalauncher выбран домашним экраном, после обновления команда открывает его и дважды проверяет активность и фокус на основном дисплее. При блокировке проверка может завершиться ошибкой уже после замены APK. Выбранный лаунчер не меняется. Режим релиза не использует отладочный доступ к файлам и восстановление Shizuku.
-
-For updates to an existing `fossDebug` install, use `deploy-foss.py` with the
-device's explicit ADB serial. It currently targets Android 17 (API 37) on Pixel
-10 Pro. It installs in place with `adb install -r`, keeps the existing signing identity,
-and checks the app's data and previously granted permissions. Signing failures
-stop the update. Keep the same debug keystore across builds.
-
-The `fossDebug` update command requires an existing Linux setup and Shizuku authorization
-in both Android and Shizuku. It checks a real shell command after updating. If
-the connection is missing, it reconnects to the running server; restoring a
-previous authorization may restart Shizuku. Explicitly denied access, changed
-UIDs and unknown configuration formats stop recovery. New permissions must be
-authorized in Shizuku. Local snapshots and the result are saved under the
-ignored `research/shizuku-persistence/` directory. JDK and Android SDK build tools
-are needed for connection recovery; no helper app or background watcher is
-installed. Updating an APK may restart the launcher and its Linux processes.
-
-For a first install, use `./gradlew :app:installFossDebug` and authorize Shizuku
-before using the update command. Uninstalling or clearing app data resets the
-installation; permission preservation applies to updates in place.
-
-The [archived implementation plan](docs/plans/2026-12-04-shizuku-persistence.md)
-includes the manual test cases and the outstanding verification status.
+Для установки GooseLauncher следуй [инструкции](INSTALL_AGENT.md). Отладочный APK лежит в `app/build/outputs/apk/foss/debug/`. Чтобы сохранить данные, обновляй сборкой с той же подписью. Скрипт `deploy-foss.py` из main работает с Omalauncher.
 
 Tests: `./gradlew :owl:test :app:testFossDebugUnitTest`. `./gradlew :owl:owlJar`
 builds `owl/build/cli/owl.jar`, the checker the widget store's CI runs.
 
 In debug builds you can launch guest commands with
-`adb shell am start -n dev.omalauncher/.MainActivity --es exec foot`.
+`adb shell am start -n dev.gooselauncher/dev.omalauncher.MainActivity --es exec foot`.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the compositor, rendering, GPU
   acceleration, and how updates reach existing installs
-- [docs/RELEASING.md](docs/RELEASING.md): Play releases and store assets
+- [docs/RELEASING.md](docs/RELEASING.md): GooseLauncher releases and original Play instructions
 - [app/src/main/assets/widgets/README.md](app/src/main/assets/widgets/README.md):
   the widget language
 - [AGENTS.md](AGENTS.md): working on the code, as a person or a coding agent:

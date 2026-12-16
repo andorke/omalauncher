@@ -60,11 +60,11 @@ object ShizukuContract {
         when (state) {
             ShizukuState.READY -> ""
             ShizukuState.UNAVAILABLE -> "Shizuku shell is only available in the foss build"
-            ShizukuState.NOT_INSTALLED -> "Shizuku isn't installed; install Shizuku and grant Omalauncher access in Settings > Permissions > Shizuku"
-            ShizukuState.NOT_RUNNING -> "Shizuku isn't running; start Shizuku and grant Omalauncher access in Settings > Permissions"
+            ShizukuState.NOT_INSTALLED -> "Shizuku isn't installed; install Shizuku and grant GooseLauncher access in Settings > Permissions > Shizuku"
+            ShizukuState.NOT_RUNNING -> "Shizuku isn't running; start Shizuku and grant GooseLauncher access in Settings > Permissions"
             ShizukuState.PRE_V11 -> "Shizuku server is older than v11; update Shizuku"
             ShizukuState.PERMISSION_DESYNC ->
-                "Shizuku permission desync: Android API_V23 is granted, but Shizuku server config has not authorized Omalauncher; " +
+                "Shizuku permission desync: Android API_V23 is granted, but Shizuku server config has not authorized GooseLauncher; " +
                     "re-authorize in Settings > Permissions > Shizuku or restart Shizuku"
             ShizukuState.PERMISSION_REQUIRED -> "Shizuku permission isn't granted; allow it in Settings > Permissions > Shizuku"
         }

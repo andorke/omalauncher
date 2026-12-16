@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">فعال به عنوان دستیار سیستم</string>
     <string name="digital_assistant_subtitle_inactive">به عنوان دستیار سیستم تنظیم نشده</string>
     <string name="digital_assistant_role_section">نقش سیستم</string>
-    <string name="digital_assistant_role_active">Omalauncher دستیار دیجیتال پیش‌فرض شماست</string>
-    <string name="digital_assistant_role_inactive">برای فراخوانی Petr روی هر برنامه، Omalauncher را در تنظیمات دستیار Android انتخاب کنید</string>
+    <string name="digital_assistant_role_active">GooseLauncher دستیار دیجیتال پیش‌فرض شماست</string>
+    <string name="digital_assistant_role_inactive">برای فراخوانی Petr روی هر برنامه، GooseLauncher را در تنظیمات دستیار Android انتخاب کنید</string>
     <string name="digital_assistant_open_role_settings">باز کردن تنظیمات دستیار</string>
     <string name="digital_assistant_behavior_section">رفتار</string>
     <string name="digital_assistant_always_on">ماندن روی صفحه (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">در حال گوش دادن</string>
     <string name="digital_assistant_working">در حال کار</string>
     <string name="digital_assistant_ready">انجام شد</string>
-    <string name="digital_assistant_no_agent">یک عامل صوتی در Omalauncher تنظیم کنید</string>
+    <string name="digital_assistant_no_agent">یک عامل صوتی در GooseLauncher تنظیم کنید</string>
     <string name="digital_assistant_open_agents">باز کردن عامل‌ها</string>
     <string name="digital_assistant_timeout">%1$s به‌موقع پاسخ نداد. پرسش خود را دوباره بفرستید.</string>
     <string name="digital_assistant_mic_denied">میکروفون خاموش است — درخواستت را پایین بنویس</string>

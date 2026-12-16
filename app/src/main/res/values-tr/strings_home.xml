@@ -50,7 +50,7 @@
     <string name="home_folder_named">%1$s klasörü</string>
     <string name="home_app_has_notifications">%1$s, bildirimleri var</string>
     <string name="home_folder">klasör</string>
-    <string name="home_folder_tap_to_name">ad vermek için dokun</string>
+    <string name="home_folder_tap_to_name">Ad ver</string>
     <string name="home_folder_page">%2$d sayfadan %1$d.</string>
 
     <string name="home_refresh">yenile</string>

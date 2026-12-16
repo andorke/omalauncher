@@ -70,12 +70,12 @@
     <string name="linux_agent_amp">ampcode.com のエージェント</string>
     <string name="linux_agent_commandcode">commandcode.ai のエージェント</string>
 
-    <string name="linux_welcome_title">ホーム画面に omarchy を</string>
-    <string name="linux_welcome_body">Omarchy のテーマと壁紙、Android アプリ、そしてホーム画面のウィジェット。Arch Linux を追加すると、ターミナルアプリとコーディングエージェントも使えます。追加は今すぐでも、あとから設定でもできます。</string>
+    <string name="linux_welcome_title">新しいホーム画面</string>
+    <string name="linux_welcome_body">上にスワイプしてアプリを長押しすると追加できます。ホームは元のランチャーを開きます。Linux とエージェントは任意です。</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">Arch Linux もセットアップする</string>
     <string name="linux_welcome_choice_detail">ターミナルアプリ、エージェント、pacman · ダウンロード約 1 GB、空き容量 3 GB</string>
-    <string name="linux_welcome_start">はじめる</string>
+    <string name="linux_welcome_start">ホーム画面を開く</string>
     <string name="linux_welcome_start_linux">linux もセットアップしてはじめる</string>
     <string name="linux_welcome_start_hint">テーマの壁紙を今すぐダウンロードし、Omarchy のほかのテーマ（約 70 MB）はバックグラウンドでダウンロードします。</string>
     <string name="linux_welcome_start_linux_hint">Linux は約 1 GB をダウンロードするため Wi-Fi がおすすめです。空き容量は 3 GB 必要です。インストールはバックグラウンドで進み、10〜20 分ほどかかります。ホーム画面はすぐに使えます。</string>
@@ -166,7 +166,7 @@
     <string name="packages_install">インストール</string>
 
     <string name="licenses_title">ライセンス</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\n以下のオープンソースソフトウェアが含まれています。</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\n以下のオープンソースソフトウェアが含まれています。</string>
     <string name="licenses_website">ウェブサイト</string>
     <string name="licenses_source">ソースコード</string>
     <string name="licenses_use_proot">追加でインストールできる Linux システムを実行</string>

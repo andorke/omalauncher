@@ -148,7 +148,7 @@ internal object DeckImageCache {
                 instanceFollowRedirects = true
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
-                setRequestProperty("User-Agent", "Omalauncher/1.0")
+                setRequestProperty("User-Agent", "GooseLauncher/1.0")
                 setRequestProperty("Accept", "image/*,*/*;q=0.8")
             }
             val code = conn.responseCode

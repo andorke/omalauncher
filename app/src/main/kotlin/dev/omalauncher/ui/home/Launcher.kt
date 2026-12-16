@@ -3,6 +3,7 @@ package dev.omalauncher.ui.home
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -173,10 +174,14 @@ private fun DesktopScreen(
     val dockState = rememberDockFoldersState(context.filesDir)
     val folderLift = state.folders.visual.maxLift
     val haptics = LocalHapticFeedback.current
-    val latestDockFolders by rememberUpdatedState(dockState.folders)
+    val latestDockFolders by rememberUpdatedState(dockState.visibleSlots)
     val dockDropSlopPx = with(LocalDensity.current) { 6.dp.toPx() }
     val openDockFolder: (DockFolder, Rect?, Rect?) -> Boolean = { folder, visualRect, restRect ->
-        if (!canOpenFolder(state)) {
+        if (folder.apps.isEmpty()) {
+            android.widget.Toast.makeText(context, R.string.goose_dock_hint, android.widget.Toast.LENGTH_LONG).show()
+            state.open()
+            true
+        } else if (!canOpenFolder(state)) {
             false
         } else {
             folderTapResultWithHaptic(
@@ -211,13 +216,9 @@ private fun DesktopScreen(
                         }
                     }
                     is CarrySource.Dock -> {
-                        if (targetFolder.index != source.folderIndex) {
-                            if (dockState.addApp(targetFolder.index, source.appKey, source.label)) {
-                                if (dockState.removeAppByKey(source.folderIndex, source.appKey)) {
-                                    shiftDockBoundsAfterRemoval(state.dockFolderBounds, source.folderIndex)
-                                    state.folders.remapDockAfterRemoval(source.folderIndex)
-                                }
-                            }
+                        if (dockState.transfer(source.folderIndex, targetFolder.index, DockApp(source.appKey, source.label))) {
+                            shiftDockBoundsAfterRemoval(state.dockFolderBounds, source.folderIndex)
+                            state.folders.remapDockAfterRemoval(source.folderIndex)
                         }
                     }
                 }
@@ -312,6 +313,7 @@ private fun DesktopScreen(
         hit.open(runtime)
     }
 
+    var closingAfterPin by remember { mutableStateOf(false) }
     val handlers =
         remember(runtime, state, context) {
             AppHandlers(
@@ -319,10 +321,18 @@ private fun DesktopScreen(
                 pin = { hit ->
                     when (hit) {
                         is AppHit.Linux -> runtime.widgets.shortcuts.addLinux(hit.app, state.currentPage)
-                        is AppHit.Android -> runtime.widgets.shortcuts.addAndroid(hit.app, state.currentPage)
+                        is AppHit.Android -> {
+                            val app = hit.app
+                            val existing = runtime.widgets.shortcuts.items.firstOrNull { it.key == "app:" + app.key }
+                            if (existing != null) state.requestedPage = existing.page
+                            else if (!dockState.contains(dockAppKey(app.component, app.profile))) {
+                                runtime.widgets.shortcuts.addAndroid(app, state.currentPage)
+                            }
+                        }
                         is AppHit.Shortcut -> runtime.widgets.shortcuts.addAndroidShortcut(hit.shortcut, state.currentPage)
                         is AppHit.Owl -> runtime.widgets.shortcuts.addOwl(hit.spec, state.currentPage)
                     }
+                    closingAfterPin = true
                     state.close()
                 },
                 info = { app ->
@@ -397,10 +407,10 @@ private fun DesktopScreen(
                             .lockedTaps(locked)
                             .focusRequester(state.stripEntry)
                             .focusGroup()
-                    if (dockState.folders.isNotEmpty()) {
+                    if (LauncherStyle.isNothing || dockState.folders.isNotEmpty()) {
                         PixelDockStrip(
                             runtime = runtime,
-                            folders = dockState.folders,
+                            folders = dockState.visibleSlots,
                             onOpenFolder = openDockFolder,
                             hiddenFolderKeys = { state.folders.hiddenKeys() },
                             visualDriver = state.folders.visual,
@@ -469,6 +479,15 @@ private fun DesktopScreen(
     HomeMenu(runtime, state)
     PulledPanel(runtime, state)
     ThemesOverlay(runtime, state)
+    BackHandler(enabled = state.arrange.carry != null) { state.cancelCarry() }
+    if (closingAfterPin) {
+        val timeout = androidx.compose.ui.platform.LocalViewConfiguration.current.doubleTapTimeoutMillis
+        LaunchedEffect(Unit) {
+            delay(timeout)
+            closingAfterPin = false
+        }
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } })
+    }
     FileErrors(listOf(StyleStore.FILE to runtime.style.errors, HomeStore.FILE to runtime.widgets.home.errors) + runtime.gestureProblems())
 }
 

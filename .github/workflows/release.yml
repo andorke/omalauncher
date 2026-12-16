@@ -1,10 +1,11 @@
-name: release
-
-# Builds a signed APK for a version tag (v0.4.0) and attaches it to a GitHub release.
-# The Play Store AAB is still built and uploaded locally with fastlane.
+name: GooseLauncher
 on:
-  push:
-    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: Publish a verified candidate from the selected version tag
+        default: false
 
 permissions:
   contents: write
@@ -24,16 +25,16 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Check the tag matches the app version and has Play notes
+      - name: Check GooseLauncher release metadata
         id: version
         run: |
           name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
-          code=$(sed -n 's/^ *versionCode = \([0-9]*\)/\1/p' app/build.gradle.kts)
+          test "$GITHUB_REF_TYPE" = tag
           if [ "$GITHUB_REF_NAME" != "v$name" ]; then
             echo "Tag $GITHUB_REF_NAME doesn't match versionName $name" >&2
             exit 1
           fi
-          notes=fastlane/metadata/android/en-US/changelogs/$code.txt
+          notes=docs/releases/gooselauncher-$name.md
           if [ ! -f "$notes" ]; then
             echo "$notes is missing" >&2
             exit 1
@@ -58,13 +59,12 @@ jobs:
           [ -d "$ANDROID_HOME/cmake/$cmake" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "cmake;$cmake" >/dev/null
           JAVA_HOME=$JAVA_HOME_17_X64 scripts/fetch-sherpa.sh
 
-      # The upload key, so the APK has the fingerprint assetlinks.json already lists.
       - name: Write the signing key
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.GOOSE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.GOOSE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.GOOSE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.GOOSE_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_BASE64" ]; then
             echo "The KEYSTORE_* secrets aren't set; the APK would be debug-signed" >&2
@@ -79,31 +79,37 @@ jobs:
           EOF
 
       - name: Test and build
-        # The play AAB too, only for its R8 mapping: fastlane uploads one built locally, which maps the same.
-        run: ./gradlew :owl:test :app:testFossDebugUnitTest :app:assembleFossRelease :app:bundlePlayRelease
+        run: ./gradlew :owl:test :app:testFossDebugUnitTest :app:assembleFossRelease
 
-      # Checksum and provenance, so a sideloaded APK can be checked against what CI built:
-      # sha256sum -c SHA256SUMS, or gh attestation verify <apk> -R SimonSchubert/omalauncher.
-      - name: Checksum
+      - name: Verify the FOSS candidate
         id: apk
+        env:
+          CERTIFICATE: ${{ vars.GOOSE_CERTIFICATE_SHA256 }}
         run: |
-          apk="omalauncher-${{ steps.version.outputs.name }}.apk"
+          apk="gooselauncher-${{ steps.version.outputs.name }}.apk"
           cp app/build/outputs/apk/foss/release/app-foss-release.apk "$apk"
           sha256sum "$apk" > SHA256SUMS
+          python3 scripts/quickstart.py --verify-only --apk "$apk" --sha256 "$(cut -d' ' -f1 SHA256SUMS)" --certificate-sha256 "$CERTIFICATE"
           echo "file=$apk" >> "$GITHUB_OUTPUT"
-          # Both builds' R8 mappings: the APK's, and the play build's, which retraces Play crashes. Match a trace's
-          # `r8-map-id` to `# pg_map_id` at the top of one.
           cp app/build/outputs/mapping/fossRelease/mapping.txt "mapping-${{ steps.version.outputs.name }}.txt"
-          cp app/build/outputs/mapping/playRelease/mapping.txt "mapping-play-${{ steps.version.outputs.name }}.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gooselauncher-candidate
+          path: |
+            gooselauncher-*.apk
+            SHA256SUMS
+            mapping-*.txt
 
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: ${{ steps.apk.outputs.file }}
 
       - name: Release
+        if: inputs.publish && vars.GOOSE_RELEASE_REPO == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           apk="${{ steps.apk.outputs.file }}"
           notes="${{ steps.version.outputs.notes }}"
-          gh release create "$GITHUB_REF_NAME" "$apk" SHA256SUMS "mapping-${{ steps.version.outputs.name }}.txt" "mapping-play-${{ steps.version.outputs.name }}.txt" --title "$GITHUB_REF_NAME" --notes-file "$notes" --verify-tag
+          gh release create "$GITHUB_REF_NAME" "$apk" SHA256SUMS "mapping-${{ steps.version.outputs.name }}.txt" --title "$GITHUB_REF_NAME" --notes-file "$notes" --verify-tag

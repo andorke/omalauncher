@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Tahan aplikasi, tambahkan ke Beranda, lalu seret ke sini.</string>
+    <string name="goose_bad_signature">Tanda tangan Linux tidak valid. Unduh lagi.</string>
+    <string name="goose_proxy">Proksi HTTP (opsional)</string>
+    <string name="goose_proxy_error">Periksa host:port dan HTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">Pemeriksaan gagal. Data mungkin usang.</string>
+    <string name="goose_mise_failed">mise · Pemeriksaan gagal. Data mungkin usang.</string>
+    <string name="goose_deck_tip">Tahan aplikasi dan tambahkan ke Beranda. Seret ke ikon lain untuk membuat folder, ke bawah untuk dok, atau ke tepi kanan untuk berganti halaman.</string>
+    <string name="goose_agent_offer">Untuk mengobrol dengan Goose, instal Linux dan pilih agen. Beberapa memerlukan login.</string>
+    <string name="goose_shizuku_add">Opsional. Instal dan jalankan Shizuku lalu kembali.</string>
+    <string name="goose_shizuku_start">Layanan berhenti. Buka Shizuku dan ikuti panduan.</string>
+    <string name="goose_shizuku_grant">Layanan aktif. Izinkan GooseLauncher di Shizuku.</string>
+    <string name="goose_shizuku_guide">Panduan</string>
+    <string name="goose_shizuku_old">Perbarui Shizuku.</string>
+    <string name="goose_tools">Agen dan alat · mise</string>
+    <string name="goose_permissions">Shizuku, mikrofon, file, dan lainnya</string>
+    <string name="goose_connection">Periksa koneksi atau proksi, lalu coba lagi. Beranda sudah siap.</string>
+    <string name="goose_proxy_help">Kosongkan jika memakai VPN atau tanpa proksi. Untuk Linux, masukkan host dan porta proksi tanpa sandi.</string>
+    <string name="goose_set_default">Jadikan default</string>
+    <string name="goose_signin_hint">Ketuk Buka untuk masuk, lalu kembali ke obrolan.</string>
+    <string name="goose_login_needed">Masuk ke agen lalu coba lagi.</string>
+    <string name="goose_manual_proxy">Proksi diatur di proxy.json. Nonaktifkan di file itu sebelum memasukkan alamat di sini.</string>
+    <string name="goose_no_network">Tidak ada jaringan</string>
+</resources>

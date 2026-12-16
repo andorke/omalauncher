@@ -68,7 +68,7 @@ class LauncherState {
 
     var onOverlayScrollStart: () -> Unit = {}
     var onOverlayScroll: (Float) -> Unit = {}
-    var onOverlayScrollEnd: () -> Unit = {}
+    var onOverlayScrollEnd: (Float) -> Unit = {}
     var onOverlayClose: (Boolean) -> Unit = {}
 
     fun closeOverlay(animate: Boolean = true) = onOverlayClose(animate)
@@ -128,6 +128,14 @@ class LauncherState {
     internal val folders = FolderSession()
 
     internal val arrange = Arrange()
+
+    fun cancelCarry() {
+        val carry = arrange.carry ?: return
+        arrange.drop()
+        editing = null
+        requestedPage = carry.from
+    }
+
 
     internal val dockFolderBounds = HashMap<String, androidx.compose.ui.geometry.Rect>()
 

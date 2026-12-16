@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">aktif sebagai asisten sistem</string>
     <string name="digital_assistant_subtitle_inactive">belum diatur sebagai asisten sistem</string>
     <string name="digital_assistant_role_section">peran sistem</string>
-    <string name="digital_assistant_role_active">Omalauncher adalah asisten digital default kamu</string>
-    <string name="digital_assistant_role_inactive">pilih Omalauncher di pengaturan asisten Android untuk memanggil Petr di atas aplikasi apa pun</string>
+    <string name="digital_assistant_role_active">GooseLauncher adalah asisten digital default kamu</string>
+    <string name="digital_assistant_role_inactive">pilih GooseLauncher di pengaturan asisten Android untuk memanggil Petr di atas aplikasi apa pun</string>
     <string name="digital_assistant_open_role_settings">buka pengaturan asisten</string>
     <string name="digital_assistant_behavior_section">perilaku</string>
     <string name="digital_assistant_always_on">tetap di layar (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">mendengarkan</string>
     <string name="digital_assistant_working">bekerja</string>
     <string name="digital_assistant_ready">selesai</string>
-    <string name="digital_assistant_no_agent">atur agen suara di Omalauncher terlebih dahulu</string>
+    <string name="digital_assistant_no_agent">atur agen suara di GooseLauncher terlebih dahulu</string>
     <string name="digital_assistant_open_agents">buka agen</string>
     <string name="digital_assistant_timeout">%1$s tidak merespons tepat waktu. Kirim ulang pertanyaan Anda.</string>
     <string name="digital_assistant_mic_denied">mikrofon mati — ketik permintaan di bawah</string>

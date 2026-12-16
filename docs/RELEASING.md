@@ -1,4 +1,13 @@
-# Releasing
+# Выпуск GooseLauncher
+
+1. Выбери чистую ревизию, увеличь versionCode и подготовь заметки `docs/releases/gooselauncher-<versionName>.md`. Сохрани `dev.gooselauncher` и прежний сертификат этой линии. Оригинальный Omalauncher живёт отдельно.
+2. Собери `./gradlew :app:assembleFossRelease`. Без `keystore.properties` Gradle использует локальный отладочный ключ. Такой APK подходит только для тестов. Перед публикацией сверь сертификат независимо от файла, проверь ABI и состав через `scripts/quickstart.py --verify-only`, пройди инструкцию [INSTALL_AGENT.md](../INSTALL_AGENT.md) на чистом профиле и обновлении.
+3. Для репетиции в доверенном репозитории вручную запусти workflow GooseLauncher на теге `v<versionName>` с выключенным publish. Нужны секреты GOOSE_KEYSTORE_BASE64, GOOSE_KEYSTORE_PASSWORD, GOOSE_KEY_ALIAS, GOOSE_KEY_PASSWORD и ожидаемый отпечаток GOOSE_CERTIFICATE_SHA256 в переменных. Workflow сверяет тег, заголовок APK, библиотеки, подпись, сохраняет APK, SHA256SUMS и карту R8, создаёт аттестацию. Для публикации дополнительно нужны согласованные владелец, репозиторий в GOOSE_RELEASE_REPO и включённый publish. Сверь результирующий SHA перед распространением.
+4. Обновление оригинала поверх форка не поддерживается. При несовпадении ключа или кода версии остановись, сохрани установленный пакет. Не предлагай удаление или сброс данных.
+
+## Историческая инструкция Play для оригинального Omalauncher
+
+Следующие шаги относятся к ветке оригинала. Их нельзя использовать для загрузки GooseLauncher в карточку Omalauncher.
 
 The Play listing lives in `fastlane/metadata/android/en-US` (title, short and
 full description, `changelogs/<versionCode>.txt`, images). Publishing runs

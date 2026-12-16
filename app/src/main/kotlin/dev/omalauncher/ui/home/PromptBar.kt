@@ -814,7 +814,7 @@ internal fun PromptBar(
             when {
                 listening -> stringResource(R.string.prompt_listening)
                 deckDirect ->
-                    runtime.agentHub.activeTab?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
+                    deckAgent?.takeIf { linux }?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
                         ?: stringResource(R.string.prompt_hint_apps)
                 !linux || agent == null -> stringResource(R.string.prompt_hint_apps)
                 else -> stringResource(R.string.prompt_hint_ask, agent.bin)

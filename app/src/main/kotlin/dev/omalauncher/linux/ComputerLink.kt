@@ -707,7 +707,7 @@ class ComputerLink(
             if (!on) return@launch
             val info =
                 NsdServiceInfo().apply {
-                    serviceName = "Omalauncher ${phoneName()}"
+                    serviceName = "GooseLauncher ${phoneName()}"
                     serviceType = SERVICE_TYPE
                     port = PORT
                     setAttribute("id", phoneId)

@@ -13,7 +13,7 @@ set -euo pipefail
 serial=${1:?usage: release-smoke.sh <adb serial> [apk] [starts per language]}
 apk=${2:-app/build/outputs/apk/foss/release/app-foss-release.apk}
 starts=${3:-10}
-pkg=dev.omalauncher
+pkg=dev.gooselauncher
 adb=(adb -s "$serial")
 
 before=$("${adb[@]}" shell cmd locale get-app-locales $pkg | sed -n 's/.*\[\(.*\)\].*/\1/p')
@@ -28,7 +28,7 @@ dead=0
 for locale in "$before" pt-BR de-DE ja-JP tr-TR; do
   "${adb[@]}" shell cmd locale set-app-locales $pkg --locales "'$locale'" >/dev/null
   for _ in $(seq "$starts"); do
-    "${adb[@]}" shell "am force-stop $pkg; am start -n $pkg/.MainActivity" >/dev/null 2>&1
+    "${adb[@]}" shell "am force-stop $pkg; am start -n $pkg/dev.omalauncher.MainActivity" >/dev/null 2>&1
     sleep 5
     [ -n "$("${adb[@]}" shell pidof $pkg | tr -d '\r')" ] || dead=$((dead + 1))
   done

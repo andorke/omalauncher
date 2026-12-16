@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">no hay un proveedor de feed compatible instalado</string>
     <string name="style_left_feed_status_connecting">conectando con %1$s…</string>
     <string name="style_left_feed_status_connected">conectado · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google bloquea la conexión directa en compilaciones release · instala Pixel Bridge o Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s rechazó la conexión de superposición</string>
+    <string name="style_left_feed_status_rejected_google">El feed no está disponible. Desliza a la derecha para abrir la app de Google.</string>
+    <string name="style_left_feed_status_rejected">No se pudo conectar con %1$s. Desactiva el feed y vuelve a activarlo.</string>
     <string name="style_columns">columnas</string>
     <string name="style_pages">páginas</string>
     <string name="style_pages_one">una</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">botón del teclado</string>
     <string name="style_keyboard_button_hint">el ⌨ en la esquina de las terminales y apps de Linux · sin él, toca la línea del cursor para abrir el teclado</string>
     <string name="style_terminal_opens_in">abre en</string>
-    <string name="style_terminal_built_in_hint">omaterminal: la terminal propia de Omalauncher, con el teclado del teléfono como en cualquier app · para las terminales que abras a partir de ahora</string>
+    <string name="style_terminal_built_in_hint">omaterminal: la terminal propia de GooseLauncher, con el teclado del teléfono como en cualquier app · para las terminales que abras a partir de ahora</string>
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s pt · %2$d columna en vertical</item>
         <item quantity="many">%1$s pt · %2$d columnas en vertical</item>
@@ -163,7 +163,7 @@
     <string name="gestures_strip_until_fixed">la barra de apps es la original hasta que se arregle: %1$s</string>
 
     <string name="agents_title">agentes de programación</string>
-    <string name="agents_intro">Se instalan como en Omarchy, la mayoría con mise. Los inicios de sesión se abren en tu navegador; pega las claves con el portapapeles del teclado.</string>
+    <string name="agents_intro">Instala el agente, ábrelo e inicia sesión. Elígelo por su nombre en la pantalla de inicio.</string>
     <string name="agents_open">abrir</string>
     <string name="agents_remove">desinstalar</string>
     <string name="agents_still_running">%1$s sigue abierto: ciérralo y vuelve a desinstalarlo</string>

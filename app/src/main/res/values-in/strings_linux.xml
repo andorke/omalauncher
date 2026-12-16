@@ -70,12 +70,12 @@
     <string name="linux_agent_amp">Agen coding dari ampcode.com</string>
     <string name="linux_agent_commandcode">Agen coding dari commandcode.ai</string>
 
-    <string name="linux_welcome_title">omarchy di layar utamamu</string>
-    <string name="linux_welcome_body">Tema dan wallpaper Omarchy, aplikasi Android-mu, dan widget layar utama. Arch Linux menambahkan aplikasi terminal dan agen coding, sekarang atau nanti di setelan.</string>
+    <string name="linux_welcome_title">Layar utama baru Anda</string>
+    <string name="linux_welcome_body">Geser ke atas lalu tahan aplikasi untuk menambahkannya. Beranda tetap membuka peluncur lama. Linux dan agen opsional.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">siapkan Arch Linux juga</string>
     <string name="linux_welcome_choice_detail">aplikasi terminal, agen, pacman · unduhan ~1 GB, ruang 3 GB</string>
-    <string name="linux_welcome_start">mulai</string>
+    <string name="linux_welcome_start">Buka layar utama</string>
     <string name="linux_welcome_start_linux">mulai dan siapkan linux</string>
     <string name="linux_welcome_start_hint">Mengunduh wallpaper tema sekarang, dan tema Omarchy lainnya (sekitar 70 MB) di latar belakang.</string>
     <string name="linux_welcome_start_linux_hint">Linux mengunduh sekitar 1 GB, jadi sebaiknya pakai Wi-Fi, dan memakai ruang 3 GB. Penginstalan berjalan di latar belakang selama 10 sampai 20 menit; layar utama langsung siap.</string>
@@ -167,7 +167,7 @@
     <string name="packages_install">instal</string>
 
     <string name="licenses_title">lisensi</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\nAplikasi ini menyertakan perangkat lunak open source di bawah ini.</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\nAplikasi ini menyertakan perangkat lunak open source di bawah ini.</string>
     <string name="licenses_website">situs web</string>
     <string name="licenses_source">kode sumber</string>
     <string name="licenses_use_proot">menjalankan sistem Linux opsional</string>

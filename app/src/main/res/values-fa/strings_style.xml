@@ -35,8 +35,8 @@
     <string name="style_left_feed_status_none">هیچ ارائه‌دهنده فید سازگاری نصب نیست</string>
     <string name="style_left_feed_status_connecting">در حال اتصال به %1$s…</string>
     <string name="style_left_feed_status_connected">متصل · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google اتصال مستقیم را در نسخه‌های انتشار مسدود می‌کند · Pixel Bridge یا Lawnfeed را نصب کنید</string>
-    <string name="style_left_feed_status_rejected">%1$s اتصال لایه را رد کرد</string>
+    <string name="style_left_feed_status_rejected_google">فید در دسترس نیست. برای باز کردن برنامه Google به راست بکشید.</string>
+    <string name="style_left_feed_status_rejected">اتصال به %1$s ممکن نیست. فید را خاموش و دوباره روشن کنید.</string>
     <string name="style_columns">ستون‌ها</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">صفحه‌ها</string>
@@ -140,7 +140,7 @@
     <string name="style_keyboard_button">دکمه صفحه‌کلید</string>
     <string name="style_keyboard_button_hint">دکمه ⌨ در گوشه ترمینال‌ها و برنامه‌های Linux · بدون آن، برای باز کردن صفحه‌کلید روی سطر مکان‌نما بزن</string>
     <string name="style_terminal_opens_in">باز شدن در</string>
-    <string name="style_terminal_built_in_hint">omaterminal: ترمینال خود Omalauncher، با صفحه‌کلید گوشی مثل هر برنامه‌ای · برای ترمینال‌هایی که از این پس باز می‌شوند</string>
+    <string name="style_terminal_built_in_hint">omaterminal: ترمینال خود GooseLauncher، با صفحه‌کلید گوشی مثل هر برنامه‌ای · برای ترمینال‌هایی که از این پس باز می‌شوند</string>
     <!-- %1$s is the terminal's font size in points, like "10.5"; %2$d how many characters fit across the phone in portrait. -->
     <plurals name="style_terminal_size">
         <item quantity="one">⁨%1$s pt⁩ · %2$d ستون در حالت عمودی</item>
@@ -198,7 +198,7 @@
 
     <!-- Settings › coding agents (ui/AgentsScreen.kt). -->
     <string name="agents_title">عامل‌های برنامه‌نویسی</string>
-    <string name="agents_intro">به روش Omarchy نصب می‌شوند، بیشترشان با mise. ورود به حساب در مرورگرتان باز می‌شود؛ کلیدها را با بریده‌دان صفحه‌کلید جای‌گذاری کنید.</string>
+    <string name="agents_intro">عامل را نصب و باز کنید، وارد شوید و نام آن را در صفحهٔ اصلی انتخاب کنید.</string>
     <string name="agents_open">باز کردن</string>
     <string name="agents_remove">حذف</string>
     <string name="agents_still_running">⁨%1$s⁩ هنوز در حال اجراست: آن را ببندید و دوباره حذفش کنید</string>

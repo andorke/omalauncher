@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">uyumlu akış sağlayıcısı yüklü değil</string>
     <string name="style_left_feed_status_connecting">%1$s bağlanıyor…</string>
     <string name="style_left_feed_status_connected">bağlı · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google, yayın derlemelerinde doğrudan bağlantıyı engeller · Pixel Bridge veya Lawnfeed yükle</string>
-    <string name="style_left_feed_status_rejected">%1$s katman bağlantısını reddetti</string>
+    <string name="style_left_feed_status_rejected_google">Akış kullanılamıyor. Google uygulamasını açmak için sağa kaydır.</string>
+    <string name="style_left_feed_status_rejected">%1$s ile bağlantı kurulamadı. Akışı kapatıp tekrar aç.</string>
     <string name="style_columns">sütunlar</string>
     <string name="style_pages">sayfalar</string>
     <string name="style_pages_one">tek</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">klavye düğmesi</string>
     <string name="style_keyboard_button_hint">terminallerin ve Linux uygulamalarının köşesindeki ⌨ · o olmadan, klavyeyi açmak için imlecin satırına dokun</string>
     <string name="style_terminal_opens_in">açıldığı yer</string>
-    <string name="style_terminal_built_in_hint">omaterminal: Omalauncher’ın kendi terminali, her uygulamadaki gibi telefonun klavyesiyle · bundan sonra açılan terminaller</string>
+    <string name="style_terminal_built_in_hint">omaterminal: GooseLauncher’ın kendi terminali, her uygulamadaki gibi telefonun klavyesiyle · bundan sonra açılan terminaller</string>
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s pt · dikeyde %2$d sütun</item>
         <item quantity="other">%1$s pt · dikeyde %2$d sütun</item>
@@ -161,7 +161,7 @@
     <string name="gestures_strip_until_fixed">düzeltilene kadar varsayılan son uygulamalar şeridi kullanılıyor: %1$s</string>
 
     <string name="agents_title">kodlama ajanları</string>
-    <string name="agents_intro">Omarchy’nin yaptığı gibi yüklenir, çoğu mise ile. Girişler tarayıcında açılır; anahtarları klavyenin panosuyla yapıştır.</string>
+    <string name="agents_intro">Aracıyı yükleyip açın, oturum açın ve ana ekranda adını seçin.</string>
     <string name="agents_open">aç</string>
     <string name="agents_remove">kaldır</string>
     <string name="agents_still_running">%1$s hâlâ çalışıyor: kapat, sonra tekrar kaldır</string>

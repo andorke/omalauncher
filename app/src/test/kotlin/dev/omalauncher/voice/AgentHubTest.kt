@@ -67,6 +67,19 @@ class AgentHubTest {
         }
     }
 
+    @Test fun savedAgentWinsOnStartupAndAfterInstallUntilUserSelectsATab() {
+        val installed = dev.omalauncher.linux.AGENTS.filter { it.bin in setOf("agy", "codex", "claude") }
+        val hub = AgentHub(initialSpecs = AgentHub.specsFor(installed), launcher = { _, _, _ -> null }, preferredBin = { "claude" })
+        assertEquals("claude", hub.activeBin)
+        hub.syncInstalled(installed.filter { it.bin != "claude" })
+        assertEquals("agy", hub.activeBin)
+        hub.syncInstalled(installed)
+        assertEquals("claude", hub.activeBin)
+        hub.selectTab("codex")
+        hub.syncInstalled(installed)
+        assertEquals("codex", hub.activeBin)
+    }
+
     @Test fun assistantBindsOnlyToTheVisibleInstalledSessionAfterStartup() {
         val agents = dev.omalauncher.linux.AGENTS.filter { it.bin in setOf("agy", "codex") }
         val hub = AgentHub(initialSpecs = AgentHub.specsFor(emptyList()), launcher = { _, _, _ -> null })
@@ -583,6 +596,37 @@ class AgentHubTest {
             s.emit(listOf(LinkEvent.Done(cancelled = true)))
             assertEquals(listOf("A", "B"), s.prompts)
             assertEquals(listOf("C"), tab.queue.map { it.text })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun loginRetryReopensAgentWithoutDuplicatingTheQuestionOrDrainingTheQueue() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            val tab = hub.tab("agy")!!
+            hub.sendPrompt("A")
+            hub.sendPrompt("B")
+            val first = sessions.getValue("agy")
+            first.emit(listOf(LinkEvent.Done(error = "Please sign in")))
+            hub.retryFailedPrompt(tab)
+            val retry = sessions.getValue("agy")
+            assertTrue(first.closed)
+            assertEquals(listOf("A"), retry.prompts)
+            first.emit(listOf(LinkEvent.Done(error = "late failure")))
+            hub.retryFailedPrompt(tab)
+            assertEquals(listOf("A"), retry.prompts)
+            assertNull(tab.chat.state.error)
+            assertTrue(tab.queuePaused)
+            assertEquals(listOf("B"), tab.queue.map { it.text })
+            assertEquals(1, tab.chat.state.messages.count { it.text == "A" })
+            assertEquals(1, tab.transcript.count { it.who == "you" && it.text == "A" })
+            retry.emit(listOf(LinkEvent.Done(error = "Please sign in")))
+            hub.sendPrompt("A")
+            assertEquals(2, tab.chat.state.messages.count { it.text == "A" })
+            assertEquals(2, tab.transcript.count { it.who == "you" && it.text == "A" })
         } finally {
             dir.deleteRecursively()
         }

@@ -34,6 +34,7 @@ import dev.omalauncher.voice.homeVoiceRoute
 import dev.omalauncher.linux.AGENTS
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.AgentStore
+import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.AudioBridge
 import dev.omalauncher.linux.Bootstrap
 import dev.omalauncher.linux.EDIT_COMMAND
@@ -575,6 +576,11 @@ class Runtime(
 
     fun installLinux(agents: List<Agent>) = runLinux { bootstrap.install(agents) }
 
+    fun installAgent(agent: Agent) {
+        if (!linux || agent in agents.installed || agents.states[agent.bin] is JobState.Working) return
+        scope.launch { agents.install(agent) }
+    }
+
     fun retryLinux() = if (linuxStopped) startLinux() else runLinux { bootstrap.run() }
 
     fun cancelLinux() {
@@ -770,9 +776,10 @@ class Runtime(
         launcherUpdates.check(force = true)
     }
 
-    fun updateSystem() {
+    fun updateSystem(group: dev.omalauncher.linux.UpdateGroup, expected: dev.omalauncher.linux.PendingUpdates) {
+        if (!linux || bootstrap.updates.value is JobState.Working) return
         scope.launch {
-            updates.updateAll()
+            updates.update(group, expected)
             refreshApps()
         }
     }

@@ -70,12 +70,12 @@
     <string name="linux_agent_amp">来自 ampcode.com 的编程智能体</string>
     <string name="linux_agent_commandcode">来自 commandcode.ai 的编程智能体</string>
 
-    <string name="linux_welcome_title">把 omarchy 放上主屏幕</string>
-    <string name="linux_welcome_body">Omarchy 的主题和壁纸、你的 Android 应用，以及主屏幕小组件。Arch Linux 再带来终端应用和编程智能体，现在装或以后在设置里装都行。</string>
+    <string name="linux_welcome_title">你的新主屏幕</string>
+    <string name="linux_welcome_body">上滑并长按应用即可添加。主屏幕键仍会打开原来的启动器。Linux 和智能体可稍后安装。</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">同时安装 Arch Linux</string>
     <string name="linux_welcome_choice_detail">终端应用、智能体、pacman · 下载约 1 GB，占用 3 GB</string>
-    <string name="linux_welcome_start">开始</string>
+    <string name="linux_welcome_start">打开主屏幕</string>
     <string name="linux_welcome_start_linux">开始并安装 linux</string>
     <string name="linux_welcome_start_hint">现在下载这个主题的壁纸，并在后台下载 Omarchy 的其他主题（约 70 MB）。</string>
     <string name="linux_welcome_start_linux_hint">Linux 要下载约 1 GB（最好连 Wi-Fi），占用 3 GB 空间。它会在后台安装，大约 10 到 20 分钟；主屏幕马上就能用。</string>
@@ -167,7 +167,7 @@
     <string name="packages_install">安装</string>
 
     <string name="licenses_title">开源许可</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\n它包含以下开源软件。</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\n它包含以下开源软件。</string>
     <string name="licenses_website">网站</string>
     <string name="licenses_source">源代码</string>
     <string name="licenses_use_proot">运行可选的 Linux 系统</string>

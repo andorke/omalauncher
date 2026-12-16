@@ -267,7 +267,7 @@ private fun StoreIssue(
 }
 
 /** [Paste]'s host asks clients to name themselves. */
-internal fun userAgent() = "Omalauncher/${BuildConfig.VERSION_NAME} (Android; +https://play.google.com/store/apps/details?id=dev.omalauncher)"
+internal fun userAgent() = "GooseLauncher/${BuildConfig.VERSION_NAME} (Android)"
 
 private fun qrImage(
     context: Context,

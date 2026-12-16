@@ -35,8 +35,8 @@
     <string name="style_left_feed_status_none">chưa cài trình cung cấp bảng tin tương thích</string>
     <string name="style_left_feed_status_connecting">đang kết nối %1$s…</string>
     <string name="style_left_feed_status_connected">đã kết nối · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google chặn kết nối trực tiếp ở bản phát hành · hãy cài Pixel Bridge hoặc Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s đã từ chối kết nối lớp phủ</string>
+    <string name="style_left_feed_status_rejected_google">Bảng tin không khả dụng. Vuốt sang phải để mở ứng dụng Google.</string>
+    <string name="style_left_feed_status_rejected">Không thể kết nối với %1$s. Hãy tắt rồi bật lại bảng tin.</string>
     <string name="style_columns">cột</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">trang</string>
@@ -140,7 +140,7 @@
     <string name="style_keyboard_button">nút bàn phím</string>
     <string name="style_keyboard_button_hint">nút ⌨ ở góc terminal và ứng dụng Linux · khi ẩn, chạm vào dòng có con trỏ để mở bàn phím</string>
     <string name="style_terminal_opens_in">mở bằng</string>
-    <string name="style_terminal_built_in_hint">omaterminal: terminal riêng của Omalauncher, gõ bằng bàn phím điện thoại như mọi ứng dụng · áp dụng cho terminal mở từ giờ</string>
+    <string name="style_terminal_built_in_hint">omaterminal: terminal riêng của GooseLauncher, gõ bằng bàn phím điện thoại như mọi ứng dụng · áp dụng cho terminal mở từ giờ</string>
     <!-- %1$s is the terminal's font size in points, like "10.5"; %2$d how many characters fit across the phone in portrait. -->
     <plurals name="style_terminal_size">
         <item quantity="other">%1$s pt · %2$d cột khi dọc</item>
@@ -196,7 +196,7 @@
 
     <!-- Settings › coding agents (ui/AgentsScreen.kt). -->
     <string name="agents_title">tác nhân lập trình</string>
-    <string name="agents_intro">Được cài đặt theo cách của Omarchy, phần lớn bằng mise. Đăng nhập mở trong trình duyệt; dán khóa bằng bảng nhớ tạm của bàn phím.</string>
+    <string name="agents_intro">Cài đặt tác nhân, mở và đăng nhập. Chọn tên tác nhân trên màn hình chính.</string>
     <string name="agents_open">mở</string>
     <string name="agents_remove">gỡ</string>
     <string name="agents_still_running">%1$s vẫn đang chạy: đóng nó rồi gỡ lại</string>

@@ -86,6 +86,26 @@ class OverlayClientStateTest {
     }
 
     @Test
+    fun onlyACompletedSwipeAfterGoogleRejectionOpensGoogle() {
+        val rejected = OverlayStateSnapshot(OverlayStatus.RejectedByProvider(google))
+        assertTrue(rejected.opensGoogle(0.7f))
+        assertFalse(rejected.opensGoogle(0.1f))
+        assertFalse(rejected.opensGoogle(0f))
+        assertFalse(OverlayStateSnapshot(OverlayStatus.RejectedByProvider(bridge)).opensGoogle(1f))
+        assertFalse(OverlayStateSnapshot(OverlayStatus.Connected(google)).opensGoogle(1f))
+        assertFalse(OverlayStateSnapshot().opensGoogle(1f))
+    }
+
+    @Test
+    fun timeoutDoesNotBlockALateSuccessfulConnection() {
+        val connecting = reduceOverlayState(OverlayStateSnapshot(), OverlayEvent.BindStarted(bridge))
+        val failed = reduceOverlayState(connecting, OverlayEvent.BindFailed(bridge))
+        assertFalse(failed.canScroll)
+        val connected = reduceOverlayState(failed, OverlayEvent.ServiceStatusChanged(OVERLAY_STATUS_ATTACHED))
+        assertTrue(connected.canScroll)
+    }
+
+    @Test
     fun scrollEventsAreIgnoredWhenDisconnected() {
         val initial = reduceOverlayState(OverlayStateSnapshot(), OverlayEvent.NoProviderFound)
         val after = reduceOverlayState(initial, OverlayEvent.LocalScrollMoved(0.5f))

@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.File
 
 private const val TAG = "updates"
@@ -34,8 +35,34 @@ data class PendingUpdates(
     val tools: List<ToolUpdate>,
     val checkedAt: Long,
     @StringRes val error: Int? = null,
+    val toolsFailed: Boolean = false,
 ) {
     val count get() = packages.size + tools.size
+
+    fun confirms(group: UpdateGroup, before: PendingUpdates): Boolean {
+        if (error != null) return false
+        return when (group) {
+            UpdateGroup.Linux -> {
+                val previous = before.packages.mapTo(HashSet()) { it.substringBefore(" → ") }
+                packages.none { it.substringBefore(" → ") in previous }
+            }
+            UpdateGroup.Tools -> !toolsFailed && tools.none { remaining ->
+                before.tools.any { it.name == remaining.name && it.current == remaining.current }
+            }
+        }
+    }
+
+    fun canApply(group: UpdateGroup, now: Long) =
+        error == null && now - checkedAt in 0 until CHECK_INTERVAL_MS &&
+            when (group) {
+                UpdateGroup.Linux -> packages.isNotEmpty()
+                UpdateGroup.Tools -> tools.isNotEmpty() && !toolsFailed
+            }
+}
+
+enum class UpdateGroup {
+    Linux,
+    Tools,
 }
 
 /** Updating is one job the user starts, never automatic: Arch upgrades are big and now and then need attention. */
@@ -63,6 +90,7 @@ class SystemUpdates(
                 tools =
                     data.optJSONArray("tools")?.mapObjects { ToolUpdate(it.getString("name"), it.getString("current"), it.getString("latest")) }.orEmpty(),
                 checkedAt = data.optLong("checkedAt"),
+                error = R.string.goose_check_failed,
             )
     }
 
@@ -78,13 +106,21 @@ class SystemUpdates(
     suspend fun check(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (checking || job is JobState.Working) return
-        if (!force && (now - (pending?.checkedAt ?: 0L) < CHECK_INTERVAL_MS || now - lastAttempt < RETRY_MS)) return
-        lastAttempt = now
+        val good = pending?.let { it.error == null && !it.toolsFailed && now - it.checkedAt in 0 until CHECK_INTERVAL_MS }
+        if (!force && (good == true || now - lastAttempt in 0 until RETRY_MS)) return
+        val result = refresh()
+        val previous = job as? JobState.Failed ?: return
+        if (previous.log.isEmpty() && result.error == null && !result.toolsFailed && result.count == 0) job = JobState.Idle
+    }
+
+    private suspend fun refresh(): PendingUpdates {
+        lastAttempt = System.currentTimeMillis()
         checking = true
         try {
             val result = withContext(Dispatchers.IO) { runCheck() }
             pending = result
-            if (result.error == null) withContext(Dispatchers.IO) { save(result) }
+            if (result.error == null && !result.toolsFailed) withContext(Dispatchers.IO) { save(result) }
+            return result
         } finally {
             checking = false
         }
@@ -95,9 +131,9 @@ class SystemUpdates(
         val code = runCatching { proot.run(CHECK_SCRIPT) { out.appendLine(it) } }.getOrElse { -1 }
         val text = out.toString()
         val now = System.currentTimeMillis()
-        if (code != 0 || "#pacman-error" in text) {
-            Log.w(TAG, "check failed ($code): ${text.takeLast(300)}")
-            return PendingUpdates(pending?.packages.orEmpty(), pending?.tools.orEmpty(), pending?.checkedAt ?: 0L, error = R.string.linux_updates_unreachable)
+        if (code != 0 || "#pacman-error" in text || "#pacman\n" !in text || "#mise\n" !in text) {
+            Log.w(TAG, "check failed ($code)")
+            return PendingUpdates(pending?.packages.orEmpty(), pending?.tools.orEmpty(), pending?.checkedAt ?: 0L, error = R.string.goose_check_failed)
         }
         val packages =
             text
@@ -107,18 +143,8 @@ class SystemUpdates(
                 .map { it.trim() }
                 .filter { it.contains(" -> ") }
                 .map { it.replace(" -> ", " → ") }
-        return PendingUpdates(packages, parseMise(text.substringAfter("#mise\n", "")), now)
-    }
-
-    /** `mise outdated --json`: `{tool: {current, latest, ...}}`, named after the agent it is. */
-    private fun parseMise(json: String): List<ToolUpdate> {
-        val root = runCatching { JSONObject(json.trim().ifEmpty { "{}" }) }.getOrElse { return emptyList() }
-        return root.keys().asSequence().mapNotNull { key ->
-            val o = root.optJSONObject(key) ?: return@mapNotNull null
-            val latest = o.optString("latest").ifEmpty { return@mapNotNull null }
-            val name = AGENTS.firstOrNull { it.pkg == key || it.pkg == o.optString("name") }?.name ?: key
-            ToolUpdate(name, o.optString("current").ifEmpty { "?" }, latest)
-        }.toList()
+        val tools = parseMise(text.substringAfter("#mise\n", ""))
+        return PendingUpdates(packages, tools ?: pending?.tools.orEmpty(), now, toolsFailed = tools == null)
     }
 
     private fun save(p: PendingUpdates) {
@@ -130,14 +156,29 @@ class SystemUpdates(
         runCatching { Versioned.writeFile(file, VERSION, data) }
     }
 
-    suspend fun updateAll(): Boolean {
-        if (job is JobState.Working) return false
-        // mise's too, as agents install and remove with it: mise's first, as agent jobs never take pacman's.
+    suspend fun update(group: UpdateGroup, expected: PendingUpdates): Boolean {
+        if (job is JobState.Working || checking || pending != expected || !expected.canApply(group, System.currentTimeMillis())) return false
+        if (agents.lock.isLocked || pacman.lock.isLocked) return false
         job = JobState.Working(R.string.linux_job_waiting, emptyList())
-        val (ok, _) = agents.lock.withLock { proot.trackedJob(R.string.linux_job_updating, UPDATE_SCRIPT, pacman.lock) { job = it } }
-        withContext(Dispatchers.IO) { agents.load() }
-        check(force = true)
-        return ok
+        val script = when (group) {
+            UpdateGroup.Linux -> LINUX_SCRIPT
+            UpdateGroup.Tools -> agents.installed.filter { it.own == null }.fold(TOOLS_SCRIPT) { script, agent ->
+                val command = "timeout 30 ${shellQuote(agent.bin)} --version"
+                "$script && { $command || { echo ${shellQuote("${agent.bin} --version ✗")}; exit 1; }; }"
+            }
+        }
+        try {
+            val (ok, tail) = agents.lock.withLock {
+                proot.trackedJob(R.string.linux_job_updating, script, pacman.lock) { if (it is JobState.Working) job = it }
+            }
+            withContext(Dispatchers.IO) { agents.load() }
+            val result = refresh()
+            val confirmed = ok && result.confirms(group, expected)
+            job = if (confirmed) JobState.Idle else JobState.Failed(if (ok) emptyList() else tail.toList())
+            return confirmed
+        } finally {
+            if (job is JobState.Working) job = JobState.Failed(emptyList())
+        }
     }
 
     internal companion object {
@@ -157,24 +198,53 @@ class SystemUpdates(
             ln -sfn /var/lib/pacman/local "${'$'}t/local"
             pgrep -x pacman >/dev/null || rm -f "${'$'}t/db.lck"
             if pacman -Sy --dbpath "${'$'}t" --logfile /dev/null >/dev/null 2>&1; then
-              echo '#pacman'
-              pacman -Qu --dbpath "${'$'}t" 2>/dev/null
+              if list=${'$'}(pacman -Qu --dbpath "${'$'}t" 2>&1); then
+                echo '#pacman'
+                printf '%s\n' "${'$'}list"
+              elif [ "${'$'}?" = 1 ] && [ -z "${'$'}list" ]; then
+                echo '#pacman'
+              else
+                echo '#pacman-error'
+              fi
             else
               echo '#pacman-error'
             fi
             echo '#mise'
-            if command -v mise >/dev/null; then mise outdated --json 2>/dev/null; fi
+            if command -v mise >/dev/null; then
+              if report=${'$'}(mise outdated --json 2>/dev/null); then
+                printf '%s\n' "${'$'}report"
+              else
+                echo '#mise-error'
+              fi
+            elif [ -d ~/.local/share/mise/installs ]; then
+              echo '#mise-error'
+            else
+              echo '{}'
+            fi
             true
             """.trimIndent()
 
-        /**
-         * Databases refreshed (-Syy) even if pacman thinks they're current: mirrors lag each other. The old
-         * versions go even when one tool fails to upgrade, or every updated agent stays installed twice
-         * (1.1 GB); the tool that failed keeps its old version, since its config still selects it.
-         */
-        val UPDATE_SCRIPT =
-            "pacman -Syyu --noconfirm && $CLEAN_PACMAN_CACHE && " +
-                "if command -v mise >/dev/null; then $MISE_SELF_UPDATE && $MISE_NODE_FOR_AGENTS && mise upgrade; " +
-                "ok=\$?; $MISE_PRUNE; $MISE_CLEANUP; [ \$ok -eq 0 ]; fi && $OWN_UPDATES"
+        const val LINUX_SCRIPT = "pacman -Syu --noconfirm && /bin/sh -c true && pacman -Q pacman bash && pacman -Dk"
+        const val TOOLS_SCRIPT = "mise upgrade --no-prune && mise --version && mise ls --current"
     }
+}
+
+/** `mise outdated --json`: `{tool: {current, latest, ...}}`, named after the agent it is. */
+internal fun parseMise(json: String): List<ToolUpdate>? {
+    val root = runCatching {
+        val raw = json.trim()
+        if (!raw.startsWith('{') || !raw.endsWith('}')) return null
+        val tokens = JSONTokener(raw)
+        val result = tokens.nextValue() as? JSONObject ?: return null
+        if (tokens.nextClean() != '\u0000') return null
+        result
+    }.getOrNull() ?: return null
+    return root.keys().asSequence().toList().map { key ->
+        if (key.isBlank()) return null
+        val o = root.optJSONObject(key) ?: return null
+        val latest = (o.opt("latest") as? String)?.takeIf { it.isNotBlank() } ?: return null
+        val alias = o.optString("name").takeIf { it.isNotBlank() }
+        val name = AGENTS.firstOrNull { it.pkg == key || it.pkg == alias }?.name ?: key
+        ToolUpdate(name, o.optString("current").ifEmpty { "?" }, latest)
+    }.toList()
 }

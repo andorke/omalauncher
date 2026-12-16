@@ -78,14 +78,14 @@
     <string name="linux_updates_unreachable">couldn\'t reach the mirrors</string>
 
     <!-- One line under each coding agent's name in the agent lists. -->
-    <string name="linux_agent_claude">Anthropic\'s coding agent</string>
+    <string name="linux_agent_claude">Anthropic · sign in with Claude</string>
     <string name="linux_agent_opencode">Open source agent, any model provider</string>
-    <string name="linux_agent_codex">OpenAI\'s coding agent</string>
+    <string name="linux_agent_codex">OpenAI · sign in with ChatGPT</string>
     <string name="linux_agent_grok">xAI\'s coding agent</string>
     <string name="linux_agent_copilot">GitHub\'s coding agent</string>
     <string name="linux_agent_crush">Charm\'s agent for the terminal</string>
     <string name="linux_agent_cursor">Cursor\'s agent for the terminal</string>
-    <string name="linux_agent_antigravity">Google\'s Gemini coding agent</string>
+    <string name="linux_agent_antigravity">Google · agy CLI</string>
     <string name="linux_agent_pi">Minimal, extensible coding agent</string>
     <string name="linux_agent_hermes">Nous Research\'s agent, about 2.5 GB</string>
     <string name="linux_agent_omp">Pi with tools and plugins built in</string>
@@ -101,13 +101,13 @@
     <string name="linux_agent_commandcode">Coding agent from commandcode.ai</string>
 
     <!-- The first-run screen. -->
-    <string name="linux_welcome_title">omarchy on your home screen</string>
-    <string name="linux_welcome_body">Omarchy\'s themes and wallpapers, your Android apps, and home-screen widgets. Arch Linux adds terminal apps and coding agents, now or later in settings.</string>
+    <string name="linux_welcome_title">Your new home screen</string>
+    <string name="linux_welcome_body">Swipe up and hold an app to add it. Home keeps your old launcher. Linux and agents are optional.</string>
     <!-- A section heading, shown in capitals. -->
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">also set up Arch Linux</string>
     <string name="linux_welcome_choice_detail">terminal apps, agents, pacman · ~1 GB download, 3 GB space</string>
-    <string name="linux_welcome_start">start</string>
+    <string name="linux_welcome_start">Open home screen</string>
     <string name="linux_welcome_start_linux">start and set up linux</string>
     <string name="linux_welcome_start_hint">Downloads the theme\'s wallpaper now and Omarchy\'s other themes (about 70 MB) in the background.</string>
     <string name="linux_welcome_start_linux_hint">Linux downloads about 1 GB, so Wi-Fi is best, and takes 3 GB of space. It installs in the background in 10 to 20 minutes; the home screen is ready right away.</string>
@@ -222,7 +222,7 @@
     <!-- Settings › licenses. -->
     <string name="licenses_title">licenses</string>
     <!-- %1$s: the app's version. -->
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\nIt includes the open source software below.</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\nIt includes the open source software below.</string>
     <string name="licenses_website">website</string>
     <string name="licenses_source">source code</string>
     <!-- What each open source component does in the app, after its license. -->

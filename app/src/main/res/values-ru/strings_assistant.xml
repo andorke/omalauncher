@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">назначен ассистентом ОС</string>
     <string name="digital_assistant_subtitle_inactive">не назначен ассистентом ОС</string>
     <string name="digital_assistant_role_section">системная роль</string>
-    <string name="digital_assistant_role_active">Omalauncher выбран цифровым ассистентом по умолчанию</string>
-    <string name="digital_assistant_role_inactive">выбери Omalauncher в настройках ассистента Android, чтобы вызывать Петра поверх любых приложений</string>
+    <string name="digital_assistant_role_active">GooseLauncher выбран цифровым ассистентом по умолчанию</string>
+    <string name="digital_assistant_role_inactive">выбери GooseLauncher в настройках ассистента Android, чтобы вызывать Петра поверх любых приложений</string>
     <string name="digital_assistant_open_role_settings">настройки ассистента</string>
     <string name="digital_assistant_behavior_section">поведение</string>
     <string name="digital_assistant_always_on">оставаться на экране (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">слушаю</string>
     <string name="digital_assistant_working">работаю</string>
     <string name="digital_assistant_ready">готово</string>
-    <string name="digital_assistant_no_agent">настрой голосового агента в Omalauncher для ответов</string>
+    <string name="digital_assistant_no_agent">настрой голосового агента в GooseLauncher для ответов</string>
     <string name="digital_assistant_open_agents">открыть агентов</string>
     <string name="digital_assistant_timeout">%1$s не ответил вовремя. Отправьте вопрос ещё раз.</string>
     <string name="digital_assistant_mic_denied">микрофон выключен — напиши запрос ниже</string>

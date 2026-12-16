@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Mantén pulsada una app, añádela al inicio y arrástrala aquí.</string>
+    <string name="goose_bad_signature">Firma de Linux no válida. Descarga de nuevo.</string>
+    <string name="goose_proxy">Proxy HTTP (opcional)</string>
+    <string name="goose_proxy_error">Revisa host:puerto y HTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">Error de comprobación. Los datos pueden estar desactualizados.</string>
+    <string name="goose_mise_failed">mise · Error de comprobación. Los datos pueden estar desactualizados.</string>
+    <string name="goose_deck_tip">Mantén pulsada una app y añádela al inicio. Arrástrala sobre otra para crear una carpeta, abajo al dock o al borde derecho para cambiar de página.</string>
+    <string name="goose_agent_offer">Para hablar con Goose, instala Linux y elige un agente. Algunos requieren iniciar sesión.</string>
+    <string name="goose_shizuku_add">Opcional. Instala Shizuku, inícialo y vuelve.</string>
+    <string name="goose_shizuku_start">Servicio detenido. Abre Shizuku y sigue la guía.</string>
+    <string name="goose_shizuku_grant">Servicio activo. Autoriza GooseLauncher en Shizuku.</string>
+    <string name="goose_shizuku_guide">Guía</string>
+    <string name="goose_shizuku_old">Actualiza Shizuku.</string>
+    <string name="goose_tools">Agentes y herramientas · mise</string>
+    <string name="goose_permissions">Shizuku, micrófono, archivos y más</string>
+    <string name="goose_connection">Revisa la red o el proxy y reintenta. Ya puedes usar Inicio.</string>
+    <string name="goose_proxy_help">Sin proxy o con VPN, deja esto en blanco. Para Linux, usa el servidor y el puerto de tu proxy sin contraseña.</string>
+    <string name="goose_set_default">Usar por defecto</string>
+    <string name="goose_signin_hint">Pulsa «abrir» para iniciar sesión. Luego vuelve al chat.</string>
+    <string name="goose_login_needed">Inicia sesión en el agente e inténtalo de nuevo.</string>
+    <string name="goose_manual_proxy">Hay un proxy en proxy.json. Desactívalo allí antes de añadir una dirección aquí.</string>
+    <string name="goose_no_network">Sin conexión</string>
+</resources>

@@ -270,6 +270,7 @@ class GooseClayMachineTest {
     @Test
     fun threeDimensionalTileUsesClayWithoutLegacyFallbackAndFallsBackTo2dOnlyWhenFailedOrMini() {
         assertFalse(shouldDraw2dFallbackIn3dMode(mini = false, clayVideoFailed = false))
+        assertTrue(shouldDraw2dFallbackIn3dMode(mini = false, clayVideoFailed = false, clayFrameReady = false))
         assertTrue(shouldDraw2dFallbackIn3dMode(mini = false, clayVideoFailed = true))
         assertTrue(shouldDraw2dFallbackIn3dMode(mini = true, clayVideoFailed = false))
         assertTrue(shouldDraw2dFallbackIn3dMode(mini = true, clayVideoFailed = true))

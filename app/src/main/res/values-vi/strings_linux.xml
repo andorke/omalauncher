@@ -79,12 +79,12 @@
     <string name="linux_agent_commandcode">Tác nhân lập trình từ commandcode.ai</string>
 
     <!-- The first-run screen. -->
-    <string name="linux_welcome_title">omarchy trên màn hình chính</string>
-    <string name="linux_welcome_body">Chủ đề và hình nền của Omarchy, ứng dụng Android của bạn và tiện ích trên màn hình chính. Arch Linux bổ sung ứng dụng terminal và tác nhân lập trình, ngay bây giờ hoặc sau này trong cài đặt.</string>
+    <string name="linux_welcome_title">Màn hình chính mới</string>
+    <string name="linux_welcome_body">Vuốt lên và giữ ứng dụng để thêm. Nút Trang chính vẫn mở trình khởi chạy cũ. Linux và tác nhân là tùy chọn.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">cài đặt cả Arch Linux</string>
     <string name="linux_welcome_choice_detail">ứng dụng terminal, tác nhân, pacman · tải ~1 GB, chiếm 3 GB</string>
-    <string name="linux_welcome_start">bắt đầu</string>
+    <string name="linux_welcome_start">Mở màn hình chính</string>
     <string name="linux_welcome_start_linux">bắt đầu và cài đặt linux</string>
     <string name="linux_welcome_start_hint">Tải xuống hình nền của chủ đề ngay bây giờ và các chủ đề khác của Omarchy (khoảng 70 MB) trong nền.</string>
     <string name="linux_welcome_start_linux_hint">Linux tải xuống khoảng 1 GB, nên dùng Wi-Fi, và chiếm 3 GB dung lượng. Quá trình cài đặt chạy trong nền khoảng 10 đến 20 phút; màn hình chính dùng được ngay.</string>
@@ -181,7 +181,7 @@
 
     <!-- Settings › licenses. -->
     <string name="licenses_title">giấy phép</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\nỨng dụng có sử dụng phần mềm mã nguồn mở dưới đây.</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\nỨng dụng có sử dụng phần mềm mã nguồn mở dưới đây.</string>
     <string name="licenses_website">trang web</string>
     <string name="licenses_source">mã nguồn</string>
     <string name="licenses_use_proot">chạy hệ thống Linux không bắt buộc</string>

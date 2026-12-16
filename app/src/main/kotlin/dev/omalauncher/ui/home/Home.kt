@@ -262,7 +262,9 @@ fun HomeScreen(
         )
     var deckMode by remember { mutableStateOf(AgentDeckMode.fromId(LauncherStyle.agentDeckMode)) }
     LaunchedEffect(LauncherStyle.agentDeckMode) { deckMode = AgentDeckMode.fromId(LauncherStyle.agentDeckMode) }
-    LaunchedEffect(runtime.agents.installed) { runtime.agentHub.syncInstalled(runtime.agents.installed) }
+    LaunchedEffect(runtime.agents.installed, runtime.agents.default?.bin) {
+        runtime.agentHub.syncInstalled(runtime.agents.installed)
+    }
     LaunchedEffect(deckActive, state.homeCovered) { runtime.glance.setVisible(deckActive && !state.homeCovered) }
     BackHandler(enabled = deckActive && deckMode == AgentDeckMode.Full) {
         if (state.drawerShown) state.close() else deckMode = AgentDeckMode.Split
@@ -544,7 +546,7 @@ fun HomeScreen(
                         glance = runtime.glance,
                         mode = deckMode,
                         onModeChange = { deckMode = it },
-                        onOpenAgents = { state.show(if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux) },
+                        onOpenAgents = { state.show(if (runtime.bootstrap.isInstalled && !runtime.linuxStopped) SettingsPage.Agents else SettingsPage.Linux) },
                         onOpenApps = { state.open() },
                         onSwipeDownShade = {
                             if (runtime.swipeDownTarget() is SwipeDownTarget.Notifications) {

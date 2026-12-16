@@ -57,6 +57,11 @@ data class OverlayStateSnapshot(
     val canScroll: Boolean
         get() = status is OverlayStatus.Connected
 
+    val googleFallback: Boolean
+        get() = status is OverlayStatus.RejectedByProvider && isGoogleAppProvider(status.provider.packageName)
+
+    fun opensGoogle(distance: Float) = googleFallback && distance >= 0.4f
+
     val active: Boolean
         get() = open || progress > 0.01f
 }
@@ -209,6 +214,12 @@ class OverlayClient(
     private var destroyed = false
     private var unregisterPackages: (() -> Unit)? = null
 
+    private val connectTimeout = Runnable {
+        val pending = snapshot.status as? OverlayStatus.Connecting ?: return@Runnable
+        if (!destroyed) dispatch(OverlayEvent.BindFailed(pending.provider))
+    }
+    private var googleSwipe = false
+
     private val callback =
         object : ILauncherOverlayCallback.Stub() {
             override fun overlayScrollChanged(progress: Float) {
@@ -341,6 +352,7 @@ class OverlayClient(
     }
 
     fun startScroll() {
+        googleSwipe = snapshot.googleFallback
         if (destroyed || !snapshot.canScroll) return
         dispatch(OverlayEvent.LocalScrollStarted)
         safeRemoteCall("startScroll") { it.startScroll() }
@@ -353,7 +365,15 @@ class OverlayClient(
         safeRemoteCall("onScroll") { it.onScroll(clamped) }
     }
 
-    fun endScroll() {
+    fun endScroll(distance: Float) {
+        if (!destroyed && googleSwipe && snapshot.opensGoogle(distance)) {
+            googleSwipe = false
+            val intent = activity.packageManager.getLaunchIntentForPackage(GOOGLE_APP_PACKAGE)
+            if (intent == null || runCatching { activity.startActivity(intent) }.isFailure) {
+                dispatch(OverlayEvent.NoProviderFound)
+            }
+            return
+        }
         if (destroyed || !snapshot.canScroll) return
         dispatch(OverlayEvent.LocalScrollEnded)
         safeRemoteCall("endScroll") { it.endScroll() }
@@ -494,6 +514,11 @@ class OverlayClient(
 
     private fun dispatch(event: OverlayEvent) {
         val next = reduceOverlayState(snapshot, event)
+        if (next.status != snapshot.status || event is OverlayEvent.BindStarted) {
+            mainHandler.removeCallbacks(connectTimeout)
+            if (next.status is OverlayStatus.Connecting) mainHandler.postDelayed(connectTimeout, 8_000L)
+            googleSwipe = false
+        }
         if (next == snapshot && diagnostics.status == next.status) return
         snapshot = next
         diagnostics.status = next.status

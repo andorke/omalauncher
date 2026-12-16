@@ -7,6 +7,14 @@ import org.junit.Test
 
 class LoginNoticeTest {
     @Test
+    fun agentLoginAndConnectionErrorsStaySeparate() {
+        assertTrue(VoiceSession.needsLogin("Authentication required"))
+        assertTrue(VoiceSession.needsLogin("Not logged in - Please run /login"))
+        assertTrue(VoiceSession.needsLogin("Sign in with ChatGPT"))
+        assertFalse(VoiceSession.needsLogin("Network is unreachable"))
+    }
+
+    @Test
     fun hermesWithoutAProviderOffersToLogIn() {
         val said = "⚠️ Hermes is not connected to any AI provider yet. Run `hermes model` to pick one.\n\nThen ask again."
         val notice = VoiceSession.failure("admitted_turn_failed", said)

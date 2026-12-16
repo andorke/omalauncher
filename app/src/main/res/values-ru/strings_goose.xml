@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Зажми приложение, добавь на стол и перетащи сюда.</string>
+    <string name="goose_bad_signature">Подпись образа Linux не прошла проверку. Скачай его заново.</string>
+    <string name="goose_proxy">HTTP-прокси (необязательно)</string>
+    <string name="goose_proxy_error">Проверь адрес, порт и поддержку HTTPS CONNECT.</string>
+    <string name="goose_endpoint">адрес:порт</string>
+    <string name="goose_check_failed">Проверка не удалась. Список мог устареть.</string>
+    <string name="goose_mise_failed">mise · Проверка не удалась. Список мог устареть.</string>
+    <string name="goose_deck_tip">Свайп вверх → удерживай значок → «На экран». Перетащи значок на другой, чтобы создать папку. Для нового стола задержи у правого края.</string>
+    <string name="goose_agent_offer">Для чата с Петром нужны Linux и агент.</string>
+    <string name="goose_shizuku_add">Для команд Android. Установи Shizuku, запусти службу и вернись сюда.</string>
+    <string name="goose_shizuku_start">Служба отключена. Запусти её в Shizuku. После перезагрузки может понадобиться повторный запуск.</string>
+    <string name="goose_shizuku_grant">Служба запущена. Разреши доступ GooseLauncher.</string>
+    <string name="goose_shizuku_guide">Как запустить</string>
+    <string name="goose_shizuku_old">Сначала обнови Shizuku.</string>
+    <string name="goose_tools">Агенты и инструменты</string>
+    <string name="goose_permissions">Shizuku, микрофон, файлы и другие доступы</string>
+    <string name="goose_connection">Проверь интернет или прокси и нажми «Попробовать снова». Рабочим столом уже можно пользоваться.</string>
+    <string name="goose_proxy_help">Нет прокси или уже включён VPN? Нажми «Отмена». Для Linux подходит HTTP-прокси с CONNECT без пароля. Адрес и порт выдаёт владелец сервера.</string>
+    <string name="goose_set_default">Сделать основным</string>
+    <string name="goose_signin_hint">Для входа нажми «Открыть». После входа вернись в чат.</string>
+    <string name="goose_login_needed">Войди в аккаунт агента и повтори запрос.</string>
+    <string name="goose_manual_proxy">Прокси задан в proxy.json. Чтобы ввести адрес здесь, сначала отключи прокси в этом файле.</string>
+    <string name="goose_no_network">Нет сети</string>
+</resources>

@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">tidak ada penyedia feed kompatibel yang terpasang</string>
     <string name="style_left_feed_status_connecting">menghubungkan ke %1$s…</string>
     <string name="style_left_feed_status_connected">terhubung · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google memblokir koneksi langsung di build rilis · pasang Pixel Bridge atau Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s menolak koneksi overlay</string>
+    <string name="style_left_feed_status_rejected_google">Feed tidak tersedia. Geser ke kanan untuk membuka aplikasi Google.</string>
+    <string name="style_left_feed_status_rejected">Tidak dapat terhubung ke %1$s. Nonaktifkan lalu aktifkan kembali feed.</string>
     <string name="style_columns">kolom</string>
     <string name="style_pages">halaman</string>
     <string name="style_pages_one">satu</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">tombol keyboard</string>
     <string name="style_keyboard_button_hint">⌨ di sudut terminal dan aplikasi Linux · tanpanya, ketuk baris kursor untuk membuka keyboard</string>
     <string name="style_terminal_opens_in">dibuka di</string>
-    <string name="style_terminal_built_in_hint">omaterminal: terminal milik Omalauncher, dengan keyboard ponsel seperti di aplikasi lain · untuk terminal yang dibuka mulai sekarang</string>
+    <string name="style_terminal_built_in_hint">omaterminal: terminal milik GooseLauncher, dengan keyboard ponsel seperti di aplikasi lain · untuk terminal yang dibuka mulai sekarang</string>
     <plurals name="style_terminal_size">
         <item quantity="other">%1$s pt · %2$d kolom saat potret</item>
     </plurals>
@@ -159,7 +159,7 @@
     <string name="gestures_strip_until_fixed">bilah aplikasi memakai bawaan sampai diperbaiki: %1$s</string>
 
     <string name="agents_title">agen coding</string>
-    <string name="agents_intro">Diinstal seperti di Omarchy, sebagian besar dengan mise. Login terbuka di browser; tempel kunci API lewat papan klip keyboard.</string>
+    <string name="agents_intro">Instal dan buka agen, lalu masuk. Pilih nama agen di layar utama.</string>
     <string name="agents_open">buka</string>
     <string name="agents_remove">hapus</string>
     <string name="agents_still_running">%1$s masih berjalan: tutup dulu, lalu hapus lagi</string>

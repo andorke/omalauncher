@@ -44,6 +44,17 @@ class SystemUpdatesTest {
         pgrep.writeText("#!/bin/sh\nexit 0\n")
         assertEquals("#pacman-error\n#mise\n", check().substringBefore("{"))
         assertTrue("a held lock went", File(t, "db.lck").exists())
+        File(t, "db.lck").delete()
+        val pacman = File(bin, "pacman")
+        pacman.writeText("#!/bin/sh\nif [ \"$1\" = -Qu ]; then echo 'error: invalid database' >&2; exit 1; fi\n")
+        assertTrue(check().contains("#pacman-error"))
+        pacman.writeText("#!/bin/sh\nif [ \"$1\" = -Qu ]; then exit 1; fi\n")
+        assertTrue(check().startsWith("#pacman\n#mise\n"))
+        File(bin, "mise").apply {
+            writeText("#!/bin/sh\necho '{}'\nexit 1\n")
+            setExecutable(true)
+        }
+        assertEquals("#pacman\n#mise\n#mise-error\n", check())
         dir.deleteRecursively()
     }
 }

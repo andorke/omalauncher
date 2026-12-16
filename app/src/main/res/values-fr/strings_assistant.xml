@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">actif comme assistant système</string>
     <string name="digital_assistant_subtitle_inactive">non défini comme assistant système</string>
     <string name="digital_assistant_role_section">rôle système</string>
-    <string name="digital_assistant_role_active">Omalauncher est ton assistant numérique par défaut</string>
-    <string name="digital_assistant_role_inactive">choisis Omalauncher dans les réglages d\'assistant Android pour appeler Petr sur n\'importe quelle app</string>
+    <string name="digital_assistant_role_active">GooseLauncher est ton assistant numérique par défaut</string>
+    <string name="digital_assistant_role_inactive">choisis GooseLauncher dans les réglages d\'assistant Android pour appeler Petr sur n\'importe quelle app</string>
     <string name="digital_assistant_open_role_settings">ouvrir les réglages d\'assistant</string>
     <string name="digital_assistant_behavior_section">comportement</string>
     <string name="digital_assistant_always_on">rester à l\'écran (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">écoute</string>
     <string name="digital_assistant_working">en cours</string>
     <string name="digital_assistant_ready">prêt</string>
-    <string name="digital_assistant_no_agent">configure un agent vocal dans Omalauncher</string>
+    <string name="digital_assistant_no_agent">configure un agent vocal dans GooseLauncher</string>
     <string name="digital_assistant_open_agents">ouvrir les agents</string>
     <string name="digital_assistant_timeout">%1$s n’a pas répondu à temps. Renvoyez votre question.</string>
     <string name="digital_assistant_mic_denied">micro coupé — écris ta demande ci-dessous</string>

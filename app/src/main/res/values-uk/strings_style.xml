@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">сумісний провайдер стрічки не встановлено</string>
     <string name="style_left_feed_status_connecting">підключення до %1$s…</string>
     <string name="style_left_feed_status_connected">підключено · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google блокує пряме підключення в release-збірці · встановіть Pixel Bridge або Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s відхилив підключення стрічки</string>
+    <string name="style_left_feed_status_rejected_google">Стрічка недоступна. Проведи праворуч, щоб відкрити застосунок Google.</string>
+    <string name="style_left_feed_status_rejected">Не вдалося підключитися до %1$s. Вимкни стрічку та ввімкни знову.</string>
     <string name="style_columns">стовпці</string>
     <string name="style_pages">сторінки</string>
     <string name="style_pages_one">одна</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">кнопка клавіатури</string>
     <string name="style_keyboard_button_hint">⌨ у кутку терміналів і застосунків Linux · без неї клавіатуру відкриває дотик до рядка з курсором</string>
     <string name="style_terminal_opens_in">відкривати в</string>
-    <string name="style_terminal_built_in_hint">omaterminal: власний термінал Omalauncher, з клавіатурою телефона, як у будь-якому застосунку · для терміналів, відкритих відтепер</string>
+    <string name="style_terminal_built_in_hint">omaterminal: власний термінал GooseLauncher, з клавіатурою телефона, як у будь-якому застосунку · для терміналів, відкритих відтепер</string>
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s пт · %2$d стовпець у книжковій орієнтації</item>
         <item quantity="few">%1$s пт · %2$d стовпці у книжковій орієнтації</item>
@@ -165,7 +165,7 @@
     <string name="gestures_strip_until_fixed">панель додатків буде стандартною, доки помилку не виправлено: %1$s</string>
 
     <string name="agents_title">ШІ-агенти</string>
-    <string name="agents_intro">Встановлюються як в Omarchy, більшість через mise. Вхід відкривається в браузері; ключі вставляйте з буфера обміну клавіатури.</string>
+    <string name="agents_intro">Встанови агента, відкрий його та увійди в обліковий запис. На головному екрані вибери агента за іменем.</string>
     <string name="agents_open">відкрити</string>
     <string name="agents_remove">видалити</string>
     <string name="agents_still_running">%1$s ще працює: закрийте його і спробуйте видалити знову</string>

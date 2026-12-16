@@ -28,9 +28,9 @@
 
     <string name="linux_log_retrying">%1$s; повторная попытка (%2$d из %3$d)</string>
     <string name="linux_log_step_failed">%1$s — сбой: %2$s; повторите в настройках</string>
-    <string name="linux_log_agent_failed">не удалось установить %1$s; попробуйте ещё раз в разделе настройки › ИИ-агенты</string>
+    <string name="linux_log_agent_failed">Не удалось установить %1$s. Повтори установку в разделе «ИИ-агенты».</string>
 
-    <string name="linux_error_no_space">недостаточно места: Linux нужно %1$s свободного места, а на телефоне %2$s; освободите место и попробуйте снова</string>
+    <string name="linux_error_no_space">Для установки нужно %1$s. Свободно %2$s. Освободи место и попробуй снова.</string>
     <string name="linux_error_out_of_space">на телефоне закончилось место; Linux нужно около %1$s свободного места; освободите место и попробуйте снова</string>
     <string name="linux_error_http">ошибка загрузки: HTTP %1$d</string>
     <string name="linux_error_cut_short">загрузка прервалась; повторите, чтобы её продолжить</string>
@@ -51,14 +51,14 @@
 
     <string name="linux_updates_unreachable">не удалось связаться с зеркалами</string>
 
-    <string name="linux_agent_claude">Агент для программирования от Anthropic</string>
-    <string name="linux_agent_opencode">Открытый агент для любых провайдеров моделей</string>
-    <string name="linux_agent_codex">Агент для программирования от OpenAI</string>
+    <string name="linux_agent_claude">Anthropic · вход через Claude</string>
+    <string name="linux_agent_opencode">Можно попробовать без аккаунта</string>
+    <string name="linux_agent_codex">OpenAI · вход через ChatGPT</string>
     <string name="linux_agent_grok">Агент для программирования от xAI</string>
     <string name="linux_agent_copilot">Агент для программирования от GitHub</string>
     <string name="linux_agent_crush">Агент для терминала от Charm</string>
     <string name="linux_agent_cursor">Агент для терминала от Cursor</string>
-    <string name="linux_agent_antigravity">Агент для программирования Gemini от Google</string>
+    <string name="linux_agent_antigravity">Google · команда agy</string>
     <string name="linux_agent_pi">Минималистичный расширяемый агент для программирования</string>
     <string name="linux_agent_hermes">Агент от Nous Research, около 2,5 ГБ</string>
     <string name="linux_agent_omp">Pi со встроенными инструментами и плагинами</string>
@@ -73,15 +73,15 @@
     <string name="linux_agent_amp">Агент для программирования от ampcode.com</string>
     <string name="linux_agent_commandcode">Агент для программирования от commandcode.ai</string>
 
-    <string name="linux_welcome_title">omarchy на главном экране</string>
-    <string name="linux_welcome_body">Темы и обои Omarchy, ваши Android-приложения и виджеты на главном экране. Arch Linux добавит терминальные приложения и ИИ-агентов — сейчас или позже в настройках.</string>
+    <string name="linux_welcome_title">Настройка рабочего стола</string>
+    <string name="linux_welcome_body">Выбери тему. Кнопка «Домой» пока открывает прежний лаунчер. Linux можно установить позже.</string>
     <string name="linux_welcome_linux">linux</string>
-    <string name="linux_welcome_choice">также установить Arch Linux</string>
-    <string name="linux_welcome_choice_detail">терминальные приложения, агенты, pacman · загрузка ~1 ГБ, 3 ГБ места</string>
-    <string name="linux_welcome_start">начать</string>
-    <string name="linux_welcome_start_linux">начать и установить linux</string>
-    <string name="linux_welcome_start_hint">Обои темы скачаются сразу, а остальные темы Omarchy (около 70 МБ) — в фоне.</string>
-    <string name="linux_welcome_start_linux_hint">Linux — это около 1 ГБ загрузки (лучше по Wi-Fi) и 3 ГБ места. Он устанавливается в фоне за 10–20 минут, а главным экраном можно пользоваться сразу.</string>
+    <string name="linux_welcome_choice">Установить Arch Linux</string>
+    <string name="linux_welcome_choice_detail">Для чата с Петром и терминала. Загрузка около 1 ГБ. Нужно от 3 ГБ свободного места.</string>
+    <string name="linux_welcome_start">Открыть рабочий стол</string>
+    <string name="linux_welcome_start_linux">Установить и открыть рабочий стол</string>
+    <string name="linux_welcome_start_hint">Остальные темы скачаются в фоне, около 70 МБ.</string>
+    <string name="linux_welcome_start_linux_hint">Установка продолжится в фоне. Ход установки — в настройках Linux.</string>
     <string name="linux_welcome_getting">загрузка темы %1$s</string>
     <string name="linux_welcome_theme_failed">тема не скачалась</string>
     <string name="linux_welcome_wallpaper">скачать её обои</string>
@@ -89,7 +89,7 @@
     <string name="linux_welcome_skip_hint">Цвета темы применятся в любом случае. Лаунчер попробует скачать обои позже; их также можно скачать в разделе настройки › оформление.</string>
 
     <string name="linux_agents_label">ИИ-агенты</string>
-    <string name="linux_agents_hint">Отметьте агентов, которых нужно установить вместе с Linux. Добавить или удалить их можно позже в настройках.</string>
+    <string name="linux_agents_hint">Выбери одного или несколько. Добавить других можно в настройках.</string>
     <string name="linux_theme_label">тема</string>
     <string name="linux_more_themes">ещё темы ›</string>
 
@@ -176,7 +176,7 @@
     <string name="packages_install">установить</string>
 
     <string name="licenses_title">лицензии</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\nВ него входит открытое ПО, перечисленное ниже.</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\nВ него входит открытое ПО, перечисленное ниже.</string>
     <string name="licenses_website">сайт</string>
     <string name="licenses_source">исходный код</string>
     <string name="licenses_use_proot">запускает необязательную систему Linux</string>

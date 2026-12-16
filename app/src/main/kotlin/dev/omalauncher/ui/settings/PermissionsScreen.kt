@@ -32,6 +32,7 @@ import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.system.PhoneControlHost
 import dev.omalauncher.system.ShizukuHost
+import dev.omalauncher.system.ShizukuState
 import dev.omalauncher.system.declares
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.DeviceControlSettings
@@ -259,17 +260,6 @@ fun PermissionsScreen(
                 } else {
                     null
                 },
-                if (shizuku.available) {
-                    Permission(
-                        R.string.permissions_shizuku,
-                        stringResource(R.string.permissions_shizuku_uses),
-                        shizuku.ready(),
-                        { shizuku.requestPermission(); changed() },
-                        { shizuku.openManager() },
-                    )
-                } else {
-                    null
-                },
                 Permission(
                     R.string.permissions_notification_access,
                     stringResource(R.string.permissions_notification_access_uses),
@@ -279,9 +269,10 @@ fun PermissionsScreen(
                 ),
             )
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (runtime.bootstrap.wanted) PhoneFoldersRow(runtime.phoneFolders)
             BasicText(stringResource(R.string.permissions_note), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+            if (shizuku.available) ShizukuSetup(shizuku, shizuku.state(), changed)
             for (row in rows) PermissionRow(row)
+            if (runtime.bootstrap.wanted) PhoneFoldersRow(runtime.phoneFolders)
             if (deviceControl?.available == true) {
                 DeviceControlSettingsSection(
                     deviceControl = deviceControl,
@@ -483,6 +474,51 @@ private fun DeviceControlSettingsSection(
         Column {
             BasicText(stringResource(R.string.device_control_test_vd), style = Mono.copy(fontSize = TextSize.Item))
             BasicText(diagStatusText, style = Mono.copy(color = diagStatusColor, fontSize = TextSize.Small))
+        }
+    }
+}
+
+@Composable
+private fun ShizukuSetup(host: ShizukuHost, state: ShizukuState, changed: () -> Unit) {
+    val context = LocalContext.current
+    var manualLink by remember(state) { mutableStateOf<String?>(null) }
+    fun open(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { manualLink = url }
+    }
+    val (status, action) = when (state) {
+        ShizukuState.NOT_INSTALLED -> R.string.goose_shizuku_add to R.string.voice_parakeet_download
+        ShizukuState.PRE_V11 -> R.string.goose_shizuku_old to R.string.settings_update
+        ShizukuState.NOT_RUNNING -> R.string.goose_shizuku_start to R.string.agents_open
+        ShizukuState.PERMISSION_REQUIRED, ShizukuState.PERMISSION_DESYNC -> R.string.goose_shizuku_grant to R.string.device_control_allow
+        ShizukuState.READY -> R.string.permissions_shizuku_uses to R.string.agents_open
+        ShizukuState.UNAVAILABLE -> return
+    }
+    Column(Modifier.card(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BasicText(stringResource(R.string.permissions_shizuku), style = Mono.copy(fontSize = TextSize.Item))
+        val uses = stringResource(R.string.permissions_shizuku_uses)
+        val ready = state == ShizukuState.READY
+        BasicText(
+            if (ready) stringResource(R.string.permissions_on, uses) else stringResource(status),
+            style = Mono.copy(color = if (ready) Palette.green else Palette.foreground, fontSize = TextSize.Small),
+        )
+        if (!ready) BasicText(uses, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BracketAction(stringResource(action), Palette.accent) {
+                when (state) {
+                    ShizukuState.NOT_INSTALLED, ShizukuState.PRE_V11 -> open("https://shizuku.rikka.app/download/")
+                    ShizukuState.PERMISSION_REQUIRED, ShizukuState.PERMISSION_DESYNC -> host.requestPermission()
+                    else -> host.openManager()
+                }
+                changed()
+            }
+            if (!ready) BracketAction(stringResource(R.string.goose_shizuku_guide), Palette.muted) { open("https://shizuku.rikka.app/guide/setup/") }
+            BracketAction(stringResource(R.string.settings_check), Palette.muted, onClick = changed)
+        }
+        manualLink?.let { url ->
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                BasicText(url, style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small))
+            }
         }
     }
 }

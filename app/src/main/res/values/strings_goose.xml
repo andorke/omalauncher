@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Hold an app, add it to Home, then drag it here.</string>
+    <string name="goose_bad_signature">Invalid Linux image signature. Download again.</string>
+    <string name="goose_proxy">HTTP proxy (optional)</string>
+    <string name="goose_proxy_error">Check host:port and HTTPS CONNECT</string>
+    <string name="goose_endpoint">host:port</string>
+    <string name="goose_check_failed">Check failed. Previous data may be out of date.</string>
+    <string name="goose_mise_failed">mise · Check failed. Previous data may be out of date.</string>
+    <string name="goose_deck_tip">Hold an app and choose Add to home. Drag one icon onto another for a folder, down to the dock or to the right edge for another page.</string>
+    <string name="goose_agent_offer">To chat with Goose, install Linux and choose an agent. Some agents require sign-in.</string>
+    <string name="goose_shizuku_add">Optional. Install Shizuku, start it, then return here.</string>
+    <string name="goose_shizuku_start">Service stopped. Open Shizuku and follow the setup guide.</string>
+    <string name="goose_shizuku_grant">Service running. Allow GooseLauncher in Shizuku.</string>
+    <string name="goose_shizuku_guide">Setup guide</string>
+    <string name="goose_shizuku_old">Update Shizuku first.</string>
+    <string name="goose_tools">Agents and tools</string>
+    <string name="goose_permissions">Shizuku, microphone, files and more</string>
+    <string name="goose_connection">Check your connection or proxy, then retry. Your home screen is ready.</string>
+    <string name="goose_proxy_help">Skip this if the internet works or your VPN is on. For a proxy, enter the host and port from your provider. Linux only, no password.</string>
+    <string name="goose_set_default">Make default</string>
+    <string name="goose_signin_hint">First time? Tap Open to sign in, then come back to this chat.</string>
+    <string name="goose_login_needed">Sign in to the agent, then retry.</string>
+    <string name="goose_manual_proxy">Proxy settings are managed in proxy.json. Disable them there before adding an HTTP proxy.</string>
+    <string name="goose_no_network">No network</string>
+</resources>

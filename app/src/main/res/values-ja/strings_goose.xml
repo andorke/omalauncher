@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">アプリを長押ししてホームに追加し、ここにドラッグします。</string>
+    <string name="goose_bad_signature">Linux の署名が無効です。再度ダウンロードしてください。</string>
+    <string name="goose_proxy">HTTP プロキシ（任意）</string>
+    <string name="goose_proxy_error">ホスト、ポート、HTTPS CONNECT を確認してください</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">確認できません。古い情報の可能性があります。</string>
+    <string name="goose_mise_failed">mise · 確認できません。古い情報の可能性があります。</string>
+    <string name="goose_deck_tip">アプリを長押ししてホームに追加。他のアイコンに重ねるとフォルダに、下に移動するとドックに、右端に移動すると次のページに置けます。</string>
+    <string name="goose_agent_offer">Goose と話すには Linux をインストールし、エージェントを選択してください。ログインが必要な場合があります。</string>
+    <string name="goose_shizuku_add">任意です。Shizuku をインストールし、起動してここに戻ってください。</string>
+    <string name="goose_shizuku_start">サービスが停止中です。Shizuku を開き手順に従ってください。</string>
+    <string name="goose_shizuku_grant">起動しました。Shizuku で GooseLauncher を許可してください。</string>
+    <string name="goose_shizuku_guide">設定ガイド</string>
+    <string name="goose_shizuku_old">Shizuku を更新してください。</string>
+    <string name="goose_tools">エージェントとツール · mise</string>
+    <string name="goose_permissions">Shizuku、マイク、ファイルなど</string>
+    <string name="goose_connection">ネットワークまたはプロキシを確認し再試行してください。ホーム画面は使えます。</string>
+    <string name="goose_proxy_help">VPN 利用時やプロキシがない場合は空欄のままにします。Linux 用にパスワード不要のプロキシのホストとポートを入力します。</string>
+    <string name="goose_set_default">既定にする</string>
+    <string name="goose_signin_hint">「開く」からログインし、チャットに戻ってください。</string>
+    <string name="goose_login_needed">エージェントにログインして再試行してください。</string>
+    <string name="goose_manual_proxy">プロキシは proxy.json で設定されています。ここにアドレスを入力する前に、ファイルで無効にしてください。</string>
+    <string name="goose_no_network">ネットワーク未接続</string>
+</resources>

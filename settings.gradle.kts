@@ -1,4 +1,4 @@
-rootProject.name = "Omalauncher"
+rootProject.name = "GooseLauncher"
 
 pluginManagement {
     repositories {

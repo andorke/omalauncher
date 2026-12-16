@@ -1,5 +1,5 @@
 widget "terminal" {
-  page: 1
+  page: 2
   order: 5
   size: 6x4
   minSize: 2x2

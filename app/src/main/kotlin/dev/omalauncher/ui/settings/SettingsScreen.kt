@@ -37,7 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import dev.omalauncher.linux.UpdateGroup
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.omalauncher.digitalassistant.vis.AssistantRoleHelper
@@ -45,6 +45,7 @@ import dev.omalauncher.system.AppLanguage
 import dev.omalauncher.BuildConfig
 import dev.omalauncher.net.LocalNetwork
 import dev.omalauncher.R
+import dev.omalauncher.system.declares
 import dev.omalauncher.Runtime
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.LinuxState
@@ -103,11 +104,12 @@ fun SettingsScreen(
         localNetworkMissing = LocalNetwork.missing(context)
         onPauseOrDispose {}
     }
+    var useSettings by remember { mutableStateOf(false) }
     val askHome =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             notHome = homeRoleMissing()
             // Android stops asking after earlier refusals: the choice is then in its home app settings.
-            if (notHome) context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            useSettings = notHome
         }
     LaunchedEffect(Unit) { runtime.announcements.check() }
     AnnouncementDialog(runtime)
@@ -124,8 +126,26 @@ fun SettingsScreen(
                 LinuxState.NotInstalled -> stringResource(R.string.settings_linux_not_installed)
             }
         val needsLinux = stringResource(R.string.settings_needs_linux)
+        val missing = runtime.agents.failedInstalls
         val rows =
             listOfNotNull(
+                if (notHome) {
+                    SettingsRow(R.string.settings_home_app, stringResource(R.string.settings_home_app_subtitle)) {
+                        val settings = Intent(Settings.ACTION_HOME_SETTINGS)
+                        if (useSettings && settings.resolveActivity(context.packageManager) != null) {
+                            context.startActivity(settings)
+                        } else {
+                            askHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                        }
+                    }
+                } else {
+                    null
+                },
+                SettingsRow(
+                    R.string.settings_permissions,
+                    stringResource(if (context.declares(dev.omalauncher.system.ShizukuContract.PERMISSION_API_V23)) R.string.goose_permissions else R.string.settings_permissions_subtitle),
+                    onPermissions,
+                ),
                 SettingsRow(R.string.settings_style, runtime.themes.current?.title ?: stringResource(R.string.settings_style_subtitle), onStyle),
                 SettingsRow(R.string.settings_pages, pluralStringResource(R.plurals.settings_pages_subtitle, runtime.widgets.pages.size, runtime.widgets.pages.size), onPages),
                 SettingsRow(
@@ -138,7 +158,8 @@ fun SettingsScreen(
                 if (installed) {
                     SettingsRow(
                         R.string.settings_agents,
-                        runtime.agents.default?.let { stringResource(R.string.settings_agents_default, it.name) } ?: stringResource(R.string.settings_agents_install),
+                        if (missing.isNotEmpty()) stringResource(R.string.store_install_failed, missing.joinToString { it.name })
+                        else runtime.agents.default?.let { stringResource(R.string.settings_agents_default, it.name) } ?: stringResource(R.string.settings_agents_install),
                         onAgents,
                     )
                 } else {
@@ -159,13 +180,6 @@ fun SettingsScreen(
                 ),
                 if (dev.omalauncher.voice.EdgeNative.available || dev.omalauncher.voice.AssistantVoice.options(context).protected)
                     SettingsRow(R.string.edge_home_voice, stringResource(R.string.edge_engines), onHomeVoice) else null,
-                if (notHome) {
-                    SettingsRow(R.string.settings_home_app, stringResource(R.string.settings_home_app_subtitle)) {
-                        askHome.launch(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
-                    }
-                } else {
-                    null
-                },
                 if (localNetworkMissing) {
                     SettingsRow(R.string.settings_local_network, stringResource(R.string.settings_local_network_subtitle)) {
                         askLocalNetwork()
@@ -173,7 +187,6 @@ fun SettingsScreen(
                 } else {
                     null
                 },
-                SettingsRow(R.string.settings_permissions, stringResource(R.string.settings_permissions_subtitle), onPermissions),
                 SettingsRow(R.string.settings_android, stringResource(R.string.settings_android_subtitle)) {
                     context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 },
@@ -317,7 +330,6 @@ private fun UpdatesBox(
         withContext(Dispatchers.IO) { markets.forEach { it.load() } }
         markets.forEach { it.refreshIfStale() }
     }
-    val linuxPending = linux && (updates.pending?.count ?: 0) > 0
     val pending = markets.flatMap { m -> m.updates.map { m to it } }
     val (held, ready) = pending.partition { (m, e) -> m.edited(e) }
     val busy = updates.job is JobState.Working || updates.checking || engine.updating || markets.any { it.loading } || launcher.checking
@@ -337,12 +349,6 @@ private fun UpdatesBox(
             BasicText(stringResource(title), Modifier.weight(1f), style = Mono.copy(fontSize = TextSize.Item))
             when {
                 busy -> {}
-                linuxPending && ready.isNotEmpty() ->
-                    BracketAction(stringResource(R.string.settings_update_all), Palette.accent) {
-                        runtime.updateSystem()
-                        engine.updateAll()
-                    }
-                linuxPending || ready.isNotEmpty() || launcher.available -> {}
                 // A composition scope would cancel the check: this branch leaves composition as soon as checking starts.
                 else ->
                     BracketAction(stringResource(R.string.settings_check), Palette.muted) {
@@ -371,18 +377,35 @@ private fun LinuxUpdatesRows(runtime: Runtime) {
     val pending = updates.pending
     val job = updates.job
     val working = job is JobState.Working
-    val lines =
-        when {
-            working -> listOf(stringResource(R.string.settings_updating))
-            updates.checking -> listOf(stringResource(R.string.settings_checking))
-            pending == null -> listOf(stringResource(R.string.settings_not_checked))
-            pending.error != null -> listOf(stringResource(pending.error))
-            pending.count == 0 -> listOf(stringResource(R.string.settings_up_to_date, ago(pending.checkedAt)))
-            else -> pending.tools.map { "${it.name} ${it.current} → ${it.latest}" } + pending.packages
+    val setup by runtime.bootstrap.updates.collectAsState()
+    val active = working || updates.checking || setup is JobState.Working || runtime.agents.states.values.any { it is JobState.Working } || runtime.pacman.states.values.any { it is JobState.Working }
+    val status = when {
+        working || setup is JobState.Working -> stringResource(R.string.settings_updating)
+        updates.checking -> stringResource(R.string.settings_checking)
+        pending == null -> stringResource(R.string.settings_not_checked)
+        pending.error != null -> stringResource(pending.error)
+        job is JobState.Failed -> stringResource(R.string.settings_system_update_failed)
+        pending.count == 0 && !pending.toolsFailed -> stringResource(R.string.settings_up_to_date, ago(pending.checkedAt))
+        else -> null
+    }
+    if (status != null) {
+        val failed = !working && !updates.checking && (job is JobState.Failed || pending?.error != null)
+        BasicText(status, style = Mono.copy(color = if (failed) Palette.red else Palette.muted, fontSize = TextSize.Small))
+    }
+    if (pending != null) {
+        for (group in UpdateGroup.entries) {
+            val system = group == UpdateGroup.Linux
+            val lines = if (system) pending.packages else pending.tools.map { "${it.name} ${it.current} → ${it.latest}" }
+            val failed = !system && pending.toolsFailed
+            if (lines.isEmpty() && !failed) continue
+            key(group, pending) {
+                BasicText(stringResource(if (system) R.string.settings_linux else R.string.goose_tools), Modifier.padding(top = 8.dp), style = Mono.copy(fontSize = TextSize.Item))
+                if (failed) BasicText(stringResource(R.string.goose_mise_failed), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
+                UpdateLines(lines, !active && pending.canApply(group, System.currentTimeMillis())) { runtime.updateSystem(group, pending) }
+            }
         }
-    val ready = (pending?.count ?: 0) > 0 && !working && !updates.checking
-    UpdateLines(lines, ready) { runtime.updateSystem() }
-    JobLog(job)
+    }
+    if (job !is JobState.Failed || job.log.isNotEmpty()) JobLog(job)
 }
 
 @Composable
@@ -416,13 +439,23 @@ private fun UpdateLines(
     ready: Boolean,
     onUpdate: () -> Unit,
 ) {
-    val shown = if (lines.size > MAX_LINES) lines.take(MAX_LINES - 1) + stringResource(R.string.settings_more_lines, lines.size - MAX_LINES + 1) else lines
+    var expanded by remember(lines) { mutableStateOf(false) }
+    var confirm by remember(lines, ready) { mutableStateOf(false) }
+    val shown = if (!expanded && lines.size > MAX_LINES) lines.take(MAX_LINES) else lines
     val style = Mono.copy(color = if (ready) Palette.accent else Palette.muted, fontSize = TextSize.Small)
-    Row {
-        Column(Modifier.weight(1f).padding(top = 4.dp)) {
-            for (line in shown) BasicText(line, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        for (line in shown) BasicText(line, style = style)
+        when {
+            shown.size < lines.size -> BracketAction(stringResource(R.string.settings_more_lines, lines.size - shown.size), Palette.accent) { expanded = true }
+            confirm && ready -> Row {
+                BracketAction(stringResource(R.string.linux_cancel), Palette.muted) { confirm = false }
+                BracketAction(stringResource(R.string.packages_confirm), Palette.accent) {
+                    confirm = false
+                    onUpdate()
+                }
+            }
+            ready -> BracketAction(stringResource(R.string.settings_update), Palette.accent) { confirm = true }
         }
-        if (ready) BracketAction(stringResource(R.string.settings_update), Palette.accent, onClick = onUpdate)
     }
 }
 

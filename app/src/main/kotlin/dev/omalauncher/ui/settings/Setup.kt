@@ -77,9 +77,8 @@ import dev.omalauncher.ui.takesPassedKeys
 internal fun SetupScreen(runtime: Runtime) {
     val themes = runtime.themes
     var linux by rememberSaveable { mutableStateOf(false) }
-    // Claude Code first, like Omarchy's default agent.
-    var picked by rememberSaveable { mutableStateOf(listOf(AGENTS.first().bin)) }
-    var started by remember { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf(listOf("opencode")) }
+    var started by rememberSaveable { mutableStateOf(false) }
     val install = rememberLinuxInstall(runtime)
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -91,6 +90,7 @@ internal fun SetupScreen(runtime: Runtime) {
             if (error == null) runtime.finishWelcome()
         }
     }
+    LaunchedEffect(started) { if (started) fetchTheme() }
     val pickedFocus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().holdsKeys(start = pickedFocus), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -111,10 +111,10 @@ internal fun SetupScreen(runtime: Runtime) {
         if (!started) {
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(start = Gutter, end = Gutter, top = 12.dp, bottom = 16.dp)) {
                 Appear(3) {
-                    StartButton(linux) {
+                    StartButton(linux, picked) {
+                        if (started) return@StartButton
                         started = true
                         if (linux) install(picked)
-                        fetchTheme()
                     }
                 }
             }
@@ -130,7 +130,7 @@ private fun Wordmark() {
         }
     }
     Spacer(Modifier.height(20.dp))
-    BasicText("◆ omalauncher", style = Mono.copy(color = Palette.accent, fontSize = 28.sp, fontWeight = FontWeight.Bold))
+    BasicText("◆ " + stringResource(R.string.app_name).lowercase(), style = Mono.copy(color = Palette.accent, fontSize = 28.sp, fontWeight = FontWeight.Bold))
 }
 
 @Composable
@@ -170,6 +170,7 @@ private fun Welcome(
             Spacer(Modifier.height(12.dp))
             Choice(stringResource(R.string.linux_welcome_choice), stringResource(R.string.linux_welcome_choice_detail), linux, onToggleLinux)
             if (linux) {
+                ProxyRow()
                 Spacer(Modifier.height(24.dp))
                 AgentPicker(picked, onToggle)
             }
@@ -190,7 +191,7 @@ internal fun AgentPicker(
             style = Mono.copy(color = Subtle, fontSize = TextSize.Small),
         )
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (agent in AGENTS) Choice(agent.name, stringResource(agent.description), agent.bin in picked) { onToggle(agent.bin) }
+            for (agent in AGENTS.sortedByDescending { it.bin == "opencode" }) Choice(agent.name, stringResource(agent.description), agent.bin in picked) { onToggle(agent.bin) }
         }
     }
 }
@@ -198,9 +199,17 @@ internal fun AgentPicker(
 @Composable
 private fun StartButton(
     linux: Boolean,
+    picked: List<String>,
     onStart: () -> Unit,
 ) {
     Column {
+        if (linux && picked.isNotEmpty()) {
+            BasicText(
+                AGENTS.filter { it.bin in picked }.joinToString { it.name },
+                Modifier.padding(bottom = 8.dp),
+                style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small),
+            )
+        }
         PrimaryButton(stringResource(if (linux) R.string.linux_welcome_start_linux else R.string.linux_welcome_start), Modifier.passesKeys(), onStart)
         BasicText(
             stringResource(if (linux) R.string.linux_welcome_start_linux_hint else R.string.linux_welcome_start_hint),
@@ -263,7 +272,7 @@ private fun Choice(
     ) {
         Column(Modifier.weight(1f)) {
             BasicText(title, style = Mono.copy(fontSize = TextSize.Body, color = if (on) Palette.foreground else Palette.foreground.copy(alpha = 0.8f)))
-            BasicText(description, style = Mono.copy(color = Subtle, fontSize = TextSize.Small), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicText(description, style = Mono.copy(color = Subtle, fontSize = TextSize.Small))
         }
         Spacer(Modifier.width(12.dp))
         Check(on)
@@ -389,7 +398,7 @@ private fun StageRow(
                     detail,
                     Modifier.padding(top = 4.dp),
                     style = Mono.copy(color = if (status == StageStatus.Failed) Palette.red else Subtle, fontSize = TextSize.Small),
-                    maxLines = 2,
+                    maxLines = if (status == StageStatus.Failed) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

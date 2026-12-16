@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Maintenez une appli, ajoutez-la à l’accueil puis faites-la glisser ici.</string>
+    <string name="goose_bad_signature">Signature Linux invalide. Téléchargez à nouveau.</string>
+    <string name="goose_proxy">Proxy HTTP (facultatif)</string>
+    <string name="goose_proxy_error">Vérifiez hôte:port et HTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">Échec de la vérification. Données peut-être obsolètes.</string>
+    <string name="goose_mise_failed">mise · Échec de la vérification. Données peut-être obsolètes.</string>
+    <string name="goose_deck_tip">Maintenez une appli et ajoutez-la à l’accueil. Glissez-la sur une autre pour créer un dossier, en bas dans le dock ou à droite pour changer de page.</string>
+    <string name="goose_agent_offer">Pour discuter avec Goose, installez Linux et choisissez un agent. Certains demandent une connexion.</string>
+    <string name="goose_shizuku_add">Facultatif. Installez et démarrez Shizuku puis revenez ici.</string>
+    <string name="goose_shizuku_start">Service arrêté. Ouvrez Shizuku et suivez le guide.</string>
+    <string name="goose_shizuku_grant">Service actif. Autorisez GooseLauncher dans Shizuku.</string>
+    <string name="goose_shizuku_guide">Guide</string>
+    <string name="goose_shizuku_old">Mettez Shizuku à jour.</string>
+    <string name="goose_tools">Agents et outils · mise</string>
+    <string name="goose_permissions">Shizuku, micro, fichiers et plus</string>
+    <string name="goose_connection">Vérifiez le réseau ou le proxy puis réessayez. L’accueil est prêt.</string>
+    <string name="goose_proxy_help">Sans proxy ou avec un VPN, laissez ce champ vide. Pour Linux, entrez le serveur et le port du proxy sans mot de passe.</string>
+    <string name="goose_set_default">Par défaut</string>
+    <string name="goose_signin_hint">Appuyez sur « ouvrir » pour vous connecter, puis revenez au chat.</string>
+    <string name="goose_login_needed">Connectez-vous à l’agent et réessayez.</string>
+    <string name="goose_manual_proxy">Un proxy est défini dans proxy.json. Désactivez-le dans ce fichier avant de saisir une adresse ici.</string>
+    <string name="goose_no_network">Pas de réseau</string>
+</resources>

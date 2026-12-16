@@ -25,6 +25,16 @@ class ThemeDirsTest {
 
     private fun colors(background: String) = "background = \"$background\"\nforeground = \"#ffffff\"\n"
 
+    @Test fun terminalWorksWithoutThemeDownload() {
+        val dir = tmp.newFolder("partial")
+        val file = File(dir, "foot.ini")
+        ensureFootTheme(dir, mapOf("foreground" to "#F5F5F5", "background" to "invalid\ninclude=bad"))
+        assertEquals("[colors-dark]\nforeground=F5F5F5\n", file.readText())
+        file.writeText("custom")
+        ensureFootTheme(dir, emptyMap())
+        assertEquals("custom", file.readText())
+    }
+
     @Test fun findsBuiltInAndUserThemes() {
         write("builtin/nord/colors.toml", colors("#2e3440"))
         write("user/mine/colors.toml", colors("#101010"))

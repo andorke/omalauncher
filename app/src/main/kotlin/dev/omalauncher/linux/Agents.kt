@@ -66,11 +66,11 @@ val AGENTS =
         // mise installs OpenCode 2 from npm (@opencode/cli).
         Agent("opencode", "OpenCode", R.string.linux_agent_opencode, "opencode", node = true),
         Agent("codex", "Codex", R.string.linux_agent_codex, "codex"),
+        Agent("agy", "Antigravity", R.string.linux_agent_antigravity, "antigravity-cli"),
         Agent("grok", "Grok", R.string.linux_agent_grok, "npm:@xai-official/grok"),
         Agent("copilot", "GitHub Copilot", R.string.linux_agent_copilot, "copilot"),
         Agent("crush", "Crush", R.string.linux_agent_crush, "crush"),
         Agent("cursor-agent", "Cursor CLI", R.string.linux_agent_cursor, "cursor-agent"),
-        Agent("agy", "Antigravity", R.string.linux_agent_antigravity, "antigravity-cli"),
         Agent("pi", "Pi", R.string.linux_agent_pi, "pi"),
         Agent(
             "hermes",
@@ -290,6 +290,8 @@ class AgentStore(
         installed = AGENTS.filter { isInstalled(it) }
     }
 
+    val failedInstalls get() = AGENTS.filter { it !in installed && states[it.bin] is JobState.Failed }
+
     val default: Agent? get() = installed.firstOrNull { it.bin == preferred } ?: installed.firstOrNull()
 
     fun choose(agent: Agent) {
@@ -394,3 +396,5 @@ class AgentStore(
         return ok
     }
 }
+
+internal fun agentsInOrder(bins: List<String>) = bins.distinct().mapNotNull { bin -> AGENTS.find { it.bin == bin } }

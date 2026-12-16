@@ -98,11 +98,14 @@ fun AgentsScreen(
                     agent = agent,
                     installed = agent in store.installed,
                     preferred = agent == store.default,
-                    onPrefer = { store.choose(agent) },
+                    onPrefer = {
+                        store.choose(agent)
+                        runtime.agentHub.selectTab(agent.bin)
+                    },
                     state = store.states[agent.bin] ?: JobState.Idle,
                     extraStatus = gigaStatus,
                     onConfigure = if (isOpenCode) ({ gigaChatDialogOpen = true }) else null,
-                    onInstall = { scope.launch { store.install(agent) } },
+                    onInstall = { runtime.installAgent(agent) },
                     onRemove = { scope.launch { store.remove(agent) } },
                     onOpen = { onOpen(agent) },
                 )
@@ -152,7 +155,7 @@ private fun AgentRow(
                 if (installed) {
                     val mark = stringResource(R.string.voice_default)
                     if (preferred) BasicText(mark, style = Mono.copy(color = Palette.green, fontSize = TextSize.Small))
-                    else BracketAction(mark, Palette.accent, Modifier.passesKeys(), onPrefer)
+                    else BracketAction(stringResource(R.string.goose_set_default), Palette.accent, Modifier.passesKeys(), onPrefer)
                 }
                 BasicText(stringResource(agent.description), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Small))
                 if (extraStatus != null) {

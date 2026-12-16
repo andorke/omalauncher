@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Uygulamayı basılı tut, ana ekrana ekle ve buraya sürükle.</string>
+    <string name="goose_bad_signature">Linux imzası geçersiz. Yeniden indir.</string>
+    <string name="goose_proxy">HTTP proxy (isteğe bağlı)</string>
+    <string name="goose_proxy_error">Adres, bağlantı noktası ve HTTPS CONNECT desteğini kontrol et</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">Kontrol başarısız. Liste eski olabilir.</string>
+    <string name="goose_mise_failed">mise · Kontrol başarısız. Liste eski olabilir.</string>
+    <string name="goose_deck_tip">Bir uygulamayı basılı tutup ana ekrana ekle. Klasör için başka simgeye, sabitlemek için aşağıya, sayfa değiştirmek için sağ kenara sürükle.</string>
+    <string name="goose_agent_offer">Goose ile sohbet için Linux kur ve bir ajan seç. Bazıları oturum açmanı gerektirir.</string>
+    <string name="goose_shizuku_add">İsteğe bağlı. Shizuku kurup başlat ve buraya dön.</string>
+    <string name="goose_shizuku_start">Hizmet durdu. Shizuku uygulamasını açıp yönergeleri izle.</string>
+    <string name="goose_shizuku_grant">Hizmet çalışıyor. Shizuku içinde GooseLauncher için izin ver.</string>
+    <string name="goose_shizuku_guide">Kurulum</string>
+    <string name="goose_shizuku_old">Shizuku uygulamasını güncelle.</string>
+    <string name="goose_tools">Ajanlar ve araçlar · mise</string>
+    <string name="goose_permissions">Shizuku, mikrofon, dosyalar ve diğerleri</string>
+    <string name="goose_connection">Ağı veya proxy ayarını kontrol edip yeniden dene. Ana ekran hazır.</string>
+    <string name="goose_proxy_help">Proxy yoksa veya VPN kullanıyorsanız boş bırakın. Linux için parolasız proxy adresini ve bağlantı noktasını girin.</string>
+    <string name="goose_set_default">Varsayılan yap</string>
+    <string name="goose_signin_hint">Oturum açmak için Aç’a dokunun ve sohbete dönün.</string>
+    <string name="goose_login_needed">Aracıda oturum açıp tekrar deneyin.</string>
+    <string name="goose_manual_proxy">Proxy ayarı proxy.json dosyasında. Buraya adres girmeden önce orada devre dışı bırak.</string>
+    <string name="goose_no_network">Ağ yok</string>
+</resources>

@@ -105,13 +105,13 @@
     <string name="linux_agent_commandcode">وكيل برمجة من commandcode.ai</string>
 
     <!-- The first-run screen. -->
-    <string name="linux_welcome_title">شاشتك الرئيسية بطابع omarchy</string>
-    <string name="linux_welcome_body">سمات Omarchy وخلفياته، وتطبيقات Android التي لديك، وأدوات على الشاشة الرئيسية. ويضيف Arch Linux تطبيقات الطرفية ووكلاء البرمجة، الآن أو لاحقا من الإعدادات.</string>
+    <string name="linux_welcome_title">شاشتك الرئيسية الجديدة</string>
+    <string name="linux_welcome_body">اسحب للأعلى واضغط مطولاً لإضافة تطبيق. زر الرئيسية يفتح المشغّل السابق. لينكس والوكلاء اختياريون.</string>
     <!-- A section heading, shown in capitals. -->
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">إعداد Arch Linux أيضا</string>
     <string name="linux_welcome_choice_detail">تطبيقات الطرفية، الوكلاء، pacman · تنزيل نحو 1 GB، ومساحة 3 GB</string>
-    <string name="linux_welcome_start">بدء</string>
+    <string name="linux_welcome_start">افتح الشاشة الرئيسية</string>
     <string name="linux_welcome_start_linux">بدء وإعداد linux</string>
     <string name="linux_welcome_start_hint">تُنزَّل خلفية السمة الآن، وباقي سمات Omarchy (نحو 70 MB) في الخلفية.</string>
     <string name="linux_welcome_start_linux_hint">ينزّل Linux نحو 1 GB، فالأفضل استخدام Wi-Fi، ويشغل 3 GB من المساحة. يُثبَّت في الخلفية خلال 10 إلى 20 دقيقة، والشاشة الرئيسية جاهزة فورا.</string>

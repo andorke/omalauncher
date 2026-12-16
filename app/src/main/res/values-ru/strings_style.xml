@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">совместимый провайдер ленты не установлен</string>
     <string name="style_left_feed_status_connecting">подключение к %1$s…</string>
     <string name="style_left_feed_status_connected">подключено · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google блокирует прямое подключение в release-сборке · установите Pixel Bridge или Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s отклонил подключение ленты</string>
+    <string name="style_left_feed_status_rejected_google">Лента недоступна. Свайп вправо откроет приложение Google.</string>
+    <string name="style_left_feed_status_rejected">Не удалось подключиться к %1$s. Для повтора выключи ленту и включи снова.</string>
     <string name="style_columns">столбцы</string>
     <string name="style_pages">страницы</string>
     <string name="style_pages_one">одна</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">кнопка клавиатуры</string>
     <string name="style_keyboard_button_hint">⌨ в углу терминалов и приложений Linux · без неё клавиатуру открывает касание строки с курсором</string>
     <string name="style_terminal_opens_in">открывать в</string>
-    <string name="style_terminal_built_in_hint">omaterminal: собственный терминал Omalauncher, с клавиатурой телефона, как в любом приложении · для терминалов, открытых после этого</string>
+    <string name="style_terminal_built_in_hint">omaterminal: собственный терминал GooseLauncher, с клавиатурой телефона, как в любом приложении · для терминалов, открытых после этого</string>
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s пт · %2$d столбец в книжной ориентации</item>
         <item quantity="few">%1$s пт · %2$d столбца в книжной ориентации</item>
@@ -165,7 +165,7 @@
     <string name="gestures_strip_until_fixed">панель приложений будет стандартной, пока ошибка не исправлена: %1$s</string>
 
     <string name="agents_title">ИИ-агенты</string>
-    <string name="agents_intro">Устанавливаются как в Omarchy, большинство через mise. Вход открывается в браузере; ключи вставляйте из буфера обмена клавиатуры.</string>
+    <string name="agents_intro">Установи агента, нажми «Открыть» и войди в аккаунт. На рабочем столе выбери агента по имени.</string>
     <string name="agents_open">открыть</string>
     <string name="agents_remove">удалить</string>
     <string name="agents_still_running">%1$s ещё работает: закройте его и попробуйте удалить снова</string>

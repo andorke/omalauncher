@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">长按应用，添加到主屏幕后拖到这里。</string>
+    <string name="goose_bad_signature">Linux 签名无效，请重新下载。</string>
+    <string name="goose_proxy">HTTP 代理（可选）</string>
+    <string name="goose_proxy_error">检查地址、端口和 HTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">检查失败，列表可能已过期。</string>
+    <string name="goose_mise_failed">mise · 检查失败，列表可能已过期。</string>
+    <string name="goose_deck_tip">长按应用并添加到主屏幕。拖到另一图标上创建文件夹，向下拖入程序坞，拖到右边缘切换页面。</string>
+    <string name="goose_agent_offer">要与 Goose 聊天，请安装 Linux 并选择智能体。部分智能体需要登录。</string>
+    <string name="goose_shizuku_add">可选。安装并启动 Shizuku 后返回这里。</string>
+    <string name="goose_shizuku_start">服务未运行。打开 Shizuku 并按说明启动。</string>
+    <string name="goose_shizuku_grant">服务已启动。请在 Shizuku 中授权 GooseLauncher。</string>
+    <string name="goose_shizuku_guide">启动指南</string>
+    <string name="goose_shizuku_old">请先更新 Shizuku。</string>
+    <string name="goose_tools">智能体和工具 · mise</string>
+    <string name="goose_permissions">Shizuku、麦克风、文件等</string>
+    <string name="goose_connection">检查网络或代理，然后重试。主屏幕已可用。</string>
+    <string name="goose_proxy_help">使用 VPN 或无需代理时请留空。如需为 Linux 配置代理，请输入免密代理的主机和端口。</string>
+    <string name="goose_set_default">设为默认</string>
+    <string name="goose_signin_hint">点按“打开”登录，然后返回聊天。</string>
+    <string name="goose_login_needed">请登录智能体后重试。</string>
+    <string name="goose_manual_proxy">代理通过 proxy.json 配置。请先在该文件中停用代理，再在此输入地址。</string>
+    <string name="goose_no_network">无网络连接</string>
+</resources>

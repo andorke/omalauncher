@@ -27,7 +27,7 @@
     <string name="settings_packages">软件包</string>
     <string name="settings_packages_subtitle">用 pacman 和 AUR 安装 Linux 应用和工具</string>
     <string name="settings_home_app">默认主屏幕应用</string>
-    <string name="settings_home_app_subtitle">将 Omalauncher 设为主屏幕</string>
+    <string name="settings_home_app_subtitle">将 GooseLauncher 设为主屏幕</string>
     <string name="settings_local_network">局域网</string>
     <string name="settings_local_network_subtitle">让小组件和 linux 访问你的打印机、Home Assistant…</string>
     <string name="settings_permissions">权限</string>
@@ -77,7 +77,7 @@
     <string name="settings_android">android 设置</string>
     <string name="settings_android_subtitle">手机的系统设置</string>
     <string name="settings_licenses">开源许可</string>
-    <string name="settings_licenses_subtitle">Omalauncher 中的开源软件</string>
+    <string name="settings_licenses_subtitle">GooseLauncher 中的开源软件</string>
 
     <string name="settings_system_updating">正在更新系统：%1$s…</string>
     <string name="settings_system_update_failed">系统更新没有完成</string>
@@ -85,9 +85,9 @@
     <string name="settings_system_updates">系统更新</string>
     <string name="settings_widget_updates">小组件</string>
     <string name="settings_launcher_updates">启动器</string>
-    <string name="settings_launcher_update_available">Google Play 上有新版 Omalauncher</string>
-    <string name="settings_launcher_update_failed">Google Play 无法更新 Omalauncher</string>
-    <string name="settings_launcher_update_github">GitHub 上的 Omalauncher %1$s → %2$s</string>
+    <string name="settings_launcher_update_available">Google Play 上有新版 GooseLauncher</string>
+    <string name="settings_launcher_update_failed">Google Play 无法更新 GooseLauncher</string>
+    <string name="settings_launcher_update_github">GitHub 上的 GooseLauncher %1$s → %2$s</string>
     <string name="settings_update_all">全部更新</string>
     <string name="settings_check">检查</string>
     <string name="settings_update">更新</string>

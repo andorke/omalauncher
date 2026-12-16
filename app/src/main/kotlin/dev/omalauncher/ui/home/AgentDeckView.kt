@@ -1,5 +1,7 @@
 package dev.omalauncher.ui.home
 
+import android.net.ConnectivityManager
+import android.net.Network
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -68,6 +70,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import dev.omalauncher.linux.LinuxState
+import dev.omalauncher.linux.agentLaunchCommand
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -321,6 +326,7 @@ private class DeckLayoutAnchor(
 private class DeckFeedActions(
     val onRegenerate: () -> Unit,
     val onDismissError: () -> Unit,
+    val onLogin: () -> Unit,
     val pending: (String) -> VoiceSession.Approval?,
     val onToolDecision: (VoiceSession.Approval, Boolean, Boolean, String?) -> Unit,
     val onInputResponse: (VoiceSession.Approval, String?) -> Unit,
@@ -535,7 +541,7 @@ fun AgentDeckView(
                                 },
                             )
                         }
-                        EmptyDeckNotice(onOpenAgents)
+                        EmptyDeckNotice(runtime, onOpenApps, onOpenAgents)
                     }
                 }
                 DeckSurfaceBorder(
@@ -727,8 +733,9 @@ fun AgentDeckView(
             }
             val openTerminal = {
                 popover = DeckPopover.None
-                val cmd = "cd ${shellQuote(active.cwd)} && ${active.bin}; exec bash"
                 val found = runtime.agents.installed.firstOrNull { it.bin == active.bin }
+                val command = found?.let { agentLaunchCommand(it, runtime.deviceControl.available) } ?: active.bin
+                val cmd = "cd ${shellQuote(active.cwd)} && $command; exec bash"
                 runtime.terminal(cmd, found?.name ?: active.label, found)
             }
             val toggleFull = {
@@ -879,10 +886,13 @@ fun AgentDeckView(
                                 LocalOpenUiReducedMotion provides reducedMotion,
                             ) {
                                 AgentTabFeed(
+                                    runtime = runtime,
+                                    onOpenApps = onOpenApps,
                                     tab = tab,
                                     hub = hub,
                                     scrollController = tabScrollController,
                                     onOpenAgents = onOpenAgents,
+                                    onOpenTerminal = openTerminal,
                                     hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
                                     onSwipeDownShade = onSwipeDownShade,
                                     resolveImageFile = resolveImage,
@@ -1940,75 +1950,77 @@ private fun FloatingDeckOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    Modifier
-                        .weight(1f, fill = false)
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
-                        .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
-                        .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
-                    BasicText(
-                        tab.label.uppercase(),
-                        Modifier.weight(1f, fill = false),
-                        style =
-                            Display.copy(
-                                color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
-                                fontSize = 11.sp,
-                            ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    ChevronDownGlyph(
-                        color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
-                        flipped = popover == DeckPopover.AgentPicker,
-                    )
-                }
-
-                val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
-                val quotaPct = AgentUsageTracker.compactRingPercent(tab.usageState)
-                val isRemaining = AgentUsageTracker.isRemainingQuota(tab.usageState)
-                val ringColor =
-                    when {
-                        popover == DeckPopover.LimitsSheet -> surfaces.userBubbleFg
-                        isRemaining && quotaPct != null && quotaPct <= 15 -> scheme.error
-                        isRemaining && quotaPct != null && quotaPct <= 35 -> scheme.tertiary
-                        !isRemaining && quotaPct != null && quotaPct >= 85 -> scheme.error
-                        else -> surfaces.signal
-                    }
-                Row(
-                    Modifier
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFill else surfaces.headerPillFill)
-                        .border(1.dp, if (popover == DeckPopover.LimitsSheet) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
-                        .tactilePress(onTap = onToggleLimits, hapticOnTap = true)
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    UsageRingGlyph(
-                        percent = quotaPct,
-                        activeColor = ringColor,
-                        trackColor = scheme.outlineVariant,
-                    )
-                    if (badgeText != null) {
+                if (runtime.agents.installed.isNotEmpty()) {
+                    Row(
+                        Modifier
+                            .weight(1f, fill = false)
+                            .height(28.dp)
+                            .clip(CircleShape)
+                            .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
+                            .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
+                            .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
                         BasicText(
-                            badgeText,
+                            tab.label.uppercase(),
+                            Modifier.weight(1f, fill = false),
                             style =
-                                MonoCode.copy(
-                                    color = if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFg else ringColor,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                Display.copy(
+                                    color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
+                                    fontSize = 11.sp,
                                 ),
                             maxLines = 1,
-                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        ChevronDownGlyph(
+                            color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
+                            flipped = popover == DeckPopover.AgentPicker,
+                        )
+                    }
+
+                    val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
+                    val quotaPct = AgentUsageTracker.compactRingPercent(tab.usageState)
+                    val isRemaining = AgentUsageTracker.isRemainingQuota(tab.usageState)
+                    val ringColor =
+                        when {
+                            popover == DeckPopover.LimitsSheet -> surfaces.userBubbleFg
+                            isRemaining && quotaPct != null && quotaPct <= 15 -> scheme.error
+                            isRemaining && quotaPct != null && quotaPct <= 35 -> scheme.tertiary
+                            !isRemaining && quotaPct != null && quotaPct >= 85 -> scheme.error
+                            else -> surfaces.signal
+                        }
+                    Row(
+                        Modifier
+                            .height(28.dp)
+                            .clip(CircleShape)
+                            .background(if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFill else surfaces.headerPillFill)
+                            .border(1.dp, if (popover == DeckPopover.LimitsSheet) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
+                            .tactilePress(onTap = onToggleLimits, hapticOnTap = true)
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        UsageRingGlyph(
+                            percent = quotaPct,
+                            activeColor = ringColor,
+                            trackColor = scheme.outlineVariant,
+                        )
+                        if (badgeText != null) {
+                            BasicText(
+                                badgeText,
+                                style =
+                                    MonoCode.copy(
+                                        color = if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFg else ringColor,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
@@ -3131,10 +3143,13 @@ private fun NothingDottedRule(color: Color) {
 
 @Composable
 internal fun AgentTabFeed(
+    runtime: Runtime,
+    onOpenApps: () -> Unit,
     tab: AgentTab,
     hub: AgentHub,
     scrollController: DeckScrollController,
     onOpenAgents: () -> Unit,
+    onOpenTerminal: () -> Unit,
     hasInstalledAgent: Boolean,
     onSwipeDownShade: (() -> Unit)?,
     resolveImageFile: (String) -> File?,
@@ -3201,17 +3216,7 @@ internal fun AgentTabFeed(
     val planForMsg = remember(tab.chat) { { id: String -> tab.chat.messagePlans[id] } }
     val chronologyForMsg = remember(tab.chat) { { id: String -> tab.chat.messageChronology[id] } }
     val isSystemNoteMsg = remember(tab.chat) { { id: String -> tab.chat.systemNoteMessageIds[id] == true } }
-    val handleRegenerate =
-        remember(tab, hub) {
-            {
-                if (hub.activeTab === tab && !tab.busy && tab.approvals.isEmpty() && tab.chat.state.error != null) {
-                    tab.chat.lastUserPrompt()?.let { prompt ->
-                        hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
-                    }
-                }
-                Unit
-            }
-        }
+    val handleRegenerate = remember(tab, hub) { { hub.retryFailedPrompt(tab) } }
     val handleDismissError = remember(tab.chat) { { tab.chat.onDismissError() } }
     val pending = remember(hub, tab) {
         { id: String -> tab.approvals.firstOrNull { it.id == id }?.takeIf { hub.activeTab === tab } }
@@ -3246,6 +3251,7 @@ internal fun AgentTabFeed(
         remember(
             handleRegenerate,
             handleDismissError,
+            onOpenTerminal,
             pending,
             handleToolDecision,
             handleInputResponse,
@@ -3259,6 +3265,7 @@ internal fun AgentTabFeed(
             DeckFeedActions(
                 onRegenerate = handleRegenerate,
                 onDismissError = handleDismissError,
+                onLogin = onOpenTerminal,
                 pending = pending,
                 onToolDecision = handleToolDecision,
                 onInputResponse = handleInputResponse,
@@ -3277,17 +3284,7 @@ internal fun AgentTabFeed(
                 Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = DECK_FEED_TOP_PADDING + 8.dp, bottom = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        stringResource(R.string.deck_no_agents),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                    Button(onClick = onOpenAgents) {
-                        Text(stringResource(R.string.deck_install_agents))
-                    }
-                }
+                EmptyDeckNotice(runtime, onOpenApps, onOpenAgents)
             }
         } else {
             CleanConversation(
@@ -3319,6 +3316,8 @@ internal fun AgentTabFeed(
                     contentAlignment = Alignment.Center,
                 ) {
                     CleanEmptyStage(
+                        agent = runtime.agents.installed.firstOrNull { it.bin == tab.bin && it.bin in setOf("claude", "codex", "agy") }?.name,
+                        onOpenTerminal = onOpenTerminal,
                         onQuickSend = { prompt ->
                             hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
                         },
@@ -3330,7 +3329,11 @@ internal fun AgentTabFeed(
 }
 
 @Composable
-private fun CleanEmptyStage(onQuickSend: (String) -> Unit) {
+private fun CleanEmptyStage(
+    agent: String?,
+    onOpenTerminal: () -> Unit,
+    onQuickSend: (String) -> Unit,
+) {
     val scheme = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth(),
@@ -3338,13 +3341,13 @@ private fun CleanEmptyStage(onQuickSend: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            stringResource(R.string.deck_empty_title),
+            agent ?: stringResource(R.string.deck_empty_title),
             style = ChatStyle.title,
             color = scheme.onSurface,
             textAlign = TextAlign.Center,
         )
         Text(
-            stringResource(R.string.deck_empty_sub),
+            stringResource(if (agent == null) R.string.deck_empty_sub else R.string.goose_signin_hint),
             style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -3354,6 +3357,7 @@ private fun CleanEmptyStage(onQuickSend: (String) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (agent != null) ChatAction(stringResource(R.string.agents_open), onOpenTerminal, scheme.primary, false)
             for (promptRes in QUICK_PROMPTS) {
                 val prompt = stringResource(promptRes)
                 ChatAction(prompt, { onQuickSend(prompt) }, scheme.onSurface, false)
@@ -3363,24 +3367,38 @@ private fun CleanEmptyStage(onQuickSend: (String) -> Unit) {
 }
 
 @Composable
-private fun EmptyDeckNotice(onOpenAgents: () -> Unit) {
+private fun EmptyDeckNotice(runtime: Runtime, onOpenApps: () -> Unit, onOpenAgents: () -> Unit) {
+    val linux by runtime.bootstrap.state.collectAsState()
     val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            stringResource(R.string.deck_no_agents),
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            color = scheme.onSurfaceVariant,
-        )
-        Button(onClick = onOpenAgents) {
-            Text(stringResource(R.string.deck_install_agents))
+    val hasApps = runtime.widgets.shortcuts.items.isNotEmpty()
+    val (message, action) = when (val state = linux) {
+        is LinuxState.Installing -> {
+            val label = stringResource(state.stage.label)
+            val progress = state.progress?.let { stringResource(R.string.settings_linux_installing_percent, (it * 100).toInt(), label) }
+            (progress ?: stringResource(R.string.settings_linux_installing, label)) to R.string.settings_linux
         }
+        is LinuxState.Failed -> stringResource(R.string.settings_linux_failed) to R.string.settings_linux
+        LinuxState.Installed -> if (runtime.linuxStopped) {
+            stringResource(R.string.home_widget_linux_stopped) to R.string.settings_linux
+        } else {
+            stringResource(R.string.deck_no_agents) to R.string.settings_agents
+        }
+        LinuxState.Checking -> stringResource(R.string.settings_checking) to R.string.settings_linux
+        LinuxState.Removing -> stringResource(R.string.linux_removing) to R.string.settings_linux
+        LinuxState.NotInstalled -> stringResource(R.string.goose_agent_offer) to R.string.linux_install
+    }
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (!hasApps) {
+            Text(stringResource(R.string.goose_deck_tip), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+            Button(onClick = onOpenApps) { Text(stringResource(R.string.onesearch_all_apps)) }
+            Spacer(Modifier.height(6.dp))
+        }
+        Text(message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        androidx.compose.material3.OutlinedButton(onClick = onOpenAgents) { Text(stringResource(action)) }
     }
 }
 
@@ -3835,11 +3853,13 @@ private fun CleanConversation(
                                 border = scheme.error.copy(alpha = .4f),
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    BasicText(item.message, style = ChatStyle.body.copy(color = scheme.error))
+                                    val login = VoiceSession.needsLogin(item.message)
+                                    BasicText(if (login) stringResource(R.string.goose_login_needed) else item.message, style = ChatStyle.body.copy(color = scheme.error))
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        if (login) ChatAction(stringResource(R.string.voice_log_in), actions.onLogin)
                                         ChatAction(stringResource(R.string.deck_error_dismiss), actions.onDismissError, scheme.onSurfaceVariant, false)
                                         if (!tabBusy && !hasPendingApprovalOrInput && chatProjection.lastUserPrompt() != null) {
-                                            ChatAction(stringResource(R.string.deck_action_retry), actions.onRegenerate)
+                                            ChatAction(stringResource(R.string.deck_action_retry), actions.onRegenerate, emphasized = !login)
                                         }
                                     }
                                 }
@@ -4600,6 +4620,24 @@ private fun DeckAssistantBubble(
 }
 
 @Composable
+private fun agentWaitingLabel(): String {
+    val context = LocalContext.current
+    val cm = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
+        ?: return stringResource(R.string.mascot_act_thinking)
+    var connected by remember(cm) { mutableStateOf(cm.activeNetwork != null) }
+    DisposableEffect(cm) {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { connected = true }
+            override fun onLost(network: Network) { connected = false }
+        }
+        val watching = runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess
+        connected = !watching || cm.activeNetwork != null
+        onDispose { if (watching) cm.unregisterNetworkCallback(callback) }
+    }
+    return stringResource(if (connected) R.string.mascot_act_thinking else R.string.goose_no_network)
+}
+
+@Composable
 internal fun DeckTurnHeaderPill(
     shape: RoundedCornerShape,
     mode: DeckTurnHeaderMode,
@@ -4645,7 +4683,7 @@ internal fun DeckTurnHeaderPill(
                     DeckTurnHeaderMode.Thinking -> {
                         AgentTypingMatrix()
                         BasicText(
-                            stringResource(R.string.mascot_act_thinking),
+                            agentWaitingLabel(),
                             style =
                                 Mono.copy(
                                     color = scheme.onSurface,

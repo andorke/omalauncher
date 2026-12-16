@@ -319,6 +319,10 @@ internal fun computeDeckImeOverlapPx(
     visualHeightPx: Int,
 ): Int = (baseHeightPx - visualHeightPx).coerceAtLeast(0)
 
+internal fun canSwapHomeItems(item: HomeItem, target: HomeItem): Boolean =
+    item !is NativeWidgetItem && target !is NativeWidgetItem &&
+        !item.isFace && !target.isFace && item.resizable == target.resizable
+
 internal fun deckMeasuredImeBottom(current: Int, source: Int, target: Int): Int =
     if (current == target) target else minOf(current, source, target)
 
@@ -368,7 +372,7 @@ internal fun HomeGrid(
     overlayActive: Boolean = false,
     onOverlayScrollStart: () -> Unit = {},
     onOverlayScroll: (Float) -> Unit = {},
-    onOverlayScrollEnd: () -> Unit = {},
+    onOverlayScrollEnd: (Float) -> Unit = {},
 ) {
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -608,7 +612,7 @@ internal fun HomeGrid(
                                     val others = placedOn(page, g).filter { it.first.key != item.key }
                                     val under = others.lastOrNull { (o, r) -> g.rect(o, r).has(at) }
                                     val groups = item is Shortcut && (under?.first is Shortcut || under?.first is Folder)
-                                    val target = under?.takeIf { item !is NativeWidgetItem && it.first !is NativeWidgetItem && (groups || (!inFolder && !item.isFace && !it.first.isFace)) }
+                                    val target = under?.takeIf { groups || (!inFolder && canSwapHomeItems(item, it.first)) }
                                     val pageItems = latestItemsOn(page).filter { it.key != item.key }
                                     val faceConflict = (pageItems.any { it.isFace } && !item.isFace) || (item.isFace && pageItems.any { !it.isFace })
                                     arrange.grouping = groups
@@ -720,12 +724,17 @@ internal fun HomeGrid(
                         if (!eligible) return@awaitEachGesture
                         tracker.down(down.position.x, down.position.y)
                         var started = false
+                        var distance = 0f
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id }
                                 val multiTouch = event.changes.count { it.pressed } > 1
-                                if (change == null || !change.pressed || multiTouch || !overlayAvailableNow || folderOpenNow()) {
+                                val cancelled = multiTouch || !overlayAvailableNow || folderOpenNow() || arrange.carry != null || arrange.holding
+                                if (change == null || !change.pressed || cancelled) {
+                                    if (started && !cancelled && change != null) {
+                                        distance = (change.position.x - down.position.x) / gridWidthRef[0].toFloat().coerceAtLeast(1f)
+                                    }
                                     if (started) change?.consume()
                                     break
                                 }
@@ -750,7 +759,7 @@ internal fun HomeGrid(
                         } finally {
                             val endAction = tracker.cancel()
                             if (started || endAction == OverlayDragAction.Ended) {
-                                onOverlayScrollEndNow()
+                                onOverlayScrollEndNow(distance)
                             }
                         }
                     }

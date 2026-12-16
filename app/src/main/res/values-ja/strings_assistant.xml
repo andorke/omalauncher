@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">システムアシスタントとして有効</string>
     <string name="digital_assistant_subtitle_inactive">システムアシスタント未設定</string>
     <string name="digital_assistant_role_section">システム役割</string>
-    <string name="digital_assistant_role_active">Omalauncher が既定のデジタルアシスタントです</string>
-    <string name="digital_assistant_role_inactive">どのアプリ上でも Petr を呼び出すには Android のアシスタント設定で Omalauncher を選択してください</string>
+    <string name="digital_assistant_role_active">GooseLauncher が既定のデジタルアシスタントです</string>
+    <string name="digital_assistant_role_inactive">どのアプリ上でも Petr を呼び出すには Android のアシスタント設定で GooseLauncher を選択してください</string>
     <string name="digital_assistant_open_role_settings">アシスタント設定を開く</string>
     <string name="digital_assistant_behavior_section">動作</string>
     <string name="digital_assistant_always_on">画面に常駐 (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">聞いています</string>
     <string name="digital_assistant_working">処理中</string>
     <string name="digital_assistant_ready">完了</string>
-    <string name="digital_assistant_no_agent">Omalauncher で音声エージェントを設定してください</string>
+    <string name="digital_assistant_no_agent">GooseLauncher で音声エージェントを設定してください</string>
     <string name="digital_assistant_open_agents">エージェントを開く</string>
     <string name="digital_assistant_timeout">%1$s から時間内に応答がありませんでした。もう一度質問を送信してください。</string>
     <string name="digital_assistant_mic_denied">マイクが無効です — 下に入力してください</string>

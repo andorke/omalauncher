@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">نشط كمساعد للنظام</string>
     <string name="digital_assistant_subtitle_inactive">غير معيّن كمساعد للنظام</string>
     <string name="digital_assistant_role_section">دور النظام</string>
-    <string name="digital_assistant_role_active">Omalauncher هو مساعدك الرقمي الافتراضي</string>
-    <string name="digital_assistant_role_inactive">اختر Omalauncher في إعدادات مساعد Android لاستدعاء Petr فوق أي تطبيق</string>
+    <string name="digital_assistant_role_active">GooseLauncher هو مساعدك الرقمي الافتراضي</string>
+    <string name="digital_assistant_role_inactive">اختر GooseLauncher في إعدادات مساعد Android لاستدعاء Petr فوق أي تطبيق</string>
     <string name="digital_assistant_open_role_settings">فتح إعدادات المساعد</string>
     <string name="digital_assistant_behavior_section">السلوك</string>
     <string name="digital_assistant_always_on">البقاء على الشاشة (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">يستمع</string>
     <string name="digital_assistant_working">يعمل</string>
     <string name="digital_assistant_ready">تم</string>
-    <string name="digital_assistant_no_agent">قم بإعداد وكيل صوتي في Omalauncher</string>
+    <string name="digital_assistant_no_agent">قم بإعداد وكيل صوتي في GooseLauncher</string>
     <string name="digital_assistant_open_agents">فتح الوكلاء</string>
     <string name="digital_assistant_timeout">لم يردّ %1$s في الوقت المحدد. أرسل سؤالك مرة أخرى.</string>
     <string name="digital_assistant_mic_denied">الميكروفون متوقف — اكتب طلبك بالأسفل</string>

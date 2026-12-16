@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">nessun provider di feed compatibile installato</string>
     <string name="style_left_feed_status_connecting">connessione a %1$s…</string>
     <string name="style_left_feed_status_connected">connesso · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google blocca la connessione diretta nelle build release · installa Pixel Bridge o Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s ha rifiutato la connessione overlay</string>
+    <string name="style_left_feed_status_rejected_google">Feed non disponibile. Scorri a destra per aprire Google.</string>
+    <string name="style_left_feed_status_rejected">Connessione a %1$s non riuscita. Disattiva e riattiva il feed.</string>
     <string name="style_columns">colonne</string>
     <string name="style_pages">pagine</string>
     <string name="style_pages_one">una</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">pulsante tastiera</string>
     <string name="style_keyboard_button_hint">il ⌨ nell’angolo dei terminali e delle app Linux · senza, tocca la riga del cursore per aprire la tastiera</string>
     <string name="style_terminal_opens_in">si apre in</string>
-    <string name="style_terminal_built_in_hint">omaterminal: il terminale di Omalauncher, con la tastiera del telefono come in ogni app · terminali aperti da adesso in poi</string>
+    <string name="style_terminal_built_in_hint">omaterminal: il terminale di GooseLauncher, con la tastiera del telefono come in ogni app · terminali aperti da adesso in poi</string>
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s pt · %2$d colonna in verticale</item>
         <item quantity="many">%1$s pt · %2$d colonne in verticale</item>
@@ -163,7 +163,7 @@
     <string name="gestures_strip_until_fixed">la barra app recenti resta quella originale finché non viene corretta: %1$s</string>
 
     <string name="agents_title">agenti di programmazione</string>
-    <string name="agents_intro">Installati come fa Omarchy, quasi tutti con mise. Gli accessi si aprono nel browser; incolla le chiavi con gli appunti della tastiera.</string>
+    <string name="agents_intro">Installa l’agente, aprilo e accedi. Seleziona il suo nome nella schermata iniziale.</string>
     <string name="agents_open">apri</string>
     <string name="agents_remove">rimuovi</string>
     <string name="agents_still_running">%1$s è ancora in esecuzione: chiudilo e poi riprova a rimuoverlo</string>

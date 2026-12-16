@@ -264,22 +264,38 @@ reach existing installs without breaking them. There are four mechanisms:
   failing. Bump the level with every addition a widget could depend on. The
   store's `index.json` format number only changes for incompatible changes.
 
-**System updates** (`linux/SystemUpdates.kt`) are the user's own: pacman
-packages and the tools mise installed (the coding agents). The launcher
-checks at most every 6 hours while it's on screen: pacman against a private
-copy of the databases in /tmp, so the real ones and pacman's lock are
-untouched, plus `mise outdated`. When updates are pending, a dot shows on the
-app list's settings gear. "update all" in settings runs `pacman -Syyu` and then
-`mise upgrade` as one job. Nothing updates automatically.
+**Первый запуск GooseLauncher.** Пакет Android `dev.gooselauncher` и namespace
+`dev.omalauncher` различаются. При создании нового профиля выбран режим split.
+AgentDeck находится над двумя рядами ярлыков. Стартовые OWL-виджеты находятся
+справа от первого стола. Пустой первый стол сохраняется. PixelDockStrip использует
+`home/dock.json`. Элемент с одним приложением открывается напрямую. Профиль
+учитывается при сравнении ярлыков. Настройка HOME остаётся действием пользователя.
 
-**The launcher itself** updates through whatever installed it. The `play`
-build flavor asks Google Play when settings opens (`LauncherUpdates.kt` in
-`app/src/play`) and lists a newer version in the same updates box; its
-"update" opens Play's own update screen. The `foss` flavor (GitHub releases,
-F-Droid) has a twin of that class without Play's closed-source library: it
-asks GitHub's releases API instead (at most hourly) and "update" opens the
-release page. Installs made by an F-Droid client never ask; F-Droid updates
-them.
+**Установка Linux.** До распаковки проверяются подпись архива и отпечаток ключа
+[Arch Linux ARM](https://archlinuxarm.org/about/downloads). Ключ упакован в
+`assets/archlinuxarm.gpg`. При смене ключа нужна проверка нового отпечатка и
+обновление приложения. Адрес прокси HTTP CONNECT хранится отдельно в noBackupFilesDir.
+Проверка прокси запрашивает файл подписи. Загрузки установщика используют
+настроенный прокси, новые процессы получают HTTP_PROXY, HTTPS_PROXY и исключения
+для loopback. У программ с собственным сетевым стеком маршрут нужно проверять отдельно.
+Ручная настройка proxy.json остаётся самостоятельной.
+
+**Обновления Linux и инструментов.** В `linux/SystemUpdates.kt` pacman проверяет
+отдельную копию баз в /tmp. Для инструментов проверяется ответ mise. Интервал
+обычной проверки составляет шесть часов. Ошибки проверки и устаревшие данные
+блокируют применение соответствующей группы. Для действия сверяется показанный
+пользователю список. Linux запускает `pacman -Syu` с проверками shell, пакетов
+и базы. Инструменты запускают `mise upgrade --no-prune` и проверяют установленные
+CLI. В конце запрашивается свежий список. Автообновления и автоматического
+отката нет. Обновление виджетов использует прежние правила ManagedFiles.
+
+**Обновления лаунчера.** В этом форке `foss` не проверяет релизы APK
+и не предлагает обновить лаунчер из настроек. У оригинала другая подпись.
+Возврат обновлений через собственный канал записан в [бэклоге](../BACKLOG.md)
+в пункте 1.8. Обновления Linux, агентов и виджетов работают независимо.
+В сборке `play`, установленной через Google Play, `LauncherUpdates.kt`
+проверяет доступность обновления при открытии настроек и по нажатию
+запускает системный диалог Google Play.
 
 Pinned versions: `ThemeStore.OMARCHY_REF` (the Omarchy commit) and
 `CLIAMP_VERSION` in `Bootstrap.kt`. Changing the first makes every install

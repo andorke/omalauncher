@@ -47,12 +47,12 @@ android {
     ndkVersion = prootNdk
 
     defaultConfig {
-        applicationId = "dev.omalauncher"
+        applicationId = "dev.gooselauncher"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 29
         targetSdk = 37
-        versionCode = 51
-        versionName = "1.15.0"
+        versionCode = 5
+        versionName = "0.1.1"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -238,6 +238,7 @@ dependencies {
     implementation(libs.ai.elements.chat)
     implementation(libs.ai.elements.ui)
     implementation(libs.commons.compress)
+    implementation("org.bouncycastle:bcpg-jdk15to18:1.87")
     implementation(libs.androidsvg)
     implementation(libs.zxing.core)
     implementation(libs.androidx.profileinstaller)

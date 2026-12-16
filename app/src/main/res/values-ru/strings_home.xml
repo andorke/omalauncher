@@ -54,7 +54,7 @@
     <string name="home_folder_named">папка %1$s</string>
     <string name="home_app_has_notifications">%1$s, есть уведомления</string>
     <string name="home_folder">папка</string>
-    <string name="home_folder_tap_to_name">нажмите, чтобы назвать</string>
+    <string name="home_folder_tap_to_name">Назвать</string>
     <string name="home_folder_page">страница %1$d из %2$d</string>
 
     <string name="home_refresh">обновить</string>

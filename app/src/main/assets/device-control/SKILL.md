@@ -15,16 +15,9 @@ Follow this strict tool priority before delegating to `android-operator`:
 2. **Direct CLI shortcuts second**: Use `omalauncher` CLI commands and local Linux tools whenever a non-UI command already covers the task.
 3. **`android-operator` (`device_control`) strictly as fallback**: Delegate to UI automation ONLY when (a) no native MCP/API/CLI exists for the app or action (e.g. shopping, delivery, banking, UI-only settings), (b) the native tool was tried and failed or lacks the needed action, or (c) the user explicitly asked to open or view the app on screen.
 
-## Accessibility preflight (via Shizuku)
+## Accessibility preflight
 
-Android disables `PhoneControlService` after sideloaded updates or restarts. Before delegating to `android-operator` (and whenever `android-operator` or `omalauncher ui` reports `accessibility_disabled`), automatically ensure Omalauncher's AccessibilityService is enabled via Shizuku without removing other already-enabled services:
-
-```sh
-omalauncher shell 'SVC=dev.omalauncher/.system.PhoneControlService; CUR=$(settings get secure enabled_accessibility_services | tr -d "\r\n"); case ":$CUR:" in *":$SVC:"*|*":dev.omalauncher/dev.omalauncher.system.PhoneControlService:"*) ;; "::"|":null:") settings put secure enabled_accessibility_services "$SVC" ;; *) settings put secure enabled_accessibility_services "$CUR:$SVC" ;; esac; settings put secure accessibility_enabled 1'
-```
-
-- If the service was just added, wait `1` second for Android to bind it, then delegate (or retry `android-operator`).
-- If `omalauncher shell` fails because Shizuku is not running or denied, do not loop — ask the user to enable Accessibility or start Shizuku in Settings > Permissions.
+If device control reports `accessibility_disabled`, ask the user to enable GooseLauncher in Settings > Permissions > Screen control. The service is `dev.gooselauncher/dev.omalauncher.system.PhoneControlService`. Wait for the user to confirm before retrying. Do not edit Android grants with `omalauncher shell`. Shizuku and accessibility are independent permissions.
 
 ## How to delegate
 

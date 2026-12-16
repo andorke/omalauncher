@@ -1,5 +1,4 @@
 6 app/build.gradle.kts
-2 app/src/foss/kotlin/dev/omalauncher/LauncherUpdates.kt
 4 app/src/main/assets/aur/install.sh
 2 app/src/main/assets/bwrap-shim.sh
 8 app/src/main/assets/omalauncher-link.sh
@@ -51,7 +50,7 @@
 46 app/src/main/kotlin/dev/omalauncher/linux/Proot.kt
 10 app/src/main/kotlin/dev/omalauncher/linux/SessionBus.kt
 11 app/src/main/kotlin/dev/omalauncher/linux/Shell.kt
-9 app/src/main/kotlin/dev/omalauncher/linux/SystemUpdates.kt
+3 app/src/main/kotlin/dev/omalauncher/linux/SystemUpdates.kt
 16 app/src/main/kotlin/dev/omalauncher/linux/TerminalFont.kt
 8 app/src/main/kotlin/dev/omalauncher/net/Announcements.kt
 7 app/src/main/kotlin/dev/omalauncher/net/Http.kt
@@ -117,7 +116,7 @@
 1 app/src/main/kotlin/dev/omalauncher/ui/settings/LinuxScreen.kt
 2 app/src/main/kotlin/dev/omalauncher/ui/settings/PermissionsScreen.kt
 3 app/src/main/kotlin/dev/omalauncher/ui/settings/SettingsScreen.kt
-3 app/src/main/kotlin/dev/omalauncher/ui/settings/Setup.kt
+2 app/src/main/kotlin/dev/omalauncher/ui/settings/Setup.kt
 5 app/src/main/kotlin/dev/omalauncher/ui/settings/StyleScreen.kt
 2 app/src/main/kotlin/dev/omalauncher/ui/settings/ThemeCatalogScreen.kt
 13 app/src/main/kotlin/dev/omalauncher/ui/store/ShareWidgetScreen.kt

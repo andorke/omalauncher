@@ -35,8 +35,8 @@
     <string name="style_left_feed_status_none">لا يوجد مزوّد خلاصة متوافق مثبّت</string>
     <string name="style_left_feed_status_connecting">جارٍ الاتصال بـ %1$s…</string>
     <string name="style_left_feed_status_connected">متصل · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">تمنع Google الاتصال المباشر في إصدارات النشر · ثبّت Pixel Bridge أو Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">رفض %1$s اتصال الطبقة</string>
+    <string name="style_left_feed_status_rejected_google">الخلاصة غير متاحة. اسحب لليمين لفتح تطبيق Google.</string>
+    <string name="style_left_feed_status_rejected">تعذر الاتصال بـ %1$s. أوقف الخلاصة ثم شغّلها لإعادة المحاولة.</string>
     <string name="style_columns">الأعمدة</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">الصفحات</string>
@@ -140,7 +140,7 @@
     <string name="style_keyboard_button">زر لوحة المفاتيح</string>
     <string name="style_keyboard_button_hint">الزر ⌨ في زاوية الطرفيات وتطبيقات Linux · بدونه، انقر على سطر المؤشر لفتح لوحة المفاتيح</string>
     <string name="style_terminal_opens_in">تُفتح في</string>
-    <string name="style_terminal_built_in_hint">omaterminal: طرفية Omalauncher نفسه، بلوحة مفاتيح الهاتف كما في أي تطبيق · للطرفيات التي تُفتح من الآن</string>
+    <string name="style_terminal_built_in_hint">omaterminal: طرفية GooseLauncher نفسه، بلوحة مفاتيح الهاتف كما في أي تطبيق · للطرفيات التي تُفتح من الآن</string>
     <!-- %1$s is the terminal's font size in points, like "10.5"; %2$d how many characters fit across the phone in portrait. -->
     <plurals name="style_terminal_size">
         <item quantity="zero">⁨%1$s pt⁩ · بلا أعمدة في الوضع العمودي</item>
@@ -206,7 +206,7 @@
 
     <!-- Settings › coding agents (ui/AgentsScreen.kt). -->
     <string name="agents_title">وكلاء البرمجة</string>
-    <string name="agents_intro">تُثبَّت بطريقة Omarchy، وأغلبها عبر mise. تسجيل الدخول يفتح في متصفحك؛ الصق المفاتيح من حافظة لوحة المفاتيح.</string>
+    <string name="agents_intro">ثبّت الوكيل وافتحه وسجّل الدخول. اختره بالاسم من الشاشة الرئيسية.</string>
     <string name="agents_open">فتح</string>
     <string name="agents_remove">حذف</string>
     <string name="agents_still_running">ما زال ⁨%1$s⁩ يعمل: أغلقه ثم أعد الحذف</string>

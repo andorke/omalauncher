@@ -72,12 +72,12 @@
     <string name="linux_agent_amp">Agent de code d’ampcode.com</string>
     <string name="linux_agent_commandcode">Agent de code de commandcode.ai</string>
 
-    <string name="linux_welcome_title">omarchy sur ton écran d’accueil</string>
-    <string name="linux_welcome_body">Les thèmes et fonds d’écran d’Omarchy, tes applis Android et des widgets pour l’écran d’accueil. Arch Linux ajoute des applis de terminal et des agents de code, maintenant ou plus tard dans les paramètres.</string>
+    <string name="linux_welcome_title">Votre nouvel écran d’accueil</string>
+    <string name="linux_welcome_body">Balayez vers le haut et maintenez une appli pour l’ajouter. Accueil ouvre toujours votre ancien lanceur. Linux et les agents sont facultatifs.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">installer aussi Arch Linux</string>
     <string name="linux_welcome_choice_detail">applis de terminal, agents, pacman · ~1 Go à télécharger, 3 Go d’espace</string>
-    <string name="linux_welcome_start">commencer</string>
+    <string name="linux_welcome_start">Ouvrir l’accueil</string>
     <string name="linux_welcome_start_linux">commencer et installer linux</string>
     <string name="linux_welcome_start_hint">Télécharge le fond d’écran du thème maintenant, et les autres thèmes d’Omarchy (environ 70 Mo) en arrière-plan.</string>
     <string name="linux_welcome_start_linux_hint">Linux télécharge environ 1 Go, donc le Wi-Fi est conseillé, et prend 3 Go d’espace. Il s’installe en arrière-plan en 10 à 20 minutes ; l’écran d’accueil est prêt tout de suite.</string>
@@ -172,7 +172,7 @@
     <string name="packages_install">installer</string>
 
     <string name="licenses_title">licences</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\nIl inclut les logiciels open source ci-dessous.</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\nIl inclut les logiciels open source ci-dessous.</string>
     <string name="licenses_website">site web</string>
     <string name="licenses_source">code source</string>
     <string name="licenses_use_proot">fait tourner le système Linux optionnel</string>

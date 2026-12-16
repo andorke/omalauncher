@@ -28,7 +28,7 @@
     <string name="settings_packages">paketler</string>
     <string name="settings_packages_subtitle">pacman ve AUR ile Linux uygulamaları ve araçları yükle</string>
     <string name="settings_home_app">varsayılan ana ekran uygulaması</string>
-    <string name="settings_home_app_subtitle">Omalauncher’ı ana ekranın yap</string>
+    <string name="settings_home_app_subtitle">GooseLauncher’ı ana ekranın yap</string>
     <string name="settings_local_network">yerel ağ</string>
     <string name="settings_local_network_subtitle">widget’lar ve linux yazıcına, home assistant’a, … erişebilsin</string>
     <string name="settings_permissions">izinler</string>
@@ -78,7 +78,7 @@
     <string name="settings_android">android ayarları</string>
     <string name="settings_android_subtitle">telefonun sistem ayarları</string>
     <string name="settings_licenses">lisanslar</string>
-    <string name="settings_licenses_subtitle">Omalauncher’daki açık kaynak yazılımlar</string>
+    <string name="settings_licenses_subtitle">GooseLauncher’daki açık kaynak yazılımlar</string>
 
     <string name="settings_system_updating">sistem güncelleniyor: %1$s…</string>
     <string name="settings_system_update_failed">bir sistem güncellemesi tamamlanmadı</string>
@@ -86,9 +86,9 @@
     <string name="settings_system_updates">sistem güncellemeleri</string>
     <string name="settings_widget_updates">widget’lar</string>
     <string name="settings_launcher_updates">başlatıcı</string>
-    <string name="settings_launcher_update_available">Google Play’de yeni bir Omalauncher var</string>
-    <string name="settings_launcher_update_failed">Google Play, Omalauncher’ı güncelleyemedi</string>
-    <string name="settings_launcher_update_github">GitHub’da Omalauncher %1$s → %2$s</string>
+    <string name="settings_launcher_update_available">Google Play’de yeni bir GooseLauncher var</string>
+    <string name="settings_launcher_update_failed">Google Play, GooseLauncher’ı güncelleyemedi</string>
+    <string name="settings_launcher_update_github">GitHub’da GooseLauncher %1$s → %2$s</string>
     <string name="settings_update_all">tümünü güncelle</string>
     <string name="settings_check">kontrol et</string>
     <string name="settings_update">güncelle</string>

@@ -32,7 +32,7 @@ import java.util.zip.GZIPInputStream
 import kotlin.concurrent.thread
 
 private const val TAG = "bootstrap"
-private const val ROOTFS_URL = "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"
+internal const val ROOTFS_URL = "https://de3.mirror.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"
 private const val TARBALL = "ArchLinuxARM-aarch64-latest.tar.gz"
 
 private const val NETWORK_TRIES = 3
@@ -72,11 +72,8 @@ private const val CLIAMP_SHA256 = "827b4aa879feecab33ea621dc1460c60ffa765c210b50
 
 private val MIRRORS =
     listOf(
-        "de.mirror.archlinuxarm.org",
-        "fl.us.mirror.archlinuxarm.org",
-        "eu.mirror.archlinuxarm.org",
-        "dk.mirror.archlinuxarm.org",
-        "mirror.archlinuxarm.org",
+        "de3.mirror.archlinuxarm.org",
+        "ca.us.mirror.archlinuxarm.org",
     )
 
 /** Firmware and kernel modules are useless under proot; pacman never unpacks them. */
@@ -153,7 +150,7 @@ class Bootstrap(
     private val choiceFile get() = File(proot.filesDir, "setup-agents")
 
     val chosenAgents: List<Agent>
-        get() = runCatching { choiceFile.readLines() }.getOrDefault(emptyList()).mapNotNull { bin -> AGENTS.find { it.bin == bin } }
+        get() = agentsInOrder(runCatching { choiceFile.readLines() }.getOrDefault(emptyList()))
 
     fun choose(picked: List<Agent>) {
         proot.filesDir.mkdirs()
@@ -201,6 +198,11 @@ class Bootstrap(
     suspend fun run() =
         withContext(Dispatchers.IO) {
             try {
+                if (!proot.rootfs.exists() && (journal.setupComplete || "rootfs" in journal)) {
+                    journal.reset()
+                    provisioner.forgetAll()
+                    choiceFile.delete()
+                }
                 when {
                     journal.setupComplete -> {
                         if (proot.rootfs.isDirectory) _state.value = LinuxState.Installed
@@ -223,13 +225,17 @@ class Bootstrap(
                 if (rootfsReady) {
                     _state.value = LinuxState.Installed
                 } else {
-                    _state.value = LinuxState.Failed(stage, e.message ?: e.toString(), log.toList())
+                    val message = when (e) {
+                        is java.net.UnknownHostException, is java.net.SocketTimeoutException, is java.net.ConnectException -> text(R.string.goose_connection)
+                        else -> e.message ?: e.toString()
+                    }
+                    _state.value = LinuxState.Failed(stage, message, log.toList())
                 }
             }
         }
 
     fun installedWhileStopped(): Boolean {
-        if (!journal.setupComplete) return false
+        if (!rootfsReady) return false
         _state.value = LinuxState.Installed
         return true
     }
@@ -286,6 +292,7 @@ class Bootstrap(
         }
 
     private suspend fun setup() {
+        log.clear()
         for (step in steps) {
             if (step.done()) continue
             checkCancelled()
@@ -355,7 +362,9 @@ class Bootstrap(
                 guest(agents.installScript(agent))
                 agents.onInstalled(agent)
             } catch (e: IllegalStateException) {
-                log.add(text(R.string.linux_log_agent_failed, agent.name))
+                val message = text(R.string.linux_log_agent_failed, agent.name)
+                log.add(message)
+                agents.states[agent.bin] = JobState.Failed(listOf(message))
             }
         }
         chosen.firstOrNull { agents.isInstalled(it) }?.let(agents::choose)
@@ -381,6 +390,46 @@ class Bootstrap(
             } catch (e: Exception) {
                 throw if (e.outOfSpace()) outOfSpace(e) else e
             }
+        val signature = File(tarball.path + ".sig")
+        val detached = if (tarball.parentFile != context.cacheDir && signature.isFile) {
+            require(signature.length() in 1L..8192L)
+            signature.readBytes()
+        } else {
+            val conn = openHttp("$ROOTFS_URL.sig", proxy = LinuxProxy.saved(context)?.proxy())
+            connection = conn
+            try {
+                conn.instanceFollowRedirects = false
+                check(conn.responseCode == 200)
+                conn.inputStream.use { stream ->
+                    val bytes = ByteArray(8192)
+                    var size = 0
+                    while (size < bytes.size) {
+                        val n = stream.read(bytes, size, bytes.size - size)
+                        if (n < 0) break
+                        size += n
+                    }
+                    bytes.copyOf(size)
+                }
+            } finally {
+                conn.disconnect()
+                connection = null
+            }
+        }
+        report(Stage.Download, text(R.string.linux_job_checking))
+        val trusted = try {
+            context.assets.open("archlinuxarm.gpg").use { key ->
+                tarball.inputStream().use { verifyRootfs(key, detached, it, ::checkCancelled) }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        if (!trusted) {
+            if (tarball.parentFile == context.cacheDir) tarball.delete()
+            throw NoRetry(text(R.string.goose_bad_signature))
+        }
+        requireSpace(SYSTEM_SPACE)
         try {
             extract(tarball)
         } catch (e: Exception) {
@@ -391,7 +440,7 @@ class Bootstrap(
             if (tarball.parentFile == context.cacheDir) tarball.delete()
             throw e
         }
-        tarball.delete()
+        if (tarball.parentFile == context.cacheDir) tarball.delete()
     }
 
     private fun requireSpace(bytes: Long) {
@@ -414,7 +463,7 @@ class Bootstrap(
         val validator = File(context.cacheDir, "$TARBALL.version")
         requireSpace(TARBALL_SPACE - (if (partial.exists()) partial.length() else 0L) + SYSTEM_SPACE)
         report(Stage.Download, text(R.string.linux_step_download), 0f)
-        val conn = openHttp(ROOTFS_URL)
+        val conn = openHttp(ROOTFS_URL, proxy = LinuxProxy.saved(context)?.proxy())
         connection = conn
         try {
             checkCancelled()
@@ -526,7 +575,7 @@ class Bootstrap(
         File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
         File(root, "etc/locale.conf").writeText("LANG=C.UTF-8\n")
         // The geo-balanced default mirror often lags behind; pacman falls through this list on 404s.
-        File(root, "etc/pacman.d/mirrorlist").writeText(MIRRORS.joinToString("") { "Server = http://$it/\$arch/\$repo\n" })
+        File(root, "etc/pacman.d/mirrorlist").writeText(MIRRORS.joinToString("") { "Server = https://$it/\$arch/\$repo\n" })
         // pacman drops privileges and uses Landlock for downloads; neither works under proot.
         // Its low-speed timeout aborts big packages on slow phone connections, every retry.
         val conf = File(root, "etc/pacman.conf")
@@ -564,7 +613,7 @@ class Bootstrap(
         val target = File(proot.rootfs, "usr/local/bin/cliamp")
         val tmp = File(target.parentFile, ".cliamp.download")
         val digest = MessageDigest.getInstance("SHA-256")
-        val conn = openHttp(CLIAMP_URL, connectTimeout = 10_000, readTimeout = 20_000)
+        val conn = openHttp(CLIAMP_URL, proxy = LinuxProxy.saved(context)?.proxy(), connectTimeout = 10_000, readTimeout = 20_000)
         try {
             conn.useCaches = false
             if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode} for $CLIAMP_URL")

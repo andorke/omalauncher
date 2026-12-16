@@ -27,7 +27,7 @@
     <string name="settings_packages">パッケージ</string>
     <string name="settings_packages_subtitle">pacman と AUR で Linux のアプリやツールを追加</string>
     <string name="settings_home_app">デフォルトのホームアプリ</string>
-    <string name="settings_home_app_subtitle">Omalauncher をホーム画面にする</string>
+    <string name="settings_home_app_subtitle">GooseLauncher をホーム画面にする</string>
     <string name="settings_local_network">ローカルネットワーク</string>
     <string name="settings_local_network_subtitle">ウィジェットと linux からプリンタや home assistant などに接続</string>
     <string name="settings_permissions">権限</string>
@@ -77,7 +77,7 @@
     <string name="settings_android">android の設定</string>
     <string name="settings_android_subtitle">スマートフォンのシステム設定</string>
     <string name="settings_licenses">ライセンス</string>
-    <string name="settings_licenses_subtitle">Omalauncher に含まれるオープンソースソフトウェア</string>
+    <string name="settings_licenses_subtitle">GooseLauncher に含まれるオープンソースソフトウェア</string>
 
     <string name="settings_system_updating">システムを更新中：%1$s…</string>
     <string name="settings_system_update_failed">システムアップデートが完了しませんでした</string>
@@ -85,9 +85,9 @@
     <string name="settings_system_updates">システムアップデート</string>
     <string name="settings_widget_updates">ウィジェット</string>
     <string name="settings_launcher_updates">ランチャー</string>
-    <string name="settings_launcher_update_available">Omalauncher の新しいバージョンが Google Play にあります</string>
-    <string name="settings_launcher_update_failed">Google Play で Omalauncher を更新できませんでした</string>
-    <string name="settings_launcher_update_github">Omalauncher %1$s → %2$s（GitHub）</string>
+    <string name="settings_launcher_update_available">GooseLauncher の新しいバージョンが Google Play にあります</string>
+    <string name="settings_launcher_update_failed">Google Play で GooseLauncher を更新できませんでした</string>
+    <string name="settings_launcher_update_github">GooseLauncher %1$s → %2$s（GitHub）</string>
     <string name="settings_update_all">すべて更新</string>
     <string name="settings_check">確認</string>
     <string name="settings_update">更新</string>

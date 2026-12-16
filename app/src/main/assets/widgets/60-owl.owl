@@ -4,7 +4,7 @@ widget "owl" {
   // and flap after a tap are smooth motion, so 30 for those.
   fps: time >= tapAt && time - tapAt < 3 ? 30 : !hatched ? (modes.saver ? 15 : 30) : modes.saver ? 5 : 10
   source modes = android.modes
-  page: 2
+  page: 3
   order: 1
   size: 3x3
   minSize: 2x2

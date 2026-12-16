@@ -7,6 +7,12 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 
 class AgentsTest {
+    @Test fun installationKeepsTheFirstChoiceAndIgnoresUnknownAndRepeatedNames() {
+        val picked = agentsInOrder(listOf("opencode", "missing", "claude", "opencode", "agy"))
+        assertEquals(listOf("opencode", "claude", "agy"), picked.map { it.bin })
+        assertTrue(agentsInOrder(emptyList()).isEmpty())
+    }
+
     @Test fun everyAgentHasAWindowAlias() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         val aliases = Regex("""<activity-alias(.*?)/>""", RegexOption.DOT_MATCHES_ALL).findAll(manifest).map { it.groupValues[1] }.toList()

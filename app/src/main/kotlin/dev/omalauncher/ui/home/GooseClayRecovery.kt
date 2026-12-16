@@ -23,7 +23,8 @@ internal enum class ClayWatchdogAction {
 internal fun shouldDraw2dFallbackIn3dMode(
     mini: Boolean,
     clayVideoFailed: Boolean,
-): Boolean = mini || clayVideoFailed
+    clayFrameReady: Boolean = true,
+): Boolean = mini || clayVideoFailed || !clayFrameReady
 
 internal fun shouldShowClayVideoLayer(
     clayFrameReady: Boolean,

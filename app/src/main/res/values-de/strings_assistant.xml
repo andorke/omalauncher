@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">als systemassistent aktiv</string>
     <string name="digital_assistant_subtitle_inactive">nicht als systemassistent gesetzt</string>
     <string name="digital_assistant_role_section">systemrolle</string>
-    <string name="digital_assistant_role_active">Omalauncher ist dein standard-assistent</string>
-    <string name="digital_assistant_role_inactive">wähle Omalauncher in den android-assistenteinstellungen, um Petr über jeder app zu rufen</string>
+    <string name="digital_assistant_role_active">GooseLauncher ist dein standard-assistent</string>
+    <string name="digital_assistant_role_inactive">wähle GooseLauncher in den android-assistenteinstellungen, um Petr über jeder app zu rufen</string>
     <string name="digital_assistant_open_role_settings">assistent-einstellungen öffnen</string>
     <string name="digital_assistant_behavior_section">verhalten</string>
     <string name="digital_assistant_always_on">auf dem bildschirm bleiben (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">hört zu</string>
     <string name="digital_assistant_working">arbeitet</string>
     <string name="digital_assistant_ready">fertig</string>
-    <string name="digital_assistant_no_agent">richte einen sprachagenten in Omalauncher ein</string>
+    <string name="digital_assistant_no_agent">richte einen sprachagenten in GooseLauncher ein</string>
     <string name="digital_assistant_open_agents">agenten öffnen</string>
     <string name="digital_assistant_timeout">%1$s hat nicht rechtzeitig geantwortet. sende deine Frage noch einmal.</string>
     <string name="digital_assistant_mic_denied">mikrofon ist aus — tippe deine anfrage unten ein</string>

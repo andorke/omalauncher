@@ -35,8 +35,8 @@
     <string name="style_left_feed_status_none">no compatible feed provider installed</string>
     <string name="style_left_feed_status_connecting">connecting to %1$s…</string>
     <string name="style_left_feed_status_connected">connected · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google blocks direct connection in release builds · install Pixel Bridge or Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s declined the overlay connection</string>
+    <string name="style_left_feed_status_rejected_google">Feed unavailable. Swipe right to open the Google app.</string>
+    <string name="style_left_feed_status_rejected">Could not connect to %1$s. Turn the feed off and back on to retry.</string>
     <string name="style_columns">columns</string>
     <!-- Whether home is one page, or as many as its apps take. -->
     <string name="style_pages">pages</string>
@@ -143,7 +143,7 @@
     <string name="style_terminal_foot" translatable="false">foot</string>
     <string name="style_terminal_opens_in">opens in</string>
     <string name="style_terminal_omaterminal" translatable="false">omaterminal</string>
-    <string name="style_terminal_built_in_hint">omaterminal: Omalauncher’s own terminal, with the phone’s keyboard as in any app · for terminals opened from now on</string>
+    <string name="style_terminal_built_in_hint">omaterminal: GooseLauncher’s own terminal, with the phone’s keyboard as in any app · for terminals opened from now on</string>
     <!-- %1$s is the terminal's font size in points, like "10.5"; %2$d how many characters fit across the phone in portrait. -->
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s pt · %2$d column in portrait</item>
@@ -201,7 +201,7 @@
 
     <!-- Settings › coding agents (ui/AgentsScreen.kt). -->
     <string name="agents_title">coding agents</string>
-    <string name="agents_intro">Installed the way Omarchy does, most with mise. Logins open in your browser; paste keys with the keyboard\'s clipboard.</string>
+    <string name="agents_intro">Install an agent, tap Open and sign in. Select the agent by name on the home screen.</string>
     <string name="agents_open">open</string>
     <string name="agents_remove">remove</string>
     <string name="agents_still_running">%1$s is still running: close it, then remove it again</string>

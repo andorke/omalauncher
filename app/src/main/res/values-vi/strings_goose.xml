@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Giữ ứng dụng, thêm vào màn hình chính rồi kéo vào đây.</string>
+    <string name="goose_bad_signature">Chữ ký Linux không hợp lệ. Hãy tải lại.</string>
+    <string name="goose_proxy">Proxy HTTP (tùy chọn)</string>
+    <string name="goose_proxy_error">Kiểm tra máy chủ, cổng và HTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">Kiểm tra thất bại. Dữ liệu có thể đã cũ.</string>
+    <string name="goose_mise_failed">mise · Kiểm tra thất bại. Dữ liệu có thể đã cũ.</string>
+    <string name="goose_deck_tip">Giữ ứng dụng và thêm vào màn hình chính. Kéo lên biểu tượng khác để tạo thư mục, xuống dưới vào thanh ứng dụng hoặc sang cạnh phải để chuyển trang.</string>
+    <string name="goose_agent_offer">Để trò chuyện với Goose, hãy cài Linux và chọn tác nhân. Một số cần đăng nhập.</string>
+    <string name="goose_shizuku_add">Tùy chọn. Cài và khởi động Shizuku rồi quay lại đây.</string>
+    <string name="goose_shizuku_start">Dịch vụ đã dừng. Mở Shizuku và làm theo hướng dẫn.</string>
+    <string name="goose_shizuku_grant">Dịch vụ đang chạy. Cho phép GooseLauncher trong Shizuku.</string>
+    <string name="goose_shizuku_guide">Hướng dẫn</string>
+    <string name="goose_shizuku_old">Cập nhật Shizuku.</string>
+    <string name="goose_tools">Tác nhân và công cụ · mise</string>
+    <string name="goose_permissions">Shizuku, micrô, tệp và hơn thế nữa</string>
+    <string name="goose_connection">Kiểm tra mạng hoặc proxy rồi thử lại. Màn hình chính đã sẵn sàng.</string>
+    <string name="goose_proxy_help">Để trống nếu dùng VPN hoặc không có proxy. Với Linux, nhập địa chỉ và cổng proxy không cần mật khẩu.</string>
+    <string name="goose_set_default">Đặt làm mặc định</string>
+    <string name="goose_signin_hint">Nhấn Mở để đăng nhập rồi quay lại cuộc trò chuyện.</string>
+    <string name="goose_login_needed">Đăng nhập vào tác nhân rồi thử lại.</string>
+    <string name="goose_manual_proxy">Proxy được đặt trong proxy.json. Hãy tắt trong tệp đó trước khi nhập địa chỉ ở đây.</string>
+    <string name="goose_no_network">Không có mạng</string>
+</resources>

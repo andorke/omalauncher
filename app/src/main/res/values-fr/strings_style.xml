@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">aucun fournisseur de flux compatible installé</string>
     <string name="style_left_feed_status_connecting">connexion à %1$s…</string>
     <string name="style_left_feed_status_connected">connecté · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google bloque la connexion directe en version release · installe Pixel Bridge ou Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s a refusé la connexion de superposition</string>
+    <string name="style_left_feed_status_rejected_google">Flux indisponible. Balayez vers la droite pour ouvrir Google.</string>
+    <string name="style_left_feed_status_rejected">Connexion à %1$s impossible. Désactivez puis réactivez le flux.</string>
     <string name="style_columns">colonnes</string>
     <string name="style_pages">pages</string>
     <string name="style_pages_one">une</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">bouton du clavier</string>
     <string name="style_keyboard_button_hint">le ⌨ dans le coin des terminaux et des apps Linux · sans lui, touche la ligne du curseur pour ouvrir le clavier</string>
     <string name="style_terminal_opens_in">s’ouvre dans</string>
-    <string name="style_terminal_built_in_hint">omaterminal : le terminal d’Omalauncher, avec le clavier du téléphone comme dans toute app · terminaux ouverts à partir de maintenant</string>
+    <string name="style_terminal_built_in_hint">omaterminal : le terminal d’GooseLauncher, avec le clavier du téléphone comme dans toute app · terminaux ouverts à partir de maintenant</string>
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s pt · %2$d colonne en portrait</item>
         <item quantity="many">%1$s pt · %2$d colonnes en portrait</item>
@@ -163,7 +163,7 @@
     <string name="gestures_strip_until_fixed">la barre d’applis récentes est celle d’origine jusqu’à ce que ce soit corrigé : %1$s</string>
 
     <string name="agents_title">agents de code</string>
-    <string name="agents_intro">Installés comme le fait Omarchy, la plupart avec mise. Les connexions s’ouvrent dans ton navigateur ; colle les clés avec le presse-papiers du clavier.</string>
+    <string name="agents_intro">Installez et ouvrez l’agent. Connectez-vous puis choisissez son nom sur l’écran d’accueil.</string>
     <string name="agents_open">ouvrir</string>
     <string name="agents_remove">désinstaller</string>
     <string name="agents_still_running">%1$s tourne encore : ferme-le, puis désinstalle-le à nouveau</string>

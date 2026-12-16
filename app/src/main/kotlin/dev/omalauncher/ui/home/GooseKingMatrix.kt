@@ -568,7 +568,7 @@ internal fun GooseKingMatrix(
                                 drawSnapAssembly(grid, snapAssemblyPlan, gooseClayAssemblyTimeSec(snapElapsedProvider()))
                             }
                             projection.clayTo3dActive.value -> Unit
-                            (volume.value || snapWasVisible.value && wantsVolume) && !shouldDraw2dFallbackIn3dMode(mini, clayVideoFailed) -> Unit
+                            (volume.value || snapWasVisible.value && wantsVolume) && !shouldDraw2dFallbackIn3dMode(mini, clayVideoFailed, clayFrameReady) -> Unit
                             else -> {
                                 GooseKingFrames.render(
                                     state = state,

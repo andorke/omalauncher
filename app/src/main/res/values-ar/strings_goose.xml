@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">اضغط مطولاً وأضف التطبيق للرئيسية ثم اسحبه هنا.</string>
+    <string name="goose_bad_signature">توقيع صورة لينكس غير صالح. أعد التنزيل.</string>
+    <string name="goose_proxy">وكيل HTTP (اختياري)</string>
+    <string name="goose_proxy_error">تحقق من المضيف والمنفذ وHTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">فشل التحقق. قد تكون البيانات قديمة.</string>
+    <string name="goose_mise_failed">mise · فشل التحقق. قد تكون البيانات قديمة.</string>
+    <string name="goose_deck_tip">اضغط مطولاً لإضافة تطبيق للرئيسية. اسحبه فوق تطبيق لمجلد، للأسفل للشريط أو لليمين لصفحة أخرى.</string>
+    <string name="goose_agent_offer">للدردشة مع Goose ثبّت لينكس واختر وكيلاً. قد يلزم تسجيل الدخول.</string>
+    <string name="goose_shizuku_add">اختياري. ثبّت Shizuku وشغّله ثم عد هنا.</string>
+    <string name="goose_shizuku_start">الخدمة متوقفة. افتح Shizuku واتبع الدليل.</string>
+    <string name="goose_shizuku_grant">الخدمة تعمل. اسمح لـ GooseLauncher في Shizuku.</string>
+    <string name="goose_shizuku_guide">دليل الإعداد</string>
+    <string name="goose_shizuku_old">حدّث Shizuku أولاً.</string>
+    <string name="goose_tools">الوكلاء والأدوات · mise</string>
+    <string name="goose_permissions">Shizuku والميكروفون والملفات والمزيد</string>
+    <string name="goose_connection">تحقق من الشبكة أو الوكيل ثم أعد المحاولة. شاشتك جاهزة.</string>
+    <string name="goose_proxy_help">اترك الحقل فارغًا عند استخدام VPN أو إذا لم يكن لديك وكيل. لنظام Linux أدخل عنوان الوكيل ومنفذه دون كلمة مرور.</string>
+    <string name="goose_set_default">تعيين كافتراضي</string>
+    <string name="goose_signin_hint">اضغط على «فتح» لتسجيل الدخول ثم عد إلى المحادثة.</string>
+    <string name="goose_login_needed">سجّل الدخول إلى الوكيل ثم أعد المحاولة.</string>
+    <string name="goose_manual_proxy">تم إعداد الوكيل في proxy.json. عطّله هناك قبل إدخال عنوان هنا.</string>
+    <string name="goose_no_network">لا توجد شبكة</string>
+</resources>

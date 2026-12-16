@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">برنامه را نگه دارید، به خانه بیفزایید و اینجا بکشید.</string>
+    <string name="goose_bad_signature">امضای لینوکس نامعتبر است. دوباره دریافت کنید.</string>
+    <string name="goose_proxy">پروکسی HTTP (اختیاری)</string>
+    <string name="goose_proxy_error">نشانی و پورت و HTTPS CONNECT را بررسی کنید</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">بررسی ناموفق بود. داده‌ها ممکن است قدیمی باشند.</string>
+    <string name="goose_mise_failed">mise · بررسی ناموفق بود. داده‌ها ممکن است قدیمی باشند.</string>
+    <string name="goose_deck_tip">برنامه را نگه دارید و به خانه بیفزایید. برای پوشه روی برنامه دیگر، برای نوار پایین به پایین و برای صفحه بعد به راست بکشید.</string>
+    <string name="goose_agent_offer">برای گفتگو با Goose لینوکس نصب کرده و عامل انتخاب کنید. برخی نیاز به ورود دارند.</string>
+    <string name="goose_shizuku_add">اختیاری. Shizuku را نصب و اجرا کنید و برگردید.</string>
+    <string name="goose_shizuku_start">سرویس متوقف است. Shizuku را باز کرده و راهنما را دنبال کنید.</string>
+    <string name="goose_shizuku_grant">سرویس فعال است. در Shizuku به GooseLauncher مجوز بدهید.</string>
+    <string name="goose_shizuku_guide">راهنما</string>
+    <string name="goose_shizuku_old">ابتدا Shizuku را به‌روز کنید.</string>
+    <string name="goose_tools">عامل‌ها و ابزارها · mise</string>
+    <string name="goose_permissions">Shizuku، میکروفون و فایل‌ها</string>
+    <string name="goose_connection">شبکه یا پروکسی را بررسی و دوباره تلاش کنید. خانه آماده است.</string>
+    <string name="goose_proxy_help">بدون پروکسی یا با VPN این قسمت را خالی بگذارید. برای لینوکس نشانی و درگاه پروکسی بدون رمز را وارد کنید.</string>
+    <string name="goose_set_default">انتخاب به‌عنوان پیش‌فرض</string>
+    <string name="goose_signin_hint">برای ورود، «باز کردن» را بزنید و به گفتگو برگردید.</string>
+    <string name="goose_login_needed">وارد حساب عامل شوید و دوباره امتحان کنید.</string>
+    <string name="goose_manual_proxy">پراکسی در proxy.json تنظیم شده است. پیش از وارد کردن آدرس، آن را در همان فایل غیرفعال کنید.</string>
+    <string name="goose_no_network">شبکه در دسترس نیست</string>
+</resources>

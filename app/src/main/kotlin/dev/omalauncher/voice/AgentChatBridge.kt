@@ -263,12 +263,22 @@ class AgentChatProjection(
         state = ChatState(messages = built, status = ChatStatus.READY)
     }
 
+    fun canRetryLogin(text: String): Boolean {
+        val messages = state.messages
+        val assistant = messages.lastOrNull() ?: return false
+        val user = messages.getOrNull(messages.lastIndex - 1) ?: return false
+        return user.role == Role.USER && (user.parts.singleOrNull() as? TextPart)?.text == text &&
+            assistant.role == Role.ASSISTANT && assistant.parts.isEmpty() &&
+            messagePlans[assistant.id].isNullOrEmpty() && messageChronology[assistant.id].isNullOrEmpty()
+    }
+
     fun onUserPrompt(
         text: String,
         imagePaths: List<String> = emptyList(),
         attachments: List<DeckAttachment> = emptyList(),
         now: Long = clock(),
         model: String? = null,
+        reusePrompt: Boolean = false,
     ) {
         clearConfirmations()
         resetReply()
@@ -296,7 +306,15 @@ class AgentChatProjection(
                 }
                 if (text.isNotBlank()) add(TextPart(nextId("p"), text))
             }
-        val userMsg = Message(nextId("u"), Role.USER, parts, createdAt = now)
+        val history =
+            if (reusePrompt) {
+                val id = state.messages.last().id
+                messageModels.remove(id)
+                messageDurationsMs.remove(id)
+                state.messages.dropLast(1)
+            } else {
+                state.messages + Message(nextId("u"), Role.USER, parts, createdAt = now)
+            }
         val assistantId = nextId("a")
         if (model != null) messageModels[assistantId] = model
         val assistantMsg = Message(assistantId, Role.ASSISTANT, emptyList(), createdAt = now + 1)
@@ -308,7 +326,7 @@ class AgentChatProjection(
         messageStartedAtMs[assistantId] = now
         state =
             state.copy(
-                messages = state.messages + userMsg + assistantMsg,
+                messages = history + assistantMsg,
                 status = ChatStatus.SUBMITTED,
                 error = null,
             )

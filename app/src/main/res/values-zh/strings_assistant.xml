@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">已设为系统默认助手</string>
     <string name="digital_assistant_subtitle_inactive">未设为系统默认助手</string>
     <string name="digital_assistant_role_section">系统角色</string>
-    <string name="digital_assistant_role_active">Omalauncher 已是你的默认数字助手</string>
-    <string name="digital_assistant_role_inactive">在 Android 默认助手设置中选择 Omalauncher，即可在任意应用上呼出 Petr</string>
+    <string name="digital_assistant_role_active">GooseLauncher 已是你的默认数字助手</string>
+    <string name="digital_assistant_role_inactive">在 Android 默认助手设置中选择 GooseLauncher，即可在任意应用上呼出 Petr</string>
     <string name="digital_assistant_open_role_settings">打开助手设置</string>
     <string name="digital_assistant_behavior_section">行为</string>
     <string name="digital_assistant_always_on">屏幕常驻 (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">聆听中</string>
     <string name="digital_assistant_working">处理中</string>
     <string name="digital_assistant_ready">完成</string>
-    <string name="digital_assistant_no_agent">请在 Omalauncher 中配置语音智能体</string>
+    <string name="digital_assistant_no_agent">请在 GooseLauncher 中配置语音智能体</string>
     <string name="digital_assistant_open_agents">打开智能体</string>
     <string name="digital_assistant_timeout">%1$s 未能及时响应。请重新发送问题。</string>
     <string name="digital_assistant_mic_denied">麦克风未开启 — 请在下方输入</string>

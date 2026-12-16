@@ -2,7 +2,6 @@ package dev.omalauncher
 
 import android.annotation.SuppressLint
 import android.app.ActivityManager
-import android.app.role.RoleManager
 import android.content.Intent
 import android.content.Context
 import android.content.res.Configuration
@@ -20,7 +19,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.withResumed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -51,7 +49,6 @@ import dev.omalauncher.ui.home.PromptRequest
 import dev.omalauncher.widgets.market.Share
 import dev.omalauncher.overlay.OverlayClient
 import dev.omalauncher.overlay.OverlayThemeHints
-import dev.omalauncher.storage.LauncherData
 import dev.omalauncher.system.AppLanguage
 
 class MainActivity : ComponentActivity() {
@@ -84,7 +81,7 @@ class MainActivity : ComponentActivity() {
             OverlayClient(this, runtime.overlay, BuildConfig.DEBUG) { snap ->
                 state.overlayProgress = snap.progress
                 state.overlayOpen = snap.open
-                state.overlayAvailable = snap.canScroll
+                state.overlayAvailable = snap.canScroll || snap.googleFallback
             }
         overlayClient = client
         state.onOverlayScrollStart = client::startScroll
@@ -127,20 +124,6 @@ class MainActivity : ComponentActivity() {
         handleDebugExec(intent)
         handleSharedWidget(intent)
         handleHomePrompt(intent)
-        lifecycleScope.launch {
-            snapshotFlow { runtime.launcherReady }.first { it }
-            withResumed { requestHomeRole() }
-        }
-    }
-
-    private fun requestHomeRole() {
-        val roles = getSystemService(RoleManager::class.java)
-        if (!roles.isRoleAvailable(RoleManager.ROLE_HOME) || roles.isRoleHeld(RoleManager.ROLE_HOME)) return
-        val prefs = LauncherData.prefs(this)
-        if (prefs.getBoolean("home_role_asked", false)) return
-        prefs.edit().putBoolean("home_role_asked", true).apply()
-        @Suppress("DEPRECATION")
-        startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_HOME), 1)
     }
 
     /** Debug builds: `--es exec foot`, or `--es theme kanagawa` (scripts/collage-captures.sh). */
@@ -282,6 +265,7 @@ class MainActivity : ComponentActivity() {
     /** Android sends the lift of keys held as home goes, like Super, elsewhere. */
     override fun onPause() {
         super.onPause()
+        state.cancelCarry()
         dev.omalauncher.voice.WakeListening.homeVisible(this, false)
         overlayClient?.onPause()
         runtime.keyboard.releaseHeld()

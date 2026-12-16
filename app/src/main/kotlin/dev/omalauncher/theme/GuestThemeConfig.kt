@@ -10,6 +10,19 @@ import dev.omalauncher.upgrade.Policy
 import dev.omalauncher.upgrade.writeAtomically
 import java.io.File
 
+internal fun ensureFootTheme(dir: File, colors: Map<String, String>) {
+    val file = File(dir, "foot.ini")
+    if (file.exists()) return
+    val fallback = buildString {
+        appendLine("[colors-dark]")
+        for (key in listOf("foreground", "background")) {
+            val value = colors[key]?.removePrefix("#") ?: continue
+            if (value.matches(Regex("[0-9a-fA-F]{6}"))) appendLine("$key=$value")
+        }
+    }
+    writeAtomically(file, fallback.toByteArray())
+}
+
 /** What omarchy-theme-set would write inside the guest, plus configs for Omarchy's terminal apps. */
 class GuestThemeConfig(
     private val proot: Proot,
@@ -33,6 +46,7 @@ class GuestThemeConfig(
             val colors = if (tpl.name == "foot.ini.tpl") footColors(theme.colors) else theme.colors
             if (!out.exists()) out.writeText(Templates.render(tpl.readText(), colors))
         }
+        ensureFootTheme(themeDir, theme.colors)
         symlink("${Proot.GUEST_HOME}/.local/state/omarchy/current/theme/btop.theme", File(home, ".config/btop/themes/current.theme"))
         // Like omarchy-theme-set-claude and -pi; both agents reload the file, so running sessions recolor too.
         // Claude Code's is there to pick in /theme once it has been run.

@@ -4,8 +4,8 @@
     <string name="digital_assistant_subtitle_active">sistem asistanı olarak etkin</string>
     <string name="digital_assistant_subtitle_inactive">sistem asistanı olarak ayarlı değil</string>
     <string name="digital_assistant_role_section">sistem rolü</string>
-    <string name="digital_assistant_role_active">Omalauncher varsayılan dijital asistanın</string>
-    <string name="digital_assistant_role_inactive">Petr\'i her uygulamanın üzerinde çağırmak için Android asistan ayarlarından Omalauncher\'ı seç</string>
+    <string name="digital_assistant_role_active">GooseLauncher varsayılan dijital asistanın</string>
+    <string name="digital_assistant_role_inactive">Petr\'i her uygulamanın üzerinde çağırmak için Android asistan ayarlarından GooseLauncher\'ı seç</string>
     <string name="digital_assistant_open_role_settings">asistan ayarlarını aç</string>
     <string name="digital_assistant_behavior_section">davranış</string>
     <string name="digital_assistant_always_on">ekranda kal (always-on)</string>
@@ -27,7 +27,7 @@
     <string name="digital_assistant_listening">dinliyor</string>
     <string name="digital_assistant_working">çalışıyor</string>
     <string name="digital_assistant_ready">hazır</string>
-    <string name="digital_assistant_no_agent">Omalauncher\'da bir sesli ajan ayarla</string>
+    <string name="digital_assistant_no_agent">GooseLauncher\'da bir sesli ajan ayarla</string>
     <string name="digital_assistant_open_agents">ajanları aç</string>
     <string name="digital_assistant_timeout">%1$s zamanında yanıt vermedi. Sorunuzu tekrar gönderin.</string>
     <string name="digital_assistant_mic_denied">mikrofon kapalı — isteğini aşağıya yaz</string>

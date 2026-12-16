@@ -30,7 +30,7 @@
     <string name="settings_packages">пакети</string>
     <string name="settings_packages_subtitle">встановлюйте додатки й інструменти Linux через pacman і AUR</string>
     <string name="settings_home_app">типовий головний екран</string>
-    <string name="settings_home_app_subtitle">зробіть Omalauncher своїм головним екраном</string>
+    <string name="settings_home_app_subtitle">зробіть GooseLauncher своїм головним екраном</string>
     <string name="settings_local_network">локальна мережа</string>
     <string name="settings_local_network_subtitle">віджети й linux бачать ваш принтер, home assistant, …</string>
     <string name="settings_permissions">дозволи</string>
@@ -80,7 +80,7 @@
     <string name="settings_android">налаштування android</string>
     <string name="settings_android_subtitle">системні налаштування телефона</string>
     <string name="settings_licenses">ліцензії</string>
-    <string name="settings_licenses_subtitle">програми з відкритим кодом в Omalauncher</string>
+    <string name="settings_licenses_subtitle">програми з відкритим кодом в GooseLauncher</string>
 
     <string name="settings_system_updating">оновлення системи: %1$s…</string>
     <string name="settings_system_update_failed">оновлення системи не завершилося</string>
@@ -88,9 +88,9 @@
     <string name="settings_system_updates">оновлення системи</string>
     <string name="settings_widget_updates">віджети</string>
     <string name="settings_launcher_updates">лаунчер</string>
-    <string name="settings_launcher_update_available">у Google Play є новий Omalauncher</string>
-    <string name="settings_launcher_update_failed">Google Play не зміг оновити Omalauncher</string>
-    <string name="settings_launcher_update_github">Omalauncher %1$s → %2$s на GitHub</string>
+    <string name="settings_launcher_update_available">у Google Play є новий GooseLauncher</string>
+    <string name="settings_launcher_update_failed">Google Play не зміг оновити GooseLauncher</string>
+    <string name="settings_launcher_update_github">GooseLauncher %1$s → %2$s на GitHub</string>
     <string name="settings_update_all">оновити все</string>
     <string name="settings_check">перевірити</string>
     <string name="settings_update">оновити</string>

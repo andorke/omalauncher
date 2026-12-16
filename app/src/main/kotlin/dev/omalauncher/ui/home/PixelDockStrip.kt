@@ -1,6 +1,12 @@
 package dev.omalauncher.ui.home
 
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -26,7 +32,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,11 +63,7 @@ import dev.omalauncher.ui.MotionSpecs
 import dev.omalauncher.ui.folderPressGesture
 import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.Shortcut
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
@@ -81,12 +82,14 @@ internal data class DockFolder(
     val key: String,
     val name: String,
     val apps: List<DockApp>,
+    val single: Boolean = false,
 )
 
 internal fun parseDockFolders(json: String): List<DockFolder> {
     if (json.isBlank()) return emptyList()
     return runCatching {
         val root = JSONObject(json)
+        if (!supportedDock(root)) return emptyList()
         val arr = root.optJSONArray("folders") ?: return emptyList()
         buildList {
             for (i in 0 until arr.length()) {
@@ -97,14 +100,14 @@ internal fun parseDockFolders(json: String): List<DockFolder> {
                     buildList {
                         for (j in 0 until rawApps.length()) {
                             val a = rawApps.optJSONObject(j) ?: continue
-                            val key = a.optString("key", "").trim()
+                            val key = (a.opt("key") as? String)?.trim() ?: continue
                             if (key.isEmpty()) continue
                             val label = a.optString("label", "").trim().ifEmpty { key.substringAfterLast('.') }
                             add(DockApp(key = key, label = label))
                         }
                     }
                 if (apps.isNotEmpty()) {
-                    add(DockFolder(index = i, key = "dock:$i", name = name, apps = apps))
+                    add(DockFolder(index = i, key = "dock:$i", name = name, apps = apps, single = obj.optBoolean("direct") && apps.size == 1 && name.isBlank()))
                 }
             }
         }
@@ -229,10 +232,53 @@ internal fun DockFolder.toHomeFolder(): Folder {
     )
 }
 
+private fun supportedDock(root: JSONObject) = !root.has("version") || root.optInt("version", -1) == 1
+
+internal fun appendDockSlot(raw: String, app: DockApp): String? {
+    val root = JSONObject(raw)
+    val rows = root.getJSONArray("folders")
+    if (!supportedDock(root) || rows.length() >= 5 || app.key.isBlank()) return null
+    if (parseDockFolders(raw).any { row -> row.apps.any { normalizeDockAppKey(it.key) == normalizeDockAppKey(app.key) } }) return null
+    val item = JSONObject().put("key", normalizeDockAppKey(app.key)).put("label", app.label)
+    rows.put(JSONObject().put("direct", true).put("apps", org.json.JSONArray().put(item)))
+    return root.toString(2) + "\n"
+}
+
+private const val EMPTY_DOCK = """{"folders":[]}"""
+
+private fun defaultDock(context: Context): String {
+    val pm = context.packageManager
+    val intents = listOf(
+        Intent(Intent.ACTION_DIAL),
+        Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org")),
+        Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+    )
+    return intents.fold(EMPTY_DOCK) { json, intent ->
+        val name = intent.resolveActivity(pm)?.packageName ?: return@fold json
+        val component = pm.getLaunchIntentForPackage(name)?.component ?: return@fold json
+        val label = pm.getActivityInfo(component, 0).loadLabel(pm).toString()
+        appendDockSlot(json, DockApp(dockAppKey(component, null), label)) ?: json
+    }
+}
+
+internal fun writeDock(file: File, data: String): Boolean = runCatching {
+    file.parentFile?.mkdirs()
+    val tmp = File.createTempFile("dock", ".tmp", file.parentFile)
+    try {
+        tmp.outputStream().use { stream ->
+            stream.write(data.toByteArray())
+            stream.fd.sync()
+        }
+        tmp.renameTo(file)
+    } finally {
+        tmp.delete()
+    }
+}.getOrDefault(false)
+
 @Stable
 internal class DockFoldersState(
     private val filesDir: File,
-    private val scope: CoroutineScope,
 ) {
     var folders by mutableStateOf<List<DockFolder>>(emptyList())
         internal set
@@ -240,14 +286,18 @@ internal class DockFoldersState(
     @Volatile
     internal var lastStamp: Long = Long.MIN_VALUE
 
-    private val writeMutex = Mutex()
+    val visibleSlots: List<DockFolder>
+        get() = folders.take(5) + List((5 - folders.size).coerceAtLeast(0)) {
+            DockFolder(folders.size, "empty:$it", "", emptyList())
+        }
+
+    fun contains(key: String) = folders.any { f -> f.apps.any { normalizeDockAppKey(it.key) == normalizeDockAppKey(key) } }
 
     fun rename(
         folderIndex: Int,
         newName: String,
     ) {
         val trimmed = newName.trim()
-        folders = folders.map { f -> if (f.index == folderIndex) f.copy(name = trimmed) else f }
         mutateDockJson { renameDockFolderJson(it, folderIndex, trimmed) }
     }
 
@@ -256,12 +306,26 @@ internal class DockFoldersState(
         key: String,
         label: String,
     ): Boolean {
-        val target = folders.firstOrNull { it.index == folderIndex } ?: return false
-        val normalized = normalizeDockAppKey(key)
-        if (target.apps.any { normalizeDockAppKey(it.key) == normalized }) return false
-        folders = folders.map { f -> if (f.index == folderIndex) f.copy(apps = f.apps + DockApp(normalized, label)) else f }
-        mutateDockJson { addDockFolderAppJson(it, folderIndex, normalized, label) }
-        return true
+        if (contains(key)) return false
+        return mutateDockJson {
+            if (folderIndex == folders.size) appendDockSlot(it, DockApp(key, label))
+            else addDockFolderAppJson(it, folderIndex, key, label)
+        }
+    }
+
+    fun transfer(from: Int, to: Int, app: DockApp): Boolean {
+        val src = folders.firstOrNull { it.index == from } ?: return false
+        val pos = src.apps.indexOfFirst { normalizeDockAppKey(it.key) == normalizeDockAppKey(app.key) }
+        if (from == to || pos < 0) return false
+        return mutateDockJson {
+            if (to == folders.size) {
+                val removed = removeDockFolderAppJson(it, from, pos) ?: return@mutateDockJson null
+                appendDockSlot(removed, app)
+            } else {
+                val added = addDockFolderAppJson(it, to, app.key, app.label) ?: return@mutateDockJson null
+                removeDockFolderAppJson(added, from, pos)
+            }
+        } && src.apps.size == 1
     }
 
     fun removeApp(
@@ -270,21 +334,7 @@ internal class DockFoldersState(
     ): Boolean {
         val target = folders.firstOrNull { it.index == folderIndex } ?: return false
         if (appIndex !in target.apps.indices) return false
-        val remaining = target.apps.filterIndexed { i, _ -> i != appIndex }
-        folders =
-            if (remaining.isEmpty()) {
-                folders.mapNotNull { f ->
-                    when {
-                        f.index == folderIndex -> null
-                        f.index > folderIndex -> f.copy(index = f.index - 1, key = "dock:${f.index - 1}")
-                        else -> f
-                    }
-                }
-            } else {
-                folders.map { f -> if (f.index == folderIndex) f.copy(apps = remaining) else f }
-            }
-        mutateDockJson { removeDockFolderAppJson(it, folderIndex, appIndex) }
-        return remaining.isEmpty()
+        return mutateDockJson { removeDockFolderAppJson(it, folderIndex, appIndex) } && target.apps.size == 1
     }
 
     fun removeAppByKey(
@@ -303,17 +353,6 @@ internal class DockFoldersState(
         fromIndex: Int,
         toIndex: Int,
     ) {
-        folders =
-            folders.map { f ->
-                if (f.index != folderIndex || fromIndex !in f.apps.indices || toIndex !in f.apps.indices || fromIndex == toIndex) {
-                    f
-                } else {
-                    val next = f.apps.toMutableList()
-                    val item = next.removeAt(fromIndex)
-                    next.add(toIndex, item)
-                    f.copy(apps = next)
-                }
-            }
         mutateDockJson { reorderDockFolderAppJson(it, folderIndex, fromIndex, toIndex) }
     }
 
@@ -329,37 +368,39 @@ internal class DockFoldersState(
         moveApp(folderIndex, fromIndex, toIndex)
     }
 
-    private fun mutateDockJson(transform: (String) -> String?) {
-        scope.launch(Dispatchers.IO) {
-            writeMutex.withLock {
-                val file = File(filesDir, "home/dock.json")
-                if (!file.isFile) return@withLock
-                val raw = runCatching { file.readText() }.getOrNull() ?: return@withLock
-                val updated = transform(raw) ?: return@withLock
-                runCatching {
-                    val tmp = File(file.path + ".tmp")
-                    tmp.writeText(updated)
-                    tmp.renameTo(file)
-                    lastStamp = file.lastModified()
-                }
-            }
-        }
-    }
+    private fun mutateDockJson(transform: (String) -> String?): Boolean = runCatching {
+        val file = File(filesDir, "home/dock.json")
+        val raw = if (file.exists()) file.readText() else EMPTY_DOCK
+        val root = JSONObject(raw)
+        if (!supportedDock(root) || folders.size > 5 || parseDockFolders(raw) != folders) return false
+        val rows = root.getJSONArray("folders")
+        if (rows.length() != folders.size || folders.any { rows.getJSONObject(it.index).getJSONArray("apps").length() != it.apps.size }) return false
+        val updated = transform(raw) ?: return false
+        if (!writeDock(file, updated)) return false
+        lastStamp = file.lastModified()
+        folders = parseDockFolders(updated)
+        true
+    }.getOrDefault(false)
 }
 
 @Composable
 internal fun rememberDockFoldersState(filesDir: File): DockFoldersState {
-    val scope = rememberCoroutineScope()
-    val state = remember(filesDir, scope) { DockFoldersState(filesDir, scope) }
+    val context = LocalContext.current
+    val state = remember(filesDir) { DockFoldersState(filesDir) }
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         resumeTick++
         onPauseOrDispose {}
     }
     LaunchedEffect(filesDir, resumeTick) {
+        val before = state.lastStamp
         val (stamp, parsed) =
             withContext(Dispatchers.IO) {
                 val file = File(filesDir, "home/dock.json")
+                if (!file.exists() && before == Long.MIN_VALUE) {
+                    val defaults = runCatching { defaultDock(context) }.getOrDefault(EMPTY_DOCK)
+                    if (!file.exists()) writeDock(file, defaults)
+                }
                 if (!file.isFile) {
                     -1L to emptyList()
                 } else {
@@ -372,7 +413,7 @@ internal fun rememberDockFoldersState(filesDir: File): DockFoldersState {
                     }
                 }
             }
-        if (parsed != null) {
+        if (parsed != null && state.lastStamp == before) {
             state.lastStamp = stamp
             state.folders = parsed
         }
@@ -557,7 +598,11 @@ private fun DockFolderCircle(
     val labels = remember(preview, runtime.androidApps.labels) { preview.map { runtime.shortcutLabel(it) } }
     val dot = homeFolder.apps.any(runtime::hasDot)
     val spoken =
-        if (folder.name.isNotBlank()) {
+        if (folder.apps.isEmpty()) {
+            stringResource(R.string.goose_dock_hint)
+        } else if (folder.single) {
+            labels.first()
+        } else if (folder.name.isNotBlank()) {
             stringResource(R.string.home_folder_named, folder.name)
         } else {
             stringResource(R.string.home_folder)
@@ -580,12 +625,20 @@ private fun DockFolderCircle(
     Box(
         Modifier
             .size(DOCK_FOLDER_TOUCH_SIZE)
-            .clearAndSetSemantics { contentDescription = spoken }
-            .folderPressGesture(pressScale) { captured ->
+            .then(if (folder.single || folder.apps.isEmpty()) {
+                Modifier.combinedClickable(
+                    onLongClick = { onOpen(restBoundsRef[0], restBoundsRef[0]) },
+                    onClick = {
+                        if (folder.single) runtime.open(homeFolder.apps.first())
+                        else onOpen(null, null)
+                    },
+                )
+            } else Modifier.folderPressGesture(pressScale) { captured ->
                 val rest = restBoundsRef[0] ?: bounds?.get(folder.key)
                 val visual = rest?.let { scaleRectAroundCenter(it, captured) }
                 onOpen(visual, rest)
-            },
+            })
+            .clearAndSetSemantics { contentDescription = spoken },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -626,7 +679,16 @@ private fun DockFolderCircle(
                     .notificationDot(dot, dotAlphaProvider),
                 contentAlignment = Alignment.Center,
             ) {
-                IconBadge(badge) {
+                if (folder.single) {
+                    AppGlyph(labels.first(), icons.firstOrNull(), badge)
+                } else if (previewCount == 0) {
+                    Canvas(Modifier.size(badge)) {
+                        val ink = androidx.compose.ui.graphics.Color.Gray
+                        drawCircle(ink.copy(alpha = 0.14f))
+                        drawLine(ink, center.copy(x = size.width * 0.35f), center.copy(x = size.width * 0.65f), 2.dp.toPx())
+                        drawLine(ink, center.copy(y = size.height * 0.35f), center.copy(y = size.height * 0.65f), 2.dp.toPx())
+                    }
+                } else IconBadge(badge) {
                 when (previewCount) {
                     0, 1 -> {
                         val single = badge * FOLDER_PREVIEW_SINGLE_FRACTION

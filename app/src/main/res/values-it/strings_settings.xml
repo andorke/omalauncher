@@ -29,7 +29,7 @@
     <string name="settings_packages">pacchetti</string>
     <string name="settings_packages_subtitle">installa app e strumenti Linux con pacman e l’AUR</string>
     <string name="settings_home_app">app home predefinita</string>
-    <string name="settings_home_app_subtitle">rendi Omalauncher la tua schermata home</string>
+    <string name="settings_home_app_subtitle">rendi GooseLauncher la tua schermata home</string>
     <string name="settings_local_network">rete locale</string>
     <string name="settings_local_network_subtitle">permetti a widget e linux di raggiungere la tua stampante, home assistant, …</string>
     <string name="settings_permissions">autorizzazioni</string>
@@ -79,7 +79,7 @@
     <string name="settings_android">impostazioni android</string>
     <string name="settings_android_subtitle">le impostazioni di sistema del telefono</string>
     <string name="settings_licenses">licenze</string>
-    <string name="settings_licenses_subtitle">software open source in Omalauncher</string>
+    <string name="settings_licenses_subtitle">software open source in GooseLauncher</string>
 
     <string name="settings_system_updating">aggiornamento del sistema: %1$s…</string>
     <string name="settings_system_update_failed">un aggiornamento del sistema non è stato completato</string>
@@ -87,9 +87,9 @@
     <string name="settings_system_updates">aggiornamenti di sistema</string>
     <string name="settings_widget_updates">widget</string>
     <string name="settings_launcher_updates">launcher</string>
-    <string name="settings_launcher_update_available">c’è un nuovo Omalauncher su Google Play</string>
-    <string name="settings_launcher_update_failed">Google Play non è riuscito ad aggiornare Omalauncher</string>
-    <string name="settings_launcher_update_github">Omalauncher %1$s → %2$s su GitHub</string>
+    <string name="settings_launcher_update_available">c’è un nuovo GooseLauncher su Google Play</string>
+    <string name="settings_launcher_update_failed">Google Play non è riuscito ad aggiornare GooseLauncher</string>
+    <string name="settings_launcher_update_github">GooseLauncher %1$s → %2$s su GitHub</string>
     <string name="settings_update_all">aggiorna tutto</string>
     <string name="settings_check">controlla</string>
     <string name="settings_update">aggiorna</string>

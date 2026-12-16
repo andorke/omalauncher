@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.omalauncher.BuildConfig
-import dev.omalauncher.widgets.Market
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
@@ -56,14 +55,15 @@ class Announcements(
     fun check() {
         if (off() || checking) return
         val test = BuildConfig.DEBUG && testFile().isFile
-        if (!test && System.currentTimeMillis() - checkedAt < CHECK_EVERY) {
+        if (!test) return
+        if (System.currentTimeMillis() - checkedAt < CHECK_EVERY) {
             pick()
             return
         }
         checking = true
         scope.launch {
             try {
-                json = withContext(Dispatchers.IO) { if (test) testFile().readText() else String(httpGet(URL), Charsets.UTF_8) }
+                json = withContext(Dispatchers.IO) { testFile().readText() }
                 checkedAt = System.currentTimeMillis()
             } catch (e: Exception) {
                 Log.w(TAG, "loading announcements failed", e)
@@ -102,7 +102,6 @@ class Announcements(
 
     internal companion object {
         const val TAG = "Announcements"
-        const val URL = Market.BASE + "announcements.json"
         const val CHECK_EVERY = 3 * 60 * 60_000L
         private const val DISMISSED = "dismissed"
         private const val OFF = "off"

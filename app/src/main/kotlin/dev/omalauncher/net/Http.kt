@@ -18,8 +18,9 @@ fun openHttp(
     url: String,
     connectTimeout: Int = 15_000,
     readTimeout: Int = 30_000,
+    proxy: java.net.Proxy? = null,
 ): HttpURLConnection =
-    (URL(url).openConnection() as HttpURLConnection).also {
+    ((if (proxy == null) URL(url).openConnection() else URL(url).openConnection(proxy)) as HttpURLConnection).also {
         it.connectTimeout = connectTimeout
         it.readTimeout = readTimeout
     }

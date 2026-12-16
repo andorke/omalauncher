@@ -1,0 +1,25 @@
+<resources>
+    <string name="goose_dock_hint">Tieni premuta un’app, aggiungila alla Home e trascinala qui.</string>
+    <string name="goose_bad_signature">Firma Linux non valida. Scarica di nuovo.</string>
+    <string name="goose_proxy">Proxy HTTP (facoltativo)</string>
+    <string name="goose_proxy_error">Controlla host:porta e HTTPS CONNECT</string>
+    <string name="goose_endpoint">proxy.example.org:8080</string>
+    <string name="goose_check_failed">Verifica fallita. Dati forse obsoleti.</string>
+    <string name="goose_mise_failed">mise · Verifica fallita. Dati forse obsoleti.</string>
+    <string name="goose_deck_tip">Tieni premuta un’app e aggiungila alla Home. Trascinala su un’altra per una cartella, in basso per il dock o al bordo destro per cambiare pagina.</string>
+    <string name="goose_agent_offer">Per chattare con Goose installa Linux e scegli un agente. Alcuni richiedono l’accesso.</string>
+    <string name="goose_shizuku_add">Facoltativo. Installa e avvia Shizuku, poi torna qui.</string>
+    <string name="goose_shizuku_start">Servizio fermo. Apri Shizuku e segui la guida.</string>
+    <string name="goose_shizuku_grant">Servizio attivo. Autorizza GooseLauncher in Shizuku.</string>
+    <string name="goose_shizuku_guide">Guida</string>
+    <string name="goose_shizuku_old">Aggiorna Shizuku.</string>
+    <string name="goose_tools">Agenti e strumenti · mise</string>
+    <string name="goose_permissions">Shizuku, microfono, file e altro</string>
+    <string name="goose_connection">Verifica rete o proxy e riprova. La Home è pronta.</string>
+    <string name="goose_proxy_help">Senza proxy o con una VPN, lascia vuoto. Per Linux, indica host e porta del proxy senza password.</string>
+    <string name="goose_set_default">Usa come predefinito</string>
+    <string name="goose_signin_hint">Tocca «apri» per accedere, poi torna alla chat.</string>
+    <string name="goose_login_needed">Accedi all’agente e riprova.</string>
+    <string name="goose_manual_proxy">Proxy impostato in proxy.json. Disattivalo nel file prima di inserire un indirizzo qui.</string>
+    <string name="goose_no_network">Nessuna rete</string>
+</resources>

@@ -104,6 +104,12 @@ class StyleStore(
         fun importPrefs(context: Context): Style {
             val themes = ThemeStore.prefs(context)
             val launcher = LauncherData.prefs(context)
+            if (themes.all.isEmpty() && !launcher.getBoolean("setup_done", false)) {
+                return AppearancePreset.toNothing(Style(), isLight = false).first
+                    .with(Style.THEME_MODE, "dark")
+                    .with(Style.COLUMNS, 5)
+                    .with(Style.EMPTY_PAGE_LEFT, false)
+            }
             var s = Style()
             themes.getString("theme", null)?.let { s = s.with(Style.THEME, it) }
             themes.getString("background", null)?.let { s = s.with(Style.BACKGROUND, it) }

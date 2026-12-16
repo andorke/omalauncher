@@ -36,6 +36,7 @@ import dev.omalauncher.R
 import dev.omalauncher.linux.AGENTS
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.linux.LinuxState
+import dev.omalauncher.linux.agentsInOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -65,6 +66,7 @@ fun LinuxScreen(
     val state by runtime.bootstrap.state.collectAsState()
     OverlayPanel(stringResource(R.string.linux_title), onDismiss, contentWidth = ReadingWidth) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+            if (state !is LinuxState.Installing && state != LinuxState.Removing) ProxyRow(runtime.proot.home)
             when (val s = state) {
                 LinuxState.Checking -> BasicText(stringResource(R.string.settings_checking), style = Mono.copy(color = Palette.muted))
                 LinuxState.NotInstalled -> InstallOffer(runtime)
@@ -85,7 +87,7 @@ fun rememberLinuxInstall(runtime: Runtime): (List<String>) -> Unit {
     val context = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     return { bins ->
-        runtime.installLinux(AGENTS.filter { it.bin in bins })
+        runtime.installLinux(agentsInOrder(bins))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !context.hasPermission(Manifest.permission.POST_NOTIFICATIONS)
         ) {
@@ -96,7 +98,7 @@ fun rememberLinuxInstall(runtime: Runtime): (List<String>) -> Unit {
 
 @Composable
 private fun InstallOffer(runtime: Runtime) {
-    var picked by rememberSaveable { mutableStateOf(listOf(AGENTS.first().bin)) }
+    var picked by rememberSaveable { mutableStateOf(listOf("opencode")) }
     val install = rememberLinuxInstall(runtime)
     BasicText(stringResource(R.string.linux_offer_title), style = Mono.copy(fontSize = TextSize.Large))
     Spacer(Modifier.height(8.dp))
@@ -131,6 +133,17 @@ private fun Installed(runtime: Runtime) {
     }
     Spacer(Modifier.height(8.dp))
     RunningRow(runtime)
+    if (!runtime.linuxStopped) {
+        for (agent in runtime.agents.failedInstalls) {
+            Spacer(Modifier.height(8.dp))
+            BasicText(stringResource(R.string.store_install_failed, agent.name), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
+            BracketAction(stringResource(R.string.linux_retry), Palette.accent) { runtime.installAgent(agent) }
+        }
+        for (agent in AGENTS) {
+            val state = runtime.agents.states[agent.bin] as? JobState.Working ?: continue
+            BasicText("${agent.name} · ${stringResource(R.string.linux_job_working, stringResource(state.action))}", style = Mono.copy(color = Palette.accent, fontSize = TextSize.Small))
+        }
+    }
     if (runtime.gpu.supported && !runtime.linuxStopped) {
         Spacer(Modifier.height(8.dp))
         GpuRow(runtime)

@@ -453,6 +453,7 @@ class AgentHub(
     val deviceControlAvailable: Boolean = false,
     private val onCancelDeviceControl: () -> Unit = {},
     private val onUserPromptStarted: () -> Unit = {},
+    private val preferredBin: () -> String? = { null },
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -474,7 +475,12 @@ class AgentHub(
     var tabs by mutableStateOf<List<AgentTab>>(initialTabs)
         private set
 
-    var activeBin by mutableStateOf(initialTabs.firstOrNull()?.bin.orEmpty())
+    private fun defaultBin(): String {
+        val preferred = preferredBin()
+        return tabs.firstOrNull { it.bin == preferred }?.bin ?: tabs.firstOrNull()?.bin.orEmpty()
+    }
+
+    var activeBin by mutableStateOf(defaultBin())
         private set
 
     private var userPickedTab = false
@@ -559,7 +565,7 @@ class AgentHub(
             tabs = next
         }
         if (activeBin.isEmpty() || tabs.none { it.bin == activeBin } || !userPickedTab) {
-            activeBin = tabs.firstOrNull()?.bin.orEmpty()
+            activeBin = defaultBin()
         }
         if (installed.isNotEmpty()) refreshAllQuotas(force = false)
     }
@@ -647,6 +653,15 @@ class AgentHub(
         return t
     }
 
+    fun retryFailedPrompt(t: AgentTab) {
+        if (activeTab !== t || t.busy || t.approvals.isNotEmpty() || t.modelChange != null) return
+        val error = t.chat.state.error ?: return
+        val prompt = t.chat.lastUserPrompt() ?: return
+        val login = VoiceSession.needsLogin(error)
+        if (login && t.handle != null) closeTab(t, notifyDeviceCancel = false)
+        sendPrompt(prompt, bin = t.bin, retryLogin = login)
+    }
+
     fun sendPrompt(
         text: String,
         speakReplies: Boolean = false,
@@ -658,6 +673,7 @@ class AgentHub(
         replyVoice: Engines? = null,
         admission: (() -> Boolean)? = null,
         guarded: Boolean = false,
+        retryLogin: Boolean = false,
     ): Boolean {
         if (admission?.invoke() == false) return false
         val effectivePrompt =
@@ -692,7 +708,7 @@ class AgentHub(
         if (!proxyFastReady(bin)) {
             val t = tab(bin) ?: return false
             if (t.handle == null) loadPersistedIfEmpty(t)
-            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission)
+            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission, retryLogin)
             t.phase = VoiceSession.Phase.Starting
             t.gooseState = GooseState.Starting
             t.proxyWaitJob?.cancel()
@@ -716,7 +732,7 @@ class AgentHub(
         }
         val t = ensureStarted(bin) ?: return false
         val h = t.handle ?: return false
-        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission)
+        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission, retryLogin)
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
         h.guardVoiceTurn(t.guarded)
@@ -734,6 +750,7 @@ class AgentHub(
         guarded: Boolean,
         replyVoice: Engines?,
         admission: (() -> Boolean)?,
+        retryLogin: Boolean,
     ) {
         t.replyVoice = replyVoice
         t.admission = admission
@@ -764,14 +781,15 @@ class AgentHub(
         val allEntries = extraEntries + toTranscriptEntries(attachments)
         for (entry in allEntries) t.transcript += entry
         val shown = (displayText ?: text).trim()
+        val reuse = retryLogin && t.transcript.lastOrNull() == VoiceSession.Entry("you", shown) && t.chat.canRetryLogin(shown)
         if (shown.isNotEmpty()) {
-            t.transcript += VoiceSession.Entry("you", shown)
+            if (!reuse) t.transcript += VoiceSession.Entry("you", shown)
             if (t.sessionTitle.isNullOrBlank()) t.sessionTitle = shown.take(52)
         } else if (t.sessionTitle.isNullOrBlank() && attachments.isNotEmpty()) {
             t.sessionTitle = attachments.first().displayName.take(52)
         }
         val imgs = extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
-        t.chat.onUserPrompt(shown, imgs, attachments, model = t.model)
+        t.chat.onUserPrompt(shown, imgs, attachments, model = t.model, reusePrompt = reuse)
         saveTranscript(t)
         saveSession(t, busy = true)
         t.statusDetail = shown.ifEmpty { attachments.firstOrNull()?.displayName.orEmpty() }.take(64)
@@ -1930,6 +1948,7 @@ class AgentHub(
 
             return AgentHub(
                 initialSpecs = specsFor(agents.installed),
+                preferredBin = { agents.default?.bin },
                 launcher = { spec, resume, onEvents ->
                     val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider())
                     factory.open(

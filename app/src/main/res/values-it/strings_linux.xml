@@ -72,12 +72,12 @@
     <string name="linux_agent_amp">Agente di programmazione di ampcode.com</string>
     <string name="linux_agent_commandcode">Agente di programmazione di commandcode.ai</string>
 
-    <string name="linux_welcome_title">omarchy sulla tua schermata home</string>
-    <string name="linux_welcome_body">I temi e gli sfondi di Omarchy, le tue app Android e i widget per la schermata home. Arch Linux aggiunge app da terminale e agenti di programmazione, ora o più tardi nelle impostazioni.</string>
+    <string name="linux_welcome_title">La tua nuova schermata Home</string>
+    <string name="linux_welcome_body">Scorri verso l’alto e tieni premuta un’app per aggiungerla. Home apre ancora il launcher precedente. Linux e gli agenti sono facoltativi.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">configura anche Arch Linux</string>
     <string name="linux_welcome_choice_detail">app da terminale, agenti, pacman · ~1 GB da scaricare, 3 GB di spazio</string>
-    <string name="linux_welcome_start">inizia</string>
+    <string name="linux_welcome_start">Apri Home</string>
     <string name="linux_welcome_start_linux">inizia e configura linux</string>
     <string name="linux_welcome_start_hint">Scarica subito lo sfondo del tema e, in background, gli altri temi di Omarchy (circa 70 MB).</string>
     <string name="linux_welcome_start_linux_hint">Linux scarica circa 1 GB, quindi meglio il Wi-Fi, e occupa 3 GB di spazio. Si installa in background in 10–20 minuti; la schermata home è pronta subito.</string>
@@ -172,7 +172,7 @@
     <string name="packages_install">installa</string>
 
     <string name="licenses_title">licenze</string>
-    <string name="licenses_header">Omalauncher %1$s · © 2026 Simon Schubert\n\nInclude il software open source qui sotto.</string>
+    <string name="licenses_header">GooseLauncher %1$s · Omalauncher · © 2026 Simon Schubert\n\nInclude il software open source qui sotto.</string>
     <string name="licenses_website">sito web</string>
     <string name="licenses_source">codice sorgente</string>
     <string name="licenses_use_proot">esegue il sistema Linux facoltativo</string>

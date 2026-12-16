@@ -3,7 +3,7 @@ widget "koi pond" {
   // Idle the koi move less than an art pixel a frame at 20; feeding, they dart, and 30 keeps that smooth.
   fps: feeding ? 30 : modes.saver ? 10 : 20
   source modes = android.modes
-  page: 1
+  page: 2
   order: 6
   size: 6x3
   minSize: 2x2

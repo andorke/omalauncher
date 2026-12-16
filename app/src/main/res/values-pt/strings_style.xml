@@ -31,8 +31,8 @@
     <string name="style_left_feed_status_none">nenhum provedor de feed compatível instalado</string>
     <string name="style_left_feed_status_connecting">conectando a %1$s…</string>
     <string name="style_left_feed_status_connected">conectado · %1$s</string>
-    <string name="style_left_feed_status_rejected_google">Google bloqueia a conexão direta em compilações release · instale o Pixel Bridge ou o Lawnfeed</string>
-    <string name="style_left_feed_status_rejected">%1$s recusou a conexão de sobreposição</string>
+    <string name="style_left_feed_status_rejected_google">Feed indisponível. Deslize para a direita para abrir o app Google.</string>
+    <string name="style_left_feed_status_rejected">Não foi possível conectar a %1$s. Desative e reative o feed.</string>
     <string name="style_columns">colunas</string>
     <string name="style_pages">páginas</string>
     <string name="style_pages_one">uma</string>
@@ -119,7 +119,7 @@
     <string name="style_keyboard_button">botão do teclado</string>
     <string name="style_keyboard_button_hint">o ⌨ no canto dos terminais e apps Linux · sem ele, toque na linha do cursor para abrir o teclado</string>
     <string name="style_terminal_opens_in">abre no</string>
-    <string name="style_terminal_built_in_hint">omaterminal: o terminal do próprio Omalauncher, com o teclado do celular como em qualquer app · terminais abertos a partir de agora</string>
+    <string name="style_terminal_built_in_hint">omaterminal: o terminal do próprio GooseLauncher, com o teclado do celular como em qualquer app · terminais abertos a partir de agora</string>
     <plurals name="style_terminal_size">
         <item quantity="one">%1$s pt · %2$d coluna na vertical</item>
         <item quantity="many">%1$s pt · %2$d colunas na vertical</item>
@@ -163,7 +163,7 @@
     <string name="gestures_strip_until_fixed">a barra de apps é a original até ser corrigida: %1$s</string>
 
     <string name="agents_title">agentes de programação</string>
-    <string name="agents_intro">Instalados como no Omarchy, a maioria com o mise. Os logins abrem no navegador; cole chaves com a área de transferência do teclado.</string>
+    <string name="agents_intro">Instale o agente, abra e faça login. Escolha o nome do agente na tela inicial.</string>
     <string name="agents_open">abrir</string>
     <string name="agents_remove">remover</string>
     <string name="agents_still_running">%1$s ainda está aberto: feche e remova de novo</string>
