@@ -205,10 +205,15 @@ internal fun Modifier.notificationDot(
 
 internal fun BoxWithConstraintsScope.showsLabel() = maxHeight > TILE_LABEL_MIN_INNER_HEIGHT
 
+@Composable
 internal fun BoxWithConstraintsScope.tileIconSize(
     label: Boolean,
     full: Boolean = LauncherStyle.bareAppIcons,
-) = min(maxWidth, maxHeight - if (label) TILE_LABEL_RESERVE else 0.dp) * if (full) 0.95f else 0.85f
+): Dp {
+    val density = LocalDensity.current
+    val reserve = if (label) with(density) { tileLabelReservePx(density).toDp() } else 0.dp
+    return min(maxWidth, maxHeight - reserve) * if (full) 0.95f else 0.85f
+}
 
 internal const val PausedAlpha = 0.4f
 

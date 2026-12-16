@@ -82,6 +82,21 @@ class FolderLayoutMathTest {
     }
 
     @Test
+    fun largeLabelsStayInsideShortLandscapeCells() {
+        for (scale in listOf(1f, 1.8f, 2f)) {
+            val density = Density(1f, fontScale = scale)
+            val cell = IntRect(0, 0, 210, 120)
+            val pad = with(density) { TILE_CONTENT_PAD.toPx() }
+            val gap = with(density) { TILE_ICON_LABEL_SPACING.toPx() }
+            for (bare in listOf(true, false)) {
+                val icon = shortcutIconRectInCell(cell, density, bareIcons = bare)
+                assertTrue(icon.top >= pad)
+                assertTrue(icon.bottom + gap + tileLabelHeightPx(density) <= cell.bottom - pad)
+            }
+        }
+    }
+
+    @Test
     fun labelThresholdAccountsForTilePadding() {
         val density = Density(2f)
         assertFalse(tileShowsLabelPx(cellHeightPx = 140f, density = density))

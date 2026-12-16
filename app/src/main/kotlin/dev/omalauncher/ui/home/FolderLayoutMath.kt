@@ -12,7 +12,6 @@ import kotlin.math.roundToInt
 internal val TILE_CONTENT_PAD = 4.dp
 internal val TILE_LABEL_MIN_INNER_HEIGHT = 64.dp
 internal val TILE_ICON_LABEL_SPACING = 4.dp
-internal val TILE_LABEL_RESERVE = 18.dp
 internal const val TILE_MONO_GLYPH_FRACTION = 0.72f
 
 internal val DOCK_FOLDER_BADGE_SIZE = 48.dp
@@ -57,6 +56,9 @@ internal data class FolderPredictiveBackTransform(
 internal fun tileLabelHeightPx(density: Density): Float =
     with(density) { (TextSize.Small.toPx() * 1.32f).coerceAtLeast(16.dp.toPx()) }
 
+internal fun tileLabelReservePx(density: Density): Float =
+    tileLabelHeightPx(density) + with(density) { TILE_ICON_LABEL_SPACING.toPx() }
+
 internal fun tileShowsLabelPx(
     cellHeightPx: Float,
     density: Density,
@@ -76,7 +78,7 @@ internal fun shortcutIconRectInCell(
     val innerW = (cell.width - 2f * padPx).coerceAtLeast(1f)
     val innerH = (cell.height - 2f * padPx).coerceAtLeast(1f)
     val showLabel = innerH > with(density) { TILE_LABEL_MIN_INNER_HEIGHT.toPx() }
-    val reservePx = if (showLabel) with(density) { TILE_LABEL_RESERVE.toPx() } else 0f
+    val reservePx = if (showLabel) tileLabelReservePx(density) else 0f
     val minIconPx = with(density) { 16.dp.toPx() }
     val iconBox = (minOf(innerW, innerH - reservePx) * if (bareIcons) 0.95f else 0.85f).coerceAtLeast(minIconPx)
     val spacingPx = if (showLabel) with(density) { TILE_ICON_LABEL_SPACING.toPx() } else 0f
