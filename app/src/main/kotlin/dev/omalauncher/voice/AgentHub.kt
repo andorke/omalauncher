@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import dev.omalauncher.linux.AGENTS
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.AgentStore
+import dev.omalauncher.linux.LinuxProxy
 import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.ProxyBridge
 import dev.omalauncher.linux.ProxyReadiness
@@ -400,6 +401,7 @@ class AgentTab(
     internal var afterTool: Boolean = false
     internal var keptEarly: Boolean = false
     internal var handle: AgentSessionHandle? = null
+    internal var proxyRevision = 0L
     var lastTurnDurationMs by mutableStateOf<Long?>(null)
         internal set
 
@@ -454,6 +456,7 @@ class AgentHub(
     private val onCancelDeviceControl: () -> Unit = {},
     private val onUserPromptStarted: () -> Unit = {},
     private val preferredBin: () -> String? = { null },
+    private val proxyRevision: () -> Long = { 0L },
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -614,10 +617,20 @@ class AgentHub(
         }
     }
 
-    fun ensureStarted(bin: String = activeBin): AgentTab? {
+    fun ensureStarted(bin: String = activeBin): AgentTab? = startAgent(bin, forPrompt = false)
+
+    private fun startAgent(bin: String, forPrompt: Boolean): AgentTab? {
         val t = tab(bin) ?: return null
-        if (t.handle != null) return t
+        val revision = proxyRevision()
+        val previous = t.handle
+        if (previous != null && (!forPrompt || t.proxyRevision == revision)) return t
         if (!canLaunch()) return null
+        if (previous != null) {
+            t.generation++
+            t.handle = null
+            t.resetModelChoice()
+            previous.close()
+        }
         loadPersistedIfEmpty(t)
         refreshBranch(t)
         t.phase = VoiceSession.Phase.Starting
@@ -642,6 +655,7 @@ class AgentHub(
         }
         if (t.generation == gen) {
             t.handle = created
+            t.proxyRevision = revision
             if (currentHash != null && t.promptHash != currentHash) {
                 t.promptHash = currentHash
                 if (t.sessionId != null) saveSession(t, busy = t.busy)
@@ -730,7 +744,7 @@ class AgentHub(
             t.proxyWaitJob = waitJob
             return true
         }
-        val t = ensureStarted(bin) ?: return false
+        val t = startAgent(bin, forPrompt = true) ?: return false
         val h = t.handle ?: return false
         recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission, retryLogin)
         t.phase = VoiceSession.Phase.Thinking
@@ -811,7 +825,7 @@ class AgentHub(
             failProxyWait(t, readiness.reason)
             return
         }
-        val started = ensureStarted(t.bin)
+        val started = startAgent(t.bin, forPrompt = true)
         val handle = started?.handle
         if (handle == null) {
             failProxyWait(t, "failed to start ${t.label}")
@@ -1949,6 +1963,7 @@ class AgentHub(
             return AgentHub(
                 initialSpecs = specsFor(agents.installed),
                 preferredBin = { agents.default?.bin },
+                proxyRevision = { LinuxProxy.revision },
                 launcher = { spec, resume, onEvents ->
                     val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider())
                     factory.open(

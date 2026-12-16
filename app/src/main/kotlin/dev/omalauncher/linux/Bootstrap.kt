@@ -201,6 +201,7 @@ class Bootstrap(
                 if (!proot.rootfs.exists() && (journal.setupComplete || "rootfs" in journal)) {
                     journal.reset()
                     provisioner.forgetAll()
+                    agents.forgetInstalls()
                     choiceFile.delete()
                 }
                 when {
@@ -274,19 +275,22 @@ class Bootstrap(
         withContext(Dispatchers.IO) {
             _state.value = LinuxState.Removing
             backlog = emptyList()
-            pacman.lock.withLock {
-                try {
-                    LauncherData.deleteTree(proot.rootfs)
-                } catch (e: Exception) {
-                    Log.e(TAG, "rootfs not fully deleted", e)
+            agents.lock.withLock {
+                pacman.lock.withLock {
+                    try {
+                        LauncherData.deleteTree(proot.rootfs)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "rootfs not fully deleted", e)
+                    }
+                    journal.reset()
+                    provisioner.forgetAll()
+                    agents.forgetInstalls()
+                    choiceFile.delete()
+                    proot.keymap.delete()
+                    context.cacheDir.listFiles { f -> f.name.startsWith(TARBALL) }?.forEach { it.delete() }
+                    log.clear()
+                    cancelled = false
                 }
-                journal.reset()
-                provisioner.forgetAll()
-                choiceFile.delete()
-                proot.keymap.delete()
-                context.cacheDir.listFiles { f -> f.name.startsWith(TARBALL) }?.forEach { it.delete() }
-                log.clear()
-                cancelled = false
             }
             _state.value = LinuxState.NotInstalled
         }
@@ -364,7 +368,7 @@ class Bootstrap(
             } catch (e: IllegalStateException) {
                 val message = text(R.string.linux_log_agent_failed, agent.name)
                 log.add(message)
-                agents.states[agent.bin] = JobState.Failed(listOf(message))
+                agents.recordFailedInstall(agent, message)
             }
         }
         chosen.firstOrNull { agents.isInstalled(it) }?.let(agents::choose)

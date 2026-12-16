@@ -7,6 +7,28 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 
 class AgentsTest {
+    @Test fun failedInstallsSurviveRestartUntilSuccessOrLinuxRemoval() {
+        val dir = createTempDirectory("agent-failures").toFile()
+        try {
+            val file = File(dir, "failures.json")
+            val first = FailedAgentInstalls(file)
+            first.record("opencode", failed = true)
+            first.record("codex", failed = true)
+            val restored = FailedAgentInstalls(file)
+            restored.load()
+            assertEquals(setOf("opencode", "codex"), restored.bins)
+            restored.record("codex", failed = false)
+            val afterRetry = FailedAgentInstalls(file)
+            afterRetry.load()
+            assertEquals(setOf("opencode"), afterRetry.bins)
+            afterRetry.clear()
+            assertTrue(afterRetry.bins.isEmpty())
+            assertTrue(!file.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun installationKeepsTheFirstChoiceAndIgnoresUnknownAndRepeatedNames() {
         val picked = agentsInOrder(listOf("opencode", "missing", "claude", "opencode", "agy"))
         assertEquals(listOf("opencode", "claude", "agy"), picked.map { it.bin })

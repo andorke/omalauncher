@@ -10,12 +10,16 @@ import androidx.compose.runtime.setValue
 import dev.omalauncher.R
 import dev.omalauncher.upgrade.Managed
 import dev.omalauncher.upgrade.Policy
+import dev.omalauncher.upgrade.Versioned
+import dev.omalauncher.upgrade.strings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -253,6 +257,35 @@ internal fun renderCodexSystemConfig(deviceControl: Boolean = false): String =
         }
     }
 
+internal class FailedAgentInstalls(private val file: File) {
+    var bins by mutableStateOf(emptySet<String>())
+        private set
+
+    @Synchronized
+    fun load() {
+        bins = runCatching { Versioned.readFile(file, 1)?.optJSONArray("bins")?.strings()?.toSet().orEmpty() }
+            .getOrElse { Log.w("agents", "cannot read failed installs", it); emptySet() }
+    }
+
+    @Synchronized
+    fun record(bin: String, failed: Boolean) {
+        if (failed == (bin in bins)) return
+        bins = if (failed) bins + bin else bins - bin
+        if (bins.isEmpty()) {
+            file.delete()
+        } else {
+            runCatching { Versioned.writeFile(file, 1, JSONObject().put("bins", JSONArray(bins))) }
+                .onFailure { Log.w("agents", "cannot save failed installs", it) }
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        bins = emptySet()
+        file.delete()
+    }
+}
+
 class AgentStore(
     private val proot: Proot,
     private val text: (Int, String) -> String,
@@ -262,6 +295,7 @@ class AgentStore(
     private val shims get() = File(proot.home, ".local/share/mise/shims")
 
     val states = mutableStateMapOf<String, JobState>()
+    private val failures = FailedAgentInstalls(File(proot.launcherConfig, "failed-agent-installs.json"))
 
     /**
      * Shims are symlinks to a guest path (/root/.local/bin/mise), so don't follow them from the host. An agent
@@ -277,6 +311,13 @@ class AgentStore(
     fun load() {
         preferred = runCatching { preferredFile.readText().trim() }.getOrNull()
         refresh()
+        failures.load()
+        for (agent in installed) failures.record(agent.bin, failed = false)
+        for (agent in failedInstalls) {
+            if (states[agent.bin] !is JobState.Failed) {
+                states[agent.bin] = JobState.Failed(listOf(text(R.string.linux_log_agent_failed, agent.name)))
+            }
+        }
         loaded = true
     }
 
@@ -290,7 +331,17 @@ class AgentStore(
         installed = AGENTS.filter { isInstalled(it) }
     }
 
-    val failedInstalls get() = AGENTS.filter { it !in installed && states[it.bin] is JobState.Failed }
+    val failedInstalls get() = AGENTS.filter { it !in installed && it.bin in failures.bins && states[it.bin] !is JobState.Working }
+
+    fun recordFailedInstall(agent: Agent, message: String) {
+        failures.record(agent.bin, failed = true)
+        states[agent.bin] = JobState.Failed(listOf(message))
+    }
+
+    fun forgetInstalls() {
+        failures.clear()
+        states.clear()
+    }
 
     val default: Agent? get() = installed.firstOrNull { it.bin == preferred } ?: installed.firstOrNull()
 
@@ -382,12 +433,26 @@ class AgentStore(
         @StringRes action: Int,
         script: () -> String,
     ): Boolean {
-        val publish: (JobState) -> Unit = { states[agent.bin] = it }
+        val publish: (JobState) -> Unit = {
+            if (action == R.string.linux_job_installing && it !is JobState.Working) {
+                failures.record(agent.bin, failed = it is JobState.Failed)
+            }
+            states[agent.bin] = it
+        }
         val waiting = JobState.Working(R.string.linux_job_waiting, emptyList())
         publish(waiting)
         val (ok, _) =
             try {
-                lock.withLock { proot.trackedJob(action, withContext(Dispatchers.IO) { script() }, publish = publish) }
+                lock.withLock {
+                    val result = proot.trackedJob(action, withContext(Dispatchers.IO) { script() }, publish = publish)
+                    if (result.first && action == R.string.linux_job_removing && !isInstalled(agent)) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { UpdateVerification.forgetRemoved(UpdateVerification.file(proot), agent.bin) }
+                                .onFailure { Log.w("agents", "cannot update pending checks", it) }
+                        }
+                    }
+                    result
+                }
             } catch (e: CancellationException) {
                 if (states[agent.bin] === waiting) states.remove(agent.bin)
                 throw e

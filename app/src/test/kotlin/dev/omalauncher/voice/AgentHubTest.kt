@@ -244,6 +244,63 @@ class AgentHubTest {
         assertEquals(listOf("retry"), sessions.last().prompts)
     }
 
+    @Test fun newProxyResumesQueuedPromptWithoutInterruptingTheCurrentAnswer() {
+        var revision = 0L
+        val sessions = mutableListOf<Pair<String?, FakeSession>>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("codex", "Codex", "APP-SRV", "/root")),
+                launcher = { spec, resume, emit ->
+                    FakeSession(spec.bin).also { it.emit = emit; sessions += resume to it }
+                },
+                proxyRevision = { revision },
+            )
+        assertTrue(hub.sendPrompt("first"))
+        val first = sessions.single().second
+        first.emit(listOf(LinkEvent.Session("saved-thread"), LinkEvent.Ready))
+        revision++
+        assertTrue(hub.sendPrompt("second"))
+        hub.ensureStarted()
+        assertFalse(first.closed)
+        assertEquals(listOf("first"), first.prompts)
+        first.emit(listOf(LinkEvent.Text("answer"), LinkEvent.Done()))
+        assertTrue(first.closed)
+        assertEquals("saved-thread", sessions.last().first)
+        val second = sessions.last().second
+        first.emit(listOf(LinkEvent.Failed("late error")))
+        second.emit(listOf(LinkEvent.Done()))
+        assertTrue(hub.sendPrompt("third"))
+        assertEquals(listOf("second", "third"), second.prompts)
+        assertEquals(2, sessions.size)
+    }
+
+    @Test fun proxyChangeWhileWaitingForNetworkStartsOnlyOneNewProcess() = runBlocking {
+        var revision = 0L
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val sessions = mutableListOf<FakeSession>()
+        val hub =
+            AgentHub(
+                initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+                launcher = { spec, _, emit -> FakeSession(spec.bin).also { it.emit = emit; sessions += it } },
+                proxyRevision = { revision },
+                proxyFastReady = { false },
+                awaitProxyReady = { gate.await() },
+                proxyScope = this,
+            )
+        val tab = hub.ensureStarted()!!
+        assertTrue(hub.sendPrompt("question"))
+        revision += 2
+        gate.complete(ProxyReadiness.Ready)
+        yield()
+        assertEquals(2, sessions.size)
+        assertTrue(sessions.first().closed)
+        assertTrue(sessions.first().prompts.isEmpty())
+        assertEquals(listOf("question"), sessions.last().prompts)
+        assertTrue(tab.busy)
+        sessions.last().emit(listOf(LinkEvent.Done()))
+        assertFalse(tab.busy)
+    }
+
     @Test fun connectionFailureKeepsTheQuestionAndResumesTheSameSession() {
         val sessions = mutableListOf<Pair<String?, FakeSession>>()
         val hub =

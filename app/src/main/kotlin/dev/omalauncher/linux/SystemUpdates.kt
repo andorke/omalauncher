@@ -9,6 +9,7 @@ import dev.omalauncher.R
 import dev.omalauncher.upgrade.Versioned
 import dev.omalauncher.upgrade.mapObjects
 import dev.omalauncher.upgrade.strings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -39,6 +40,12 @@ data class PendingUpdates(
 ) {
     val count get() = packages.size + tools.size
 
+    fun matchesConfirmation(group: UpdateGroup, shown: PendingUpdates, now: Long) =
+        canApply(group, now) && shown.canApply(group, now) && when (group) {
+            UpdateGroup.Linux -> packages.sorted() == shown.packages.sorted()
+            UpdateGroup.Tools -> tools.groupingBy { it }.eachCount() == shown.tools.groupingBy { it }.eachCount()
+        }
+
     fun confirms(group: UpdateGroup, before: PendingUpdates): Boolean {
         if (error != null) return false
         return when (group) {
@@ -65,6 +72,56 @@ enum class UpdateGroup {
     Tools,
 }
 
+private fun PendingUpdates.toJson() =
+    JSONObject()
+        .put("packages", JSONArray(packages))
+        .put("tools", JSONArray(tools.map { JSONObject().put("name", it.name).put("current", it.current).put("latest", it.latest) }))
+        .put("checkedAt", checkedAt)
+
+private fun JSONObject.pendingUpdates() =
+    PendingUpdates(
+        packages = optJSONArray("packages")?.strings().orEmpty(),
+        tools = optJSONArray("tools")?.mapObjects { ToolUpdate(it.getString("name"), it.getString("current"), it.getString("latest")) }.orEmpty(),
+        checkedAt = optLong("checkedAt"),
+        error = R.string.goose_check_failed,
+    )
+
+internal data class UpdateVerification(val group: UpdateGroup, val bins: List<String>, val before: PendingUpdates) {
+    fun script(): String = when (group) {
+        UpdateGroup.Linux -> CHECK_LINUX
+        UpdateGroup.Tools -> checkTools(bins)
+    }
+
+    fun write(file: File) {
+        Versioned.writeFile(file, 1, before.toJson().put("group", group.name).put("bins", JSONArray(bins)))
+    }
+
+    companion object {
+        private const val CHECK_LINUX = "/bin/sh -c true && pacman -Q pacman bash && pacman -Dk"
+
+        private fun checkTools(bins: List<String>) =
+            agentsInOrder(bins).filter { it.own == null }.fold("mise --version && mise ls --current") { script, agent ->
+                val command = "timeout 30 ${shellQuote(agent.bin)} --version"
+                "$script && { $command || { echo ${shellQuote("${agent.bin} --version ✗")}; exit 1; }; }"
+            }
+
+        fun recoveryScript(bins: List<String>) =
+            "$CHECK_LINUX && { if command -v mise >/dev/null; then ${checkTools(bins)}; else test ! -d ~/.local/share/mise/installs; fi; }"
+
+        fun file(proot: Proot) = File(proot.launcherConfig, "update-verification.json")
+
+        fun read(file: File): UpdateVerification? = runCatching {
+            val data = Versioned.readFile(file, 1) ?: return null
+            UpdateVerification(UpdateGroup.valueOf(data.getString("group")), data.getJSONArray("bins").strings(), data.pendingUpdates())
+        }.getOrNull()
+
+        fun forgetRemoved(file: File, bin: String) {
+            val check = read(file) ?: return
+            if (bin in check.bins) check.copy(bins = check.bins - bin).write(file)
+        }
+    }
+}
+
 /** Updating is one job the user starts, never automatic: Arch upgrades are big and now and then need attention. */
 class SystemUpdates(
     private val proot: Proot,
@@ -72,6 +129,10 @@ class SystemUpdates(
     private val agents: AgentStore,
 ) {
     private val file = File(proot.filesDir, "updates.json")
+    private val verificationFile = UpdateVerification.file(proot)
+
+    var needsVerification by mutableStateOf(false)
+        private set
 
     var pending by mutableStateOf<PendingUpdates?>(null)
         private set
@@ -83,19 +144,15 @@ class SystemUpdates(
         private set
 
     fun load() {
-        val data = Versioned.readFile(file, VERSION) ?: return
-        pending =
-            PendingUpdates(
-                packages = data.optJSONArray("packages")?.strings().orEmpty(),
-                tools =
-                    data.optJSONArray("tools")?.mapObjects { ToolUpdate(it.getString("name"), it.getString("current"), it.getString("latest")) }.orEmpty(),
-                checkedAt = data.optLong("checkedAt"),
-                error = R.string.goose_check_failed,
-            )
+        needsVerification = verificationFile.isFile
+        lastAttempt = 0L
+        pending = Versioned.readFile(file, VERSION)?.pendingUpdates()
     }
 
     fun forget() {
         file.delete()
+        verificationFile.delete()
+        needsVerification = false
         pending = null
         job = JobState.Idle
         lastAttempt = 0L
@@ -106,6 +163,15 @@ class SystemUpdates(
     suspend fun check(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (checking || job is JobState.Working) return
+        if (needsVerification) {
+            if (!force && now - lastAttempt in 0 until RETRY_MS) return
+            lastAttempt = now
+            withUpdateLocks {
+                val verification = withContext(Dispatchers.IO) { UpdateVerification.read(verificationFile) }
+                verifyAndRefresh(verification)
+            }
+            return
+        }
         val good = pending?.let { it.error == null && !it.toolsFailed && now - it.checkedAt in 0 until CHECK_INTERVAL_MS }
         if (!force && (good == true || now - lastAttempt in 0 until RETRY_MS)) return
         val result = refresh()
@@ -142,34 +208,63 @@ class SystemUpdates(
     }
 
     private fun save(p: PendingUpdates) {
-        val data =
-            JSONObject()
-                .put("packages", JSONArray(p.packages))
-                .put("tools", JSONArray(p.tools.map { JSONObject().put("name", it.name).put("current", it.current).put("latest", it.latest) }))
-                .put("checkedAt", p.checkedAt)
-        runCatching { Versioned.writeFile(file, VERSION, data) }
+        runCatching { Versioned.writeFile(file, VERSION, p.toJson()) }
     }
 
     suspend fun update(group: UpdateGroup, expected: PendingUpdates): Boolean {
-        if (job is JobState.Working || checking || pending != expected || !expected.canApply(group, System.currentTimeMillis())) return false
+        if (needsVerification || job is JobState.Working || checking || pending != expected || !expected.canApply(group, System.currentTimeMillis())) return false
         if (agents.lock.isLocked || pacman.lock.isLocked) return false
-        job = JobState.Working(R.string.linux_job_waiting, emptyList())
-        val script = when (group) {
-            UpdateGroup.Linux -> LINUX_SCRIPT
-            UpdateGroup.Tools -> agents.installed.filter { it.own == null }.fold(TOOLS_SCRIPT) { script, agent ->
-                val command = "timeout 30 ${shellQuote(agent.bin)} --version"
-                "$script && { $command || { echo ${shellQuote("${agent.bin} --version ✗")}; exit 1; }; }"
+        return withUpdateLocks {
+            val fresh = refresh()
+            if (!fresh.matchesConfirmation(group, expected, System.currentTimeMillis())) {
+                job = JobState.Idle
+                return@withUpdateLocks false
             }
+            val bins = if (group == UpdateGroup.Tools) agents.installed.filter { it.own == null }.map { it.bin } else emptyList()
+            val verification = UpdateVerification(group, bins, fresh)
+            withContext(Dispatchers.IO) { verification.write(verificationFile) }
+            needsVerification = true
+            val script = if (group == UpdateGroup.Linux) LINUX_SCRIPT else TOOLS_SCRIPT
+            val (ok, tail) = proot.trackedJob(R.string.linux_job_updating, script) { if (it is JobState.Working) job = it }
+            verifyAndRefresh(verification, if (ok) null else tail.toList())
         }
+    }
+
+    private suspend fun verifyAndRefresh(
+        verification: UpdateVerification?,
+        updateFailure: List<String>? = null,
+    ): Boolean {
+        val checks = verification?.script() ?: UpdateVerification.recoveryScript(agents.installed.map { it.bin })
+        val (ok, tail) = proot.trackedJob(R.string.linux_job_checking, checks) { if (it is JobState.Working) job = it }
+        withContext(Dispatchers.IO) { agents.load() }
+        val result = refresh()
+        if (ok) {
+            withContext(Dispatchers.IO) { kotlin.check(verificationFile.delete()) }
+            needsVerification = false
+        }
+        val confirmed = ok && updateFailure == null && when (verification) {
+            null -> result.error == null && !result.toolsFailed
+            else -> result.confirms(verification.group, verification.before)
+        }
+        job = when {
+            confirmed -> JobState.Idle
+            !ok -> JobState.Failed(tail.toList())
+            else -> JobState.Failed(updateFailure.orEmpty())
+        }
+        return confirmed
+    }
+
+    private suspend fun withUpdateLocks(work: suspend () -> Boolean): Boolean {
+        job = JobState.Working(R.string.linux_job_waiting, emptyList())
         try {
-            val (ok, tail) = agents.lock.withLock {
-                proot.trackedJob(R.string.linux_job_updating, script, pacman.lock) { if (it is JobState.Working) job = it }
+            return agents.lock.withLock {
+                pacman.lock.withLock { work() }
             }
-            withContext(Dispatchers.IO) { agents.load() }
-            val result = refresh()
-            val confirmed = ok && result.confirms(group, expected)
-            job = if (confirmed) JobState.Idle else JobState.Failed(if (ok) emptyList() else tail.toList())
-            return confirmed
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            job = JobState.Failed(listOf(e.message ?: e.toString()))
+            return false
         } finally {
             if (job is JobState.Working) job = JobState.Failed(emptyList())
         }
@@ -218,8 +313,8 @@ class SystemUpdates(
             true
             """.trimIndent()
 
-        const val LINUX_SCRIPT = "pacman -Syu --noconfirm && /bin/sh -c true && pacman -Q pacman bash && pacman -Dk"
-        const val TOOLS_SCRIPT = "mise upgrade --no-prune && mise --version && mise ls --current"
+        const val LINUX_SCRIPT = "pacman -Syu --noconfirm"
+        const val TOOLS_SCRIPT = "mise upgrade --no-prune"
     }
 }
 

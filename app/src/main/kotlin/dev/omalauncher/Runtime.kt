@@ -736,6 +736,7 @@ class Runtime(
         } else {
             terminalFont.write()
         }
+        withContext(Dispatchers.IO) { updates.load() }
         linux = true
         scope.launch { launcherFont.apply() }
         scope.launch { refreshApps() }
@@ -758,7 +759,6 @@ class Runtime(
         assistantTasks.resyncScheduledWakes()
         scope.launch { evaluateScheduledTasks() }
         refreshApps()
-        withContext(Dispatchers.IO) { updates.load() }
         scope.launch {
             bootstrap.runBacklog()
             updates.check()

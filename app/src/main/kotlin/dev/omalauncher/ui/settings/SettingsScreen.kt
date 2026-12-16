@@ -377,10 +377,12 @@ private fun LinuxUpdatesRows(runtime: Runtime) {
     val job = updates.job
     val working = job is JobState.Working
     val setup by runtime.bootstrap.updates.collectAsState()
-    val active = working || updates.checking || setup is JobState.Working || runtime.agents.states.values.any { it is JobState.Working } || runtime.pacman.states.values.any { it is JobState.Working }
+    val active = working || updates.needsVerification || updates.checking || setup is JobState.Working || runtime.agents.states.values.any { it is JobState.Working } || runtime.pacman.states.values.any { it is JobState.Working }
     val status = when {
+        updates.checking || (job as? JobState.Working)?.action == R.string.linux_job_checking -> stringResource(R.string.settings_checking)
         working || setup is JobState.Working -> stringResource(R.string.settings_updating)
-        updates.checking -> stringResource(R.string.settings_checking)
+        updates.needsVerification && job is JobState.Failed -> stringResource(R.string.settings_system_update_failed)
+        updates.needsVerification -> stringResource(R.string.settings_checking)
         pending == null -> stringResource(R.string.settings_not_checked)
         pending.error != null -> stringResource(pending.error)
         job is JobState.Failed -> stringResource(R.string.settings_system_update_failed)

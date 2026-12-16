@@ -4,6 +4,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GooseLinuxTest {
+    @Test fun onlyTheConfirmedGroupAndVersionsCanBeApplied() {
+        val tool = ToolUpdate("Codex", "1", "2")
+        val shown = PendingUpdates(listOf("bash 1 → 2", "vim 3 → 4"), listOf(tool), 1000)
+        val fresh = shown.copy(checkedAt = 2000, packages = shown.packages.reversed())
+        val newer = fresh.copy(tools = listOf(tool.copy(latest = "3")))
+        val extra = fresh.copy(packages = fresh.packages + "nano 1 → 2")
+        assertTrue(fresh.matchesConfirmation(UpdateGroup.Linux, shown, 2001))
+        assertTrue(newer.matchesConfirmation(UpdateGroup.Linux, shown, 2001))
+        assertFalse(newer.matchesConfirmation(UpdateGroup.Tools, shown, 2001))
+        assertFalse(extra.matchesConfirmation(UpdateGroup.Linux, shown, 2001))
+        assertTrue(extra.matchesConfirmation(UpdateGroup.Tools, shown, 2001))
+        assertFalse(fresh.copy(toolsFailed = true).matchesConfirmation(UpdateGroup.Tools, shown, 2001))
+        assertFalse(fresh.copy(error = 1).matchesConfirmation(UpdateGroup.Linux, shown, 2001))
+        assertFalse(fresh.matchesConfirmation(UpdateGroup.Tools, shown, 86401000))
+    }
+
+    @Test fun interruptedUpdateRestoresOnlyHealthChecks() {
+        val dir = kotlin.io.path.createTempDirectory("verify").toFile()
+        try {
+            val file = java.io.File(dir, "check.json")
+            assertNull(UpdateVerification.read(file))
+            val before = PendingUpdates(listOf("pkg 1 → 2"), listOf(ToolUpdate("Codex", "1", "2")), 1000)
+            UpdateVerification(UpdateGroup.Tools, listOf("codex", "missing", "hermes"), before).write(file)
+            val tools = requireNotNull(UpdateVerification.read(file)).script()
+            assertTrue(tools.contains("codex") && tools.contains("--version"))
+            assertFalse("upgrade" in tools || "pacman" in tools || "missing" in tools || "hermes" in tools)
+            UpdateVerification.forgetRemoved(file, "codex")
+            val retry = requireNotNull(UpdateVerification.read(file))
+            assertFalse("codex" in retry.script())
+            assertEquals(before.tools, retry.before.tools)
+            UpdateVerification(UpdateGroup.Linux, emptyList(), before).write(file)
+            val restored = requireNotNull(UpdateVerification.read(file))
+            val after = before.copy(packages = listOf("pkg 2 → 3"))
+            assertTrue(after.confirms(restored.group, restored.before))
+            assertFalse(before.confirms(restored.group, restored.before))
+            val linux = requireNotNull(UpdateVerification.read(file)).script()
+            assertTrue("pacman -Dk" in linux && "pacman -Q" in linux && "/bin/sh" in linux)
+            assertFalse("-S" in linux || "mise" in linux)
+            file.writeText("{}")
+            assertNull(UpdateVerification.read(file))
+            val recovery = UpdateVerification.recoveryScript(listOf("codex"))
+            assertTrue("pacman -Dk" in recovery && "codex" in recovery)
+            assertFalse("upgrade" in recovery || "-S" in recovery)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun proxyEndpoints() {
         for (text in listOf("localhost:1", "x.example:65535", "[::1]:8080", "127.0.0.1:80")) {
             val parsed = requireNotNull(LinuxProxy.parse(" $text "))

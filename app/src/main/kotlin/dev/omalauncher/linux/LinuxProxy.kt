@@ -58,7 +58,13 @@ internal class LinuxProxy private constructor(val host: String, val port: Int) {
             return parse(file.readFully().decodeToString()) ?: throw java.io.IOException("Invalid Linux proxy")
         }
 
+        @Volatile
+        var revision = 0L
+            private set
+
+        @Synchronized
         fun save(context: Context, value: LinuxProxy?): Boolean = runCatching {
+            val previous = runCatching { saved(context)?.endpoint }
             val file = file(context)
             if (value == null) file.delete() else {
                 val out = file.startWrite()
@@ -70,7 +76,9 @@ internal class LinuxProxy private constructor(val host: String, val port: Int) {
                     throw e
                 }
             }
-            saved(context)?.endpoint == value?.endpoint
+            val stored = saved(context)?.endpoint
+            if (previous.isFailure || previous.getOrNull() != stored) revision++
+            stored == value?.endpoint
         }.getOrDefault(false)
     }
 }
