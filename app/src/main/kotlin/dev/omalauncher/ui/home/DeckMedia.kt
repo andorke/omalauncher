@@ -22,9 +22,11 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -61,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -68,6 +72,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -527,6 +532,26 @@ private sealed interface DeckImageLoadState {
 }
 
 @Composable
+private fun rememberDeckImage(
+    source: String,
+    resolveLocalFile: (String) -> File?,
+    retryTick: Int,
+): DeckImageLoadState {
+    val context = LocalContext.current
+    val loadState = remember(source, retryTick) {
+        val cached = DeckImageCache.peek(source)
+        mutableStateOf<DeckImageLoadState>(if (cached != null) DeckImageLoadState.Ready(cached, cached = true) else DeckImageLoadState.Loading)
+    }
+    LaunchedEffect(loadState) {
+        if (loadState.value == DeckImageLoadState.Loading) {
+            val bitmap = DeckImageCache.load(context, source, resolveLocalFile)
+            loadState.value = if (bitmap != null) DeckImageLoadState.Ready(bitmap) else DeckImageLoadState.Failed
+        }
+    }
+    return loadState.value
+}
+
+@Composable
 private fun DeckImageFrame(
     item: DeckImageItem,
     resolveLocalFile: (String) -> File?,
@@ -537,19 +562,8 @@ private fun DeckImageFrame(
     borderColor: Color? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val context = LocalContext.current
     var retryTick by remember(item.source) { mutableIntStateOf(0) }
-    val loadState = remember(item.source, retryTick) {
-        val cached = DeckImageCache.peek(item.source)
-        mutableStateOf<DeckImageLoadState>(if (cached != null) DeckImageLoadState.Ready(cached, cached = true) else DeckImageLoadState.Loading)
-    }
-    LaunchedEffect(loadState) {
-        if (loadState.value == DeckImageLoadState.Loading) {
-            val bitmap = DeckImageCache.load(context, item.source, resolveLocalFile)
-            loadState.value = if (bitmap != null) DeckImageLoadState.Ready(bitmap) else DeckImageLoadState.Failed
-        }
-    }
-    val state = loadState.value
+    val state = rememberDeckImage(item.source, resolveLocalFile, retryTick)
     val card = if (state is DeckImageLoadState.Ready) modifier.clickable(onClick = onExpand) else modifier
     Surface(
         modifier = card,
@@ -762,6 +776,56 @@ internal fun DeckImageGalleryLightbox(
     onDismiss: () -> Unit,
 ) {
     if (session.items.isEmpty()) return
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        DeckImageGalleryContent(session, resolveLocalFile, onDismiss)
+    }
+}
+
+private fun Modifier.galleryDismissGesture(
+    enabled: Boolean,
+    threshold: Float,
+    onDrag: (Float) -> Unit,
+    onDismiss: () -> Unit,
+) = pointerInput(enabled, threshold, onDismiss) {
+    if (!enabled) return@pointerInput
+    awaitEachGesture {
+        val down = awaitFirstDown(pass = PointerEventPass.Initial)
+        var vertical = false
+        try {
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                if (change.id != down.id || change.isConsumed) break
+                val delta = change.position - down.position
+                if (!vertical) {
+                    if (!change.pressed) break
+                    if (delta.getDistance() < viewConfiguration.touchSlop) continue
+                    if (abs(delta.x) >= abs(delta.y)) break
+                    vertical = true
+                }
+                change.consume()
+                if (!change.pressed) {
+                    if (abs(delta.y) > threshold) onDismiss()
+                    break
+                }
+                onDrag(delta.y)
+            }
+        } finally {
+            if (vertical) onDrag(0f)
+        }
+    }
+}
+
+@Composable
+internal fun DeckImageGalleryContent(
+    session: DeckGallerySession,
+    resolveLocalFile: (String) -> File?,
+    onDismiss: () -> Unit,
+) {
+    if (session.items.isEmpty()) return
+    val reduced = LocalReduceMotion.current
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -771,41 +835,51 @@ internal fun DeckImageGalleryLightbox(
     var offset by remember { mutableStateOf(Offset.Zero) }
     var dragDismissY by remember { mutableFloatStateOf(0f) }
     val dismissThresholdPx = with(density) { 120.dp.toPx() }
-    LaunchedEffect(pagerState.currentPage) {
+    val selectedPage = clampGalleryIndex(pagerState.settledPage, session.items.size)
+    LaunchedEffect(selectedPage) {
         scale = 1f
         offset = Offset.Zero
         dragDismissY = 0f
     }
 
-    val currentItem = session.items[clampGalleryIndex(pagerState.currentPage, session.items.size)]
-    val bgAlpha = (0.94f - (abs(dragDismissY) / (dismissThresholdPx * 2.4f)).coerceIn(0f, 0.55f))
+    val currentItem = session.items[selectedPage]
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+    BackHandler(onBack = onDismiss)
+    Box(
+        Modifier.fillMaxSize()
+            .drawBehind {
+                val fade = (abs(dragDismissY) / (dismissThresholdPx * 2.4f)).coerceAtMost(0.55f)
+                drawRect(Color(0xFF08090D), alpha = 0.94f - fade)
+            }
+            .pointerInput(onDismiss) { detectTapGestures(onTap = { onDismiss() }) },
     ) {
-        BackHandler(onBack = onDismiss)
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0xFF08090D).copy(alpha = bgAlpha)),
-        ) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = canLightboxSwipePage(scale),
                 beyondViewportPageCount = 1,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().galleryDismissGesture(
+                    enabled = canLightboxSwipePage(scale),
+                    threshold = dismissThresholdPx,
+                    onDrag = { dragDismissY = it },
+                    onDismiss = onDismiss,
+                ),
             ) { page ->
                 val item = session.items.getOrNull(page) ?: return@HorizontalPager
-                val bmp by produceState<ImageBitmap?>(null, item.source) {
-                    value = DeckImageCache.load(context, item.source, resolveLocalFile)
+                var retry by remember(item.source) { mutableIntStateOf(0) }
+                val image = rememberDeckImage(item.source, resolveLocalFile, retry)
+                val bmp = (image as? DeckImageLoadState.Ready)?.bitmap
+                val transform = rememberTransformableState { zoom, pan, _ ->
+                    scale = (scale * zoom).coerceIn(1f, 4.5f)
+                    offset = if (canLightboxSwipePage(scale)) Offset.Zero else offset + pan
                 }
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .pointerInput(item.source) {
+                        .pointerInput(item.source, bmp != null) {
                             detectTapGestures(
                                 onDoubleTap = {
+                                    if (bmp == null) return@detectTapGestures
                                     if (scale > 1.2f) {
                                         scale = 1f
                                         offset = Offset.Zero
@@ -818,31 +892,30 @@ internal fun DeckImageGalleryLightbox(
                                 },
                             )
                         }
-                        .pointerInput(item.source) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (scale * zoom).coerceIn(1f, 4.5f)
-                                scale = nextScale
-                                offset = if (nextScale <= 1.02f) Offset.Zero else offset + pan
-                            }
-                        }
-                        .pointerInput(item.source, scale) {
-                            if (!canLightboxSwipePage(scale)) return@pointerInput
-                            detectVerticalDragGestures(
-                                onDragEnd = {
-                                    if (abs(dragDismissY) > dismissThresholdPx) onDismiss() else dragDismissY = 0f
-                                },
-                                onDragCancel = { dragDismissY = 0f },
-                                onVerticalDrag = { _, dragAmount ->
-                                    dragDismissY += dragAmount
-                                },
-                            )
-                        },
+                        .transformable(
+                            state = transform,
+                            canPan = { !canLightboxSwipePage(scale) },
+                            enabled = bmp != null,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
+                    if (image == DeckImageLoadState.Failed) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            BasicText(stringResource(R.string.deck_image_failed), style = Mono.copy(color = Color.White))
+                            BasicText(
+                                stringResource(R.string.deck_image_retry),
+                                Modifier.clip(CircleShape).clickable { retry++ }.padding(16.dp),
+                                style = Mono.copy(color = Color.White, fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                    } else if (image == DeckImageLoadState.Loading) {
+                        BasicText(stringResource(R.string.deck_image_loading), style = Mono.copy(color = Color.White))
+                    }
                     AnimatedVisibility(
                         visible = bmp != null,
-                        enter = fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.82f, stiffness = 420f), initialScale = 0.92f),
-                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
+                        enter = if (reduced) fadeIn(tween(0)) else fadeIn(tween(180)) +
+                            scaleIn(spring(dampingRatio = 0.82f, stiffness = 420f), initialScale = 0.92f),
+                        exit = if (reduced) fadeOut(tween(0)) else fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
                     ) {
                         bmp?.let { img ->
                             Image(
@@ -887,7 +960,7 @@ internal fun DeckImageGalleryLightbox(
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                         ) {
                             BasicText(
-                                "${pagerState.currentPage + 1} / ${session.items.size}",
+                                "${selectedPage + 1} / ${session.items.size}",
                                 style = MonoCode.copy(color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
                             )
                         }
@@ -958,7 +1031,7 @@ internal fun DeckImageGalleryLightbox(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 ) {
                     itemsIndexed(session.items, key = { idx, it -> "${it.source}-$idx" }) { idx, item ->
-                        val active = idx == pagerState.currentPage
+                        val active = idx == selectedPage
                         val thumb by produceState<ImageBitmap?>(null, item.source) {
                             value = DeckImageCache.load(context, item.source, resolveLocalFile)
                         }
@@ -978,7 +1051,7 @@ internal fun DeckImageGalleryLightbox(
                                     scaleX = s
                                     scaleY = s
                                 }
-                                .clickable { scope.launch { pagerState.animateScrollToPage(idx) } },
+                                .clickable { scope.launch { if (reduced) pagerState.scrollToPage(idx) else pagerState.animateScrollToPage(idx) } },
                             contentAlignment = Alignment.Center,
                         ) {
                             thumb?.let { bmp ->

@@ -63,9 +63,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import dev.omalauncher.Runtime
 import dev.omalauncher.digitalassistant.physics.ActivationRipple
 import dev.omalauncher.digitalassistant.physics.CameraCatch
@@ -98,8 +101,11 @@ import dev.omalauncher.digitalassistant.vis.VisTouchPolicy
 import dev.omalauncher.digitalassistant.vis.VisTouchRegion
 import dev.omalauncher.digitalassistant.vis.imeHidden
 import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.home.DeckImageGalleryContent
+import dev.omalauncher.ui.home.resolveDeckImageFile
 import dev.omalauncher.ui.SpeechActionSlot
 import dev.omalauncher.ui.Palette
+import dev.omalauncher.voice.AgentTab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlin.math.abs
@@ -240,6 +246,7 @@ internal fun GooseAssistantStage(
     onOpenSettings: () -> Unit,
     onDismissOverlay: () -> Unit,
     deviceControl: DeviceControlHost = runtime.deviceControl,
+    activeTab: AgentTab? = runtime.agentHub.activeTab,
 ) {
     val signal = controller.state.collectAsState()
     val overlay by remember(controller) {
@@ -251,16 +258,24 @@ internal fun GooseAssistantStage(
     val state = if (overlay.presentationMode == overlay.mode) overlay else overlay.copy(mode = overlay.presentationMode)
     val density = LocalDensity.current
     val view = LocalView.current
-    val viewerVisible by deviceControl.viewerVisible.collectAsState()
-    LaunchedEffect(viewerVisible) {
-        view.requestLayout()
-    }
+    val screenViewer by deviceControl.viewerVisible.collectAsState()
     val reduceMotion = LocalReduceMotion.current || remember(view, state.activationSeq) {
         dev.omalauncher.ui.isAnimatorScaleZero(view.context)
     }
-    val activeTab = runtime.agentHub.activeTab
     val history = remember(activeTab, activeTab?.chat?.epoch) { AssistantHistory(activeTab) }
     val latestHistory by rememberUpdatedState(history)
+    val selected = history.gallery
+    val gallery = selected?.takeIf { state.visible && !state.dismissRequested && !state.sideMinimized && !screenViewer }
+    val viewerVisible = screenViewer || gallery != null
+    LaunchedEffect(screenViewer, selected, gallery, history) {
+        view.requestLayout()
+        if (selected != null && gallery == null) {
+            history.closeGallery()
+        } else if (gallery != null) {
+            if (state.inputRequested) controller.requestTextInput(false)
+            if (state.mode == PresentationMode.Listening) onSaveListening()
+        }
+    }
     val ime = WindowInsets.ime
     val imeTarget = WindowInsets.imeAnimationTarget
     val imeSource = WindowInsets.imeAnimationSource
@@ -481,7 +496,7 @@ internal fun GooseAssistantStage(
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize().then(stage).graphicsLayer {
         alpha = if (viewerVisible) 0f else 1f
-    }) {
+    }.then(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier)) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val d = density.density.coerceAtLeast(1f)
@@ -710,6 +725,7 @@ internal fun GooseAssistantStage(
             history,
             reducedLevel,
             viewerVisible,
+            gallery,
             rail,
             coils,
             keyboardMoving,
@@ -736,6 +752,9 @@ internal fun GooseAssistantStage(
             navBarBottomPx,
         ) {
             if (!phys.initialized || !state.visible || viewerVisible) {
+                if (gallery != null) {
+                    touchRegion.expandFullScreen(widthPx.roundToInt(), heightPx.roundToInt(), focusable = true)
+                }
                 phys.beakWave.reset()
                 phys.voiceEnv = 0f
                 return@LaunchedEffect
@@ -1208,6 +1227,7 @@ internal fun GooseAssistantStage(
 
         LaunchedEffect(
             initializedUi,
+            viewerVisible,
             state.dock,
             state.mode,
             state.inputRequested,
@@ -1221,6 +1241,10 @@ internal fun GooseAssistantStage(
             navBarBottomPx,
             keyboardLayoutKey,
         ) {
+            if (viewerVisible) {
+                onUpdateSideExclusion(null)
+                return@LaunchedEffect
+            }
             if (!phys.initialized || phys.dragging || phys.flyingToDock || phys.dismissing) return@LaunchedEffect
             snapshotFlow {
                 if (state.isSideDocked) (panelY - sideExtension(panelOpen)).roundToInt() else 0
@@ -2004,6 +2028,18 @@ internal fun GooseAssistantStage(
                         }
                     }
                 }
+            }
+        }
+    }
+    if (gallery != null) {
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { history.closeGallery() }
+        androidx.compose.runtime.key(gallery) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+                DeckImageGalleryContent(
+                    session = gallery.session,
+                    resolveLocalFile = { resolveDeckImageFile(runtime, it, gallery.cwd) },
+                    onDismiss = history::closeGallery,
+                )
             }
         }
     }

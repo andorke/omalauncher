@@ -27,6 +27,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrilivTest {
+    @Test fun galleryKeepsTheTappedGroupAndDirectoryWhileTheAgentContinues() {
+        val tab = AgentHub(listOf(AgentTabSpec("agy", "agy", "ACP", "/root")), { _, _, _ -> null }).activeTab!!
+        tab.assistantDraft = "draft"
+        tab.chat.onUserPrompt("first")
+        tab.chat.onText("![one](one.png) ![two](two.png)")
+        tab.chat.onDone(null, false)
+        val history = AssistantHistory(tab)
+        val photos = mutableListOf(DeckImageItem("one.png"), DeckImageItem("two.png"))
+        history.openGallery(emptyList(), 0)
+        assertNull(history.gallery)
+        history.openGallery(photos, 1)
+        photos.clear()
+        tab.activeCwd = "/tmp"
+        tab.chat.onUserPrompt("second")
+        tab.chat.onText("another reply")
+        val selected = checkNotNull(history.gallery)
+        assertEquals("/root", selected.cwd)
+        assertEquals(1, selected.session.initialIndex)
+        assertEquals(listOf("one.png", "two.png"), selected.session.items.map { it.source })
+        assertNull(tab.chat.handoff)
+        history.closeGallery()
+        assertNull(history.gallery)
+        assertEquals("draft", tab.assistantDraft)
+        history.openGallery(listOf(DeckImageItem("new.png")), 3)
+        assertEquals(0, history.gallery?.session?.initialIndex)
+        assertEquals("/tmp", history.gallery?.cwd)
+    }
+
     @Test fun sidePanelKeepsItsAnchorUntilTheKeyboardWouldCoverTheInput() {
         for (inset in 0..340) {
             val center = PrilivMotion.sideCenter(0.55f, 840f - inset, inset.toFloat(), 24f, 0f, 248f, 1f)

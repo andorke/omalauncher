@@ -1,14 +1,18 @@
 package dev.omalauncher.digitalassistant.ui
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.SystemClock
 import android.os.Trace
 import android.service.voice.VoiceInteractionSession
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
 import dev.omalauncher.MainActivity
+import dev.omalauncher.R
 import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.state.ActivationTrigger
 import dev.omalauncher.digitalassistant.state.AssistantController
@@ -22,6 +26,7 @@ import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
 import dev.omalauncher.ui.OmalauncherExpressiveTheme
+import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.Engines
 import dev.omalauncher.voice.OutputEngine
 import dev.omalauncher.voice.Speaker
@@ -148,7 +153,11 @@ class SidePocketDeviceTest {
         }
     }
 
-    private fun withVoiceStage(check: (AssistantController, Speaker) -> Unit) {
+    private fun withAssistantStage(
+        tab: AgentTab? = null,
+        region: VisTouchRegion = VisTouchRegion { _, _ -> },
+        check: (AssistantController, Speaker) -> Unit,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val activity = instrumentation.startActivitySync(
@@ -157,7 +166,6 @@ class SidePocketDeviceTest {
         val runtime = (context.applicationContext as App).runtime
         val prefs = File(context.cacheDir, "pocket-test-" + SystemClock.uptimeMillis())
         val controller = AssistantController(AssistantPrefsStore(prefs))
-        val region = VisTouchRegion { _, _ -> }
         try {
             instrumentation.runOnMainSync {
                 controller.onDockChanged(DockEdge.Bottom)
@@ -171,6 +179,7 @@ class SidePocketDeviceTest {
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
                             onResumeQueue = {}, onOpenFullDeck = {}, onOpenSettings = {}, onDismissOverlay = {},
+                            activeTab = tab ?: runtime.agentHub.activeTab,
                         )
                     }
                 }
@@ -182,11 +191,106 @@ class SidePocketDeviceTest {
         }
     }
 
+    @Test fun galleryOpensOverEachDockAndReturnsToTheSameDraft() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val automation = inst.uiAutomation
+        val close = context.getString(R.string.deck_image_close)
+        val region = VisTouchRegion { _, _ -> }
+        val insets = VoiceInteractionSession.Insets()
+        val tab = AgentTab("agy", "agy", "ACP", "/root")
+        val photo = File.createTempFile("gallery", ".png", context.cacheDir)
+        val second = File.createTempFile("gallery", ".png", context.cacheDir)
+        fun bounds(label: String): Rect {
+            fun find(node: AccessibilityNodeInfo?): Rect? {
+                if (node == null) return null
+                if (node.text?.toString() == label || node.contentDescription?.toString() == label) {
+                    val rect = Rect().also(node::getBoundsInScreen)
+                    if (!rect.isEmpty) return rect
+                }
+                for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }
+                return null
+            }
+            val end = SystemClock.uptimeMillis() + 5000
+            do {
+                find(automation.rootInActiveWindow)?.let { return it }
+                SystemClock.sleep(60)
+            } while (SystemClock.uptimeMillis() < end)
+            error("Missing $label")
+        }
+        fun input(command: String) {
+            val result = automation.executeShellCommand("input $command")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(result).use { it.readBytes() }
+        }
+        fun tap(rect: Rect) = input("tap ${rect.centerX()} ${rect.centerY()}")
+        try {
+            val bitmap = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+            bitmap.eraseColor(android.graphics.Color.RED)
+            photo.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.eraseColor(android.graphics.Color.BLUE)
+            second.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            tab.assistantDraft = "draft"
+            withAssistantStage(tab, region) { controller, _ ->
+                for (edge in listOf(DockEdge.Left, DockEdge.Right, DockEdge.Bottom)) {
+                    inst.runOnMainSync {
+                        tab.chat.reset()
+                        if (edge == DockEdge.Right) {
+                            tab.chat.onUserPrompt("", imagePaths = listOf(photo.absolutePath))
+                        } else {
+                            tab.chat.onUserPrompt("photo")
+                            tab.chat.onText("![sample](${photo.absolutePath})")
+                            if (edge == DockEdge.Bottom) tab.chat.onText(" ![second](${second.absolutePath})")
+                        }
+                        tab.chat.onDone(null, false)
+                        controller.onDockChanged(edge, .5f)
+                        controller.setMode(PresentationMode.Dialog)
+                        controller.openSidePocket()
+                        if (edge == DockEdge.Left) controller.requestTextInput(true)
+                    }
+                    SystemClock.sleep(950)
+                    tap(bounds(if (edge == DockEdge.Right) photo.name else "sample"))
+                    val button = bounds(close)
+                    inst.runOnMainSync {
+                        assertTrue("$edge fullscreen", region.applyTo(insets) && insets.touchableRegion.contains(1, 1))
+                        assertTrue(!controller.state.value.inputRequested)
+                    }
+                    val screen = insets.touchableRegion.bounds
+                    val x = screen.centerX()
+                    val y = screen.centerY()
+                    when (edge) {
+                        DockEdge.Left -> {
+                            tap(screen)
+                            tap(screen)
+                            input("swipe $x ${y / 2} $x ${y * 3 / 2} 250")
+                            bounds(close)
+                            inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                        }
+                        DockEdge.Right -> tap(button)
+                        DockEdge.Bottom -> {
+                            input("swipe ${x * 7 / 4} $y ${x / 4} $y 250")
+                            bounds("2 / 2")
+                            input("swipe $x ${y / 2} $x ${y * 3 / 2} 250")
+                        }
+                    }
+                    bounds("draft")
+                    inst.runOnMainSync {
+                        assertTrue("$edge closed", region.applyTo(insets) && !insets.touchableRegion.contains(1, 1))
+                        assertTrue(controller.state.value.visible && controller.state.value.dock == edge)
+                        assertTrue(tab.assistantDraft == "draft")
+                    }
+                }
+            }
+        } finally {
+            photo.delete()
+            second.delete()
+        }
+    }
+
     @Test fun voiceAccentsLeaveOnlyTheTranscriptReadable() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val automation = instrumentation.uiAutomation
         val phrase = "Петь, ты тут?"
-        withVoiceStage { controller, _ ->
+        withAssistantStage { controller, _ ->
             for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
                 instrumentation.runOnMainSync {
                     controller.onDockChanged(edge, .5f)
@@ -226,7 +330,7 @@ class SidePocketDeviceTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val engines = Engines(output = OutputEngine.Vits3, language = "ru")
         org.junit.Assume.assumeNotNull(engines.tts(instrumentation.targetContext, java.util.Locale("ru")))
-        withVoiceStage { controller, speaker ->
+        withAssistantStage { controller, speaker ->
             val answer = "Я здесь. Слышу тебя. Что делаем дальше?"
             try {
                 for (edge in listOf(DockEdge.Bottom, DockEdge.Right, DockEdge.Left)) {

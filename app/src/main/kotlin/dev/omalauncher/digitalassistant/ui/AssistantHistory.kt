@@ -48,10 +48,13 @@ import dev.omalauncher.ui.home.DeckBubbleShape
 import dev.omalauncher.ui.home.DeckFeedItem
 import dev.omalauncher.ui.home.DeckFeedProjector
 import dev.omalauncher.ui.home.DeckFileAttachmentCard
+import dev.omalauncher.ui.home.DeckGallerySession
+import dev.omalauncher.ui.home.DeckImageItem
 import dev.omalauncher.ui.home.DeckImagePeekCarousel
 import dev.omalauncher.ui.home.DeckRenderBlock
 import dev.omalauncher.ui.home.DeckWorkflowStepperCard
 import dev.omalauncher.ui.home.DeckUserBubble
+import dev.omalauncher.ui.home.clampGalleryIndex
 import dev.omalauncher.ui.home.openui.DeckOpenUiBubble
 import dev.omalauncher.ui.home.openui.LocalOpenUiRevealRegistry
 import dev.omalauncher.ui.home.openui.LocalOpenUiSessionPool
@@ -80,6 +83,21 @@ internal fun DeckFeedProjector.assistantHistory(tab: AgentTab, expanded: Map<Str
     ).items
 
 internal class AssistantHistory(val tab: AgentTab?) {
+    class Gallery(val session: DeckGallerySession, val cwd: String)
+
+    var gallery by mutableStateOf<Gallery?>(null)
+        private set
+
+    fun openGallery(items: List<DeckImageItem>, index: Int) {
+        if (tab == null || items.isEmpty() || gallery != null) return
+        stopFollowing()
+        gallery = Gallery(DeckGallerySession(items.toList(), clampGalleryIndex(index, items.size)), tab.activeCwd)
+    }
+
+    fun closeGallery() {
+        gallery = null
+    }
+
     private val projector = DeckFeedProjector()
     private val expanded = mutableStateMapOf<String, Boolean>()
     val entries by derivedStateOf { if (tab == null) emptyList() else projector.assistantHistory(tab, expanded) }
@@ -212,7 +230,7 @@ internal fun AssistantHistoryList(
                                 border = AssistantBorder,
                             )
                         } else {
-                            AssistantHistoryEntry(entry, tab, runtime, onOpenFullDeck, onOpenSettings, onSelection, fillWidth, tail)
+                            AssistantHistoryEntry(entry, tab, runtime, history::openGallery, onOpenFullDeck, onOpenSettings, onSelection, fillWidth, tail)
                         }
                     }
                 }
@@ -234,6 +252,7 @@ private fun AssistantHistoryEntry(
     entry: DeckFeedItem,
     tab: AgentTab,
     runtime: Runtime,
+    openGallery: (List<DeckImageItem>, Int) -> Unit,
     onOpenFullDeck: () -> Unit,
     onOpenSettings: () -> Unit,
     onSelection: () -> Unit,
@@ -249,7 +268,7 @@ private fun AssistantHistoryEntry(
         is DeckFeedItem.UserTurn -> DeckUserBubble(
             item = entry,
             resolveImageFile = resolveFile,
-            onExpandGallery = { _, _ -> onOpenFullDeck() },
+            onExpandGallery = openGallery,
             onMessageLongPress = { onOpenFullDeck() },
         )
         is DeckFeedItem.AssistantBubble -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -278,14 +297,14 @@ private fun AssistantHistoryEntry(
                                 alt = image.alt,
                                 shape = shape,
                                 resolveLocalFile = resolveFile,
-                                onExpand = { _, _ -> onOpenFullDeck() },
+                                onExpand = { _, _ -> openGallery(block.items, 0) },
                             )
                         } else {
                             DeckImagePeekCarousel(
                                 items = block.items,
                                 shape = shape,
                                 resolveLocalFile = resolveFile,
-                                onOpenGallery = { _, _ -> onOpenFullDeck() },
+                                onOpenGallery = openGallery,
                             )
                         }
                     }
