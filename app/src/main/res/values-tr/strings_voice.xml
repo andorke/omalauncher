@@ -81,6 +81,9 @@
     <string name="voice_speed">hız</string>
     <string name="voice_tts_settings">metin okuma ayarları</string>
     <string name="voice_no_voice">Bu telefonda henüz %1$s için ses yok: metin okuma ayarlarından bir tane edin.</string>
+    <string name="voice_test_mic">Mikrofonu test et</string>
+    <string name="voice_download_interrupted">Bağlantı kesildi</string>
+    <string name="voice_play_sample">Örneği dinle</string>
     <string name="voice_sample">Yanıtlar böyle duyulacak.</string>
     <string name="voice_recognition">konuşma tanıma</string>
     <string name="voice_recognition_phone">telefonunki</string>

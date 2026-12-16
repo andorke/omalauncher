@@ -957,7 +957,7 @@ private fun VoiceSettings(
     val language = session.language
     val launcher = configuration.locales[0]
     val shown = language ?: launcher.language
-    val supertonicOn = SupertonicModel.files.changes.let { SupertonicModel.files.used(context) }
+    val supertonicOn = SupertonicModel.files.used(context)
     val bySupertonic = supertonicOn && speaker.supertonic(shown)
     val languages =
         remember(ready, returns, supertonicOn) {
@@ -1084,7 +1084,7 @@ private fun VoiceSettings(
 }
 
 @Composable
-private fun Recognition(locale: Locale) {
+internal fun Recognition(locale: Locale) {
     val context = LocalContext.current
     val model = ParakeetModel
     val size = model.files.size(context, model.files.size)
@@ -1100,7 +1100,7 @@ private fun Recognition(locale: Locale) {
 }
 
 @Composable
-private fun Reading(language: String) {
+internal fun Reading(language: String) {
     val context = LocalContext.current
     val model = SupertonicModel
     val size = model.files.size(context, model.files.size)
@@ -1150,6 +1150,7 @@ private fun OnDevice(
             } else {
                 BasicText(phone, Modifier.padding(vertical = 6.dp), style = Mono.copy(color = Palette.foreground, fontSize = TextSize.Item))
                 Note(about, Palette.muted)
+                if (unknown != null) Note(unknown, Palette.muted)
                 if (files.downloading) {
                     val fraction = (files.done.toFloat() / files.size).coerceIn(0f, 1f)
                     Box(Modifier.fillMaxWidth().height(4.dp).clip(LauncherStyle.shape(2.dp)).background(Palette.muted.copy(alpha = 0.25f))) {
@@ -1161,10 +1162,14 @@ private fun OnDevice(
                     )
                     BracketAction(stringResource(R.string.voice_parakeet_cancel), Palette.muted) { files.cancel() }
                 } else {
+                    val saved = remember(files.changes) { files.saved(context) }
+                    if (saved > 0) Note(stringResource(R.string.voice_parakeet_progress, files.size(context, saved), files.size(context, files.size)), Palette.muted)
                     files.error?.let { Note(stringResource(R.string.voice_parakeet_failed, it), Palette.red) }
-                    val metered = remember { context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == true }
+                    val network = context.getSystemService(ConnectivityManager::class.java)
+                    val metered = network?.activeNetwork != null && network.isActiveNetworkMetered
                     if (metered) Note(stringResource(R.string.voice_parakeet_mobile_data), Palette.named("yellow") ?: Palette.accent)
-                    BracketAction(stringResource(R.string.voice_parakeet_download), Palette.accent) { files.download(context) }
+                    val action = if (saved > 0) R.string.voice_resume else R.string.voice_parakeet_download
+                    BracketAction(stringResource(action), Palette.accent) { files.download(context) }
                 }
             }
         }

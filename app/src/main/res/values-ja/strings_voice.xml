@@ -80,6 +80,9 @@
     <string name="voice_speed">速度</string>
     <string name="voice_tts_settings">テキスト読み上げの設定</string>
     <string name="voice_no_voice">このスマートフォンには、%1$sの音声がまだありません。テキスト読み上げの設定から入手してください。</string>
+    <string name="voice_test_mic">マイクをテスト</string>
+    <string name="voice_download_interrupted">接続が切れました</string>
+    <string name="voice_play_sample">サンプルを再生</string>
     <string name="voice_sample">返答はこのような声で読み上げます。</string>
     <string name="voice_recognition">音声認識</string>
     <string name="voice_recognition_phone">スマートフォンの音声認識</string>

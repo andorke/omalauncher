@@ -106,6 +106,9 @@
     <string name="voice_speed">سرعت</string>
     <string name="voice_tts_settings">تنظیمات تبدیل متن به گفتار</string>
     <string name="voice_no_voice">هنوز صدایی برای ⁨%1$s⁩ در این تلفن نیست: از تنظیمات تبدیل متن به گفتار یکی بگیرید.</string>
+    <string name="voice_test_mic">آزمایش میکروفون</string>
+    <string name="voice_download_interrupted">ارتباط قطع شد</string>
+    <string name="voice_play_sample">پخش نمونه</string>
     <string name="voice_sample">جواب‌ها با این صدا خوانده می‌شوند.</string>
     <!-- Speech recognition in the voice settings: the phone's recognizer, or Parakeet, downloaded on request. -->
     <string name="voice_recognition">تشخیص گفتار</string>

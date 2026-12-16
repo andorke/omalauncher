@@ -34,6 +34,13 @@ Android-лаунчер на базе [Omalauncher](https://github.com/SimonSchub
 
 На главном экране нажми на имя агента слева вверху. Выбери нужного и отправь «Ответь одним словом — готово». Если уже есть запрос с кнопкой «Войти», после авторизации вернись к нему и нажми «Повторить». Доступ к моделям зависит от аккаунта.
 
+## Голос без интернета
+
+1. Открой «Настройки → Голос на рабочем столе». Для начала достаточно служб Android. Их работа без сети зависит от телефона.
+2. Для диктовки нажми «Скачать» под Parakeet (671 МБ), для чтения ответов — под Supertonic (145 МБ). Можно выбрать одну модель. Linux и аккаунт не нужны.
+3. После загрузки нажми «Проверить микрофон» и произнеси фразу. Текст останется на экране. Нажми «Послушать пример», чтобы проверить озвучку. Обе модели поддерживают русский.
+4. Чтобы вернуться к системному движку, нажми на название установленной модели и выбери Android. Удалять файлы не нужно. Если загрузка прервалась, нажми «продолжить».
+
 ## Сеть
 
 1. **Обычный интернет** — ничего не заполняй.
@@ -74,8 +81,8 @@ narrows the list, and Enter opens the highlighted app or sends the text to the
 agent. Short queries that name an app open it, sentences go to the agent; Tab
 and the arrow keys move the highlight. Tap the agent's name to pick another
 installed one; the choice is saved in `~/.config/omalauncher/agent`. Hold the mic to talk and release to send, or tap it to dictate
-into the field. Speech is recognized by Android (on the device when the phone
-supports it), so only text reaches Linux.
+into the field. Speech is recognized by Android or, after download, by Parakeet on the phone.
+Only text reaches Linux.
 
 The app drawer is a widget too, `drawer.owl` in the widgets folder, so an
 agent can rewrite it. Here Grok sorts it into folders:

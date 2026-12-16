@@ -83,6 +83,9 @@
     <string name="voice_speed">швидкість</string>
     <string name="voice_tts_settings">налаштування синтезу мовлення</string>
     <string name="voice_no_voice">Для мови «%1$s» на телефоні поки немає голосу: завантажте його в налаштуваннях синтезу мовлення.</string>
+    <string name="voice_test_mic">Перевірити мікрофон</string>
+    <string name="voice_download_interrupted">З’єднання перервано</string>
+    <string name="voice_play_sample">Послухати приклад</string>
     <string name="voice_sample">Так звучатимуть відповіді.</string>
     <string name="voice_recognition">розпізнавання мовлення</string>
     <string name="voice_recognition_phone">вбудоване в телефон</string>

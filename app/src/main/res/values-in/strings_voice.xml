@@ -80,6 +80,9 @@
     <string name="voice_speed">kecepatan</string>
     <string name="voice_tts_settings">setelan teks ke ucapan</string>
     <string name="voice_no_voice">Belum ada suara untuk %1$s di ponsel ini: unduh di setelan teks ke ucapan.</string>
+    <string name="voice_test_mic">Uji mikrofon</string>
+    <string name="voice_download_interrupted">Koneksi terputus</string>
+    <string name="voice_play_sample">Putar contoh</string>
     <string name="voice_sample">Seperti inilah jawaban akan terdengar.</string>
     <string name="voice_recognition">pengenalan ucapan</string>
     <string name="voice_recognition_phone">bawaan ponsel</string>

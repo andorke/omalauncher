@@ -82,6 +82,9 @@
     <string name="voice_speed">velocidad</string>
     <string name="voice_tts_settings">ajustes de texto a voz</string>
     <string name="voice_no_voice">Aún no hay una voz para %1$s en este teléfono: descarga una en los ajustes de texto a voz.</string>
+    <string name="voice_test_mic">Probar micrófono</string>
+    <string name="voice_download_interrupted">Se perdió la conexión</string>
+    <string name="voice_play_sample">Escuchar ejemplo</string>
     <string name="voice_sample">Así sonarán las respuestas.</string>
     <string name="voice_recognition">reconocimiento de voz</string>
     <string name="voice_recognition_phone">el del teléfono</string>

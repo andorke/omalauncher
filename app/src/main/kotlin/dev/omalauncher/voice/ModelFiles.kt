@@ -15,9 +15,12 @@ import androidx.compose.runtime.setValue
 import dev.omalauncher.R
 import dev.omalauncher.net.openHttp
 import dev.omalauncher.widgets.lang.hex
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.MessageDigest
 
 internal class ModelFiles(
@@ -62,7 +65,10 @@ internal class ModelFiles(
         prefs(context).edit().putBoolean(pref, on).apply()
     }
 
-    fun used(context: Context) = on(context) && downloaded(context)
+    fun used(context: Context): Boolean {
+        changes
+        return on(context) && downloaded(context)
+    }
 
     var done by mutableLongStateOf(0L)
         private set
@@ -95,7 +101,7 @@ internal class ModelFiles(
         cancelled = false
         error = null
         downloading = true
-        done = parts.sumOf { have(app, it) }
+        done = saved(app)
         Thread({
             val failed =
                 try {
@@ -103,7 +109,11 @@ internal class ModelFiles(
                     null
                 } catch (e: Exception) {
                     if (!cancelled) Log.w(tag, "download failed", e)
-                    e.message ?: e.toString()
+                    when (e) {
+                        is UnknownHostException -> app.getString(R.string.goose_no_network)
+                        is SocketTimeoutException, is EOFException -> app.getString(R.string.voice_download_interrupted)
+                        else -> e.message ?: e.toString()
+                    }
                 }
             main.post {
                 downloading = false
@@ -128,6 +138,8 @@ internal class ModelFiles(
         }, "$tag-delete").start()
     }
 
+    fun saved(context: Context) = parts.sumOf { have(context, it) }
+
     private fun have(
         context: Context,
         part: Part,
@@ -137,12 +149,13 @@ internal class ModelFiles(
     }
 
     private fun fetchAll(context: Context) {
-        val missing = size - parts.sumOf { have(context, it) }
+        val missing = size - saved(context)
         val free = dir(context).apply { mkdirs() }.usableSpace
         if (free < missing + SPARE) throw IOException(context.getString(R.string.voice_parakeet_space, size(context, missing)))
         var before = 0L
         for (part in parts) {
             val start = before
+            if (cancelled) throw IOException("cancelled")
             fetch(context, part) { n -> main.post { done = start + n } }
             before += part.size
         }
@@ -162,6 +175,7 @@ internal class ModelFiles(
             partial.delete()
             have = 0
         }
+        val resumed = have > 0
         if (have < part.size) {
             val c = openHttp(part.url, readTimeout = 30_000)
             try {
@@ -193,6 +207,8 @@ internal class ModelFiles(
                 c.disconnect()
             }
         }
+        if (cancelled) throw IOException("cancelled")
+        if (have < part.size) throw EOFException()
         progress(have)
         main.post { checking = true }
         val sound =
@@ -202,9 +218,13 @@ internal class ModelFiles(
                 main.post { checking = false }
             }
         if (!sound) {
-            partial.delete()
+            if (partial.delete() && resumed && !cancelled) {
+                progress(0)
+                return fetch(context, part, progress)
+            }
             throw IOException(context.getString(R.string.voice_parakeet_damaged))
         }
+        if (cancelled) throw IOException("cancelled")
         if (!partial.renameTo(target)) throw IOException("can't rename $partial")
     }
 

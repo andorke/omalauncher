@@ -178,8 +178,7 @@ fun SettingsScreen(
                     ),
                     onDigitalAssistant,
                 ),
-                if (dev.omalauncher.voice.EdgeNative.available || dev.omalauncher.voice.AssistantVoice.options(context).protected)
-                    SettingsRow(R.string.edge_home_voice, stringResource(R.string.edge_engines), onHomeVoice) else null,
+                SettingsRow(R.string.edge_home_voice, stringResource(R.string.edge_engines), onHomeVoice),
                 if (localNetworkMissing) {
                     SettingsRow(R.string.settings_local_network, stringResource(R.string.settings_local_network_subtitle)) {
                         askLocalNetwork()

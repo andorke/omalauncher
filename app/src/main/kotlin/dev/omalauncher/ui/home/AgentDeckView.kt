@@ -1320,7 +1320,8 @@ fun AgentDeckView(
                     val spokenSource = remember(text) { stripOpenUiBlocks(text) }
                     val openUiSource = remember(text) { extractOpenUiSources(text).joinToString("\n\n").takeIf { it.isNotBlank() } }
                     val homeVoice = dev.omalauncher.voice.AssistantVoice.options(androidx.compose.ui.platform.LocalContext.current).home
-                    val overrideVoice = EdgeNative.available || homeVoice.output != dev.omalauncher.voice.OutputEngine.Auto || homeVoice.language.isNotEmpty()
+                    val overrideVoice = EdgeNative.available || homeVoice.output != dev.omalauncher.voice.OutputEngine.Auto ||
+                        homeVoice.language.isNotEmpty() || runtime.speaker.supertonic(runtime.speaker.locale.language)
                     val readingHere = runtime.speaker.speaking && runtime.speaker.deckId == selectedMsg.id
                     val isSpeaking = readingHere || speech.isSpeaking(selectedMsg.id)
                     TelegramMessageMenu(

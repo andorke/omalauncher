@@ -110,6 +110,9 @@
     <string name="voice_speed">السرعة</string>
     <string name="voice_tts_settings">إعدادات تحويل النص إلى كلام</string>
     <string name="voice_no_voice">لا يوجد صوت للغة ⁨%1$s⁩ على هذا الهاتف بعد: نزّل واحدا من إعدادات تحويل النص إلى كلام.</string>
+    <string name="voice_test_mic">اختبار الميكروفون</string>
+    <string name="voice_download_interrupted">انقطع الاتصال</string>
+    <string name="voice_play_sample">تشغيل عينة</string>
     <string name="voice_sample">هكذا سيكون صوت الردود.</string>
     <!-- Speech recognition in the voice settings: the phone's recognizer, or Parakeet, downloaded on request. -->
     <string name="voice_recognition">التعرف على الكلام</string>

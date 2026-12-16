@@ -40,7 +40,12 @@ internal object EdgeArchivePicker : ActivityResultContracts.OpenDocument() {
 
 @Composable
 internal fun EdgeSettings(speaker: Speaker, source: VoiceSource = VoiceSource.Home) {
-    if (!EdgeNative.available && !AssistantVoice.options(LocalContext.current).protected) return
+    if (!EdgeNative.available && !AssistantVoice.options(LocalContext.current).protected) {
+        if (source == VoiceSource.Home) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { EngineControls(speaker, source, offlineModels = true) }
+        }
+        return
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selected by rememberSaveable { mutableStateOf<EdgePack?>(null) }

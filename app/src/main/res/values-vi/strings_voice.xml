@@ -105,6 +105,9 @@
     <string name="voice_speed">tốc độ</string>
     <string name="voice_tts_settings">cài đặt chuyển văn bản thành giọng nói</string>
     <string name="voice_no_voice">Điện thoại này chưa có giọng đọc cho %1$s: tải một giọng trong cài đặt chuyển văn bản thành giọng nói.</string>
+    <string name="voice_test_mic">Kiểm tra micrô</string>
+    <string name="voice_download_interrupted">Mất kết nối</string>
+    <string name="voice_play_sample">Nghe thử</string>
     <string name="voice_sample">Câu trả lời sẽ được đọc như thế này.</string>
     <!-- Speech recognition in the voice settings: the phone's recognizer, or Parakeet, downloaded on request. -->
     <string name="voice_recognition">nhận dạng giọng nói</string>

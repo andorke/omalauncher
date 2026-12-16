@@ -81,6 +81,9 @@
     <string name="voice_speed">tempo</string>
     <string name="voice_tts_settings">sprachausgabe-einstellungen</string>
     <string name="voice_no_voice">Noch keine Stimme für %1$s auf diesem Smartphone: lad eine in den Sprachausgabe-Einstellungen herunter.</string>
+    <string name="voice_test_mic">mikrofon testen</string>
+    <string name="voice_download_interrupted">verbindung unterbrochen</string>
+    <string name="voice_play_sample">beispiel anhören</string>
     <string name="voice_sample">So werden die Antworten klingen.</string>
     <string name="voice_recognition">spracherkennung</string>
     <string name="voice_recognition_phone">die des smartphones</string>
