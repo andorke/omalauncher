@@ -1,11 +1,25 @@
 package dev.omalauncher.ui.home
 
+import dev.omalauncher.appwidgets.NativeWidgetRecord
+import dev.omalauncher.widgets.Folder
+import dev.omalauncher.widgets.HomeItem
+import dev.omalauncher.widgets.NativeWidgetItem
+import dev.omalauncher.widgets.Shortcut
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PagerPagesTest {
+    @Test fun pageRemovalNamesFoldersAndWidgetsSeparatelyFromLooseApps() {
+        val widget = NativeWidgetItem(NativeWidgetRecord("clock", 1, "example/.Clock", 0, "Clock"), 2, 1 to 1)
+        val folder = Folder("work", 2, listOf(Shortcut("mail", 2, "Mail"), Shortcut("maps", 2, "Maps")), "Work")
+        fun summary(vararg items: HomeItem) = pageSummary(items.toList(), { it ?: "Folder" }, { "apps=$it" })
+        assertEquals("Clock, Work (apps=2), apps=1", summary(widget, folder, Shortcut("chat", 2, "Chat")))
+        assertEquals("Folder (apps=2)", summary(folder.copy(name = null)))
+        assertEquals("", summary())
+    }
+
     @Test fun bothAddAnEmptyPageAtEachEnd() {
         assertEquals(listOf(0, 1, 2, 3), pagerPages(listOf(1, 2), lastEmpty = false, emptyPageLeft = true, emptyPageRight = true))
     }

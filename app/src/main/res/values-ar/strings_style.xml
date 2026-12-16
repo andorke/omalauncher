@@ -160,7 +160,7 @@
     <string name="pages_remove_page">إزالة هذه الصفحة؟</string>
     <string name="pages_remove_face_message">ينتقل ملفها إلى ⁨.removed/⁩ في مجلد الأدوات.</string>
     <!-- %1$s is what's on the page, like "Weather, Clock, 3 apps". -->
-    <string name="pages_remove_tiles_message">⁨%1$s⁩. تنتقل أدواتها إلى ⁨.removed/⁩ في مجلد الأدوات؛ وتُزال تطبيقاتها من الشاشة الرئيسية وتبقى مثبتة.</string>
+    <string name="pages_remove_tiles_message">%1$s.\n\nستبقى التطبيقات مثبّتة. ستُزال المجلدات من هذه الصفحة. ستنتقل ملفات أدوات OWL إلى ‎.removed/‎.</string>
     <string name="pages_remove">إزالة</string>
     <!-- How many apps are on a page, after the names of its widgets. -->
     <plurals name="pages_apps">

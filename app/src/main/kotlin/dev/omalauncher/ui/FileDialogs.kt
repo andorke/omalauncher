@@ -7,11 +7,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -59,7 +62,7 @@ import java.io.File
 internal fun DialogFrame(
     onDismiss: () -> Unit,
     start: FocusRequester? = null,
-    content: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismiss) {
         // A dialog is a window of its own, and without supportsRtl Android lays every window out left to right.
@@ -136,7 +139,7 @@ internal fun ConfirmDialog(
 ) {
     DialogFrame(onDismiss) {
         BasicText(title, style = Mono.copy(fontSize = TextSize.Title))
-        BasicText(message, style = Mono.copy(color = Palette.muted))
+        BasicText(message, Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), style = Mono.copy(color = Palette.muted))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             BracketAction(stringResource(R.string.files_cancel), Palette.muted, onClick = onDismiss)
             BracketAction(confirm, confirmColor, onClick = onConfirm)

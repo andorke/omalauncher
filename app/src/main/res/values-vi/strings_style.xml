@@ -155,7 +155,7 @@
     <string name="pages_remove_page">gỡ trang này?</string>
     <string name="pages_remove_face_message">Tệp của nó được chuyển vào .removed/ trong thư mục tiện ích.</string>
     <!-- %1$s is what's on the page, like "Weather, Clock, 3 apps". -->
-    <string name="pages_remove_tiles_message">%1$s. Tiện ích trên trang được chuyển vào .removed/ trong thư mục tiện ích; ứng dụng được gỡ khỏi màn hình chính nhưng vẫn được cài đặt.</string>
+    <string name="pages_remove_tiles_message">%1$s.\n\nỨng dụng vẫn được cài đặt. Các thư mục trên trang này sẽ bị xoá. Tệp tiện ích OWL sẽ được chuyển vào .removed/.</string>
     <string name="pages_remove">gỡ</string>
     <!-- How many apps are on a page, after the names of its widgets. -->
     <plurals name="pages_apps">

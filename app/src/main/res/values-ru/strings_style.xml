@@ -133,7 +133,7 @@
     <string name="pages_remove_named">убрать %1$s?</string>
     <string name="pages_remove_page">убрать эту страницу?</string>
     <string name="pages_remove_face_message">Файл переместится в .removed/ в папке виджетов.</string>
-    <string name="pages_remove_tiles_message">%1$s. Виджеты переместятся в .removed/ в папке виджетов; приложения исчезнут с главного экрана, но останутся установленными.</string>
+    <string name="pages_remove_tiles_message">%1$s.\n\nПриложения останутся на телефоне. Папки на этой странице исчезнут. Файлы виджетов OWL переместятся в .removed/.</string>
     <string name="pages_remove">убрать</string>
     <plurals name="pages_apps">
         <item quantity="one">%1$d приложение</item>

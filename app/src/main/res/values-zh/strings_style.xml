@@ -130,7 +130,7 @@
     <string name="pages_remove_named">移除 %1$s？</string>
     <string name="pages_remove_page">移除这个页面？</string>
     <string name="pages_remove_face_message">它的文件会移到小组件文件夹中的 .removed/。</string>
-    <string name="pages_remove_tiles_message">%1$s。它的小组件会移到小组件文件夹中的 .removed/；它的应用会从主屏幕移走，但仍保持安装。</string>
+    <string name="pages_remove_tiles_message">%1$s.\n\n应用会保留在手机上。此页面上的文件夹将被移除，OWL 小组件文件将移至 .removed/。</string>
     <string name="pages_remove">移除</string>
     <plurals name="pages_apps">
         <item quantity="other">%1$d 个应用</item>

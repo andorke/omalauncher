@@ -130,7 +130,7 @@
     <string name="pages_remove_named">%1$s を削除しますか？</string>
     <string name="pages_remove_page">このページを削除しますか？</string>
     <string name="pages_remove_face_message">ファイルはウィジェットフォルダ内の .removed/ に移動されます。</string>
-    <string name="pages_remove_tiles_message">%1$s。ウィジェットはウィジェットフォルダ内の .removed/ に移動されます。アプリはホームから外れますが、インストールされたままです。</string>
+    <string name="pages_remove_tiles_message">%1$s.\n\nアプリは端末に残ります。このページのフォルダは削除され、OWL ウィジェットのファイルは .removed/ に移動します。</string>
     <string name="pages_remove">削除</string>
     <plurals name="pages_apps">
         <item quantity="other">アプリ %1$d 個</item>

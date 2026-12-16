@@ -28,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,13 +45,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
+import dev.omalauncher.widgets.Folder
 import dev.omalauncher.widgets.HomeItem
+import dev.omalauncher.widgets.NativeWidgetItem
+import dev.omalauncher.widgets.Shortcut
 import dev.omalauncher.widgets.WidgetItem
 import dev.omalauncher.widgets.WidgetSpec
 import dev.omalauncher.widgets.editWidgetCommand
@@ -217,10 +220,29 @@ private val RowGap = 8.dp
 
 @Composable
 private fun pageContents(items: List<HomeItem>): String {
-    val widgets = items.filterIsInstance<WidgetItem>().map { it.spec.name }
-    val apps = items.size - widgets.size
-    val appCount = if (apps > 0) pluralStringResource(R.plurals.pages_apps, apps, apps) else null
-    return (widgets + listOfNotNull(appCount)).joinToString(", ").ifEmpty { stringResource(R.string.pages_empty) }
+    val resources = LocalResources.current
+    return pageSummary(
+        items,
+        folderName = { name -> if (name == null) resources.getString(R.string.home_folder) else resources.getString(R.string.home_folder_named, name) },
+        appCount = { count -> resources.getQuantityString(R.plurals.pages_apps, count, count) },
+    ).ifEmpty { stringResource(R.string.pages_empty) }
+}
+
+internal fun pageSummary(
+    items: List<HomeItem>,
+    folderName: (String?) -> String,
+    appCount: (Int) -> String,
+): String {
+    val labels = items.mapNotNull { item ->
+        when (item) {
+            is WidgetItem -> item.spec.name
+            is NativeWidgetItem -> item.record.label
+            is Folder -> "${folderName(item.name)} (${appCount(item.apps.size)})"
+            is Shortcut -> null
+        }
+    }
+    val apps = items.count { it is Shortcut }
+    return (if (apps == 0) labels else labels + appCount(apps)).joinToString(", ")
 }
 
 @OptIn(ExperimentalLayoutApi::class)

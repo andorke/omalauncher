@@ -159,7 +159,7 @@
     <string name="pages_remove_page">remove this page?</string>
     <string name="pages_remove_face_message">Its file goes to .removed/ in the widgets folder.</string>
     <!-- %1$s is what's on the page, like "Weather, Clock, 3 apps". -->
-    <string name="pages_remove_tiles_message">%1$s. Its widgets go to .removed/ in the widgets folder; its apps come off home and stay installed.</string>
+    <string name="pages_remove_tiles_message">%1$s.\n\nApps stay installed. Folders on this page will be removed. OWL widget files move to .removed/.</string>
     <string name="pages_remove">remove</string>
     <!-- How many apps are on a page, after the names of its widgets. -->
     <plurals name="pages_apps">

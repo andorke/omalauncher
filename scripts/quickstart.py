@@ -67,12 +67,33 @@ def action(installed, code, identical):
     return "update"
 
 
+def check_device(serial):
+    require(serial, "Choose an authorized device explicitly with --serial.")
+    rows = (line.split() for line in run("adb", "devices").splitlines())
+    states = [row[1] for row in rows if len(row) >= 2 and row[0] == serial]
+    require(len(states) == 1, "Check adb devices and select one connected phone with --serial.")
+    require(states[0] != "unauthorized", "Authorize this computer on the selected phone, then retry.")
+    require(states[0] != "offline", "The selected phone is offline. Reconnect it and retry.")
+    require(states[0] == "device", "Check USB debugging and access to the selected phone.")
+
+
 def visible(displays, policy):
-    if not re.search(r"^\s*showing=false\s*$", policy, re.M):
+    if re.findall(r"^\s*showing=(\w+)\s*$", policy, re.M) != ["false"]:
+        return False
+    if re.search(r"^\s*(screenState=(?!SCREEN_STATE_ON\b)|interactiveState=(?!INTERACTIVE_STATE_AWAKE\b))", policy, re.M):
         return False
     primary = re.search(r"Display: mDisplayId=0\b(.*?)(?:Display: mDisplayId=|\Z)", displays, re.S)
     return bool(primary and re.search(
         r"mCurrentFocus=Window\{[^\n]*\bu0 " + re.escape(MAIN) + r"[\s}]", primary[1]))
+
+
+def wait_for_launcher(shell):
+    for attempt in range(10):
+        if attempt:
+            time.sleep(0.5)
+        if visible(shell("dumpsys", "window", "displays"), shell("dumpsys", "window", "policy")):
+            return True
+    return False
 
 
 def compatibility(user, sdk, abi, minimum):
@@ -93,9 +114,8 @@ def execute(args, report):
         if args.verify_only:
             report.update(verified=True)
             return True
-        require(args.serial, "Choose an authorized device explicitly with --serial.")
+        check_device(args.serial)
         adb = ["adb", "-s", args.serial]
-        require(run(*adb, "get-state") == "device", "Authorize this computer on the selected phone.")
 
         def shell(*cmd):
             return run(*adb, "shell", *cmd)
@@ -107,7 +127,7 @@ def execute(args, report):
         def pull():
             paths = shell("pm", "path", "--user", "0", PACKAGE).splitlines()
             require(len(paths) == 1 and paths[0].endswith("/base.apk"), "Expected a standalone APK.")
-            run(*adb, "pull", paths[0].removeprefix("package:"), local)
+            run(*adb, "pull", paths[0].removeprefix("package:"), local, timeout=180)
 
         installed = None
         match = False
@@ -128,11 +148,9 @@ def execute(args, report):
             require(sha(local) == digest, "Installed APK differs from the verified artifact.")
         report.update(installed=True)
         shell("am", "start", "-W", "--user", "0", "-n", MAIN)
-        for _ in range(10):
-            if visible(shell("dumpsys", "window", "displays"), shell("dumpsys", "window", "policy")):
-                report.update(visible=True)
-                return True
-            time.sleep(0.5)
+        if wait_for_launcher(shell):
+            report.update(visible=True, next="Continue on the phone. If asked, choose a theme and whether to install Linux.")
+            return True
         report.update(error="Unlock the phone and open GooseLauncher on its main display.")
         return False
 
