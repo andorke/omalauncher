@@ -1,16 +1,8 @@
-<!-- Master of the launcher icon (res/drawable/ic_launcher_*.xml), cropped to the
-     72dp an adaptive icon shows: the 512px Play Store icon is rendered from it. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
-  <defs>
-    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="108" y2="108">
-      <stop offset="0" stop-color="#24283b"/><stop offset="1" stop-color="#16161e"/>
-    </linearGradient>
-    <linearGradient id="border" gradientUnits="userSpaceOnUse" x1="30" y1="30" x2="78" y2="78">
-      <stop offset="0" stop-color="#33ccff"/><stop offset="1" stop-color="#00ff99"/>
-    </linearGradient>
-  </defs>
-  <rect width="108" height="108" fill="url(#bg)"/>
-  <path d="M75,57V44a11,11 0 0 0-11-11H44a11,11 0 0 0-11,11V64a11,11 0 0 0 11,11H57"
-        fill="none" stroke="url(#border)" stroke-width="6" stroke-linecap="round"/>
-  <rect x="65" y="65" width="10" height="10" rx="2.5" fill="#c0caf5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="18 18 72 72">
+  <rect x="18" y="18" width="72" height="72"  fill="#111521"/>
+  <path fill="#FF852F" d="M44,73 L49,73 L49,76.5 Q54,77 53,79 Q53,80 51,80 H44 Q42,80 42.5,78 Z M56,73 L61,72 L61.5,76.5 Q66,77 65.5,79 Q65.5,80 64,80 H57 Q55,80 55.5,78 Z"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M26,51 Q25,49 27,49 L35,53 C40,55 47,52 55,57 Q57,58 57,56 C56,51 52,48 52,43 C52,38 56,35 61.5,35 Q69,35 70,42 L69,47 C62,47 63.5,51 67.5,56 C76,68 66,75 51,75 Q34,75 31,61 Q28,58 26,51 Z M63.5,39.6 A2.35,2.35 0,1 0,63.5,44.3 A2.35,2.35 0,1 0,63.5,39.6 Z"/>
+  <path fill="#A6B4D1" d="M36,59 Q39,69 49,69 Q55,69 58,65 Q59,63 57,63 Q46,64 38,58 Q36,57 36,59 Z"/>
+  <path fill="#FF852F" d="M69,41 Q72,42 80,44 Q82,45 80,46.6 Q78,48 68,47 Q70,44 69,41 Z"/>
+  <path fill="#FFCF43" d="M52,33 L48.5,26.5 Q48,25 49.5,25.5 L54,27.5 L56.5,24 Q57,23 58,24 L61,27 L65,24.5 Q66.5,24 66,25.5 L65,31.5 Q58,29.5 52,33 Z"/>
 </svg>
