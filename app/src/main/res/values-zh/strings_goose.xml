@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Linux 签名无效，请重新下载。</string>
     <string name="goose_proxy">HTTP 代理（可选）</string>
     <string name="goose_proxy_error">检查地址、端口和 HTTPS CONNECT</string>
+    <string name="goose_proxy_auth">此代理需要登录。请改用无需密码的代理或关闭代理。</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">检查失败，列表可能已过期。</string>
     <string name="goose_mise_failed">mise · 检查失败，列表可能已过期。</string>

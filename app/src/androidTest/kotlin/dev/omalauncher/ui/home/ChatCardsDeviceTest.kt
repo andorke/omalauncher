@@ -218,7 +218,7 @@ class ChatCardsDeviceTest {
                         ) {
                             Box(Modifier.fillMaxSize().padding(vertical = 44.dp), contentAlignment = Alignment.BottomCenter) {
                                 if (dock == null) {
-                                    AgentTabFeed(tab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
+                                    AgentTabFeed(runtime, {}, tab, hub, controller, {}, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
                                 } else {
                                     val state = AssistantOverlayState(visible = true, dock = dock, mode = PresentationMode.Approval, content = content)
                                     if (dock == DockEdge.Bottom) {
@@ -378,6 +378,7 @@ class ChatCardsDeviceTest {
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
+        val runtime = (context.applicationContext as App).runtime
         val hub = AgentHub(listOf(AgentTabSpec("tools", "Tools", "test", "/root")), launcher = { _, _, _ -> null })
         val tab = checkNotNull(hub.activeTab)
         val controller = DeckScrollController()
@@ -416,7 +417,7 @@ class ChatCardsDeviceTest {
                 activity.setContent {
                     OmalauncherExpressiveTheme {
                         Box(Modifier.fillMaxSize().padding(vertical = 48.dp)) {
-                            AgentTabFeed(tab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
+                            AgentTabFeed(runtime, {}, tab, hub, controller, {}, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
                         }
                     }
                 }
@@ -486,7 +487,7 @@ class ChatCardsDeviceTest {
                         CompositionLocalProvider(LocalReduceMotion provides reduced) {
                             Box(Modifier.fillMaxSize().padding(vertical = 48.dp)) {
                                 if (dock == null) {
-                                    AgentTabFeed(tab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
+                                    AgentTabFeed(runtime, {}, tab, hub, controller, {}, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
                                 } else {
                                     val side = dock != DockEdge.Bottom
                                     AssistantHistoryList(history, runtime, {}, {},

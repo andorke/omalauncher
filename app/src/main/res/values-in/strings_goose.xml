@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Tanda tangan Linux tidak valid. Unduh lagi.</string>
     <string name="goose_proxy">Proksi HTTP (opsional)</string>
     <string name="goose_proxy_error">Periksa host:port dan HTTPS CONNECT</string>
+    <string name="goose_proxy_auth">Proksi ini meminta login. Gunakan proksi tanpa kata sandi atau nonaktifkan proksi.</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">Pemeriksaan gagal. Data mungkin usang.</string>
     <string name="goose_mise_failed">mise · Pemeriksaan gagal. Data mungkin usang.</string>

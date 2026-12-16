@@ -34,6 +34,15 @@ class GooseLinuxTest {
         }
     }
 
+    @Test fun incompletePackageChecksCannotConfirmAnUpgrade() {
+        assertEquals(emptyList<String>(), parsePacman("\n"))
+        val row = "bash 5.3-1 -> 5.3-2"
+        assertEquals(listOf("bash 5.3-1 → 5.3-2 [ignored]"), parsePacman("$row [ignored]\n"))
+        assertNull(parsePacman("bash 5.3-1 -> "))
+        assertNull(parsePacman("$row\nerror: invalid database"))
+        assertNull(parsePacman("error: database unavailable"))
+    }
+
     @Test fun invalidReportsAreNotEmptyLists() {
         for (input in listOf("", "#mise-error", "[]", "{error:true}", "{node:{}}", "{node:{latest:4}}")) assertNull(parseMise(input))
         assertEquals(emptyList<ToolUpdate>(), parseMise("{}"))

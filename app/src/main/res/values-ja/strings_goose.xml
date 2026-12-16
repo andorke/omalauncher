@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Linux の署名が無効です。再度ダウンロードしてください。</string>
     <string name="goose_proxy">HTTP プロキシ（任意）</string>
     <string name="goose_proxy_error">ホスト、ポート、HTTPS CONNECT を確認してください</string>
+    <string name="goose_proxy_auth">このプロキシにはログインが必要です。パスワード不要のプロキシに変更するか、プロキシをオフにしてください。</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">確認できません。古い情報の可能性があります。</string>
     <string name="goose_mise_failed">mise · 確認できません。古い情報の可能性があります。</string>

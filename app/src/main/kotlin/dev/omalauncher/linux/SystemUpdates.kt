@@ -131,19 +131,13 @@ class SystemUpdates(
         val code = runCatching { proot.run(CHECK_SCRIPT) { out.appendLine(it) } }.getOrElse { -1 }
         val text = out.toString()
         val now = System.currentTimeMillis()
-        if (code != 0 || "#pacman-error" in text || "#pacman\n" !in text || "#mise\n" !in text) {
+        val report = text.substringAfter("#pacman\n", "")
+        val packages = parsePacman(report.substringBefore("#mise\n"))
+        if (code != 0 || "#pacman-error" in text || "#mise\n" !in report || packages == null) {
             Log.w(TAG, "check failed ($code)")
             return PendingUpdates(pending?.packages.orEmpty(), pending?.tools.orEmpty(), pending?.checkedAt ?: 0L, error = R.string.goose_check_failed)
         }
-        val packages =
-            text
-                .substringAfter("#pacman\n")
-                .substringBefore("#mise")
-                .lines()
-                .map { it.trim() }
-                .filter { it.contains(" -> ") }
-                .map { it.replace(" -> ", " → ") }
-        val tools = parseMise(text.substringAfter("#mise\n", ""))
+        val tools = parseMise(report.substringAfter("#mise\n"))
         return PendingUpdates(packages, tools ?: pending?.tools.orEmpty(), now, toolsFailed = tools == null)
     }
 
@@ -228,6 +222,15 @@ class SystemUpdates(
         const val TOOLS_SCRIPT = "mise upgrade --no-prune && mise --version && mise ls --current"
     }
 }
+
+private val PACKAGE_UPDATE = Regex("""\S+ \S+ -> \S+(?: \[.+])?""")
+
+internal fun parsePacman(report: String): List<String>? =
+    report.lines().filterNot { it.isBlank() }.map {
+        val row = it.trim()
+        if (!PACKAGE_UPDATE.matches(row)) return null
+        row.replace(" -> ", " → ")
+    }
 
 /** `mise outdated --json`: `{tool: {current, latest, ...}}`, named after the agent it is. */
 internal fun parseMise(json: String): List<ToolUpdate>? {

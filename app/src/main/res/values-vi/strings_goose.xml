@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Chữ ký Linux không hợp lệ. Hãy tải lại.</string>
     <string name="goose_proxy">Proxy HTTP (tùy chọn)</string>
     <string name="goose_proxy_error">Kiểm tra máy chủ, cổng và HTTPS CONNECT</string>
+    <string name="goose_proxy_auth">Proxy này yêu cầu đăng nhập. Hãy dùng proxy không cần mật khẩu hoặc tắt proxy.</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">Kiểm tra thất bại. Dữ liệu có thể đã cũ.</string>
     <string name="goose_mise_failed">mise · Kiểm tra thất bại. Dữ liệu có thể đã cũ.</string>

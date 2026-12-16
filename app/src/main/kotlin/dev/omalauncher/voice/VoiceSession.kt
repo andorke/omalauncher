@@ -1368,7 +1368,11 @@ class VoiceSession(
          * An agent's error that it isn't signed in: Claude's "Not logged in", Grok's "Authentication required", Hermes's
          * "not connected to any AI provider yet".
          */
-        private val LOGIN = Regex("log ?in|sign ?in|authenticat|api key|credential|not connected to any (ai )?provider", RegexOption.IGNORE_CASE)
+        private val LOGIN = Regex(
+            """\b(?:log[ -]?in|sign[ -]?in|not (?:logged|signed) in|unauthenticated|authentication|authenticate|api[ _-]?key|credentials?|not connected to any (?:ai )?provider|401 unauthorized|(?:session|token) (?:has )?expired)\b""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val PROXY_LOGIN = Regex("""\b(?:407[ :]+proxy|proxy[ -]+(?:auth(?:entication)?|credentials?))\b""", RegexOption.IGNORE_CASE)
 
         /**
          * Hermes answers "⚠️ Hermes is not connected to any AI provider yet. Run `hermes model`…" and then fails with
@@ -1378,15 +1382,17 @@ class VoiceSession(
             error: String,
             said: String,
         ): String {
-            if (LOGIN.containsMatchIn(error)) return error
+            if (LOGIN.containsMatchIn(error) || proxyLoginFailed(error)) return error
             val line = said.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return error
             val sentence = line.split(SENTENCE_END, limit = 2).first()
-            return if (LOGIN.containsMatchIn(sentence)) sentence else error
+            return if (needsLogin(sentence)) sentence else error
         }
 
         private val SENTENCE_END = Regex("(?<=[.!?])\\s+")
 
-        internal fun needsLogin(notice: String) = LOGIN.containsMatchIn(notice)
+        internal fun proxyLoginFailed(notice: String) = PROXY_LOGIN.containsMatchIn(notice)
+
+        internal fun needsLogin(notice: String) = !proxyLoginFailed(notice) && LOGIN.containsMatchIn(notice)
 
         internal fun formatStep(
             context: Context,

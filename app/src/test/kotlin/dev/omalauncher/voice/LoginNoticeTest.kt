@@ -15,6 +15,18 @@ class LoginNoticeTest {
     }
 
     @Test
+    fun expiredAccountsOfferLoginWithoutMislabelingProxyErrors() {
+        for (error in listOf("Not signed in", "You are not logged in", "HTTP 401 Unauthorized", "Your session has expired")) {
+            assertTrue(error, VoiceSession.needsLogin(error))
+        }
+        for (error in listOf("HTTP 407 Proxy Authentication Required", "Invalid proxy credentials", "Catalog index unavailable", "You are signed in", "Logged in successfully")) {
+            assertFalse(error, VoiceSession.needsLogin(error))
+        }
+        val error = "Proxy authentication required"
+        assertEquals(error, VoiceSession.failure(error, "Please log in to your account"))
+    }
+
+    @Test
     fun hermesWithoutAProviderOffersToLogIn() {
         val said = "⚠️ Hermes is not connected to any AI provider yet. Run `hermes model` to pick one.\n\nThen ask again."
         val notice = VoiceSession.failure("admitted_turn_failed", said)

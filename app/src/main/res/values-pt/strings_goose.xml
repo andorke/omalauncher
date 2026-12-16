@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Assinatura do Linux inválida. Baixe de novo.</string>
     <string name="goose_proxy">Proxy HTTP (opcional)</string>
     <string name="goose_proxy_error">Confira host:porta e HTTPS CONNECT</string>
+    <string name="goose_proxy_auth">Este proxy exige login. Use um proxy sem senha ou desative-o.</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">Falha ao verificar. Dados possivelmente desatualizados.</string>
     <string name="goose_mise_failed">mise · Falha ao verificar. Dados possivelmente desatualizados.</string>

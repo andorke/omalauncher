@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Invalid Linux image signature. Download again.</string>
     <string name="goose_proxy">HTTP proxy (optional)</string>
     <string name="goose_proxy_error">Check host:port and HTTPS CONNECT</string>
+    <string name="goose_proxy_auth">This proxy requires a login. Use a proxy without a password or turn it off.</string>
     <string name="goose_endpoint">host:port</string>
     <string name="goose_check_failed">Check failed. Previous data may be out of date.</string>
     <string name="goose_mise_failed">mise · Check failed. Previous data may be out of date.</string>

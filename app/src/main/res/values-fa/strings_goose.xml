@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">امضای لینوکس نامعتبر است. دوباره دریافت کنید.</string>
     <string name="goose_proxy">پروکسی HTTP (اختیاری)</string>
     <string name="goose_proxy_error">نشانی و پورت و HTTPS CONNECT را بررسی کنید</string>
+    <string name="goose_proxy_auth">این پراکسی نیاز به ورود دارد. از پراکسی بدون گذرواژه استفاده کنید یا آن را خاموش کنید.</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">بررسی ناموفق بود. داده‌ها ممکن است قدیمی باشند.</string>
     <string name="goose_mise_failed">mise · بررسی ناموفق بود. داده‌ها ممکن است قدیمی باشند.</string>

@@ -3854,7 +3854,12 @@ private fun CleanConversation(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     val login = VoiceSession.needsLogin(item.message)
-                                    BasicText(if (login) stringResource(R.string.goose_login_needed) else item.message, style = ChatStyle.body.copy(color = scheme.error))
+                                    val message = when {
+                                        login -> stringResource(R.string.goose_login_needed)
+                                        VoiceSession.proxyLoginFailed(item.message) -> stringResource(R.string.goose_proxy_auth)
+                                        else -> item.message
+                                    }
+                                    BasicText(message, style = ChatStyle.body.copy(color = scheme.error))
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                         if (login) ChatAction(stringResource(R.string.voice_log_in), actions.onLogin)
                                         ChatAction(stringResource(R.string.deck_error_dismiss), actions.onDismissError, scheme.onSurfaceVariant, false)

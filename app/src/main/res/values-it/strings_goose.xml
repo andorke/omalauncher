@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Firma Linux non valida. Scarica di nuovo.</string>
     <string name="goose_proxy">Proxy HTTP (facoltativo)</string>
     <string name="goose_proxy_error">Controlla host:porta e HTTPS CONNECT</string>
+    <string name="goose_proxy_auth">Il proxy richiede l’accesso. Usane uno senza password o disattivalo.</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">Verifica fallita. Dati forse obsoleti.</string>
     <string name="goose_mise_failed">mise · Verifica fallita. Dati forse obsoleti.</string>

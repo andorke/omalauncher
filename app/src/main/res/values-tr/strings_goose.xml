@@ -3,6 +3,7 @@
     <string name="goose_bad_signature">Linux imzası geçersiz. Yeniden indir.</string>
     <string name="goose_proxy">HTTP proxy (isteğe bağlı)</string>
     <string name="goose_proxy_error">Adres, bağlantı noktası ve HTTPS CONNECT desteğini kontrol et</string>
+    <string name="goose_proxy_auth">Bu proxy oturum açmanızı gerektiriyor. Parolasız bir proxy kullanın veya proxy’yi kapatın.</string>
     <string name="goose_endpoint">proxy.example.org:8080</string>
     <string name="goose_check_failed">Kontrol başarısız. Liste eski olabilir.</string>
     <string name="goose_mise_failed">mise · Kontrol başarısız. Liste eski olabilir.</string>
