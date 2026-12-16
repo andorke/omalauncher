@@ -44,6 +44,11 @@ These are what CI runs (`.github/workflows/ci.yml`), apart from
 - With more than one device connected, set `ANDROID_SERIAL` before
   `installFossDebug`. Don't uninstall the app from a device you didn't set up: it
   holds the user's Linux install and widgets.
+- Для обновления установленного подписанного `fossRelease` используй
+  `python3 scripts/deploy-foss.py --serial SERIAL --release --apk APK`.
+  Команда проверяет установленный APK и возвращает Omalauncher на экран,
+  если он назначен домашним. Роль HOME и работающий процесс сами по себе
+  не подтверждают запуск рабочего стола.
 - Debug builds run guest commands from adb:
   `adb shell am start -n dev.omalauncher/.MainActivity --es exec '<cmd>'`.
   Output goes to logcat.

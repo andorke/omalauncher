@@ -183,13 +183,21 @@ python3 scripts/deploy-foss.py --serial SERIAL --apk app/build/outputs/apk/foss/
 adb push ArchLinuxARM-aarch64-latest.tar.gz /sdcard/Android/data/dev.omalauncher/files/
 ```
 
+Для обновления уже установленного подписанного `fossRelease` оставь экран разблокированным и выполни
+
+```sh
+python3 scripts/deploy-foss.py --serial SERIAL --release --apk app/build/outputs/apk/foss/release/app-foss-release.apk
+```
+
+Команда сохраняет данные и сверяет SHA-256 установленного APK. Если Omalauncher выбран домашним экраном, после обновления команда открывает его и дважды проверяет активность и фокус на основном дисплее. При блокировке проверка может завершиться ошибкой уже после замены APK. Выбранный лаунчер не меняется. Режим релиза не использует отладочный доступ к файлам и восстановление Shizuku.
+
 For updates to an existing `fossDebug` install, use `deploy-foss.py` with the
 device's explicit ADB serial. It currently targets Android 17 (API 37) on Pixel
 10 Pro. It installs in place with `adb install -r`, keeps the existing signing identity,
 and checks the app's data and previously granted permissions. Signing failures
 stop the update. Keep the same debug keystore across builds.
 
-The update command requires an existing Linux setup and Shizuku authorization
+The `fossDebug` update command requires an existing Linux setup and Shizuku authorization
 in both Android and Shizuku. It checks a real shell command after updating. If
 the connection is missing, it reconnects to the running server; restoring a
 previous authorization may restart Shizuku. Explicitly denied access, changed

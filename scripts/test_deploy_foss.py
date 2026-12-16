@@ -3,6 +3,7 @@ import importlib.machinery
 import importlib.util
 import io
 import unittest
+from unittest.mock import Mock, patch
 
 from copy import deepcopy
 from pathlib import Path
@@ -65,6 +66,49 @@ class DeployFossTest(unittest.TestCase):
         with self.assertRaisesRegex(self.mod.DeploymentError, "UPDATE_INCOMPATIBLE"):
             self.mod.install_apk(run, "SERIAL", "build.apk")
         self.assertEqual([["adb", "-s", "SERIAL", "install", "-r", "build.apk"]], commands)
+
+    def test_release_requires_a_signed_build_variant_and_foss_permissions(self):
+        release = "package: name='dev.omalauncher' versionCode='51'\nuses-permission: name='" + PERMISSION + "'\n"
+        self.mod.validate_apk_badging(release, release=True)
+        for bad in (release + "application-debuggable", release.replace(PERMISSION, "other")):
+            with self.assertRaises(self.mod.DeploymentError):
+                self.mod.validate_apk_badging(bad, release=True)
+
+    def test_only_primary_display_with_our_activity_and_focus_counts(self):
+        active = "Display #0 (activities from top to bottom):\n  topResumedActivity=ActivityRecord{abc u0 dev.omalauncher/.MainActivity t8}"
+        focus = "  Display: mDisplayId=0 (organized)\n  mCurrentFocus=Window{abc u0 dev.omalauncher/dev.omalauncher.MainActivity}"
+        self.assertTrue(self.mod.home_has_focus(active, focus))
+        for activity, window in [
+            (active.replace("dev.omalauncher", "other"), focus),
+            (active, focus.replace("dev.omalauncher", "other")),
+            (active.replace("#0", "#2"), focus),
+            (active, focus.replace("=0 ", "=2 ")),
+            (active.replace("u0 ", "u10 "), focus),
+            ("", ""),
+        ]:
+            self.assertFalse(self.mod.home_has_focus(activity, window))
+
+    def test_restore_checks_focus_again_after_android_changes_launcher(self):
+        device = Mock()
+        device.home_selected.return_value = True
+        device.home_visible.side_effect = [True, False, False, False, True, True]
+        with patch.object(self.mod.time, "sleep"):
+            self.mod.restore_home(device)
+        self.assertEqual(2, device.shell.call_count)
+        self.assertIn("android.intent.category.HOME", device.shell.call_args.args)
+        self.assertIn("-W", device.shell.call_args.args)
+
+    def test_missing_home_role_or_hidden_window_never_reports_success(self):
+        device = Mock()
+        device.home_selected.return_value = False
+        with self.assertRaises(self.mod.DeploymentError):
+            self.mod.restore_home(device)
+        device.shell.assert_not_called()
+        device.home_selected.return_value = True
+        device.home_visible.return_value = False
+        with patch.object(self.mod.time, "sleep"), self.assertRaises(self.mod.DeploymentError):
+            self.mod.restore_home(device)
+        self.assertEqual(2, device.shell.call_count)
 
     def test_package_snapshot_reads_only_user_zero_grants(self):
         snapshot = self.mod.parse_package_dump(PACKAGE_DUMP)

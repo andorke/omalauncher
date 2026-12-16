@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from copy import deepcopy
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -75,10 +76,14 @@ def parse_appops(text: str) -> dict:
     return dict(re.findall(r"^\s*(?:Uid mode:\s*)?([A-Z][A-Z_0-9]+):\s*(allow|foreground|ignore|deny|default|errored)\b", text, re.M))
 
 
-def compare_snapshots(before: dict, after: dict):
+def compare_identity(before: dict, after: dict):
     for field in ("uid", "data_inode", "first_install_time"):
         if before[field] != after[field]:
             raise DeploymentError(f"Installation {field} changed; access will not be transferred")
+
+
+def compare_snapshots(before: dict, after: dict):
+    compare_identity(before, after)
     for field in ("runtime_grants", "accessibility", "notification_listeners"):
         missing = set(before[field]) - set(after[field])
         if missing:
@@ -94,11 +99,44 @@ def compare_snapshots(before: dict, after: dict):
             raise DeploymentError(f"User files changed: {path}")
 
 
-def validate_apk_badging(text):
+def home_has_focus(activities, windows):
+    def on_primary(dump, header, field):
+        sections = re.split(r"(?m)^[ \t]*" + header + r"(\d+)\b", dump)
+        for display, body in zip(sections[1::2], sections[2::2]):
+            if display == "0":
+                return bool(re.search(
+                    r"(?m)^[ \t]*" + field + r"=[^\n]*\bu0 " + re.escape(PACKAGE) +
+                    r"/(?:" + re.escape(PACKAGE) + r")?\.MainActivity(?=[\s}])", body,
+                ))
+        return False
+
+    return on_primary(activities, "Display #", "topResumedActivity") and on_primary(
+        windows, "Display: mDisplayId=", "mCurrentFocus",
+    )
+
+
+def restore_home(device):
+    for _ in range(2):
+        if not device.home_selected():
+            raise DeploymentError("Omalauncher lost the HOME role")
+        device.shell("am", "start", "-W", "--user", "0", "-a", "android.intent.action.MAIN",
+                     "-c", "android.intent.category.HOME", "-n", PACKAGE + "/.MainActivity")
+        previous = False
+        for _ in range(4):
+            time.sleep(0.5)
+            visible = device.home_visible()
+            if visible and previous:
+                return
+            previous = visible
+    raise DeploymentError("APK installed, but Omalauncher did not keep focus on display 0. Check the lock screen.")
+
+
+def validate_apk_badging(text, *, release=False):
     if not re.search(r"^package: name='dev\.omalauncher' ", text, re.M):
         raise DeploymentError("APK applicationId must be dev.omalauncher")
-    if "application-debuggable" not in text or f"uses-permission: name='{PERMISSION}'" not in text:
-        raise DeploymentError("APK must be the fossDebug build with Shizuku support")
+    if ("application-debuggable" in text) == release or f"uses-permission: name='{PERMISSION}'" not in text:
+        variant = "fossRelease" if release else "fossDebug"
+        raise DeploymentError(f"APK must be the {variant} build with Shizuku support")
 
 
 def config_entries(config):
@@ -191,10 +229,16 @@ class Device:
     def shell(self, *args, **kwargs):
         return self.adb("shell", shlex.join(args), **kwargs)
 
-    def preflight(self):
+    def home_selected(self):
+        return PACKAGE in self.shell("cmd", "role", "get-role-holders", "--user", "0", "android.app.role.HOME").splitlines()
+
+    def home_visible(self):
+        return home_has_focus(self.shell("dumpsys", "activity", "activities"), self.shell("dumpsys", "window", "displays"))
+
+    def preflight(self, *, release=False):
         if self.adb("get-state").strip() != "device":
             raise DeploymentError("The selected ADB device is not connected")
-        if self.shell("getprop", "ro.build.version.sdk").strip() != "37":
+        if not release and self.shell("getprop", "ro.build.version.sdk").strip() != "37":
             raise DeploymentError("This deployment recovery supports Android API 37")
         if self.shell("am", "get-current-user").strip() != "0":
             raise DeploymentError("Select Android user 0 before deploying")
@@ -211,7 +255,7 @@ class Device:
         for field, setting in (("accessibility", "enabled_accessibility_services"), ("notification_listeners", "enabled_notification_listeners")):
             value = self.shell("settings", "--user", "0", "get", "secure", setting).strip()
             snapshot[field] = sorted(c for c in value.split(":") if c.split("/", 1)[0] == PACKAGE)
-        snapshot["home_role"] = PACKAGE in self.shell("cmd", "role", "get-role-holders", "--user", "0", "android.app.role.HOME").splitlines()
+        snapshot["home_role"] = self.home_selected()
         script = "if [ -d files/home ]; then find files/home -type f -exec sha256sum {} +; fi; if [ -f files/arch/etc/os-release ]; then sha256sum files/arch/etc/os-release; fi"
         output = self.shell("run-as", PACKAGE, "sh", "-c", script)
         snapshot["files"] = {path: digest for digest, path in re.findall(r"^([a-f0-9]{64})\s+(.+)$", output, re.M)}
@@ -343,28 +387,58 @@ class Device:
                 self.shell("rm", "-f", remote)
 
 
+def deploy_release(device, apk):
+    before = parse_package_dump(device.shell("dumpsys", "package", PACKAGE))
+    if before["debuggable"]:
+        raise DeploymentError("Release updates require an existing release installation")
+    selected = device.home_selected()
+    digest = hashlib.sha256()
+    with apk.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    install_apk(device.run, device.serial, str(apk.resolve()))
+    if selected:
+        restore_home(device)
+    after = parse_package_dump(device.shell("dumpsys", "package", PACKAGE))
+    compare_identity(before, after)
+    packages = device.shell("pm", "path", "--user", "0", PACKAGE).splitlines()
+    base = next((p.removeprefix("package:") for p in packages if p.endswith("/base.apk")), None)
+    if not base or device.shell("sha256sum", base).split()[:1] != [digest.hexdigest()]:
+        raise DeploymentError("Installed APK does not match the release file")
+    return {"ok": True, "home": "verified" if selected else "not selected", "sha256": digest.hexdigest()}
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Update fossDebug in place and preserve existing access")
+    parser = argparse.ArgumentParser(description="Update Omalauncher in place and verify the selected home screen")
+    parser.add_argument("--release", action="store_true", help="Update a signed fossRelease without debug-only recovery")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--apk", required=True, type=Path)
     args = parser.parse_args(argv)
     report_dir = ROOT / "research/shizuku-persistence" / (datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8])
-    report_dir.mkdir(parents=True, exist_ok=True)
+    if not args.release:
+        report_dir.mkdir(parents=True, exist_ok=True)
     report = {"serial": args.serial, "apk": str(args.apk.resolve()), "ok": False}
     try:
         if not args.apk.is_file():
             raise DeploymentError(f"APK not found: {args.apk}")
         sdk = android_sdk()
-        validate_apk_badging(run_command([str(sdk_file(sdk, "build-tools/*/aapt2")), "dump", "badging", str(args.apk)]))
+        badging = run_command([str(sdk_file(sdk, "build-tools/*/aapt2")), "dump", "badging", str(args.apk)])
+        validate_apk_badging(badging, release=args.release)
         report["apk_signature"] = run_command([str(sdk_file(sdk, "build-tools/*/apksigner")), "verify", "--print-certs", str(args.apk)])
         device = Device(args.serial, report_dir)
-        device.preflight()
+        device.preflight(release=args.release)
+        if args.release:
+            print(json.dumps(deploy_release(device, args.apk)))
+            return 0
         before = device.snapshot()
         restore_existing_grant(before["shizuku_config"], before["shizuku_config"], before["uid"], PACKAGE, PERMISSION in before["runtime_grants"])
         report["before"] = before
         (report_dir / "before.json").write_text(json.dumps(before, indent=2) + "\n")
         install_apk(device.run, args.serial, str(args.apk.resolve()))
-        device.shell("am", "start", "-n", PACKAGE + "/.MainActivity")
+        if before["home_role"]:
+            restore_home(device)
+        else:
+            device.shell("am", "start", "-n", PACKAGE + "/.MainActivity")
         after = device.snapshot()
         report["after"] = after
         compare_snapshots(before, after)
@@ -378,6 +452,9 @@ def main(argv: list[str] | None = None) -> int:
         report["ok"] = True
     except (DeploymentError, ValueError) as error:
         report["error"] = str(error)
+    if args.release:
+        print(json.dumps({"ok": False, "error": report["error"]}))
+        return 1
     (report_dir / "result.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps({key: report[key] for key in ("ok", "error", "shizukuState", "recovery") if key in report} | {"report": str(report_dir)}))
     return 0 if report["ok"] else 1
