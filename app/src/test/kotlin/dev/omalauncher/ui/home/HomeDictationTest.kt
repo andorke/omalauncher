@@ -12,6 +12,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeDictationTest {
+    @Test fun voiceLightRejectsNoiseAndSettlesAtTheSameSpeedAcrossDisplays() {
+        for (noise in listOf(-1f, 0f, .07f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertEquals(0f, dictationStrength(noise), 0f)
+        }
+        assertTrue(dictationStrength(.11f) in .1f.. .4f)
+        assertEquals(1f, dictationStrength(1.5f), 0f)
+        for (hz in listOf(60, 90, 120)) {
+            var value = 0f
+            repeat(hz / 15) { value = advanceDictationLight(value, 1f, 1000f / hz) }
+            assertEquals(.938f, value, .003f)
+            repeat(hz / 5) { value = advanceDictationLight(value, 0f, 1000f / hz) }
+            assertEquals(.084f, value, .003f)
+            repeat(hz) { value = advanceDictationLight(value, 0f, 1000f / hz) }
+            assertEquals(0f, value, 0f)
+        }
+    }
+
     @Test fun sendIconStaysReadableWhileSpeechEnablesSending() {
         val accents = listOf(
             Color(0xFFCAB6FF), Color(0xFF594095), Color(0xFF777777), Color(0xFF757575),

@@ -697,6 +697,7 @@ internal fun PromptBar(
         }
         val nothing = LauncherStyle.isNothing
         val activeAccent = if (nothing) LocalNothingSurfaceColors.current.signal else Palette.accent
+        val showDictation = listening && !turn.finishing
         val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
         val attachCount = if (deckDirect) attachStore.items.size else 0
         val hasSend = resolvePromptCanSend(text, attachCount, listening, enter)
@@ -889,7 +890,7 @@ internal fun PromptBar(
                 val pillShape = RoundedCornerShape(NothingTokens.ComposerRadius)
                 val pillBorder =
                     animateColorAsState(
-                        targetValue = if (listening || focused) surfaces.signal else surfaces.border,
+                        targetValue = if (focused) surfaces.signal else surfaces.border,
                         animationSpec = MotionSpecs.colorSpec(reduceMotion),
                         label = "composerBorder",
                     )
@@ -925,7 +926,7 @@ internal fun PromptBar(
                                     style = Stroke(stroke),
                                 )
                             }
-                            .dictationGlow(speech, listening && !turn.finishing, activeAccent, pillShape)
+                            .dictationGlow(speech, showDictation, activeAccent, pillFill, pillShape)
                             .padding(start = if (deckDirect) 2.dp else 6.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -958,37 +959,41 @@ internal fun PromptBar(
                 }
             } else {
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = PromptBarHeight)
-                        .tile(listening || focused)
-                        .dictationGlow(speech, listening && !turn.finishing, activeAccent, LauncherStyle.shape())
-                        .padding(start = 2.dp),
+                    Modifier.fillMaxWidth().tile(focused),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    LeadingAction()
-                    BasicTextField(
-                        value = shown,
-                        onValueChange = ::changeEditor,
-                        readOnly = listening,
-                        maxLines = 4,
-                        textStyle = Mono.copy(fontSize = TextSize.Item, color = Palette.foreground),
-                        cursorBrush = SolidColor(activeAccent),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { latestSubmit() }),
-                        modifier = fieldModifier,
-                        decorationBox = { inner ->
-                            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                                Box {
-                                    if (shown.text.isEmpty()) {
-                                        BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = PromptBarHeight)
+                            .dictationGlow(speech, showDictation, activeAccent, Palette.background, LauncherStyle.shape())
+                            .padding(start = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LeadingAction()
+                        BasicTextField(
+                            value = shown,
+                            onValueChange = ::changeEditor,
+                            readOnly = listening,
+                            maxLines = 4,
+                            textStyle = Mono.copy(fontSize = TextSize.Item, color = Palette.foreground),
+                            cursorBrush = SolidColor(activeAccent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { latestSubmit() }),
+                            modifier = fieldModifier,
+                            decorationBox = { inner ->
+                                Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                                    Box {
+                                        if (shown.text.isEmpty()) {
+                                            BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        inner()
                                     }
-                                    inner()
                                 }
-                            }
-                        },
-                    )
-                    ClearAction()
+                            },
+                        )
+                        ClearAction()
+                    }
                     PrimaryAction(primary)
                 }
             }

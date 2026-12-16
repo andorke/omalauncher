@@ -1,33 +1,25 @@
 package dev.omalauncher.ui.home
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -47,8 +39,6 @@ import androidx.compose.ui.unit.dp
 import dev.omalauncher.R
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.keyActivated
-import dev.omalauncher.voice.Speech
-import kotlinx.coroutines.launch
 
 private const val MIC_HOLD_MS = 260L
 
@@ -57,49 +47,6 @@ internal enum class InputAction(val label: Int) {
     Send(R.string.voice_send),
     Queue(R.string.voice_send),
     StopJob(R.string.deck_stop),
-}
-
-@Composable
-internal fun Modifier.dictationGlow(speech: Speech, active: Boolean, accent: Color, shape: Shape): Modifier {
-    val reduced = LocalReduceMotion.current
-    val light = remember { Animatable(0f) }
-    LaunchedEffect(speech, active, reduced) {
-        if (reduced) {
-            light.snapTo(if (active) .42f else 0f)
-        } else if (!active) {
-            light.animateTo(0f, tween(125))
-        } else {
-            snapshotFlow {
-                if (speech.preparing || speech.pausing) 0f
-                else ((speech.level - .09f) * 2.4f).coerceIn(0f, 1f)
-            }.collect { target ->
-                val stiffness = if (target > light.value) 1250f else 240f
-                launch { light.animateTo(target, spring(dampingRatio = 1f, stiffness = stiffness)) }
-            }
-        }
-    }
-    if (!active && light.value == 0f) return this
-    return drawWithCache {
-        val outline = shape.createOutline(size, layoutDirection, this)
-        val shine = Brush.horizontalGradient(
-            0f to accent.copy(alpha = .4f),
-            .28f to accent,
-            .66f to accent.copy(alpha = .55f),
-            1f to accent,
-        )
-        val rim = Stroke(4.dp.toPx())
-        val halo = Stroke(10.dp.toPx())
-        val wash = Stroke(21.dp.toPx())
-        onDrawWithContent {
-            val intensity = light.value
-            if (intensity > 0f) {
-                drawOutline(outline, shine, alpha = .06f * intensity, style = wash)
-                drawOutline(outline, shine, alpha = .16f * intensity, style = halo)
-            }
-            drawContent()
-            if (intensity > 0f) drawOutline(outline, shine, alpha = intensity, style = rim)
-        }
-    }
 }
 
 @Composable
