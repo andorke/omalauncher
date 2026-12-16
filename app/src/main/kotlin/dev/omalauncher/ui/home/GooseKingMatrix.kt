@@ -174,6 +174,7 @@ internal fun GooseKingMatrix(
     onLongPress: (() -> Unit)? = null,
     exposed: Boolean = true,
     modifier: Modifier = Modifier,
+    faceModifier: Modifier = Modifier,
 ) {
     val policy = agentMotionPolicy()
     val visible = policy.visible && exposed
@@ -550,6 +551,7 @@ internal fun GooseKingMatrix(
             Modifier
                 .matchParentSize()
                 .padding(inset)
+                .then(faceModifier)
                 .graphicsLayer {
                     val amount = breath.floatValue
                     translationY = -0.85.dp.toPx() * amount

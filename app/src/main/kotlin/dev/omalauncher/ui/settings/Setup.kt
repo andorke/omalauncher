@@ -25,10 +25,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,8 +42,13 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -61,10 +68,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import dev.omalauncher.ui.BracketAction
 import dev.omalauncher.ui.Glyph
+import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.Symbol
 import dev.omalauncher.ui.TextSize
+import dev.omalauncher.ui.home.GooseKingFrames
+import dev.omalauncher.ui.home.GooseKingMatrix
+import dev.omalauncher.ui.home.GooseState
 import dev.omalauncher.ui.bleed
 import dev.omalauncher.ui.focusFromKey
 import dev.omalauncher.ui.frame
@@ -92,7 +103,7 @@ internal fun SetupScreen(runtime: Runtime) {
     }
     LaunchedEffect(started) { if (started) fetchTheme() }
     val pickedFocus = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().holdsKeys(start = pickedFocus), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().background(Palette.background).holdsKeys(start = pickedFocus), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             contentAlignment = Alignment.TopCenter,
@@ -123,14 +134,45 @@ internal fun SetupScreen(runtime: Runtime) {
 }
 
 @Composable
-private fun Wordmark() {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (name in listOf("red", "yellow", "green", "cyan", "blue", "magenta")) {
-            Box(Modifier.size(width = 22.dp, height = 8.dp).background(Palette.named(name) ?: Palette.accent))
+private fun WelcomeGoose() {
+    val reduced = LocalReduceMotion.current
+    val name = stringResource(R.string.digital_assistant_petr_name)
+    var replay by remember { mutableIntStateOf(0) }
+    val tap = if (reduced) Modifier else Modifier.clickable(role = Role.Button, indication = null, interactionSource = null) { replay++ }
+    key(replay, reduced) {
+        val lift = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            if (reduced) return@LaunchedEffect
+            delay((GooseKingFrames.STARTING_BURST_SEC * 1_000).toLong())
+            lift.animateTo(0.06f, tween(150))
+            lift.animateTo(-1f, tween(320))
+            lift.animateTo(0f, tween(440))
         }
+        GooseKingMatrix(
+            state = if (reduced) GooseState.Ready else GooseState.Starting,
+            size = 64.dp,
+            modifier = tap.semantics { contentDescription = name },
+            faceModifier = Modifier.clipToBounds().graphicsLayer { translationY = lift.value * size.height },
+        )
     }
-    Spacer(Modifier.height(20.dp))
-    BasicText("◆ " + stringResource(R.string.app_name).lowercase(), style = Mono.copy(color = Palette.accent, fontSize = 28.sp, fontWeight = FontWeight.Bold))
+}
+
+@Composable
+private fun Wordmark() {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        WelcomeGoose()
+        BasicText(
+            stringResource(R.string.app_name),
+            Modifier.weight(1f).semantics { heading() },
+            style = Mono.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
+            autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 28.sp),
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
