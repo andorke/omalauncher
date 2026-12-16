@@ -147,8 +147,13 @@ import dev.omalauncher.R
 import dev.omalauncher.linux.LinuxState
 import dev.omalauncher.linux.JobState
 import dev.omalauncher.Runtime
-import dev.omalauncher.voice.Parakeet
+import dev.omalauncher.voice.DeviceVoice
+import dev.omalauncher.voice.EdgeNative
+import dev.omalauncher.voice.Engines
+import dev.omalauncher.voice.InputEngine
 import dev.omalauncher.voice.ModelFiles
+import dev.omalauncher.voice.OutputEngine
+import dev.omalauncher.voice.Parakeet
 import dev.omalauncher.voice.ParakeetModel
 import dev.omalauncher.voice.SupertonicModel
 import dev.omalauncher.voice.Speaker
@@ -956,9 +961,13 @@ private fun VoiceSettings(
     val ready = speaker.ready
     val language = session.language
     val launcher = configuration.locales[0]
-    val shown = language ?: launcher.language
+    val config = dev.omalauncher.voice.AssistantVoice.options(context).home
+    val locale = config.locale(speaker.locale)
+    val shown = locale.language
+    val usingLocal = config.asr(context, locale) != null
+    val automaticOutput = config.output == OutputEngine.Auto && config.tts(context, locale) == null
     val supertonicOn = SupertonicModel.files.used(context)
-    val bySupertonic = supertonicOn && speaker.supertonic(shown)
+    val bySupertonic = automaticOutput && supertonicOn && speaker.supertonic(shown)
     val languages =
         remember(ready, returns, supertonicOn) {
             (speaker.languages() + AppLanguage.supported.map { Locale.forLanguageTag(it).language })
@@ -968,8 +977,8 @@ private fun VoiceSettings(
     val voices = remember(ready, shown, returns) { speaker.voices(shown) }
 
     fun sample() {
-        val locale = speaker.locale
-        val text = AppLanguage.stringIn(context, locale, R.string.voice_sample) ?: AppLanguage.name(locale.toLanguageTag())
+        val selected = config.locale(speaker.locale)
+        val text = AppLanguage.stringIn(context, selected, R.string.voice_sample) ?: AppLanguage.name(selected.toLanguageTag())
         speaker.stop()
         speaker.speak(text)
     }
@@ -987,7 +996,7 @@ private fun VoiceSettings(
         BasicText(stringResource(R.string.voice_voice), style = Mono.copy(color = Palette.accent, fontSize = TextSize.Title))
 
         var pickLanguage by remember { mutableStateOf(false) }
-        Setting(stringResource(R.string.voice_language)) {
+        if (config.language.isEmpty()) Setting(stringResource(R.string.voice_language)) {
             Box {
                 Pick(if (language == null) stringResource(R.string.voice_language_launcher, AppLanguage.name(launcher.language)) else AppLanguage.name(language)) { pickLanguage = true }
                 if (pickLanguage) {
@@ -1004,10 +1013,8 @@ private fun VoiceSettings(
         }
 
         dev.omalauncher.ui.settings.EdgeSettings(speaker)
-        val config = dev.omalauncher.voice.AssistantVoice.options(LocalContext.current).home
-        val usingLocal = config.asr(LocalContext.current, config.locale(speaker.locale)) != null
-        if (!usingLocal) {
-            Recognition(speaker.locale)
+        if (EdgeNative.available && config.input == InputEngine.Auto && !usingLocal) {
+            Recognition(locale)
         }
 
         if (!usingLocal) Setting(stringResource(R.string.voice_send_after)) {
@@ -1019,11 +1026,11 @@ private fun VoiceSettings(
             }
         }
 
-        Reading(shown)
+        if (EdgeNative.available && automaticOutput) Reading(shown)
 
         if (bySupertonic) {
             SupertonicVoice(session.voice) { use(voice = it) }
-        } else if (voices.isNotEmpty()) {
+        } else if ((automaticOutput || config.output == OutputEngine.Android) && voices.isNotEmpty()) {
             var pickVoice by remember { mutableStateOf(false) }
             // The engine's names (de-de-x-deb-local) say nothing to most. A voice and its online twin
             // (de-de-x-deb-network) share the number.
@@ -1073,8 +1080,8 @@ private fun VoiceSettings(
             }
         }
 
-        if (!speaker.reads(speaker.locale)) {
-            BasicText(stringResource(R.string.voice_no_voice, AppLanguage.name(speaker.locale.language)), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
+        if (!speaker.reads(locale)) {
+            BasicText(stringResource(R.string.voice_no_voice, AppLanguage.name(shown)), style = Mono.copy(color = Palette.red, fontSize = TextSize.Small))
         }
         BracketAction(stringResource(R.string.voice_tts_settings), Palette.accent) {
             val settings = Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1084,13 +1091,17 @@ private fun VoiceSettings(
 }
 
 @Composable
-internal fun Recognition(locale: Locale) {
+internal fun Recognition(locale: Locale, profile: Engines = Engines(), select: (InputEngine) -> Unit = {}) {
     val context = LocalContext.current
     val model = ParakeetModel
     val size = model.files.size(context, model.files.size)
     OnDevice(
         name = stringResource(R.string.voice_recognition),
         files = model.files,
+        choice = profile.recognitionChoice(model.files.on(context)),
+        onPick = { local ->
+            if (profile.input != InputEngine.Auto) select(if (local) InputEngine.Auto else InputEngine.Android)
+        },
         phone = stringResource(R.string.voice_recognition_phone),
         own = stringResource(R.string.voice_recognition_parakeet),
         about = stringResource(R.string.voice_parakeet_about, size),
@@ -1100,13 +1111,17 @@ internal fun Recognition(locale: Locale) {
 }
 
 @Composable
-internal fun Reading(language: String) {
+internal fun Reading(language: String, profile: Engines = Engines(), select: (OutputEngine) -> Unit = {}) {
     val context = LocalContext.current
     val model = SupertonicModel
     val size = model.files.size(context, model.files.size)
     OnDevice(
         name = stringResource(R.string.voice_reading),
         files = model.files,
+        choice = profile.readingChoice(model.files.on(context)),
+        onPick = { local ->
+            if (profile.output != OutputEngine.Auto) select(if (local) OutputEngine.Auto else OutputEngine.Android)
+        },
         phone = stringResource(R.string.voice_reading_phone),
         own = stringResource(R.string.voice_reading_supertonic),
         about = stringResource(R.string.voice_supertonic_about, size),
@@ -1119,6 +1134,8 @@ internal fun Reading(language: String) {
 private fun OnDevice(
     name: String,
     files: ModelFiles,
+    choice: DeviceVoice,
+    onPick: (Boolean) -> Unit,
     phone: String,
     own: String,
     about: String,
@@ -1127,28 +1144,41 @@ private fun OnDevice(
 ) {
     val context = LocalContext.current
     val downloaded = remember(files.changes) { files.downloaded(context) }
-    val on = files.on(context)
     Setting(name) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (downloaded) {
+            if (downloaded || choice == DeviceVoice.Off) {
                 var picking by remember { mutableStateOf(false) }
                 Box {
-                    Pick(if (on) own else phone) { picking = true }
+                    val label = when (choice) {
+                        DeviceVoice.Model -> own
+                        DeviceVoice.Android -> phone
+                        DeviceVoice.Off -> stringResource(R.string.style_off)
+                    }
+                    Pick(label) { picking = true }
                     if (picking) {
                         ChoicePopup(
-                            options = listOf(true, false),
-                            selected = on,
+                            options = if (downloaded) listOf(DeviceVoice.Model, DeviceVoice.Android) else listOf(DeviceVoice.Android),
+                            selected = choice,
                             position = BelowAnchorStart,
                             onDismiss = { picking = false },
-                            onPick = { files.setOn(context, it) },
-                            label = { if (it) own else phone },
+                            onPick = {
+                                if (it != choice) {
+                                    val local = it == DeviceVoice.Model
+                                    files.setOn(context, local)
+                                    onPick(local)
+                                }
+                            },
+                            label = { if (it == DeviceVoice.Model) own else phone },
                         )
                     }
                 }
-                if (on && unknown != null) Note(unknown, Palette.muted)
-                BracketAction(delete, Palette.muted) { files.delete(context) }
             } else {
                 BasicText(phone, Modifier.padding(vertical = 6.dp), style = Mono.copy(color = Palette.foreground, fontSize = TextSize.Item))
+            }
+            if (downloaded) {
+                if (choice == DeviceVoice.Model && unknown != null) Note(unknown, Palette.muted)
+                BracketAction(delete, Palette.muted) { files.delete(context) }
+            } else {
                 Note(about, Palette.muted)
                 if (unknown != null) Note(unknown, Palette.muted)
                 if (files.downloading) {

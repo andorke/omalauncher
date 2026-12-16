@@ -24,6 +24,7 @@ internal enum class WakeArea {
 
 enum class InputEngine { Auto, Android, GigaAM }
 enum class OutputEngine { Auto, Android, Vits2, Vits3 }
+internal enum class DeviceVoice { Android, Model, Off }
 
 data class Engines(
     val input: InputEngine = InputEngine.Auto,
@@ -31,6 +32,18 @@ data class Engines(
     val language: String = "",
 ) {
     fun locale(default: Locale) = language.takeIf { it.isNotBlank() }?.let(Locale::forLanguageTag) ?: default
+
+    internal fun recognitionChoice(enabled: Boolean) = when (input) {
+        InputEngine.Auto -> if (enabled) DeviceVoice.Model else DeviceVoice.Android
+        InputEngine.Android -> DeviceVoice.Android
+        InputEngine.GigaAM -> DeviceVoice.Off
+    }
+
+    internal fun readingChoice(enabled: Boolean) = when (output) {
+        OutputEngine.Auto -> if (enabled) DeviceVoice.Model else DeviceVoice.Android
+        OutputEngine.Android -> DeviceVoice.Android
+        OutputEngine.Vits2, OutputEngine.Vits3 -> DeviceVoice.Off
+    }
 
     fun asr(context: Context, locale: Locale) = when (input) {
         InputEngine.Auto -> EdgePrefs.asr(context, locale)

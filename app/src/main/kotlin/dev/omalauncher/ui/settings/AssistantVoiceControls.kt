@@ -51,8 +51,9 @@ internal fun EngineControls(speaker: Speaker, source: VoiceSource, offlineModels
     if (!offlineModels) SectionLabel(stringResource(if (assistant) R.string.edge_engines else R.string.edge_home_voice))
     VoiceChoice(stringResource(R.string.voice_language), profile.language,
         mapOf("" to auto, "ru" to Locale.forLanguageTag("ru").displayLanguage, "en" to Locale.ENGLISH.displayLanguage)) { save(profile.copy(language = it)) }
-    if (offlineModels && profile.input == InputEngine.Auto) {
-        Recognition(language)
+    if (offlineModels) {
+        Recognition(language, profile) { save(profile.copy(input = it)) }
+        if (options.checks(source)) BasicText(stringResource(R.string.edge_owner_required), style = Mono.copy(color = Palette.red))
     } else {
         val local = stringResource(R.string.edge_asr)
         val input = mapOf(InputEngine.Auto to auto, InputEngine.Android to android, InputEngine.GigaAM to local)
@@ -77,7 +78,8 @@ internal fun EngineControls(speaker: Speaker, source: VoiceSource, offlineModels
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) probe() else test.error = missingPermission
     }
-    LifecycleResumeEffect(test) { onPauseOrDispose { test.cancel() } }
+    LifecycleResumeEffect(test) { onPauseOrDispose { if (!test.awaitingSystemInput) test.cancel() } }
+    DisposableEffect(test) { onDispose { test.cancel() } }
     val testLabel = if (offlineModels) R.string.voice_test_mic else R.string.edge_test
     BracketAction(stringResource(if (test.listening) R.string.voice_stop else testLabel), Palette.accent) {
         if (test.listening) test.stop()
@@ -86,8 +88,9 @@ internal fun EngineControls(speaker: Speaker, source: VoiceSource, offlineModels
     }
     val status = if (test.listening) test.text.ifBlank { stringResource(R.string.edge_live) } else test.error ?: sample
     if (status.isNotBlank()) BasicText(status, style = Mono.copy(color = Palette.foreground))
-    if (offlineModels && profile.output == OutputEngine.Auto) {
-        Reading(language.language)
+    if (offlineModels) {
+        Reading(language.language, profile) { save(profile.copy(output = it)) }
+        if (profile.output == OutputEngine.Vits2 || profile.output == OutputEngine.Vits3) return
     } else {
         val output = mapOf(OutputEngine.Auto to auto, OutputEngine.Android to android,
             OutputEngine.Vits2 to stringResource(R.string.edge_male), OutputEngine.Vits3 to stringResource(R.string.edge_third))

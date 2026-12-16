@@ -284,6 +284,7 @@ class Speech(
     /** Some phones' speech app has no recognizer for other apps, only its own "speak now" screen (FUTO Voice Input). */
     private fun speakNow() {
         Log.i(TAG, "no recognizer service, opening the speak-now screen")
+        main.removeCallbacks(quiet)
         val me = this
         speakingNow = { heard ->
             if (active === me && listening) {

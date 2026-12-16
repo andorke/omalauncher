@@ -33,6 +33,26 @@ class AssistantVoicePolicyTest {
         assertEquals("ru", assistant.locale(java.util.Locale.ENGLISH).language)
     }
 
+    @Test fun explicitPhoneEngineWinsOverAnEnabledDownload() {
+        val android = Engines(InputEngine.Android, OutputEngine.Android)
+        assertEquals(DeviceVoice.Android, android.recognitionChoice(true))
+        assertEquals(DeviceVoice.Android, android.readingChoice(true))
+        assertEquals(DeviceVoice.Model, android.copy(input = InputEngine.Auto).recognitionChoice(true))
+        assertEquals(DeviceVoice.Model, android.copy(output = OutputEngine.Auto).readingChoice(true))
+        assertEquals(DeviceVoice.Android, Engines().recognitionChoice(false))
+        assertEquals(DeviceVoice.Android, Engines().readingChoice(false))
+    }
+
+    @Test fun missingExplicitEdgeEngineIsNeverShownAsAnotherEngine() {
+        for (output in listOf(OutputEngine.Vits2, OutputEngine.Vits3)) {
+            val saved = Engines(InputEngine.GigaAM, output)
+            for (enabled in listOf(true, false)) {
+                assertEquals(DeviceVoice.Off, saved.recognitionChoice(enabled))
+                assertEquals(DeviceVoice.Off, saved.readingChoice(enabled))
+            }
+        }
+    }
+
     @Test fun queuesPreserveOriginButNeverRestoreAnAdmission() {
         val item = QueuedPrompt(id = "1", text = "test", queuedAtMs = 1, replyVoice = Engines(output = OutputEngine.Vits3, language = "ru"))
         val decoded = decodeQueue(encodeQueue(listOf(item, item.copy(id = "2", admission = { true }))))

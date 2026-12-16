@@ -23,6 +23,12 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.MessageDigest
 
+internal fun modelDownloadOffset(saved: Long, status: Int) = when (status) {
+    200 -> 0L
+    206 -> saved
+    else -> throw IOException("HTTP $status")
+}
+
 internal class ModelFiles(
     private val tag: String,
     private val folder: String,
@@ -170,25 +176,22 @@ internal class ModelFiles(
         if (target.length() == part.size) return progress(part.size)
         target.parentFile?.mkdirs()
         val partial = File(target.path + PARTIAL)
-        var have = partial.length()
-        if (have > part.size) {
+        var prefix = partial.length()
+        if (prefix > part.size) {
             partial.delete()
-            have = 0
+            prefix = 0
         }
-        val resumed = have > 0
-        if (have < part.size) {
+        if (prefix < part.size) {
             val c = openHttp(part.url, readTimeout = 30_000)
             try {
                 c.useCaches = false
-                if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
-                when (val code = c.responseCode) {
-                    200 -> have = 0
-                    206 -> {}
-                    else -> throw IOException("HTTP $code")
-                }
-                FileOutputStream(partial, have > 0).use { out ->
+                if (prefix > 0) c.setRequestProperty("Range", "bytes=$prefix-")
+                prefix = modelDownloadOffset(prefix, c.responseCode)
+                if (cancelled) throw IOException("cancelled")
+                FileOutputStream(partial, prefix > 0).use { out ->
                     c.inputStream.use { input ->
                         val buffer = ByteArray(256 * 1024)
+                        var have = prefix
                         var reported = have
                         while (true) {
                             if (cancelled) throw IOException("cancelled")
@@ -208,17 +211,18 @@ internal class ModelFiles(
             }
         }
         if (cancelled) throw IOException("cancelled")
+        val have = partial.length()
         if (have < part.size) throw EOFException()
         progress(have)
         main.post { checking = true }
         val sound =
             try {
-                partial.length() == part.size && sha256(partial) == part.sha256
+                have == part.size && sha256(partial) == part.sha256
             } finally {
                 main.post { checking = false }
             }
         if (!sound) {
-            if (partial.delete() && resumed && !cancelled) {
+            if (partial.delete() && prefix > 0 && !cancelled) {
                 progress(0)
                 return fetch(context, part, progress)
             }

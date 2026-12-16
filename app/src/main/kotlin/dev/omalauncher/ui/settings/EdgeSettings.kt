@@ -40,9 +40,13 @@ internal object EdgeArchivePicker : ActivityResultContracts.OpenDocument() {
 
 @Composable
 internal fun EdgeSettings(speaker: Speaker, source: VoiceSource = VoiceSource.Home) {
-    if (!EdgeNative.available && !AssistantVoice.options(LocalContext.current).protected) {
-        if (source == VoiceSource.Home) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { EngineControls(speaker, source, offlineModels = true) }
+    if (!EdgeNative.available) {
+        val protected = AssistantVoice.options(LocalContext.current).protected
+        if (source == VoiceSource.Home || protected) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EngineControls(speaker, source, offlineModels = source == VoiceSource.Home)
+                if (protected) OwnerControls(speaker, false)
+            }
         }
         return
     }
@@ -85,10 +89,6 @@ internal fun EdgeSettings(speaker: Speaker, source: VoiceSource = VoiceSource.Ho
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         EngineControls(speaker, source)
-        if (!EdgeNative.available) {
-            OwnerControls(speaker, false)
-            return@Column
-        }
         if (!busy && source == VoiceSource.Assistant) ProfileSettings(speaker)
         if (source != VoiceSource.Assistant) OwnerControls(speaker, false)
         SectionLabel(stringResource(R.string.edge_title))
