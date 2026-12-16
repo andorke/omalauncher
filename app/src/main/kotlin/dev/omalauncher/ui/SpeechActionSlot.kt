@@ -80,8 +80,10 @@ internal fun SpeechActionSlot(
         Box(
             Modifier
                 .size(48.dp)
-                .semantics { contentDescription = label }
-                .clickable(interactionSource = interaction, indication = null, enabled = reading, role = Role.Button, onClick = onStop),
+                .then(if (reading) Modifier
+                    .semantics { contentDescription = label }
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onStop)
+                else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(

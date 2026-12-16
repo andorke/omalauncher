@@ -17,8 +17,10 @@ enum class DockEdge(val id: String) {
         }
 
     companion object {
+        val Default = Right
+
         fun fromId(id: String?): DockEdge =
-            entries.firstOrNull { it.id == id } ?: Bottom
+            entries.firstOrNull { it.id == id } ?: Default
 
         fun fromPerimeterWall(wall: PerimeterWall): DockEdge =
             when (wall) {
@@ -137,7 +139,7 @@ data class AssistantContent(
 
 data class AssistantPrefs(
     val alwaysOn: Boolean = true,
-    val lastDock: DockEdge = DockEdge.Bottom,
+    val lastDock: DockEdge = DockEdge.Default,
     val lastSideEdge: DockEdge = DockEdge.Right,
     val dockYFraction: Float = 0.42f,
     val attachScreenContext: Boolean = true,
@@ -147,7 +149,7 @@ data class AssistantPrefs(
 
 data class AssistantOverlayState(
     val visible: Boolean = false,
-    val dock: DockEdge = DockEdge.Bottom,
+    val dock: DockEdge = DockEdge.Default,
     val lastSideEdge: DockEdge = DockEdge.Right,
     val dockYFraction: Float = 0.42f,
     val mode: PresentationMode = PresentationMode.Idle,

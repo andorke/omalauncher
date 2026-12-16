@@ -29,7 +29,7 @@ class AssistantPrefsStore(
         }
         readOnly = false
         val json = Versioned.read(text, CURRENT_VERSION) as? JSONObject ?: return AssistantPrefs()
-        val lastDock = DockEdge.fromId(json.optString(KEY_LAST_DOCK, DockEdge.Bottom.id))
+        val lastDock = DockEdge.fromId(json.optString(KEY_LAST_DOCK))
         val rawSide = DockEdge.fromId(json.optString(KEY_LAST_SIDE_EDGE, DockEdge.Right.id))
         val lastSide = if (rawSide == DockEdge.Left) DockEdge.Left else DockEdge.Right
         return AssistantPrefs(

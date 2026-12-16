@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
         }
         handleDebugExec(intent)
         handleSharedWidget(intent)
+        handleHomePrompt(intent)
         lifecycleScope.launch {
             snapshotFlow { runtime.launcherReady }.first { it }
             withResumed { requestHomeRole() }
@@ -159,6 +160,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /** The store page's "open in Omalauncher" button can't keep a widget link's fragment: it passes the data as the `widget` extra. */
+    private fun handleHomePrompt(intent: Intent) {
+        val request = runtime.takeHomePrompt(intent) ?: return
+        state.closeNow()
+        state.editWidgetName = request.widget
+        state.promptRequest = if (request.widget == null) PromptRequest.Type else PromptRequest.Listen
+    }
+
     private fun handleSharedWidget(intent: Intent) {
         if (intent.action != Intent.ACTION_VIEW) return
         val data = intent.data
@@ -246,6 +254,7 @@ class MainActivity : ComponentActivity() {
         state.editing = null
         handleDebugExec(intent)
         handleSharedWidget(intent)
+        handleHomePrompt(intent)
     }
 
     // Lint flags super.dispatchKeyEvent: ComponentActivity marks its override @RestrictTo, but Activity's is public API.

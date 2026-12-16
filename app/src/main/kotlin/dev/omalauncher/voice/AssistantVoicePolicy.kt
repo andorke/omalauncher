@@ -102,6 +102,7 @@ internal object AssistantVoice {
                     return
                 }
                 screenEpoch++
+                AssistantAsr.clear()
                 Speech.releaseForLock()
                 if (options(context).protected) speaker.get()?.stop()
                 if (!WakeListening.running) return
@@ -168,6 +169,7 @@ internal object AssistantVoice {
             .put("owner", next.protected).put("scope", next.scope.name).put("area", next.area.name)
             .put("revision", options(context).revision + 1).put("binding", next.binding)
         Speech.cancelActive()
+        AssistantAsr.clear()
         speaker.get()?.stop()
         val ok = store(context).edit().putString("settings", Versioned.write(1, data)).commit()
         changes++

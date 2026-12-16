@@ -279,7 +279,7 @@ internal object WakeListening {
                 val profile = checkNotNull(Profile.Wake.load(context))
                 detect(
                     context, dir, profile, options, ::alive, unlocked,
-                    record = { consume -> recordVoice(context, reading != null, recorder, consume) },
+                    record = { consume -> recordVoice(context, reading != null, recorder, block = consume) },
                     finishRequested = finishRequested::get,
                     onIncomplete = { incomplete = it },
                     progress = { level, preview ->
@@ -412,10 +412,11 @@ internal object WakeListening {
                     pcm.removeAt(0)
                 }
                 if (!quietChunk && frames.size % 2 == 0 && profile.samples.count { WakeTemplates.matches(it, frames) } >= 2) {
-                    val engine = EdgeNative.decoder(dir) { id, text, final ->
+                    asrTiming("wake-matched")
+                    val engine = AssistantAsr.load(context, dir, unlocked) { id, text, final ->
                         result.accept(id, text, final)
                         if (result.activated && announced.compareAndSet(false, true)) activate()
-                    }
+                    }.get()
                     decoder = engine
                     pcm.forEach(engine::push)
                     pcm.clear()

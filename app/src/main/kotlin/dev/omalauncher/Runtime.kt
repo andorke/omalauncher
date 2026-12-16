@@ -28,6 +28,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import dev.omalauncher.voice.HomeVoiceEntry
+import dev.omalauncher.voice.HomeVoiceRoute
+import dev.omalauncher.voice.homeVoiceRoute
 import dev.omalauncher.linux.AGENTS
 import dev.omalauncher.linux.Agent
 import dev.omalauncher.linux.AgentStore
@@ -995,11 +998,33 @@ class Runtime(
         if (widgets.isApp(name)) InstantActivity.startInstantly(context, OwlAppActivity.intent(context, name))
     }
 
+    internal class HomePrompt(val widget: String?) {
+        val token = java.util.UUID.randomUUID().toString()
+    }
+
+    private var homePrompt: HomePrompt? = null
+
+    internal fun takeHomePrompt(intent: Intent): HomePrompt? {
+        val request = homePrompt ?: return null
+        if (intent.getStringExtra("dev.omalauncher.HOME_PROMPT") != request.token) return null
+        homePrompt = null
+        return request
+    }
+
+    internal fun openHomePrompt(widget: String? = null) {
+        val request = HomePrompt(widget)
+        homePrompt = request
+        val intent = Intent(context, MainActivity::class.java).putExtra("dev.omalauncher.HOME_PROMPT", request.token)
+        InstantActivity.startInstantly(context, intent)
+    }
+
     fun openVoice() {
+        if (homeVoiceRoute(HomeVoiceEntry.Shortcut) == HomeVoiceRoute.Compose) return openHomePrompt()
         InstantActivity.startInstantly(context, Intent(context, VoiceActivity::class.java))
     }
 
     fun editByVoice(spec: WidgetSpec) {
+        if (homeVoiceRoute(HomeVoiceEntry.Widget) == HomeVoiceRoute.Edit) return openHomePrompt(spec.file.name)
         InstantActivity.startInstantly(context, VoiceActivity.edit(context, spec.file.name))
     }
 

@@ -691,7 +691,7 @@ internal fun FolderLayer(
                                                             state.withAgent(runtime, "Edit ${spec.name}") { editWidgetCommand(it, spec) }
                                                         }
                                                     }
-                                                    if (spec != null && runtime.voice.canTalk) {
+                                                    if (spec != null && (!dev.omalauncher.voice.VOICE_MODE_ENABLED || runtime.voice.canTalk)) {
                                                         VoiceEditAction {
                                                             session.selectedKey = null
                                                             runtime.editByVoice(spec)

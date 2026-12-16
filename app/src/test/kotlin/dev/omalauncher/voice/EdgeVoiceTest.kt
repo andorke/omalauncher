@@ -167,6 +167,18 @@ class EdgeVoiceTest {
     }
 
     @Test
+    fun emptyPartialKeepsTheLastWordsUntilTheNextHypothesis() {
+        val turn = EdgeTranscript(true)
+        assertEquals("Гусь", turn.accept(0, "Гусь", true))
+        assertEquals("Гусь Пе", turn.accept(1, "Пе", false))
+        assertNull(turn.accept(1, "   ", false))
+        assertEquals("Гусь Пе", turn.preview)
+        assertEquals("Гусь", turn.committed)
+        assertEquals("Гусь Пётр", turn.accept(1, "Пётр", false))
+        assertEquals("Гусь Пётр.", turn.accept(1, "Пётр.", true))
+    }
+
+    @Test
     fun holdingKeepsSegmentsUntilReleaseAndEraseInvalidatesEarlierResults() {
         val turn = EdgeTranscript(true)
         assertEquals("Раз", turn.accept(1, "Раз", true))

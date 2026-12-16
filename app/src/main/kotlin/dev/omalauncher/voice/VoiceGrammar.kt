@@ -15,7 +15,7 @@ internal class EdgeTranscript(private val collect: Boolean) {
 
     @Synchronized
     fun accept(id: Long, text: String, final: Boolean): String? {
-        if (done || id <= last) return null
+        if (done || id <= last || (!final && text.isBlank())) return null
         val current = listOf(committed, text.trim()).filter { it.isNotBlank() }.joinToString(" ")
         preview = current
         if (final) {

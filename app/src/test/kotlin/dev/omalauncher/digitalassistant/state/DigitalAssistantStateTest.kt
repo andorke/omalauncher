@@ -293,7 +293,7 @@ class DigitalAssistantStateTest {
         val file = File(tmp.root, AssistantPrefsStore.FILE_NAME)
         val store = AssistantPrefsStore(file)
         val defaults = store.load()
-        assertEquals(DockEdge.Bottom, defaults.lastDock)
+        assertEquals(DockEdge.Right, defaults.lastDock)
         assertTrue(defaults.alwaysOn)
         assertFalse(store.readOnly)
 
@@ -318,9 +318,33 @@ class DigitalAssistantStateTest {
         val futureStore = AssistantPrefsStore(file)
         val fallback = futureStore.load()
         assertTrue(futureStore.readOnly)
-        assertEquals(DockEdge.Bottom, fallback.lastDock)
+        assertEquals(DockEdge.Right, fallback.lastDock)
         assertFalse(futureStore.save(fallback.copy(alwaysOn = false)))
         assertEquals(futurePayload, file.readText())
+    }
+
+    @Test
+    fun firstCallStartsOnRightAndLaterCallsRespectAnExplicitDock() {
+        val file = File(tmp.root, AssistantPrefsStore.FILE_NAME)
+        val store = AssistantPrefsStore(file)
+        for (dock in listOf(null, "unknown", "bottom", "left", "right")) {
+            val data = if (dock == null) "{}" else """{"lastDock":"$dock"}"""
+            file.writeText("""{"v":1,"data":$data}""")
+            val expected = when (dock) {
+                "bottom" -> DockEdge.Bottom
+                "left" -> DockEdge.Left
+                else -> DockEdge.Right
+            }
+            for (mic in listOf(true, false)) {
+                val controller = AssistantController(store)
+                assertEquals(expected, controller.state.value.dock)
+                controller.onSystemActivate(micAvailable = mic)
+                assertEquals(expected, controller.state.value.dock)
+                controller.onSessionHidden()
+                controller.onSystemActivate(ActivationTrigger.VoiceWake)
+                assertEquals(expected, controller.state.value.dock)
+            }
+        }
     }
 
     @Test
@@ -347,6 +371,7 @@ class DigitalAssistantStateTest {
     @Test
     fun systemNavigationDismissesBottomEvenWhenAlwaysOnAndDoesNotReopenForHostIme() {
         val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "navigation.json")))
+        controller.onDockChanged(DockEdge.Bottom)
         controller.onSystemActivate(micAvailable = false)
         controller.updateInputText("draft")
         controller.onSystemNavigation()

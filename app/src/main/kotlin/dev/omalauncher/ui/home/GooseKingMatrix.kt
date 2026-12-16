@@ -169,7 +169,6 @@ internal fun GooseKingMatrix(
     snapElapsedProvider: () -> Float = { 0f },
     snapAssemblyPlan: List<ThanosAssemblyPixel> = emptyList(),
     sharedProjection: GooseProjection? = null,
-    chatViewport: (() -> GooseChatViewport?)? = null,
     gazeProvider: (() -> Offset)? = null,
     onPoke: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
@@ -194,9 +193,9 @@ internal fun GooseKingMatrix(
     }
     val latestColors by rememberUpdatedState(colors)
     val inset = if (mini) 2.dp else 3.dp
-    var clayVideoFailed by remember { mutableStateOf(false) }
+    var clayVideoFailed by remember(is3d, snapActive) { mutableStateOf(false) }
     var clayFrameReady by remember { mutableStateOf(false) }
-    var clayRecoveryAttempts by remember { mutableIntStateOf(0) }
+    var clayRecoveryAttempts by remember(is3d, snapActive) { mutableIntStateOf(0) }
     var wasVisible by remember { mutableStateOf(visible) }
     LaunchedEffect(visible, clayVideoFailed) {
         if (shouldRecoverClayVideoOnVisible(wasVisible, visible, clayVideoFailed, clayRecoveryAttempts)) {
@@ -282,8 +281,7 @@ internal fun GooseKingMatrix(
         val waking = awake != source.state
         val asleepBeforeSwitch = waking || lastScene.value.state == GooseState.Off
         val pose = source.copy(state = awake, activity = source.activity.takeUnless { waking }, egg = null, cue = null)
-        val viewport = chatViewport?.invoke()
-        if (wantsVolume && !volume.value && !mini && !clayVideoFailed && viewport != null) {
+        if (wantsVolume && sharedProjection != null) {
             val flat = if (!asleepBeforeSwitch && frame.any { it != GooseKingFrames.OFF }) {
                 frame.copyOf()
             } else {
@@ -500,7 +498,7 @@ internal fun GooseKingMatrix(
                         }
                     },
                     onLongPress = {
-                        if (!projection.clayTo3dActive.value && longPress != null) {
+                        if (longPress != null) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             longPress?.invoke()
                         }

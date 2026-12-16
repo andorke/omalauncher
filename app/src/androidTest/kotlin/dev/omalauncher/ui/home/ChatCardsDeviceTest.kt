@@ -53,6 +53,91 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatCardsDeviceTest {
+    @Test fun bottomVoiceControlsStayCenteredAsWordsArrive() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val activity = inst.startActivitySync(
+            Intent(inst.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val runtime = (inst.targetContext.applicationContext as App).runtime
+        val history = AssistantHistory(null)
+        val automation = inst.uiAutomation
+        val minimum = 48f * activity.resources.displayMetrics.density
+        var words by mutableStateOf("")
+        var compact by mutableStateOf(false)
+        var stops = 0
+        fun find(node: AccessibilityNodeInfo?, label: String): AccessibilityNodeInfo? {
+            if (node == null || node.contentDescription?.toString() == label || node.text?.toString() == label) return node
+            for (i in 0 until node.childCount) find(node.getChild(i), label)?.let { return it }
+            return null
+        }
+        try {
+            inst.runOnMainSync {
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.BottomCenter) {
+                            val density = LocalDensity.current
+                            CompositionLocalProvider(
+                                LocalDensity provides Density(density.density, if (compact) 1.5f else 1f),
+                                LocalReduceMotion provides compact,
+                            ) {
+                                val state = AssistantOverlayState(
+                                    visible = true, dock = DockEdge.Bottom, mode = PresentationMode.Listening,
+                                    content = AssistantContent(liveTranscript = words),
+                                )
+                                BottomBlackSpaceContent(
+                                    history, {}, runtime, {}, { _, _ -> }, state, { 0f }, {}, {}, {},
+                                    {}, {}, {}, {}, { stops++ }, { _, _ -> }, {}, {}, {}, {}, {},
+                                    modifier = if (compact) Modifier.widthIn(max = 320.dp) else Modifier,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            var origin: Rect? = null
+            for (text in listOf("", "Пётр", "Пётр, покажи мне дорогу домой. ".repeat(18))) {
+                inst.runOnMainSync {
+                    words = text
+                    compact = text.length > 100
+                }
+                inst.waitForIdleSync()
+                automation.waitForIdle(300, 5000)
+                if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                val caption = text.trim().ifBlank { activity.getString(dev.omalauncher.R.string.prompt_listening) }
+                val deadline = SystemClock.uptimeMillis() + 5000
+                var root = automation.rootInActiveWindow
+                while (find(root, caption) == null && SystemClock.uptimeMillis() < deadline) {
+                    SystemClock.sleep(60)
+                    if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                    root = automation.rootInActiveWindow
+                }
+                val window = checkNotNull(root)
+                val label = checkNotNull(find(window, caption)) { "Missing caption for ${text.length} characters" }
+                val nodes = listOf(
+                    dev.omalauncher.R.string.voice_type,
+                    dev.omalauncher.R.string.voice_stop,
+                    dev.omalauncher.R.string.voice_send,
+                ).map { checkNotNull(find(window, activity.getString(it))) }
+                val (type, stop, send) = nodes.map { Rect().also(it::getBoundsInScreen) }
+                assertTrue(listOf(type, stop, send).all { it.width() >= minimum - 1 && it.height() >= minimum - 1 })
+                assertTrue(type.right < stop.left && stop.right < send.left)
+                assertTrue(kotlin.math.abs(Rect().also(window::getBoundsInScreen).centerX() - stop.centerX()) <= 1)
+                val captionBounds = Rect().also(label::getBoundsInScreen)
+                assertTrue(kotlin.math.abs(captionBounds.centerX() - stop.centerX()) <= 1)
+                assertTrue("Caption $captionBounds overlaps stop $stop", captionBounds.bottom <= stop.top)
+                assertTrue(kotlin.math.abs(type.centerY() - stop.centerY()) <= 1)
+                assertTrue(kotlin.math.abs(send.centerY() - stop.centerY()) <= 1)
+                assertEquals(text.isNotEmpty(), nodes.last().isEnabled)
+                if (origin != null) assertEquals(origin, stop)
+                origin = stop
+                if (text.isEmpty()) assertTrue(nodes[1].performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            assertEquals(1, stops)
+        } finally {
+            inst.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun questionSurvivesDockChangesAndOnlyOneAnswerIsAccepted() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

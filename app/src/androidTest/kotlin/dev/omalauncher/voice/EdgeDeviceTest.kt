@@ -244,7 +244,7 @@ class EdgeDeviceTest {
                 assertNull(EdgePrefs.asr(context, java.util.Locale.JAPAN))
                 EdgePrefs.set(context, "voice_2", false)
                 assertNull(EdgePrefs.tts(context, locale))
-                one = Speech(context) { locale }
+                one = Speech(context, VoiceSource.Assistant) { locale }
                 two = Speech(context) { locale }
                 assertTrue(one.available)
                 one.start(true) { called.incrementAndGet() }
@@ -493,6 +493,79 @@ class EdgeDeviceTest {
         assertEquals(0 to "", capture(Readout(true).apply { append(phrase); append(reference) }))
     }
 
+    @Test fun repeatedDictationPublishesWordsBeforeStop() {
+        assumeTrue(EdgeNative.available)
+        val dir = load(EdgePack.Asr)
+        val pcm = mutableListOf<Float>()
+        EdgeNative.synth(load(EdgePack.Male)).use { voice ->
+            voice.play("Сделай музыку тише на двадцать процентов.") { pcm.addAll(it.asList()) }
+        }
+        val stream = FloatArray(pcm.size * 2 / 3) { pcm[it * 3 / 2] } + FloatArray(8000)
+        AssistantAsr.clear()
+        repeat(3) { turn ->
+            val start = SystemClock.elapsedRealtime()
+            val done = CountDownLatch(1)
+            var speech = -1L
+            var first = -1L
+            var stop = -1L
+            var result = ""
+            val capture = EdgeCapture(context, dir, collect = true, enhance = false, readout = null, onInterrupt = null,
+                assistant = turn == 0, reuseDecoder = true,
+                compare = false, onLevel = { _, _ -> },
+                onText = { if (first < 0 && it.isNotBlank()) first = SystemClock.elapsedRealtime() },
+                onEnd = { text, _, _ -> result = text; done.countDown() },
+                record = { _, _, accept ->
+                    for (i in 0..stream.size - 512 step 512) {
+                        val block = stream.copyOfRange(i, i + 512)
+                        val due = start + (i + 512) / 16
+                        SystemClock.sleep((due - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                        if (speech < 0 && block.energy() >= .012f) speech = SystemClock.elapsedRealtime()
+                        if (!accept(block)) break
+                    }
+                    stop = SystemClock.elapsedRealtime()
+                })
+            capture.start()
+            assertTrue(done.await(40, TimeUnit.SECONDS))
+            val end = SystemClock.elapsedRealtime()
+            Log.i("EdgeDevice", "turn=$turn speechMs=${speech-start} firstMs=${first-start} delayMs=${first-speech} stopMs=${end-stop}")
+            assertTrue(speech >= start && first in speech until stop)
+            assertTrue(result.trimStart().startsWith("сделай", ignoreCase = true))
+            assertTrue(result.contains("музык", ignoreCase = true))
+            assertTrue(result.contains("процент", ignoreCase = true) || result.contains("%"))
+        }
+    }
+
+    @Test fun cancelledAssistantDoesNotLeakIntoNextDictation() {
+        assumeTrue(EdgeNative.available)
+        val dir = load(EdgePack.Asr)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val events = mutableListOf<String>()
+        AssistantAsr.clear()
+        val cancelled = EdgeCapture(context, dir, collect = true, enhance = false, readout = null, onInterrupt = null,
+            assistant = true, compare = false, onLevel = { _, _ -> }, onText = { events.add("old") },
+            onEnd = { _, _, _ -> events.add("cancelled") },
+            record = { _, _, accept ->
+                accept(FloatArray(512) { .1f })
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            })
+        cancelled.start()
+        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        cancelled.cancel()
+        release.countDown()
+        EdgeCapture(context, dir, collect = true, enhance = false, readout = null, onInterrupt = null,
+            assistant = true, compare = false, onLevel = { _, _ -> }, onText = { if (it.isNotBlank()) events.add("unexpected") },
+            onEnd = { text, error, _ -> events.add(error ?: text); done.countDown() },
+            record = { _, _, accept ->
+                accept(FloatArray(512) { .1f })
+                repeat(140) { accept(FloatArray(512)) }
+            }).start()
+        assertTrue(done.await(40, TimeUnit.SECONDS))
+        assertEquals(listOf(""), events)
+    }
+
     @Test fun manualDictationCollectsBothSidesOfALongPause() {
         assumeTrue(EdgeNative.available)
         val dir = load(EdgePack.Asr)
@@ -508,7 +581,7 @@ class EdgeDeviceTest {
         var result = ""
         var blocks = 0
         EdgeCapture(context, dir, collect = true, enhance = false, readout = null, onInterrupt = null,
-            compare = false, onLevel = { _, _ -> }, onText = { previews.add(it) },
+            assistant = true, compare = false, onLevel = { _, _ -> }, onText = { previews.add(it) },
             onEnd = { text, _, _ -> result = text; completed.countDown() },
             record = { _, _, accept ->
                 for (i in 0..stream.size - 512 step 512) {
@@ -552,6 +625,100 @@ class EdgeDeviceTest {
             first.discardAttachments()
             second.discardAttachments()
             image.recycle()
+        }
+    }
+
+    @Test fun homeDictationKeepsTheDraftUntilExplicitSend() {
+        assumeTrue(EdgeNative.available)
+        load(EdgePack.Asr)
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val prefs = context.getSharedPreferences("edge-voice", android.content.Context.MODE_PRIVATE)
+        val saved = prefs.getString("settings", null)
+        val savedStyle = LauncherStyle.style
+        val activity = inst.startActivitySync(android.content.Intent(context, dev.omalauncher.MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) as dev.omalauncher.MainActivity
+        val runtime = (context.applicationContext as dev.omalauncher.App).runtime
+        val state = LauncherState().apply { agentDeckActive = true }
+        val tab = runtime.agentHub.activeTab
+        val before = tab?.draft
+        val automation = inst.uiAutomation
+        fun find(node: AccessibilityNodeInfo?, label: String): AccessibilityNodeInfo? {
+            if (node == null || node.contentDescription?.toString() == label) return node
+            for (i in 0 until node.childCount) find(node.getChild(i), label)?.let { return it }
+            return null
+        }
+        fun button(id: Int): AccessibilityNodeInfo {
+            val label = activity.getString(id)
+            val deadline = SystemClock.uptimeMillis() + 5000
+            do {
+                inst.waitForIdleSync()
+                if (android.os.Build.VERSION.SDK_INT >= 33) automation.clearCache()
+                find(automation.rootInActiveWindow, label)?.let { return it }
+                SystemClock.sleep(60)
+            } while (SystemClock.uptimeMillis() < deadline)
+            error("Missing control $label")
+        }
+        try {
+            inst.runOnMainSync {
+                EdgePrefs.set(context, "asr", true)
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            PromptBar(runtime, state)
+                        }
+                    }
+                }
+            }
+            for (appearance in Appearance.entries) {
+                for (draft in listOf("", "первое слово")) {
+                    inst.runOnMainSync {
+                        LauncherStyle.style = savedStyle.with(Style.APPEARANCE, appearance.id)
+                        if (tab == null) state.query = draft else tab.draft = draft
+                    }
+                    if (draft.isNotEmpty()) button(dev.omalauncher.R.string.deck_clear_text)
+                    inst.waitForIdleSync()
+                    val micLabel = activity.getString(dev.omalauncher.R.string.edge_wake_start)
+                    if (draft.isEmpty()) {
+                        val mic = button(dev.omalauncher.R.string.edge_wake_start)
+                        assertTrue(mic.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    } else {
+                        assertNull(find(automation.rootInActiveWindow, micLabel))
+                        inst.runOnMainSync { state.promptRequest = dev.omalauncher.ui.home.PromptRequest.Listen }
+                    }
+                    val stop = button(dev.omalauncher.R.string.voice_stop)
+                    val send = button(dev.omalauncher.R.string.voice_send)
+                    val left = Rect().also(stop::getBoundsInScreen)
+                    val right = Rect().also(send::getBoundsInScreen)
+                    assertTrue("Stop must stay on the left", left.width() > 0 && left.right < right.left)
+                    assertTrue(stop.isEnabled && stop.isClickable)
+                    assertFalse("Silence cannot send an existing draft", send.isEnabled)
+                    SystemClock.sleep(650)
+                    assertTrue(Speech.busy())
+                    assertEquals(draft, tab?.draft ?: state.query)
+                    val start = SystemClock.uptimeMillis()
+                    assertTrue(stop.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    if (draft.isEmpty()) {
+                        val mic = button(dev.omalauncher.R.string.edge_wake_start)
+                        assertTrue(Rect().also(mic::getBoundsInScreen).centerX() > left.right)
+                    } else {
+                        button(dev.omalauncher.R.string.deck_clear_text)
+                        assertNull(find(automation.rootInActiveWindow, micLabel))
+                    }
+                    Log.i("EdgeDevice", "home=$appearance filled=${draft.isNotEmpty()} stopToEditorMs=${SystemClock.uptimeMillis() - start}")
+                    val until = SystemClock.uptimeMillis() + 3000
+                    while (Speech.busy() && SystemClock.uptimeMillis() < until) SystemClock.sleep(40)
+                    assertFalse(Speech.busy())
+                    assertEquals(draft, tab?.draft ?: state.query)
+                }
+            }
+        } finally {
+            inst.runOnMainSync {
+                Speech.cancelActive()
+                LauncherStyle.style = savedStyle
+                if (tab != null && before != null) tab.draft = before
+                prefs.edit().putString("settings", saved).apply()
+                activity.finish()
+            }
         }
     }
 

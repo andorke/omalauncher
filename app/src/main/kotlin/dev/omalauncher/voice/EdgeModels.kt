@@ -114,6 +114,7 @@ internal enum class EdgePack(val key: String) {
             }
             backup.deleteRecursively()
             root.listFiles()?.filter { it.isDirectory && it != active }?.forEach { it.deleteRecursively() }
+            if (this == Asr) AssistantAsr.clear()
             revision++
         } finally {
             stage.deleteRecursively()
@@ -123,6 +124,7 @@ internal enum class EdgePack(val key: String) {
     @Synchronized
     fun delete(context: Context) {
         check(root(context).deleteRecursively())
+        if (this == Asr) AssistantAsr.clear()
         revision++
     }
 
@@ -158,6 +160,7 @@ internal object EdgePrefs {
         if (on && key == "voice_2") next.put("voice_3", false)
         if (on && key == "voice_3") next.put("voice_2", false)
         store(context).edit { putString("settings", Versioned.write(1, next)) }
+        if (key == "asr") AssistantAsr.clear()
         revision++
     }
 

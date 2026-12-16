@@ -548,6 +548,7 @@ internal class AssistantAgentBridge(
             dispatch(combined, local && draft.isBlank(), snapshot)
         } else {
             if (tab != null) tab.assistantDraft = combined else controller.updateInputText(combined)
+            dev.omalauncher.voice.asrTiming("draft")
             controller.setMode(PresentationMode.Dialog)
             controller.requestTextInput(action == DictationEnd.Edit)
         }

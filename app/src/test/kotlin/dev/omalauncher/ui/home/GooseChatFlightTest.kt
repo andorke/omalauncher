@@ -1,9 +1,6 @@
 package dev.omalauncher.ui.home
 
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,11 +15,15 @@ class GooseChatFlightTest {
         assertEquals(GooseModeRoute.Morph, gooseModeRoute(true, false, false, false, false))
     }
 
-    @Test fun chatViewportComputesScaleOnlyWhenDeckHasRoom() {
-        val stage = gooseChatViewport(Rect(148f, 9f, 252f, 113f), Size(400f, 670f))
-        assertNotNull(stage)
-        assertTrue(checkNotNull(stage).scale in 1f..2.85f)
-        assertNull(gooseChatViewport(Rect(0f, 0f, 100f, 100f), Size(180f, 180f)))
+    @Test fun bothStagesStayBelowTheTileWithKeyboardAndDuringResize() {
+        for (height in listOf(1f, 230f, 300f, 426f, 620f, 2000f)) {
+            for (ratio in listOf(.45f, .48f)) {
+                val stage = computeGooseClayStageRect(1080f, height, ratio, 235f)
+                assertTrue(stage.top >= minOf(235f, height - 1f) - .01f)
+                assertTrue(stage.bottom <= height + .01f && stage.width > 0f)
+                assertEquals(540f, stage.center.x, .01f)
+            }
+        }
     }
 
     @Test fun onlyWorking2dPosesNeedAnUnboundedClock() {

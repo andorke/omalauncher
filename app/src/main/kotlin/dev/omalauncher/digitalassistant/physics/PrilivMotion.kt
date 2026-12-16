@@ -6,6 +6,8 @@ internal object PrilivMotion {
         return x * x * (3f - 2f * x)
     }
 
+    const val BOTTOM_RAIL_DP = 94f
+
     data class BottomPose(val headX: Float, val lift: Float, val cell: Float, val rootX: Float)
 
     data class KeyboardFrame(val offsetPx: Int, val progress: Float) {
@@ -58,16 +60,16 @@ internal object PrilivMotion {
         return maxOf(opening, contentDp + BOTTOM_CLEARANCE_DP).coerceAtMost(limit)
     }
 
-    fun bottomPose(bodyDp: Float, actionsBottomDp: Float, keyboard: KeyboardFrame): BottomPose {
+    fun bottomPose(widthDp: Float, bodyDp: Float, actionsBottomDp: Float, keyboard: KeyboardFrame): BottomPose {
         val room = minOf(bodyDp - 23f, actionsBottomDp).coerceAtLeast(0f)
         val fullness = smooth((room - 75f) / 126f)
         val cell = keyboard.blend(3.65f + 1.15f * fullness, 2.85f)
         val lift = (room - 7.8f * cell - 11f).coerceAtLeast(0f)
         return BottomPose(
-            keyboard.blend(41f - 3f * fullness, 40f),
+            widthDp - keyboard.blend(41f - 3f * fullness, 40f),
             lift,
             cell,
-            keyboard.blend(30f + 7f * fullness, 24f),
+            widthDp - keyboard.blend(30f + 7f * fullness, 24f),
         )
     }
 

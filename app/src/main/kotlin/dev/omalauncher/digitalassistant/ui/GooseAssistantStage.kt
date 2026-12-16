@@ -6,13 +6,8 @@ import android.view.DisplayCutout
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -66,10 +61,8 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -129,7 +122,7 @@ private class GooseStagePhysics {
     var sRoot = 0f
     val glide = PerimeterGlide()
     var anchorWall = PerimeterWall.Bottom
-    var facing = 1f
+    var facing = -1f
     var worldRotRad = 0f
     var impactWave = 0f
     var morphWave = 0.65f
@@ -196,7 +189,6 @@ private const val WAKE_BURST_SEC = 1.25f
 private const val DONE_BURST_SEC = 2.2f
 private const val POKE_BURST_SEC = 0.95f
 private const val SIDE_SLEEP_PARK_SEC = 5.0f
-private const val VOICE_ACTION_CLEARANCE_DP = 62f
 
 private fun DisplayCutout.topCamera(width: Float, density: Float, reduceMotion: Boolean): CameraCatch? {
     val bounds = RectF(boundingRectTop)
@@ -497,19 +489,12 @@ internal fun GooseAssistantStage(
             cutout?.topCamera(widthPx, d, reduceMotion)
         }
         val latestCamera by rememberUpdatedState(camera)
-        val layoutDirection = LocalLayoutDirection.current
-        val headClearanceDp by animateFloatAsState(
-            targetValue = if (state.mode == PresentationMode.Listening) VOICE_ACTION_CLEARANCE_DP else 32f,
-            animationSpec = tween(if (reduceMotion) 0 else 200),
-            label = "bottomHeadClearance",
-        )
-
         fun bottomHeight(nav: Float, content: Int = 0) =
             nav + PrilivMotion.bottomBodyDp(heightPx / d, nav / d, content / d) * d
 
         fun bottomPose(barHeight: Float, nav: Float): PrilivMotion.BottomPose {
             val body = (barHeight - nav) / d
-            return PrilivMotion.bottomPose(body, body - headClearanceDp, keyboard)
+            return PrilivMotion.bottomPose(widthPx / d, body, body - 32f, keyboard)
         }
 
         val keyboardMoving by remember(ime, imeTarget, density) {
@@ -844,9 +829,9 @@ internal fun GooseAssistantStage(
                                 else -> phys.botBarSp.value
                             }
                             val pose = bottomPose(barRef, curNavBottom)
-                            phys.tx = pose.headX * d + liveBobX
+                            phys.tx = pose.headX * d - liveBobX
                             phys.ty = heightPx - curNavBottom - pose.lift * d + liveBobY
-                            phys.facing = 1f
+                            phys.facing = -1f
                         }
                         DockEdge.Right -> {
                             val reach = if (cur.mode == PresentationMode.Stealth) 8f else lerp(GooseLiquidGeometry.sideReach(phys.sleepMorph), CoilLayout.railWidth * .5f - 3f, motion.coils)
@@ -1274,7 +1259,7 @@ internal fun GooseAssistantStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(widthPx, heightPx, layoutDirection) {
+                .pointerInput(widthPx, heightPx) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!phys.flyingToDock && latestRail && down.position.y >= phys.hy - pocketHeight * .5f + CoilLayout.head * d) return@awaitEachGesture
@@ -1282,9 +1267,7 @@ internal fun GooseAssistantStage(
                         val curNav = if (imeBottomPx > 0 && cur.isSideDocked) 0f else latestNavBottom
                         val curTop = latestStatusTop
                         val inPetrZone = when (cur.dock) {
-                            DockEdge.Bottom -> if (layoutDirection == LayoutDirection.Rtl) {
-                                down.position.x >= widthPx - 94f * d
-                            } else down.position.x <= 94f * d
+                            DockEdge.Bottom -> down.position.x >= widthPx - PrilivMotion.BOTTOM_RAIL_DP * d
                             DockEdge.Right -> down.position.x >= widthPx - 70f * d
                             DockEdge.Left -> down.position.x <= 70f * d
                         }
@@ -1505,7 +1488,7 @@ internal fun GooseAssistantStage(
                 morphPath.reset()
                 if (!latestReduceMotion && (phys.smoothInten > 0.01f || phys.ripple.active)) {
                     val corners = cornerRadiiProvider()
-                    val focusU = if (cur.dock == DockEdge.Bottom && !neckInFlight) 0.72f else phys.sRoot / perimLen
+                    val focusU = phys.sRoot / perimLen
                     val morphOps = GooseLiquidGeometry.buildLocalLiquidAnchorPerimeter(
                         width = widthPx,
                         height = heightPx,
@@ -1588,7 +1571,7 @@ internal fun GooseAssistantStage(
                     val headY = heightPx - latestNavBottom - pose.lift * d
                     val cell = pose.cell * d * dismissScale
                     val root = PerimeterSample(
-                        x = (pose.rootX - keyboard.blend(16f, 4f) * speechClearance) * d,
+                        x = (pose.rootX + keyboard.blend(16f, 4f) * speechClearance) * d,
                         y = heightPx + 5f * d,
                         nx = 0f,
                         ny = -1f,
@@ -1598,10 +1581,10 @@ internal fun GooseAssistantStage(
                     )
                     drawLedWhiteNeckPetr(
                         root = root,
-                        headX = phys.hx + shakeX + nod * 4f - keyboard.progress * 10f * d * speechClearance,
+                        headX = phys.hx + shakeX - nod * 4f + keyboard.progress * 10f * d * speechClearance,
                         headY = headY + ((phys.hy - phys.ty) * 0.35f).coerceIn(-3f * d, 12f * d) - nod * 5.5f,
                         cell = cell,
-                        dir = 1f,
+                        dir = -1f,
                         timeSec = t,
                         emotion = emotion,
                         expression = phys.face,
@@ -1613,7 +1596,7 @@ internal fun GooseAssistantStage(
                         wave = if (voiceOwner != null && !viewerVisible) phys.beakWave else null,
                         crownYOffsetPx = phys.crownYSp.value * 0.22f,
                         crownRotRad = phys.crownRotSp.value,
-                        gazeX = 1.45f * look,
+                        gazeX = -1.45f * look,
                         gazeY = -0.84f * look,
                         midLagX = phys.midLagX.value * 0.5f - shakeX * 0.55f + neck * 3f,
                         midLagY = phys.midLagY.value * 0.45f - neck * 2f,
@@ -1891,12 +1874,12 @@ internal fun GooseAssistantStage(
                     val navBottomDp = (navBarBottomPx / d).dp
                     Box(
                         modifier = Modifier
-                            .align(AbsoluteAlignment.BottomLeft)
+                            .align(AbsoluteAlignment.BottomRight)
                             .offset {
                                 val pose = bottomPose(barHeight, latestNavBottom)
                                 IntOffset(0, -(latestNavBottom + (pose.lift + pose.cell * 8.6f + 4f) * d).roundToInt())
                             }
-                            .width(94.dp)
+                            .width(PrilivMotion.BOTTOM_RAIL_DP.dp)
                             .padding(horizontal = 5.dp)
                             .graphicsLayer { alpha = if (voicePanel) 0f else contentReveal * bodyReveal.value },
                         contentAlignment = Alignment.Center,
@@ -1905,37 +1888,15 @@ internal fun GooseAssistantStage(
                     }
                     val maxOverlayContentDp = PrilivMotion.bottomContentLimitDp(heightPx / d, navBarBottomPx / d).dp
 
-                    val actionMillis = if (reduceMotion) 0 else 160
                     if (!voicePanel) {
                         val actionSlot = Modifier
-                            .align(AbsoluteAlignment.BottomLeft)
-                            .absolutePadding(left = 46.dp, bottom = navBottomDp + 11.dp)
+                            .align(AbsoluteAlignment.BottomRight)
+                            .absolutePadding(right = PrilivMotion.BOTTOM_RAIL_DP.dp - 48.dp, bottom = navBottomDp + 11.dp)
                             .graphicsLayer { alpha = contentReveal }
                         AssistantBlackSpaceTheme {
                             SpeechActionSlot(readingAloud, stopReading, actionSlot)
                         }
                     }
-                    AnimatedVisibility(
-                        visible = voicePanel,
-                        enter = fadeIn(tween(actionMillis)) + scaleIn(tween(actionMillis), initialScale = 0.75f),
-                        exit = fadeOut(tween(actionMillis)) + scaleOut(tween(actionMillis), targetScale = 0.75f),
-                        modifier = Modifier
-                            .align(AbsoluteAlignment.BottomLeft)
-                            .absolutePadding(left = 4.dp, bottom = navBottomDp)
-                            .offset {
-                                val lift = barHeight - latestNavBottom - VOICE_ACTION_CLEARANCE_DP * d
-                                IntOffset(0, -lift.coerceAtLeast(0f).roundToInt())
-                            }
-                            .graphicsLayer {
-                                val bodyDp = (barHeight - latestNavBottom) / d
-                                alpha = contentReveal * ((bodyDp - 108f) / 42f).coerceIn(0f, 1f)
-                            },
-                    ) {
-                        AssistantBlackSpaceTheme {
-                            ListeningActions(onType = onEditListening, onStop = onSaveListening)
-                        }
-                    }
-
                     Box(
                         modifier = Modifier
                             .align(AbsoluteAlignment.BottomLeft)
@@ -1944,8 +1905,8 @@ internal fun GooseAssistantStage(
                                 translationY = (1f - alpha) * 12f * d
                             }
                             .absolutePadding(
-                                left = 94.dp,
-                                right = 12.dp,
+                                left = if (voicePanel) 0.dp else 12.dp,
+                                right = if (voicePanel) 0.dp else PrilivMotion.BOTTOM_RAIL_DP.dp,
                                 bottom = navBottomDp + 10.dp,
                             )
                             .heightIn(max = maxOverlayContentDp)

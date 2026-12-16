@@ -38,6 +38,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -46,6 +47,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -75,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -103,6 +106,7 @@ import dev.omalauncher.ui.home.ReplyMarkdown
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.R
 import dev.omalauncher.digitalassistant.state.AssistantFailure
+import dev.omalauncher.digitalassistant.physics.PrilivMotion
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.AssistantToolStepSummary
 import dev.omalauncher.digitalassistant.state.DockEdge
@@ -269,7 +273,7 @@ internal fun SidePocketContent(
                 horizontalAlignment = align,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                VoiceInputPanel(state, onEditVoice, onFinishListening, lane = voiceLane)
+                VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, lane = voiceLane)
                 ListeningActions(onType = onEditVoice, onStop = onStop)
             }
             return@AssistantBlackSpaceTheme
@@ -331,6 +335,7 @@ private fun VoiceInputPanel(
     state: AssistantOverlayState,
     onType: () -> Unit,
     onFinish: () -> Unit,
+    onStop: () -> Unit,
     modifier: Modifier = Modifier,
     lane: Modifier,
 ) {
@@ -343,6 +348,21 @@ private fun VoiceInputPanel(
             append(transcript.take(boundary))
             withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(transcript.drop(boundary)) }
         }
+    }
+    if (!state.isSideDocked) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            VoiceTranscript(
+                state, spoken, onType,
+                Modifier.weight(1f, fill = false).fillMaxWidth(),
+                Modifier.absolutePadding(left = 12.dp, right = PrilivMotion.BOTTOM_RAIL_DP.dp).then(lane),
+            )
+            ListeningActions(onType, onStop, onFinish = onFinish, canSend = spoken.any(Char::isLetterOrDigit))
+        }
+        return
     }
     val direction = LocalLayoutDirection.current
     val facing = if (state.dock == DockEdge.Right) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -370,12 +390,18 @@ private fun VoiceTranscript(
     modifier: Modifier,
     lane: Modifier,
 ) {
+    val edit = Modifier.clickable(onClickLabel = stringResource(R.string.voice_type), role = Role.Button, onClick = onType)
     Column(
-        modifier = modifier.clickable(onClickLabel = stringResource(R.string.voice_type), role = Role.Button, onClick = onType),
+        modifier = if (state.isSideDocked) modifier.then(edit) else modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Spacer(Modifier.fillMaxWidth().height(54.dp).then(lane))
+        val waveSpace = if (state.isSideDocked) Modifier else Modifier.layout { measurable, constraints ->
+            val room = (constraints.maxHeight - 48.dp.roundToPx()).coerceAtLeast(constraints.minHeight)
+            val body = measurable.measure(constraints.copy(maxHeight = room))
+            layout(body.width, body.height) { body.place(0, 0) }
+        }
+        Spacer(Modifier.fillMaxWidth().then(waveSpace).height(54.dp).then(lane))
         val scroll = rememberScrollState()
         val reduced = LocalReduceMotion.current
         var follow by remember { mutableStateOf(true) }
@@ -388,8 +414,21 @@ private fun VoiceTranscript(
                 if (reduced) scroll.scrollTo(scroll.maxValue) else scroll.animateScrollTo(scroll.maxValue, tween(125))
             }
         }
+        val firstFrame = if (dev.omalauncher.BuildConfig.DEBUG && spoken.isNotEmpty()) remember {
+            var drawn = false
+            Modifier.drawWithContent {
+                drawContent()
+                if (!drawn) {
+                    drawn = true
+                    dev.omalauncher.voice.asrTiming("draw")
+                }
+            }
+        } else Modifier
+        val line = if (state.isSideDocked) Modifier else Modifier
+            .fillMaxWidth().padding(horizontal = 76.dp).then(edit)
+            .heightIn(min = 48.dp).wrapContentHeight()
         BasicText(
-            modifier = Modifier.heightIn(max = 108.dp)
+            modifier = line.then(firstFrame).heightIn(max = 108.dp)
                 .animateContentSize(tween(if (reduced) 0 else 145)).verticalScroll(scroll),
             text = if (spoken.isEmpty()) AnnotatedString(stringResource(R.string.prompt_listening)) else spoken,
             style = MaterialTheme.typography.bodyLarge.copy(
@@ -403,14 +442,20 @@ private fun VoiceTranscript(
 }
 
 @Composable
-internal fun ListeningActions(
+private fun ListeningActions(
     onType: () -> Unit,
     onStop: () -> Unit,
-    modifier: Modifier = Modifier,
+    onFinish: (() -> Unit)? = null,
+    canSend: Boolean = false,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    Row(modifier) {
-        GooseButton(stringResource(R.string.voice_type), onType) {
+    val bottom = onFinish != null
+    val sideButton = if (bottom) Modifier.size(50.dp) else Modifier
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (bottom) 8.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GooseButton(stringResource(R.string.voice_type), onType, modifier = sideButton) {
             Canvas(Modifier.size(20.dp)) {
                 val u = size.width / 20f
                 drawRoundRect(Color.White, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
@@ -422,15 +467,25 @@ internal fun ListeningActions(
         }
         val stop by rememberUpdatedState(onStop)
         GooseButton(
-            stringResource(R.string.voice_stop), onStop, accent,
-            Modifier.size(48.dp).pointerInput(Unit) {
+            stringResource(R.string.voice_stop), onStop, if (bottom) AssistantErrColor.copy(alpha = .21f) else accent,
+            Modifier.size(if (bottom) 56.dp else 48.dp).pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     down.consume()
                     stop()
                 }
             },
-        ) { StopGlyph(Color.Black) }
+        ) { StopGlyph(if (bottom) Color(0xFFFF928B) else Color.Black) }
+        if (onFinish != null) {
+            val fill by animateColorAsState(
+                if (canSend) accent else AssistantHeaderPillFill,
+                tween(if (LocalReduceMotion.current) 0 else 160),
+                label = "voiceSendReady",
+            )
+            GooseButton(stringResource(R.string.voice_send), onFinish, fill, sideButton, enabled = canSend) {
+                SendUpGlyph(if (canSend) Color.Black else AssistantSecondaryColor)
+            }
+        }
     }
 }
 
@@ -440,6 +495,7 @@ internal fun GooseButton(
     action: () -> Unit,
     fill: Color = AssistantHeaderPillFill,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     icon: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -452,7 +508,7 @@ internal fun GooseButton(
     Box(
         modifier = modifier.size(44.dp)
             .semantics { contentDescription = label }
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = action)
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null, role = Role.Button, onClick = action)
             .padding(5.dp)
             .graphicsLayer {
                 scaleX = scale
@@ -508,12 +564,7 @@ internal fun BottomBlackSpaceContent(
 ) {
     AssistantBlackSpaceTheme {
         if (state.mode == PresentationMode.Listening) {
-            val voice = modifier.fillMaxWidth().padding(horizontal = 8.dp).layout { measurable, constraints ->
-                val body = measurable.measure(constraints)
-                val height = minOf(constraints.maxHeight, body.height + 88.dp.roundToPx())
-                layout(body.width, height) { body.placeRelative(0, (height - body.height) / 2) }
-            }
-            VoiceInputPanel(state, onEditVoice, onFinishListening, voice, voiceLane)
+            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier, voiceLane)
             return@AssistantBlackSpaceTheme
         }
         val tab = history.tab

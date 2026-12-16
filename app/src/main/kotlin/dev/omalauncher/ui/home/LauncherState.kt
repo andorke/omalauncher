@@ -117,6 +117,8 @@ class LauncherState {
 
     var agentDeckActive by mutableStateOf(false)
 
+    internal var editWidgetName by mutableStateOf<String?>(null)
+
     var promptRequest by mutableStateOf<PromptRequest?>(null)
 
     var requestedPage by mutableStateOf<Int?>(null)

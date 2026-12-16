@@ -152,7 +152,11 @@ fun LauncherRoot(
             androidx.compose.runtime.LaunchedEffect(runtime.speaker.speaking) {
                 if (runtime.speaker.speaking) speech?.stop()
             }
-            CompositionLocalProvider(LocalDeckSpeech provides speech) { DesktopScreen(runtime, state) }
+            val motion = remember { PromptMotion() }
+            CompositionLocalProvider(LocalDeckSpeech provides speech, LocalPromptMotion provides motion) {
+                DesktopScreen(runtime, state)
+                PromptFlightOverlay(motion)
+            }
         } else {
             SetupScreen(runtime)
         }

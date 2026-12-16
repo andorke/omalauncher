@@ -49,8 +49,8 @@ import dev.omalauncher.voice.WakeListening
 import dev.omalauncher.voice.voiceUnlocked
 
 internal class OmalauncherVoiceInteractionSession(
-    context: Context,
-) : VoiceInteractionSession(context) {
+    private val service: OmalauncherVoiceInteractionSessionService,
+) : VoiceInteractionSession(service) {
     private val runtime get() = (context.applicationContext as App).runtime
     private val controller get() = runtime.digitalAssistant
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -94,7 +94,7 @@ internal class OmalauncherVoiceInteractionSession(
         )
         screenOffRegistered = true
         bridge = AssistantAgentBridge(
-            context = context,
+            context = service,
             runtime = runtime,
             controller = controller,
             screenContext = screenContext,
@@ -107,7 +107,7 @@ internal class OmalauncherVoiceInteractionSession(
         val decor = hostWindow()?.decorView
         val host = composeHost ?: VisComposeHost(hostContext).also { composeHost = it }
         val activeBridge = bridge ?: AssistantAgentBridge(
-            context = context,
+            context = service,
             runtime = runtime,
             controller = controller,
             screenContext = screenContext,
@@ -196,7 +196,11 @@ internal class OmalauncherVoiceInteractionSession(
         if (args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true) return
         val isRecapture = args?.getBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, false) == true
         if (!isRecapture && windowShown && controller.state.value.preserveInteraction) return
-        if (!isRecapture && bridge?.isListening != true && args?.containsKey(WakeListening.EXTRA) != true) bridge?.revoke()
+        if (!isRecapture && bridge?.isListening != true && args?.containsKey(WakeListening.EXTRA) != true) {
+            dev.omalauncher.voice.asrTiming("show")
+            bridge?.revoke()
+            dev.omalauncher.voice.AssistantAsr.prepare(context)
+        }
         if (!context.voiceUnlocked() || bridge?.locked == true) {
             screenContext.clear()
             return

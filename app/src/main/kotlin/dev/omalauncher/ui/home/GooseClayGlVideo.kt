@@ -53,21 +53,25 @@ uniform float uAlpha0;
 uniform float uAlpha1;
 uniform float uInset;
 varying vec2 vUv;
-vec4 sampleStacked(samplerExternalOES tex, mat4 mtx, vec2 uv) {
-    float cy = clamp(uv.y, uInset, 1.0 - uInset);
-    vec2 uvRgb = (mtx * vec4(uv.x, 0.5 + cy * 0.5, 0.0, 1.0)).xy;
-    vec2 uvA = (mtx * vec4(uv.x, cy * 0.5, 0.0, 1.0)).xy;
-    vec3 rgb = texture2D(tex, uvRgb).rgb;
-    float a = smoothstep(0.035, 0.965, texture2D(tex, uvA).r);
+vec4 stackedUv(mat4 mtx) {
+    float cy = clamp(vUv.y, uInset, 1.0 - uInset);
+    vec2 rgb = (mtx * vec4(vUv.x, 0.5 + cy * 0.5, 0.0, 1.0)).xy;
+    vec2 mask = (mtx * vec4(vUv.x, cy * 0.5, 0.0, 1.0)).xy;
+    return vec4(rgb, mask);
+}
+vec4 premultiply(vec3 rgb, float mask) {
+    float a = smoothstep(0.035, 0.965, mask);
     return vec4(rgb * a, a);
 }
 void main() {
     vec4 c = vec4(0.0);
     if (uAlpha0 > 0.004) {
-        c += sampleStacked(uTex0, uMat0, vUv) * uAlpha0;
+        vec4 uv = stackedUv(uMat0);
+        c += premultiply(texture2D(uTex0, uv.xy).rgb, texture2D(uTex0, uv.zw).r) * uAlpha0;
     }
     if (uAlpha1 > 0.004) {
-        c += sampleStacked(uTex1, uMat1, vUv) * uAlpha1;
+        vec4 uv = stackedUv(uMat1);
+        c += premultiply(texture2D(uTex1, uv.xy).rgb, texture2D(uTex1, uv.zw).r) * uAlpha1;
     }
     gl_FragColor = clamp(c, 0.0, 1.0);
 }
@@ -106,6 +110,15 @@ private class ClayGlPipeline(
         quadBuf = ByteBuffer.allocateDirect(verts.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
         quadBuf.put(verts).position(0)
 
+        try {
+            initialize(surface)
+        } catch (failure: Throwable) {
+            release()
+            throw failure
+        }
+    }
+
+    private fun initialize(surface: SurfaceTexture) {
         eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         val version = IntArray(2)
         check(eglDisplay != EGL14.EGL_NO_DISPLAY && EGL14.eglInitialize(eglDisplay, version, 0, version, 1))
@@ -215,7 +228,7 @@ private class ClayGlPipeline(
             GLES20.glDeleteProgram(program)
             program = 0
         }
-        GLES20.glDeleteTextures(2, texIds, 0)
+        if (texIds[0] != 0) GLES20.glDeleteTextures(2, texIds, 0)
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface)
@@ -239,7 +252,7 @@ private class ClayGlPipeline(
         GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, ok, 0)
         GLES20.glDeleteShader(v)
         GLES20.glDeleteShader(f)
-        check(ok[0] != 0)
+        check(ok[0] != 0) { GLES20.glGetProgramInfoLog(p) }
         return p
     }
 
@@ -249,7 +262,7 @@ private class ClayGlPipeline(
         GLES20.glCompileShader(s)
         val ok = IntArray(1)
         GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, ok, 0)
-        check(ok[0] != 0)
+        check(ok[0] != 0) { GLES20.glGetShaderInfoLog(s) }
         return s
     }
 }
@@ -332,7 +345,7 @@ private class ClayTileVideoController(
     private var crossfadeDurationMs = 300L
     private var eglRecoveredOnce = false
     private var reportedFrameReady = false
-    private var released = false
+    @Volatile private var released = false
     private var tickScheduled = false
 
     private var desiredTarget = GooseClayClipId.S00_IDLE
@@ -371,7 +384,7 @@ private class ClayTileVideoController(
     private fun notifyFrameReady(ready: Boolean) {
         if (reportedFrameReady == ready) return
         reportedFrameReady = ready
-        mainHandler.post { onFrameReadyMain(ready) }
+        mainHandler.post { if (!released) onFrameReadyMain(ready) }
     }
 
     private fun failVideo() {
@@ -384,7 +397,7 @@ private class ClayTileVideoController(
         crossfadeStartMs = 0L
         crossfadeWaitStartMs = 0L
         notifyFrameReady(false)
-        mainHandler.post(onFailedMain)
+        mainHandler.post { if (!released) onFailedMain() }
     }
 
     fun updateParams(
@@ -483,8 +496,8 @@ private class ClayTileVideoController(
     }
 
     fun release() {
+        released = true
         glHandler.post {
-            released = true
             glHandler.removeCallbacks(tickRunnable)
             tickScheduled = false
             releaseSlotAsync(0)
@@ -519,7 +532,8 @@ private class ClayTileVideoController(
                 }, glHandler)
             }
             true
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            android.util.Log.w("GooseClay", "Tile EGL", error)
             releasePipelineAsync()
             false
         }
@@ -843,7 +857,8 @@ private class ClayTileVideoController(
                 } else {
                     deliverPrepared()
                 }
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                android.util.Log.w("GooseClay", "Tile media", error)
                 mp?.let(::disposeMediaPlayer)
                 glHandler.post {
                     if (!released && slots[slotIdx].generation == gen) {
@@ -1220,7 +1235,7 @@ private class ClayStageVideoController(
     private val slot = ClayDeckSlot()
     private var prepared = false
     private var prewarmingFirstFrame = false
-    private var released = false
+    @Volatile private var released = false
     private var tickScheduled = false
 
     private var desiredPlaying = false
@@ -1251,8 +1266,8 @@ private class ClayStageVideoController(
     }
 
     fun release() {
+        released = true
         glHandler.post {
-            released = true
             glHandler.removeCallbacks(tickRunnable)
             tickScheduled = false
             slot.releasePlayer()
@@ -1297,8 +1312,9 @@ private class ClayStageVideoController(
                 }, glHandler)
                 preparePlayer()
                 scheduleTick(0L)
-            } catch (_: Throwable) {
-                mainHandler.post(onFailedMain)
+            } catch (error: Throwable) {
+                android.util.Log.w("GooseClay", "Stage EGL", error)
+                mainHandler.post { if (!released) onFailedMain() }
             }
         }
     }
@@ -1355,7 +1371,7 @@ private class ClayStageVideoController(
                 glHandler.post {
                     if (slot.player === mp) {
                         slot.releasePlayer()
-                        mainHandler.post(onFailedMain)
+                        mainHandler.post { if (!released) onFailedMain() }
                     }
                 }
                 true
@@ -1368,9 +1384,10 @@ private class ClayStageVideoController(
                 prewarmingFirstFrame = true
                 runCatching { mp.start() }
             }
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            android.util.Log.w("GooseClay", "Stage media", error)
             slot.releasePlayer()
-            mainHandler.post(onFailedMain)
+            mainHandler.post { if (!released) onFailedMain() }
         }
     }
 
@@ -1421,7 +1438,7 @@ private class ClayStageVideoController(
         }
         val drawAlpha = if (slot.hasFrame && (desiredPlaying || desiredRewinding)) alpha else 0f
         if (viewW > 0 && viewH > 0 && !pipe.draw(viewW, viewH, drawAlpha, 0f)) {
-            mainHandler.post(onFailedMain)
+            mainHandler.post { if (!released) onFailedMain() }
             return
         }
         if (desiredRewinding) {

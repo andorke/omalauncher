@@ -21,15 +21,19 @@ internal fun gooseClayAssemblyTimeSec(elapsedSec: Float): Float =
         0.76f + (elapsedSec - GOOSE_CLAY_TO2D_DUST_SEC) * 0.90f
     }
 
-internal fun computeGooseClayStageRect(deckWidth: Float, deckHeight: Float, centerYRatio: Float): Rect {
-    val stageSize = min(deckWidth * 0.84f, deckHeight * 0.44f).coerceIn(180f, 360f * (deckWidth / 400f).coerceAtLeast(1f))
-    val cx = deckWidth * 0.5f
-    val cy = deckHeight * centerYRatio
+internal fun computeGooseClayStageRect(deckWidth: Float, deckHeight: Float, centerYRatio: Float, tileBottom: Float): Rect {
+    val width = deckWidth.coerceAtLeast(1f)
+    val height = deckHeight.coerceAtLeast(1f)
+    val top = tileBottom.coerceIn(0f, height - 1f)
+    val stageSize = min(width * 0.84f, height * 0.44f).coerceIn(180f, 360f * (width / 400f).coerceAtLeast(1f))
+        .coerceAtMost(min(width, height - top))
+    val cx = width * 0.5f
+    val cy = (height * centerYRatio).coerceAtLeast(top + stageSize * 0.5f)
     return Rect(cx - stageSize * 0.5f, cy - stageSize * 0.5f, cx + stageSize * 0.5f, cy + stageSize * 0.5f)
 }
 
-internal fun computeGooseClaySnapBadgeAnchor(deckWidth: Float, deckHeight: Float): Offset {
-    val stage = computeGooseClayStageRect(deckWidth, deckHeight, 0.48f)
+internal fun computeGooseClaySnapBadgeAnchor(deckWidth: Float, deckHeight: Float, tileBottom: Float): Offset {
+    val stage = computeGooseClayStageRect(deckWidth, deckHeight, 0.48f, tileBottom)
     return Offset(
         x = stage.center.x + stage.width * 0.133f,
         y = stage.center.y - stage.height * 0.038f,
@@ -43,7 +47,7 @@ internal fun DrawScope.drawGooseClayTo3dOverlay(
     flatFrame: ByteArray,
     colors: Array<Color>,
 ) {
-    val stage = computeGooseClayStageRect(size.width, deckHeight, 0.45f)
+    val stage = computeGooseClayStageRect(size.width, deckHeight, 0.45f, tileBounds.bottom)
     if (sample.showLedFlight && sample.ledFlightAlpha > 0.01f && tileBounds.width > 1f) {
         val fly = sample.ledFlightProgress
         val insetPx = 3f * density
@@ -140,7 +144,7 @@ internal fun DrawScope.drawGooseClayTo2dBackOverlay(
     deckHeight: Float,
     flakePath: Path = Path(),
 ) {
-    val stage = computeGooseClayStageRect(size.width, deckHeight, 0.48f)
+    val stage = computeGooseClayStageRect(size.width, deckHeight, 0.48f, squareBounds.bottom)
     if (sample.snapped) {
         drawThanosEnvelopingAura(
             stage = stage,
@@ -169,10 +173,10 @@ internal fun DrawScope.drawGooseClayTo2dOverlay(
     flakePath: Path = Path(),
     poseBuf: FloatArray = FloatArray(10),
 ) {
-    val stage = computeGooseClayStageRect(size.width, deckHeight, 0.48f)
+    val stage = computeGooseClayStageRect(size.width, deckHeight, 0.48f, squareBounds.bottom)
     if (sample.snapped) {
         val age = sample.snapAgeSec
-        val tip = computeGooseClaySnapBadgeAnchor(size.width, deckHeight)
+        val tip = computeGooseClaySnapBadgeAnchor(size.width, deckHeight, squareBounds.bottom)
         if (age in 0f..0.65f) {
             val p = age / 0.65f
             val e = 1f - (1f - p).pow(3)

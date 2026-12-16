@@ -3,6 +3,7 @@ package dev.omalauncher.digitalassistant.vis
 import android.os.Bundle
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
+import dev.omalauncher.voice.AssistantAsr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -38,7 +39,10 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
     }
 
     private fun disconnect() {
-        if (readyState.compareAndSet(this, null)) dev.omalauncher.voice.WakeListening.stop()
+        if (readyState.compareAndSet(this, null)) {
+            AssistantAsr.clear()
+            dev.omalauncher.voice.WakeListening.stop()
+        }
     }
 
     fun requestRecaptureScreenContext(): Boolean {

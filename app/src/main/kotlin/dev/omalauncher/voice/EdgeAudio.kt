@@ -20,7 +20,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.sqrt
 
 internal val captureThread = Executors.newSingleThreadExecutor()
-private val modelThread = Executors.newSingleThreadExecutor()
 
 internal fun FloatArray.energy() = sqrt(sumOf { (it * it).toDouble() } / size).toFloat()
 
@@ -60,7 +59,13 @@ internal class RecordingStop {
     }
 }
 
-internal fun recordVoice(context: Context, echo: Boolean, stop: RecordingStop = RecordingStop(), block: (FloatArray) -> Boolean) {
+internal fun recordVoice(
+    context: Context,
+    echo: Boolean,
+    stop: RecordingStop = RecordingStop(),
+    failIfSilenced: Boolean = false,
+    block: (FloatArray) -> Boolean,
+) {
     if (stop.stopped) return
     check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     val speaker = if (echo) (context.applicationContext as dev.omalauncher.App).runtime.speaker else null
@@ -76,12 +81,20 @@ internal fun recordVoice(context: Context, echo: Boolean, stop: RecordingStop = 
             check(aec?.enabled == true)
         }
         if (!stop.start(mic)) return
+        var emptyBlocks = 0
         val route = mic.routedDevice?.id
         val samples = FloatArray(512)
         do {
             val count = mic.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
             if (stop.stopped) break
             check(count == samples.size && (route == null || route == mic.routedDevice?.id))
+            if (failIfSilenced) {
+                emptyBlocks = if (samples.all { it == 0f }) emptyBlocks + 1 else 0
+                if (emptyBlocks == 16) {
+                    check(mic.activeRecordingConfiguration?.isClientSilenced != true)
+                    emptyBlocks = 0
+                }
+            }
             if (!needsAec && speaker?.speaking == true) check(speaker.headphones)
         } while (block(samples) && !stop.stopped)
     } finally {
@@ -102,6 +115,8 @@ internal class EdgeCapture(
     private val onText: (String) -> Unit,
     private val onEnd: (String, String?, Double?) -> Unit,
     private val record: ((Context, Boolean, (FloatArray) -> Boolean) -> Unit)? = null,
+    private val assistant: Boolean = false,
+    private val reuseDecoder: Boolean = assistant,
 ) {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var cancelled = false
@@ -112,15 +127,25 @@ internal class EdgeCapture(
     var needsReview = false
         private set
 
+    private val began = SystemClock.elapsedRealtime()
+
+    private fun timing(event: String) {
+        if (dev.omalauncher.BuildConfig.DEBUG) asrTiming("id=$began $event ms=${SystemClock.elapsedRealtime() - began}")
+    }
+
     fun start() = captureThread.execute {
         if (cancelled) return@execute
+        timing("capture")
         val result = runCatching { listen() }
         main.post {
             if (!cancelled) onEnd(result.getOrDefault(""), if (result.isFailure && readout == null) context.getString(R.string.voice_failed) else null, score)
         }
     }
 
-    fun stop() = microphone.request()
+    fun stop() {
+        timing("stop")
+        microphone.request()
+    }
     fun cancel() {
         cancelled = true
         stop()
@@ -135,33 +160,42 @@ internal class EdgeCapture(
         val barge = readout?.let(::BargeIn)
         val rejected = java.util.concurrent.atomic.AtomicBoolean()
         val preRoll = ArrayDeque<FloatArray>()
+        fun rememberFrame(input: FloatArray) {
+            val frame = if (preRoll.size == 10) preRoll.removeFirst() else FloatArray(input.size)
+            preRoll.addLast(input.copyInto(frame))
+        }
+        var waitingForVoice = collect && barge == null
         val response = if (compare && Profile.Speaker.exists(context)) FloatArray(16000 * 61) else null
         var length = 0
         var frames = 0
         val clean = FloatArray(512)
-        val loading = java.util.concurrent.FutureTask {
-            EdgeNative.decoder(dir) { id, text, final ->
-                synchronized(this) {
-                    val at = generation
-                    if (cancelled || at != erased.get()) return@decoder
-                    if (barge != null && !barge.interrupted) {
-                        if (!barge.accept(text, final)) {
-                            if (final) rejected.set(true)
-                            return@decoder
-                        }
-                        main.post { if (!cancelled) onInterrupt?.invoke() }
-                    }
-                    if (final && readout?.echoes(text) == true) {
-                        stop()
+        var firstText = true
+        timing("load")
+        val deliver: (Long, String, Boolean) -> Unit = decoder@{ id, text, final ->
+            synchronized(this) {
+                val at = generation
+                if (cancelled || at != erased.get()) return@decoder
+                if (barge != null && !barge.interrupted) {
+                    if (!barge.accept(text, final)) {
+                        if (final) rejected.set(true)
                         return@decoder
                     }
-                    val update = transcript.accept(id, text, final) ?: return@decoder
-                    main.post { if (!cancelled && at == erased.get()) onText(update) }
-                    if (transcript.done || (barge != null && final && stopReadingOnly(update))) stop()
+                    main.post { if (!cancelled) onInterrupt?.invoke() }
                 }
+                if (final && readout?.echoes(text) == true) {
+                    stop()
+                    return@decoder
+                }
+                val update = transcript.accept(id, text, final) ?: return@decoder
+                if (firstText && update.isNotBlank()) {
+                    firstText = false
+                    timing("first")
+                }
+                main.post { if (!cancelled && at == erased.get()) onText(update) }
+                if (transcript.done || (barge != null && final && stopReadingOnly(update))) stop()
             }
         }
-        modelThread.execute(loading)
+        val loading = AssistantAsr.load(context, dir, reuseDecoder, deliver)
         val buffered = ArrayDeque<FloatArray>()
         var decoder: EdgeDecoder? = null
         fun drain(): EdgeDecoder {
@@ -173,10 +207,11 @@ internal class EdgeCapture(
         try {
             (if (enhance) EdgeNative.filter(context) else null).use { filter ->
                 val captureAudio = record ?: { ctx: Context, echo: Boolean, consume: (FloatArray) -> Boolean ->
-                    recordVoice(ctx, echo, microphone, consume)
+                    recordVoice(ctx, echo, microphone, failIfSilenced = assistant, block = consume)
                 }
                 captureAudio(context, barge != null) capture@{ chunk ->
                     if (cancelled || stopping) return@capture false
+                    if (frames == 0) timing("audio")
                     val input = if (filter != null) {
                         filter.process(chunk, clean)
                         clean
@@ -189,11 +224,11 @@ internal class EdgeCapture(
                         frames = 0
                     }
                     if (barge != null && !heard && volume < 0.004f) {
-                        if (preRoll.size == 10) preRoll.removeFirst()
-                        preRoll.addLast(input.copyOf())
+                        rememberFrame(input)
                         return@capture true
                     }
                     if (volume >= (if (barge == null) 0.012f else 0.004f)) {
+                        if (!heard) timing("speech")
                         heard = true
                         quiet = 0
                     } else quiet++
@@ -202,6 +237,8 @@ internal class EdgeCapture(
                     main.post { if (!cancelled) onLevel(level, pause) }
                     if (generation != erased.get()) {
                         buffered.clear()
+                        preRoll.clear()
+                        waitingForVoice = collect && barge == null
                         decoder?.reset()
                         synchronized(this) {
                             generation = erased.get()
@@ -211,7 +248,10 @@ internal class EdgeCapture(
                         length = 0
                         quiet = 0
                         frames = 0
+                    } else if (waitingForVoice && (volume < .001f || preRoll.none { it.energy() >= .001f })) {
+                        rememberFrame(input)
                     } else if (!cancelled) {
+                        waitingForVoice = false
                         while (preRoll.isNotEmpty()) buffered.addLast(preRoll.removeFirst())
                         if (response != null && length + input.size <= response.size) {
                             input.copyInto(response, length)
@@ -223,7 +263,8 @@ internal class EdgeCapture(
                     !cancelled && !stopping && (barge != null && !barge.interrupted ||
                         (response == null || frames < 1900) && (collect || (heard || frames < 155) && frames < 1900))
                 }
-                if (!cancelled && !heard && decoder == null) return ""
+                timing("record-ended")
+                if (!cancelled && (waitingForVoice || (!heard && decoder == null && buffered.isEmpty()))) return ""
                 if (!cancelled && generation == erased.get()) {
                     if (buffered.isNotEmpty()) drain()
                     if (filter != null && !transcript.done) {
@@ -234,13 +275,16 @@ internal class EdgeCapture(
                         }
                     }
                     decoder?.finish()
+                    timing("final")
                 }
             }
             if (!cancelled && response != null && length >= 16000 && transcript.committed.isNotBlank()) {
                 val options = AssistantVoice.options(context)
+                timing("checking")
                 val part = response.copyOf(length)
                 score = try { OwnerVoice.score(context, part, if (options.protected) options.binding else "") }
                 finally { part.fill(0f) }
+                timing("checked")
             }
             return synchronized(this) {
                 needsReview = collect && transcript.preview != transcript.committed
@@ -254,9 +298,10 @@ internal class EdgeCapture(
             response?.fill(0f)
             buffered.clear()
             if (decoder == null) {
-                modelThread.execute { runCatching { loading.get().close() } }
+                AssistantAsr.abandon(loading)
             } else {
-                decoder?.close()
+                decoder.close()
+                timing("closed")
             }
         }
     }

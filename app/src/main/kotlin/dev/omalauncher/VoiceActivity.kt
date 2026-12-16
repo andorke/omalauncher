@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.voice.VoiceScreen
+import dev.omalauncher.voice.HomeVoiceEntry
+import dev.omalauncher.voice.HomeVoiceRoute
+import dev.omalauncher.voice.homeVoiceRoute
 import dev.omalauncher.voice.VoiceSession
 import dev.omalauncher.widgets.editByVoicePrompt
 
@@ -18,6 +21,7 @@ class VoiceActivity : InstantActivity() {
     private var shown by mutableStateOf(false)
 
     override fun create(savedInstanceState: Bundle?) {
+        if (redirectToPrompt(intent, savedInstanceState != null)) return
         if (!runtime.bootstrap.wanted) {
             finishAndRemoveTask()
             return
@@ -40,8 +44,17 @@ class VoiceActivity : InstantActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (redirectToPrompt(intent, false)) return
         opens++
         runtime.voice.openedAnew(about(intent))
+    }
+
+    private fun redirectToPrompt(intent: Intent, restored: Boolean): Boolean {
+        if (homeVoiceRoute(HomeVoiceEntry.Shortcut) == HomeVoiceRoute.Conversation) return false
+        val history = restored || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        runtime.openHomePrompt(if (history) null else intent.getStringExtra(EXTRA_EDIT))
+        finishAndRemoveTask()
+        return true
     }
 
     private fun about(intent: Intent): VoiceSession.About? {

@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.omalauncher.R
 import dev.omalauncher.SpeakNowActivity
+import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionSessionService
 import java.util.Locale
 
 /**
@@ -37,16 +38,19 @@ class Speech(
     private val source: VoiceSource = VoiceSource.Other,
     private val preferred: () -> Locale = { Locale.getDefault() },
 ) {
+    private val assistantService = (context as? OmalauncherVoiceInteractionSessionService)?.takeIf { source == VoiceSource.Assistant }
     private var capturing by mutableStateOf(false)
     internal var monitoring by mutableStateOf(false)
         private set
     val listening get() = capturing && !monitoring
+    internal val awaitingSystemInput get() = active === this && speakingNow != null
 
     private val textState = mutableStateOf("")
 
     var text: String
         get() = textState.value
         private set(value) {
+            if (dev.omalauncher.BuildConfig.DEBUG && source == VoiceSource.Assistant && textState.value.isBlank() && value.isNotBlank()) asrTiming("text")
             val changed = value != textState.value
             textState.value = value
             if (changed) heard()
@@ -152,9 +156,19 @@ class Speech(
             if (interrupt == null) onDone("")
             return
         }
+        assistantService?.beginDictation()
         held = hold
         needsReview = false
         val model = current.engines(source).asr(context, wanted())
+        val parakeetAvailable = model == null && engines.input == InputEngine.Auto && ParakeetModel.used(context, wanted())
+        if (dev.omalauncher.BuildConfig.DEBUG && source == VoiceSource.Assistant) {
+            val engine = when {
+                model != null -> "GigaAM"
+                parakeetAvailable -> "Parakeet"
+                else -> "Android"
+            }
+            asrTiming("start engine=$engine protected=$requireOwner")
+        }
         this.quietStop = if (model == null) quietStop else null
         this.waitStop = if (model == null) waitStop else null
         this.onDone = { value ->
@@ -191,6 +205,8 @@ class Speech(
                         }
                     },
                     compare = compare || requireOwner,
+                    assistant = source == VoiceSource.Assistant,
+                    reuseDecoder = source == VoiceSource.Assistant || source == VoiceSource.Home,
                     onLevel = { volume, pause ->
                         if (edge === capture) {
                             preparing = false
@@ -214,7 +230,7 @@ class Speech(
                 edge = capture
                 capture.start()
             }
-            engines.input == InputEngine.Auto && ParakeetModel.used(context, wanted()) -> listenWithParakeet()
+            parakeetAvailable -> listenWithParakeet()
             !onDeviceAvailable && regularService(context) == null -> speakNow()
             else -> listen()
         }
@@ -353,6 +369,7 @@ class Speech(
     private fun releaseMic() {
         if (active === this) {
             active = null
+            assistantService?.endDictation()
             WakeListening.resume()
         }
     }
@@ -544,7 +561,7 @@ class Speech(
 
         override fun onPartialResults(partial: Bundle) {
             if (!current) return
-            this@Speech.partial = partial.best()
+            this@Speech.partial = partial.best().takeIf { it.isNotBlank() } ?: return
             text = join(finished, this@Speech.partial)
         }
 

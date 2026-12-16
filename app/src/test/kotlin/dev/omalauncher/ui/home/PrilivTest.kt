@@ -59,8 +59,8 @@ class PrilivTest {
         assertEquals(heights[6], heights[7], 0.01f)
         assertTrue(heights.last() + 24f <= 918f * 0.62f)
         for ((a, b) in heights.zipWithNext()) {
-            val first = PrilivMotion.bottomPose(a, a - 62f, keyboard)
-            val second = PrilivMotion.bottomPose(b, b - 62f, keyboard)
+            val first = PrilivMotion.bottomPose(360f, a, a - 62f, keyboard)
+            val second = PrilivMotion.bottomPose(360f, b, b - 62f, keyboard)
             assertTrue(first.lift + first.cell * 7.8f + 10f <= a - 62f)
             assertTrue(second.lift - first.lift >= (b - a) * 0.8f)
         }
@@ -69,8 +69,8 @@ class PrilivTest {
 
     @Test fun multilineDraftRaisesTheHeadWithoutMovingTheKeyboard() {
         val keyboard = PrilivMotion.keyboardFrame(800, 0, 800, 60)
-        val short = PrilivMotion.bottomPose(112f, 80f, keyboard)
-        val tall = PrilivMotion.bottomPose(196f, 164f, keyboard)
+        val short = PrilivMotion.bottomPose(360f, 112f, 80f, keyboard)
+        val tall = PrilivMotion.bottomPose(360f, 196f, 164f, keyboard)
         assertEquals(84f, tall.lift - short.lift, 0.01f)
         assertEquals(short.cell, tall.cell, 0.01f)
     }
@@ -288,15 +288,18 @@ class PrilivTest {
         var lastHeight = 0f
         for (height in 132..360) {
             val badge = maxOf(96f, height - 49f)
-            val pose = PrilivMotion.bottomPose(height.toFloat(), badge, PrilivMotion.keyboardFrame(0, 0, 0, 60))
+            val pose = PrilivMotion.bottomPose(360f, height.toFloat(), badge, PrilivMotion.keyboardFrame(0, 0, 0, 60))
             assertTrue(pose.lift >= lastHeight)
             assertTrue(pose.lift + pose.cell * 7.8f + 10f <= badge)
-            assertTrue(pose.headX + pose.cell * 10.4f + 6f <= 94f)
+            assertTrue(pose.headX - pose.cell * 10.4f - 6f >= 360f - PrilivMotion.BOTTOM_RAIL_DP)
+            assertTrue(pose.rootX in 320f..360f)
             lastHeight = pose.lift
         }
         assertTrue(lastHeight > 240f)
-        val compact = PrilivMotion.bottomPose(98f, 66f, PrilivMotion.keyboardFrame(740, 0, 740, 60))
+        val compact = PrilivMotion.bottomPose(360f, 98f, 66f, PrilivMotion.keyboardFrame(740, 0, 740, 60))
         assertTrue(compact.lift + compact.cell * 7.8f < 60f)
+        assertEquals(320f, compact.headX, .01f)
+        assertEquals(336f, compact.rootX, .01f)
     }
 
     @Test fun composerFollowsKeyboardInsetsInBothDirectionsWithoutAddingNavigationTwice() {

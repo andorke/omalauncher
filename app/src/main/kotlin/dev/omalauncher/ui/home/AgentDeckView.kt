@@ -564,18 +564,11 @@ fun AgentDeckView(
             var snapAssemblyPlan by remember { mutableStateOf<List<ThanosAssemblyPixel>>(emptyList()) }
             var snapSquareBounds by remember { mutableStateOf(Rect.Zero) }
             val deckAnchor = remember { DeckLayoutAnchor() }
-            val chatViewport = remember(deckAnchor) {
-                {
-                    val sz = deckAnchor.size
-                    gooseChatViewport(deckAnchor.gooseSquareBounds, Size(sz.width.toFloat(), (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat()))
-                }
-            }
             val gaze = remember { DeckGazeState() }
             val gazeProvider = remember(gaze) { { Offset(gaze.x.floatValue, gaze.y.floatValue) } }
-            var snapHold2d by remember { mutableStateOf(false) }
             var rendered3d by remember { mutableStateOf(LauncherStyle.mascot3d) }
             val requested3d = LauncherStyle.mascot3d
-            val is3d = rendered3d && !snapHold2d
+            val is3d = rendered3d && !snapActive
             val uiScope = rememberCoroutineScope()
             val speech = LocalDeckSpeech.current ?: rememberSpeechOutputState()
             val clipboard = LocalClipboardManager.current
@@ -584,7 +577,7 @@ fun AgentDeckView(
             val density = LocalDensity.current
             val reducedMotion = remember(view.context) { isSystemReducedMotion(view.context) }
             val animationsEnabled = android.animation.ValueAnimator.areAnimatorsEnabled() && !reducedMotion
-            var clayStageFailed by remember { mutableStateOf(false) }
+            var clayStageFailed by remember(requested3d) { mutableStateOf(false) }
             DisposableEffect(gooseProjection) {
                 onDispose {
                     gooseProjection.claySnapActive.value = false
@@ -594,11 +587,6 @@ fun AgentDeckView(
                 }
             }
             val deckMotionVisible = agentMotionVisible() && lightboxGallery == null
-            LaunchedEffect(deckMotionVisible, snapActive, gooseProjection.clayTo3dActive.value) {
-                if (!deckMotionVisible && !snapActive && !gooseProjection.clayTo3dActive.value && clayStageFailed) {
-                    clayStageFailed = false
-                }
-            }
             LaunchedEffect(poked, lastPokeMs) {
                 if (poked) {
                     delay(1_200L)
@@ -614,9 +602,7 @@ fun AgentDeckView(
                 if (!snapActive) return@LaunchedEffect
                 gooseProjection.claySnapRewinding.value = snapRewinding
                 if (!deckMotionVisible || !animationsEnabled || clayStageFailed) {
-                    if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
                     rendered3d = snapRewinding
-                    snapHold2d = !snapRewinding
                     snapActive = false
                     snapWordVisible = false
                     snapAssemblyPlan = emptyList()
@@ -649,9 +635,7 @@ fun AgentDeckView(
                     snapWordVisible = !snapRewinding && elapsed >= contactSec && elapsed < contactSec + 0.67f
                     if (elapsed == 0f && snapRewinding || elapsed >= durationSec) break
                 }
-                if (!snapRewinding) runtime.style.update { it.with(Style.MASCOT_3D, false) }
                 rendered3d = snapRewinding
-                snapHold2d = !snapRewinding
                 snapActive = false
                 snapWordVisible = false
                 snapAssemblyPlan = emptyList()
@@ -659,9 +643,6 @@ fun AgentDeckView(
                 gooseProjection.claySnapV3Visible.value = false
                 gooseProjection.claySnapV4Playing.value = false
                 gooseProjection.claySnapRewinding.value = false
-            }
-            LaunchedEffect(LauncherStyle.mascot3d, snapActive) {
-                if (!snapActive && !LauncherStyle.mascot3d) snapHold2d = false
             }
             LaunchedEffect(gaze) {
                 snapshotFlow { gaze.seq.intValue }.collectLatest { seq ->
@@ -700,36 +681,29 @@ fun AgentDeckView(
                     poked = false
                     gaze.x.floatValue = 0f
                     gaze.y.floatValue = 0f
-                    if (clayStageFailed) {
-                        runtime.style.update { it.with(Style.MASCOT_3D, false) }
-                        rendered3d = false
-                        snapHold2d = false
-                    } else {
-                        val compactPx = with(density) { DECK_GOOSE_REST_SIZE.toPx() }
-                        val gooseBounds = deckAnchor.gooseSquareBounds
-                        val sz = deckAnchor.size
-                        snapSquareBounds =
-                            if (gooseBounds.width in (compactPx * 0.7f)..(compactPx * 1.25f)) {
-                                gooseBounds
-                            } else {
-                                Rect(
-                                    Offset((sz.width.toFloat() - compactPx) * 0.5f, 0f),
-                                    Size(compactPx, compactPx),
-                                )
-                            }
-                        val awake = active.gooseState.awakeForTransition()
-                        snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(awake, timeSec = 0f))
-                        snapElapsedState.floatValue = 0f
-                        snapWordVisible = false
-                        snapHold2d = true
-                        snapRewinding = false
-                        snapContactFired = false
-                        gooseProjection.claySnapActive.value = true
-                        gooseProjection.claySnapV3Visible.value = true
-                        gooseProjection.claySnapV4Playing.value = false
-                        gooseProjection.claySnapRewinding.value = false
-                        snapActive = true
-                    }
+                    val compactPx = with(density) { DECK_GOOSE_REST_SIZE.toPx() }
+                    val gooseBounds = deckAnchor.gooseSquareBounds
+                    val sz = deckAnchor.size
+                    snapSquareBounds =
+                        if (gooseBounds.width in (compactPx * 0.7f)..(compactPx * 1.25f)) {
+                            gooseBounds
+                        } else {
+                            Rect(
+                                Offset((sz.width.toFloat() - compactPx) * 0.5f, 0f),
+                                Size(compactPx, compactPx),
+                            )
+                        }
+                    val awake = active.gooseState.awakeForTransition()
+                    snapAssemblyPlan = buildThanosAssemblyPlan(GooseKingFrames.render(awake, timeSec = 0f))
+                    snapElapsedState.floatValue = 0f
+                    snapWordVisible = false
+                    snapRewinding = false
+                    snapContactFired = false
+                    gooseProjection.claySnapActive.value = true
+                    gooseProjection.claySnapV3Visible.value = true
+                    gooseProjection.claySnapV4Playing.value = false
+                    gooseProjection.claySnapRewinding.value = false
+                    snapActive = true
                 }
             }
             LaunchedEffect(requested3d) {
@@ -986,7 +960,6 @@ fun AgentDeckView(
                     snapElapsedProvider = { snapElapsedState.floatValue },
                     snapAssemblyPlan = snapAssemblyPlan,
                     projection = gooseProjection,
-                    chatViewport = chatViewport,
                     gooseExposed = lightboxGallery == null,
                     gazeProvider = gazeProvider,
                     onGooseBoundsChanged = { coords ->
@@ -1020,8 +993,7 @@ fun AgentDeckView(
                         }
                     },
                     onLongPressMascot = {
-                        if (snapActive) return@FloatingDeckOverlay
-                        setMascot3d(!is3d)
+                        setMascot3d(!LauncherStyle.mascot3d)
                     },
                     onToggleAgentPicker = {
                         smartspaceOpen = false
@@ -1059,6 +1031,7 @@ fun AgentDeckView(
                         deckWidth = sz.width.toFloat().coerceAtLeast(1f),
                         deckHeight = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
                         centerYRatio = 0.45f,
+                        tileBottom = deckAnchor.gooseSquareBounds.bottom,
                     )
                     val stageSizeDp = with(density) { stage.width.toDp() }
                     GooseClayStageVideo(
@@ -1107,6 +1080,7 @@ fun AgentDeckView(
                                 deckWidth = sz.width.toFloat().coerceAtLeast(1f),
                                 deckHeight = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
                                 centerYRatio = 0.48f,
+                                tileBottom = snapSquareBounds.bottom,
                             )
                             val stageSizeDp = with(density) { stage.width.toDp() }
                             Canvas(Modifier.fillMaxSize()) {
@@ -1161,7 +1135,7 @@ fun AgentDeckView(
                                     val sz = deckAnchor.size
                                     val visibleH = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f)
                                     val anchor = if (reducedMotion) deckAnchor.gooseSquareBounds.center else
-                                        computeGooseClaySnapBadgeAnchor(sz.width.toFloat().coerceAtLeast(1f), visibleH)
+                                        computeGooseClaySnapBadgeAnchor(sz.width.toFloat().coerceAtLeast(1f), visibleH, snapSquareBounds.bottom)
                                     val edge = 12.dp.toPx()
                                     val gap = if (reducedMotion) deckAnchor.gooseSquareBounds.width * 0.55f else 10.dp.toPx()
                                     val right = anchor.x + gap + label.width + edge <= sz.width
@@ -1926,7 +1900,6 @@ private fun FloatingDeckOverlay(
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
     projection: GooseProjection,
-    chatViewport: () -> GooseChatViewport?,
     gooseExposed: Boolean,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
@@ -2096,7 +2069,6 @@ private fun FloatingDeckOverlay(
             snapElapsedProvider = snapElapsedProvider,
             snapAssemblyPlan = snapAssemblyPlan,
             projection = projection,
-            chatViewport = chatViewport,
             gooseExposed = gooseExposed,
             gazeProvider = gazeProvider,
             onGooseBoundsChanged = onGooseBoundsChanged,
@@ -2124,7 +2096,6 @@ private fun CenterGooseCluster(
     snapElapsedProvider: () -> Float,
     snapAssemblyPlan: List<ThanosAssemblyPixel>,
     projection: GooseProjection,
-    chatViewport: () -> GooseChatViewport?,
     gooseExposed: Boolean,
     gazeProvider: () -> Offset,
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
@@ -2209,7 +2180,6 @@ private fun CenterGooseCluster(
                 snapElapsedProvider = snapElapsedProvider,
                 snapAssemblyPlan = snapAssemblyPlan,
                 sharedProjection = projection,
-                chatViewport = chatViewport,
                 exposed = gooseExposed,
                 gazeProvider = gazeProvider,
                 onPoke = onPoke,
@@ -3498,12 +3468,16 @@ private fun CleanConversation(
         derivedStateOf { scrollController.showJumpButton }
     }
     val lastUserMsgId = state.messages.lastOrNull { it.role == Role.USER }?.id
+    val motion = LocalPromptMotion.current
+    val submission = motion?.flight?.takeIf { it.chat === chatProjection && it.id == lastUserMsgId }
+    val flight = submission?.takeIf { scrollController.isFollowing && !reduced }
     var seenUserMsgId by remember(tabBin) { mutableStateOf(lastUserMsgId) }
     LaunchedEffect(lastUserMsgId) {
         if (lastUserMsgId == null) {
             seenUserMsgId = null
         } else if (lastUserMsgId != seenUserMsgId) {
             seenUserMsgId = lastUserMsgId
+            if (submission != null && !scrollController.isFollowing) return@LaunchedEffect
             scrollController.onUserSubmittedPrompt()
             scrollController.pinToBottomIfFollowing()
         }
@@ -3697,8 +3671,9 @@ private fun CleanConversation(
                         fadeOutSpec = tween(155),
                     )
                 }
+                val arrival = if (item is DeckFeedItem.UserTurn) flight?.takeIf { it.id == item.message.id } else null
                 Column(movement.fillMaxWidth().padding(top = gap + if (position == 0) 0.dp else 3.dp).chatArrival(
-                    item.key, isNew && history == null && !streaming && !reduced && !hasIme,
+                    item.key, isNew && arrival == null && history == null && !streaming && !reduced && !hasIme,
                 )) {
                     val reply = when (item) {
                         is DeckFeedItem.AssistantBubble -> item.message
@@ -3727,6 +3702,7 @@ private fun CleanConversation(
                         is DeckFeedItem.UserTurn -> {
                             DeckUserBubble(
                                 item = item,
+                                textModifier = arrival?.destination() ?: Modifier,
                                 resolveImageFile = actions.resolveImageFile,
                                 onExpandGallery = actions.onExpandGallery,
                                 onMessageLongPress = actions.onMessageLongPress,
@@ -4336,6 +4312,7 @@ internal fun DeckUserBubble(
     onMessageLongPress: (Message) -> Unit,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = true,
+    textModifier: Modifier = Modifier,
 ) {
     val surfaces = LocalNothingSurfaceColors.current
     val fill = surfaces.userBubbleFill
@@ -4393,7 +4370,7 @@ internal fun DeckUserBubble(
             if (hasText) {
                 val shape = parts.nextShape()
                 Surface(
-                    modifier = Modifier.bubbleLongPress(item.message.id) { onMessageLongPress(item.message) },
+                    modifier = textModifier.bubbleLongPress(item.message.id) { onMessageLongPress(item.message) },
                     shape = shape,
                     color = fill,
                     contentColor = contentColor,
