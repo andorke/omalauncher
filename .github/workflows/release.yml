@@ -27,10 +27,16 @@ jobs:
 
       - name: Check GooseLauncher release metadata
         id: version
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          RELEASE_REPO: ${{ vars.GOOSE_RELEASE_REPO }}
         run: |
           name=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
-          test "$GITHUB_REF_TYPE" = tag
-          if [ "$GITHUB_REF_NAME" != "v$name" ]; then
+          if [ "$PUBLISH" = true ] && { [ "$GITHUB_REF_TYPE" != tag ] || [ "$RELEASE_REPO" != "$GITHUB_REPOSITORY" ]; }; then
+            echo "Publishing requires a tag in GOOSE_RELEASE_REPO" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$name" ]; then
             echo "Tag $GITHUB_REF_NAME doesn't match versionName $name" >&2
             exit 1
           fi
@@ -106,7 +112,7 @@ jobs:
           subject-path: ${{ steps.apk.outputs.file }}
 
       - name: Release
-        if: inputs.publish && vars.GOOSE_RELEASE_REPO == github.repository
+        if: inputs.publish && github.ref_type == 'tag' && vars.GOOSE_RELEASE_REPO == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
