@@ -121,7 +121,11 @@ class LauncherState {
 
     var promptRequest by mutableStateOf<PromptRequest?>(null)
 
-    var requestedPage by mutableStateOf<Int?>(null)
+    internal var pageRequest by mutableStateOf<PinLocation?>(null)
+
+    var requestedPage: Int?
+        get() = pageRequest?.page
+        set(value) { pageRequest = value?.let { PinLocation(it) } }
 
     var onHomeAgain: () -> Unit = {}
 
@@ -147,7 +151,7 @@ class LauncherState {
 
     internal var dropIntoDock: (dev.omalauncher.widgets.Shortcut, CarrySource, String) -> Unit = { _, _, _ -> }
 
-    internal var removeDockSource: (CarrySource.Dock) -> Unit = {}
+    internal var removeDockSource: (CarrySource.Dock) -> Boolean = { false }
 
     fun closeFolders() {
         folders.dismiss()

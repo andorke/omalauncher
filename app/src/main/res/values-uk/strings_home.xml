@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_dock_transfer_failed">Не вдалося зберегти переміщення. Застосунок залишився в доку.</string>
     <string name="home_edit">змінити</string>
     <string name="home_edit_by_voice">змінити голосом</string>
     <string name="home_share">поділитися</string>

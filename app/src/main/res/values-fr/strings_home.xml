@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_dock_transfer_failed">Impossible d’enregistrer le déplacement. L’application est toujours dans le dock.</string>
     <string name="home_edit">modifier</string>
     <string name="home_edit_by_voice">modifier à la voix</string>
     <string name="home_share">partager</string>

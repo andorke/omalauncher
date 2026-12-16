@@ -276,6 +276,8 @@ internal fun writeDock(file: File, data: String): Boolean = runCatching {
     }
 }.getOrDefault(false)
 
+internal enum class DockRemoval { Failed, App, Folder }
+
 @Stable
 internal class DockFoldersState(
     private val filesDir: File,
@@ -287,9 +289,7 @@ internal class DockFoldersState(
     internal var lastStamp: Long = Long.MIN_VALUE
 
     val visibleSlots: List<DockFolder>
-        get() = folders.take(5) + List((5 - folders.size).coerceAtLeast(0)) {
-            DockFolder(folders.size, "empty:$it", "", emptyList())
-        }
+        get() = if (folders.size >= 5) folders.take(5) else folders + DockFolder(folders.size, "empty", "", emptyList())
 
     fun contains(key: String) = folders.any { f -> f.apps.any { normalizeDockAppKey(it.key) == normalizeDockAppKey(key) } }
 
@@ -331,20 +331,20 @@ internal class DockFoldersState(
     fun removeApp(
         folderIndex: Int,
         appIndex: Int,
-    ): Boolean {
-        val target = folders.firstOrNull { it.index == folderIndex } ?: return false
-        if (appIndex !in target.apps.indices) return false
-        return mutateDockJson { removeDockFolderAppJson(it, folderIndex, appIndex) } && target.apps.size == 1
+    ): DockRemoval {
+        val target = folders.firstOrNull { it.index == folderIndex } ?: return DockRemoval.Failed
+        if (appIndex !in target.apps.indices) return DockRemoval.Failed
+        if (!mutateDockJson { removeDockFolderAppJson(it, folderIndex, appIndex) }) return DockRemoval.Failed
+        return if (target.apps.size == 1) DockRemoval.Folder else DockRemoval.App
     }
 
     fun removeAppByKey(
         folderIndex: Int,
         appKey: String,
-    ): Boolean {
-        val target = folders.firstOrNull { it.index == folderIndex } ?: return false
+    ): DockRemoval {
+        val target = folders.firstOrNull { it.index == folderIndex } ?: return DockRemoval.Failed
         val normalized = normalizeDockAppKey(appKey)
         val idx = target.apps.indexOfFirst { normalizeDockAppKey(it.key) == normalized }
-        if (idx < 0) return false
         return removeApp(folderIndex, idx)
     }
 
@@ -569,7 +569,7 @@ internal fun PixelDockStrip(
                 } else {
                     (placeables.maxOfOrNull { it.height } ?: 0).coerceIn(constraints.minHeight, constraints.maxHeight)
                 }
-            val centers = dockSlotCentersPx(width, edgePx, gapPx, placeables.size.coerceAtLeast(1))
+            val centers = dockSlotCentersPx(width, edgePx, gapPx, 5)
             layout(width, height) {
                 placeables.forEachIndexed { i, p ->
                     p.placeRelative(centers[i] - p.width / 2, (height - p.height) / 2)

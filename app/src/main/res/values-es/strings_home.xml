@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_dock_transfer_failed">No se pudo guardar el cambio. La aplicación sigue en el dock.</string>
     <string name="home_edit">editar</string>
     <string name="home_edit_by_voice">editar por voz</string>
     <string name="home_share">compartir</string>

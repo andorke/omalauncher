@@ -32,6 +32,29 @@ internal data class DockFolderRef(
     override val key: String,
 ) : FolderRef
 
+internal data class PinLocation(val page: Int?, val folder: FolderRef? = null, val index: Int = 0)
+
+internal fun findPinLocation(
+    grid: List<HomeItem>,
+    dock: List<DockFolder>,
+    shortcutKey: String,
+    dockKey: String,
+): PinLocation? {
+    for (item in grid) {
+        if (item is Shortcut && item.key == shortcutKey) return PinLocation(item.page)
+        if (item is Folder) {
+            val index = item.apps.indexOfFirst { it.key == shortcutKey }
+            if (index >= 0) return PinLocation(item.page, HomeFolderRef(item.key), index)
+        }
+    }
+    val normalized = normalizeDockAppKey(dockKey)
+    for (folder in dock) {
+        val index = folder.apps.indexOfFirst { normalizeDockAppKey(it.key) == normalized }
+        if (index >= 0) return if (folder.single) PinLocation(null) else PinLocation(null, DockFolderRef(folder.index, folder.key), index)
+    }
+    return null
+}
+
 internal data class OpenFolder(
     val ref: FolderRef,
     val anchor: Rect?,
@@ -40,6 +63,7 @@ internal data class OpenFolder(
     val snapshot: Folder? = null,
     val removedEmpty: Boolean = false,
     val restAnchor: Rect? = anchor,
+    val initialIndex: Int = 0,
 )
 
 internal sealed interface CarrySource {
@@ -226,6 +250,7 @@ internal class FolderSession {
         anchor: Rect?,
         snapshot: Folder? = null,
         restAnchor: Rect? = anchor,
+        initialIndex: Int = 0,
     ): FolderTapResult {
         if (active != null) {
             dismiss()
@@ -245,6 +270,7 @@ internal class FolderSession {
                     restAnchor = restAnchor ?: match.restAnchor ?: anchor ?: match.anchor,
                     phase = FolderPhase.Opening,
                     snapshot = snapshot ?: match.snapshot,
+                    initialIndex = initialIndex,
                 )
         } else {
             active =
@@ -254,6 +280,7 @@ internal class FolderSession {
                     restAnchor = restAnchor ?: anchor,
                     phase = FolderPhase.Opening,
                     snapshot = snapshot,
+                    initialIndex = initialIndex,
                 )
         }
         return FolderTapResult.Opened

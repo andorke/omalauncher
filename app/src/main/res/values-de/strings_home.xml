@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_dock_transfer_failed">verschieben konnte nicht gespeichert werden. Die App ist noch im Dock.</string>
     <string name="home_edit">bearbeiten</string>
     <string name="home_edit_by_voice">per sprache bearbeiten</string>
     <string name="home_share">teilen</string>

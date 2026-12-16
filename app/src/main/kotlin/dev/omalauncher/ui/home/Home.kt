@@ -127,6 +127,12 @@ fun HomeScreen(
 ) {
     val engine = runtime.widgets
     val linuxState = linuxPhase(runtime)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun takeFromDock(source: CarrySource.Dock, app: Shortcut, page: Int): Shortcut? {
+        val created = engine.shortcuts.takeFromDock(app, page) { state.removeDockSource(source) }
+        if (created == null) android.widget.Toast.makeText(context, R.string.home_dock_transfer_failed, android.widget.Toast.LENGTH_LONG).show()
+        return created
+    }
     val arrange = state.arrange
     val haptics = LocalHapticFeedback.current
     val screen =
@@ -319,9 +325,26 @@ fun HomeScreen(
         state.onHomeAgain = { if (state.folders.hasOpen) state.folders.dismiss() else state.requestedPage = homePage() }
         onDispose { state.onHomeAgain = {} }
     }
-    LaunchedEffect(state.requestedPage) {
-        state.requestedPage?.let { slotOf(it).takeIf { i -> i >= 0 }?.let { i -> pager.animateScrollToPage(i) } }
-        state.requestedPage = null
+    val request = state.pageRequest
+    LaunchedEffect(request) {
+        if (request == null) return@LaunchedEffect
+        try {
+            request.page?.let { page ->
+                val slot = slotOf(page)
+                if (slot < 0) return@LaunchedEffect
+                pager.animateScrollToPage(slot)
+                if (page !in currentSlots.getOrNull(pager.settledPage).orEmpty()) return@LaunchedEffect
+            }
+            val ref = request.folder ?: return@LaunchedEffect
+            if (state.pageRequest !== request || !canOpenFolder(state) || state.folders.hasOpen) return@LaunchedEffect
+            val anchor = when (ref) {
+                is HomeFolderRef -> state.homeFolderBounds[ref.key] ?: state.gridBridge?.folderAnchor?.invoke(ref.key)
+                is DockFolderRef -> state.dockFolderBounds[ref.key]
+            }
+            state.folders.tap(ref, anchor, initialIndex = request.index)
+        } finally {
+            if (state.pageRequest === request) state.pageRequest = null
+        }
     }
 
     fun remove(item: HomeItem) {
@@ -594,20 +617,14 @@ fun HomeScreen(
             dockTargetAt = { position, item -> state.dockTargetFor(position, item) },
             onDockDrop = { app, source, folderKey -> state.dropIntoDock(app, source, folderKey) },
             onDockDropHomeCell = { source, app, page, drop ->
-                val comp = app.component
-                if (comp != null) {
-                    val created = engine.shortcuts.addShortcut(comp, app.profile, app.label, page)
+                takeFromDock(source, app, page)?.let { created ->
                     engine.layout.set(created.key, drop)
-                    state.removeDockSource(source)
                     showPage = page
                 }
             },
             onDockDropHomeGroup = { source, app, page, target ->
-                val comp = app.component
-                if (comp != null) {
-                    val created = engine.shortcuts.addShortcut(comp, app.profile, app.label, page)
+                takeFromDock(source, app, page)?.let { created ->
                     engine.shortcuts.group(created, target)
-                    state.removeDockSource(source)
                     showPage = page
                 }
             },

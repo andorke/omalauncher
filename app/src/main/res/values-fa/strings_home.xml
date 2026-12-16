@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Home, its tiles and menus, the app drawer, and shared bits of the launcher's UI. -->
 <resources>
+    <string name="home_dock_transfer_failed">ذخیرهٔ جابه‌جایی ممکن نشد. برنامه هنوز در نوار پایین است.</string>
     <!-- A selected tile's edit bar, and the drawer's long-press menu. -->
     <string name="home_edit">ویرایش</string>
     <!-- Beside edit on a selected tile and in the drawer's long-press menu: Voice, to say what to change. -->

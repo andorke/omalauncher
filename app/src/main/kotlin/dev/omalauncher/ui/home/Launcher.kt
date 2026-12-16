@@ -56,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
@@ -225,10 +226,12 @@ private fun DesktopScreen(
             }
         }
         state.removeDockSource = { source ->
-            if (dockState.removeAppByKey(source.folderIndex, source.appKey)) {
+            val removal = dockState.removeAppByKey(source.folderIndex, source.appKey)
+            if (removal == DockRemoval.Folder) {
                 shiftDockBoundsAfterRemoval(state.dockFolderBounds, source.folderIndex)
                 state.folders.remapDockAfterRemoval(source.folderIndex)
             }
+            removal != DockRemoval.Failed
         }
     }
     BackHandler {
@@ -314,26 +317,36 @@ private fun DesktopScreen(
     }
 
     var closingAfterPin by remember { mutableStateOf(false) }
+    val pinScope = rememberCoroutineScope()
     val handlers =
         remember(runtime, state, context) {
             AppHandlers(
                 launch = ::launch,
                 pin = { hit ->
+                    var existing: PinLocation? = null
                     when (hit) {
                         is AppHit.Linux -> runtime.widgets.shortcuts.addLinux(hit.app, state.currentPage)
                         is AppHit.Android -> {
                             val app = hit.app
-                            val existing = runtime.widgets.shortcuts.items.firstOrNull { it.key == "app:" + app.key }
-                            if (existing != null) state.requestedPage = existing.page
-                            else if (!dockState.contains(dockAppKey(app.component, app.profile))) {
-                                runtime.widgets.shortcuts.addAndroid(app, state.currentPage)
-                            }
+                            existing = findPinLocation(
+                                runtime.widgets.shortcuts.onGrid(),
+                                dockState.folders,
+                                "app:" + app.key,
+                                dockAppKey(app.component, app.profile),
+                            )
+                            if (existing == null) runtime.widgets.shortcuts.addAndroid(app, state.currentPage)
                         }
                         is AppHit.Shortcut -> runtime.widgets.shortcuts.addAndroidShortcut(hit.shortcut, state.currentPage)
                         is AppHit.Owl -> runtime.widgets.shortcuts.addOwl(hit.spec, state.currentPage)
                     }
                     closingAfterPin = true
-                    state.close()
+                    val closing = state.close()
+                    existing?.let { location ->
+                        pinScope.launch {
+                            closing.join()
+                            if (!closing.isCancelled) state.pageRequest = location
+                        }
+                    }
                 },
                 info = { app ->
                     state.closeNow()

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_dock_transfer_failed">Impossibile salvare lo spostamento. L’app è ancora nel dock.</string>
     <string name="home_edit">modifica</string>
     <string name="home_edit_by_voice">modifica con la voce</string>
     <string name="home_share">condividi</string>

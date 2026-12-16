@@ -296,8 +296,18 @@ internal class Arrange {
 
     var holding by mutableStateOf(false)
 
+    var folderPreview by mutableStateOf<Folder?>(null)
+
+    fun previewReorder(folder: Folder, to: Int) {
+        val key = carry?.item?.key ?: return
+        val from = folder.apps.indexOfFirst { it.key == key }
+        if (from < 0 || from == to || to !in folder.apps.indices) return
+        folderPreview = folder.copy(apps = folder.apps.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
     fun drop() {
         carry = null
+        folderPreview = null
         preview = null
         swapWith = null
         grouping = false

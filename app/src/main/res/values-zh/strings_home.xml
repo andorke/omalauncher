@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="home_dock_transfer_failed">无法保存移动操作。应用仍在底栏中。</string>
     <string name="home_edit">编辑</string>
     <string name="home_edit_by_voice">语音编辑</string>
     <string name="home_share">分享</string>

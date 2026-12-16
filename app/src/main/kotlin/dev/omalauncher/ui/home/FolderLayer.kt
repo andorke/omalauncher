@@ -119,6 +119,7 @@ internal fun FolderLayer(
 
     fun resolveFolder(entry: OpenFolder): Folder? {
         if (entry.phase == FolderPhase.Closing && entry.snapshot != null) return entry.snapshot
+        arrange.folderPreview?.takeIf { it.key == entry.ref.key }?.let { return it }
         return when (val ref = entry.ref) {
             is HomeFolderRef ->
                 (runtime.widgets.shortcuts.onGrid().firstOrNull { it.key == ref.key } as? Folder) ?: entry.snapshot
@@ -147,11 +148,11 @@ internal fun FolderLayer(
         }
     }
 
-    BackHandler(enabled = session.hasOpen && session.selectedKey != null && !session.naming && !state.homeMenuOpen) {
+    BackHandler(enabled = session.hasOpen && arrange.carry == null && session.selectedKey != null && !session.naming && !state.homeMenuOpen) {
         session.selectedKey = null
     }
 
-    PredictiveBackHandler(enabled = session.hasOpen && session.selectedKey == null && !session.naming && !state.homeMenuOpen) { flow ->
+    PredictiveBackHandler(enabled = session.hasOpen && arrange.carry == null && session.selectedKey == null && !session.naming && !state.homeMenuOpen) { flow ->
         try {
             flow.collect { event ->
                 backEdgeLeft.value = event.swipeEdge == BackEventCompat.EDGE_LEFT
@@ -290,8 +291,10 @@ internal fun FolderLayer(
                                     while (true) {
                                         val waiting = aimSince > 0L || outSince > 0L || edgeSince > 0L || state.gridBridge?.waitingAtEdge?.invoke() == true
                                         val event = withTimeoutOrNull(if (waiting) 50L else Long.MAX_VALUE) { awaitPointerEvent(PointerEventPass.Initial) }
+                                        if (sorting && session.active?.id != entry.id) return moved
                                         if (event != null) {
-                                            val c = event.changes.firstOrNull { it.id == downId } ?: break
+                                            val c = event.changes.firstOrNull { it.id == downId } ?: return moved
+                                            if (!c.pressed && c.isConsumed) return moved
                                             c.consume()
                                             if (!c.pressed) break
                                             position = c.position
@@ -303,6 +306,7 @@ internal fun FolderLayer(
                                             bridge?.beginCarry(tapped, source, fromPage, Cell(0, 0, 1, 1), hold, origin.width, origin.height)
                                         }
                                         if (!moved) continue
+                                        if (arrange.carry == null) return true
                                         val now = SystemClock.uptimeMillis()
                                         if (sorting) {
                                             arrange.finger = position
@@ -340,24 +344,12 @@ internal fun FolderLayer(
                                                         .minByOrNull { (fg.appInPage(it).center.toOffset() - position).getDistanceSquared() }
                                                         ?: continue
                                                 val to = (pageStart + nearestSlot).coerceIn(0, (live.apps.size - 1).coerceAtLeast(0))
-                                                val curIdx =
-                                                    when (source) {
-                                                        is CarrySource.Home -> live.apps.indexOfFirst { it.key == tapped.key }
-                                                        is CarrySource.Dock ->
-                                                            dockFoldersNow.firstOrNull { it.key == entry.ref.key }?.apps
-                                                                ?.indexOfFirst { normalizeDockAppKey(it.key) == normalizeDockAppKey(source.appKey) }
-                                                                ?: -1
-                                                    }
+                                                val curIdx = live.apps.indexOfFirst { it.key == tapped.key }
                                                 when {
                                                     to == curIdx -> aimSince = 0L
                                                     to != aim || aimSince == 0L -> aimSince = now
                                                     now - aimSince > FOLDER_REORDER_MS -> {
-                                                        when (source) {
-                                                            is CarrySource.Home ->
-                                                                runtime.widgets.shortcuts.moveBefore(tapped.key, live.apps.filter { it.key != tapped.key }.getOrNull(to)?.key)
-                                                            is CarrySource.Dock ->
-                                                                dockState.moveAppByKey(source.folderIndex, source.appKey, to)
-                                                        }
+                                                        arrange.previewReorder(live, to)
                                                         aimSince = 0L
                                                     }
                                                 }
@@ -368,6 +360,7 @@ internal fun FolderLayer(
                                             edgeSince = 0L
                                             if (outSince == 0L) outSince = now
                                             if (now - outSince <= FOLDER_DRAG_EXIT_MS) continue
+                                            arrange.folderPreview = null
                                             val live = resolveFolder(entry)
                                             val homeWillDissolve =
                                                 entry.ref is HomeFolderRef && live != null && live.apps.size <= 2
@@ -385,12 +378,20 @@ internal fun FolderLayer(
                                         state.gridBridge?.updateCarry(position, now)
                                     }
                                     if (sorting) {
-                                        arrange.drop()
+                                        val preview = arrange.folderPreview?.apps
+                                        val to = preview?.indexOfFirst { it.key == tapped.key } ?: -1
+                                        if (preview != null && to >= 0 && to != hitIndex) {
+                                            when (source) {
+                                                is CarrySource.Home -> runtime.widgets.shortcuts.moveBefore(tapped.key, preview.getOrNull(to + 1)?.key)
+                                                is CarrySource.Dock -> dockState.moveAppByKey(source.folderIndex, source.appKey, to)
+                                            }
+                                        }
                                     } else {
                                         state.gridBridge?.commitCarry(moved)
                                     }
                                     return moved
                                 } finally {
+                                    if (arrange.carry?.item?.key == tapped.key) arrange.drop()
                                     draggingFromFolder.value = false
                                 }
                             }
@@ -674,8 +675,8 @@ internal fun FolderLayer(
                                                     if (dockFolder != null && appIdx >= 0) {
                                                         EditAction(stringResource(R.string.home_remove), Palette.red) {
                                                             session.selectedKey = null
-                                                            val becameEmpty = dockState.removeApp(dockFolder.index, appIdx)
-                                                            if (becameEmpty) {
+                                                            val removal = dockState.removeApp(dockFolder.index, appIdx)
+                                                            if (removal == DockRemoval.Folder) {
                                                                 session.closeEmpty(ref.key, folder.copy(apps = emptyList()))
                                                                 shiftDockBoundsAfterRemoval(state.dockFolderBounds, dockFolder.index)
                                                                 session.remapDockAfterRemoval(dockFolder.index)
@@ -739,6 +740,7 @@ internal fun FolderLayer(
                         closeTargetRect = restAnchor,
                         closing = entry.phase == FolderPhase.Closing,
                         isDock = entry.ref is DockFolderRef,
+                        initialIndex = entry.initialIndex,
                         safeTop = safeTop,
                         backProgressProvider = { if (isCurrentActive) backProgress.value else 0f },
                         backEdgeLeftProvider = { backEdgeLeft.value },

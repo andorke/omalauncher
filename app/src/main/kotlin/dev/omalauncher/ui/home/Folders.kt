@@ -386,6 +386,7 @@ internal fun FolderPanel(
     closeTargetRect: Rect? = null,
     closing: Boolean = false,
     isDock: Boolean = false,
+    initialIndex: Int = 0,
     safeTop: Int = 0,
     backProgressProvider: () -> Float = { 0f },
     backEdgeLeftProvider: () -> Boolean = { true },
@@ -436,7 +437,7 @@ internal fun FolderPanel(
     BackHandler(enabled = naming) { onNamed() }
 
     val pageCount = geometry.pageCount.coerceAtLeast(1)
-    val pagerState = rememberPagerState(initialPage = 0) { pageCount }
+    val pagerState = rememberPagerState(initialPage = (initialIndex / geometry.perPage).coerceIn(0, pageCount - 1)) { pageCount }
     LaunchedEffect(pageCount) {
         if (pagerState.currentPage >= pageCount) {
             pagerState.scrollToPage((pageCount - 1).coerceAtLeast(0))

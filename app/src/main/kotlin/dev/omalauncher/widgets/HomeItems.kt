@@ -226,15 +226,21 @@ class Shortcuts(
         page: Int,
     ) = add(Shortcut("app:" + app.key, page, app.label, component = app.component, profile = app.profile))
 
-    fun addShortcut(
-        component: ComponentName,
-        profile: Long?,
-        label: String,
+    internal fun takeFromDock(
+        app: Shortcut,
         page: Int,
-    ): Shortcut {
-        val shortcut = Shortcut("app:" + androidAppKey(component, profile), page, label, component = component, profile = profile)
-        add(shortcut)
-        return shortcut
+        removeSource: () -> Boolean,
+    ): Shortcut? {
+        val component = app.component ?: return null
+        val key = "app:" + androidAppKey(component, app.profile)
+        if (items.any { it.key == key }) return null
+        val shortcut = app.copy(key = key, page = page, folder = null)
+        place(shortcut)
+        if (save(synchronous = true) && removeSource()) return shortcut
+        items.removeAll { it.key == key }
+        layout.remove(key)
+        save(synchronous = true)
+        return null
     }
 
     fun addLinux(
@@ -272,14 +278,18 @@ class Shortcuts(
 
     private fun add(shortcut: Shortcut) {
         items.removeAll { it.key == shortcut.key }
+        place(shortcut)
+        tidy()
+        save()
+    }
+
+    private fun place(shortcut: Shortcut) {
         if (layout.screen == Screen.MAIN) {
             items += shortcut
         } else {
             items += shortcut.copy(page = 1)
             layout.setPage(shortcut.key, shortcut.page)
         }
-        tidy()
-        save()
     }
 
     fun move(
@@ -337,7 +347,7 @@ class Shortcuts(
         save()
     }
 
-    private fun save() {
+    private fun save(synchronous: Boolean = false): Boolean {
         val array = JSONArray()
         for (s in items) {
             val o =
@@ -366,12 +376,17 @@ class Shortcuts(
         }
         val folders = JSONArray()
         for (f in folderEntries) folders.put(JSONObject().put("key", f.key).put("page", f.page).putOpt("name", f.name))
-        prefs
+        val edit = prefs
             .edit()
             .putString(ITEMS, Versioned.write(VERSION, array))
             .putString(FOLDERS, Versioned.write(VERSION, folders))
-            .apply()
+        if (synchronous) {
+            if (!edit.commit()) return false
+        } else {
+            edit.apply()
+        }
         onSave()
+        return true
     }
 
     var onSave: () -> Unit = {}
