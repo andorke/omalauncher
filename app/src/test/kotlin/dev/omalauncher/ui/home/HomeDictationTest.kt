@@ -1,5 +1,8 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import dev.omalauncher.voice.HomeVoiceEntry
 import dev.omalauncher.voice.HomeVoiceRoute
 import dev.omalauncher.voice.homeVoiceRoute
@@ -9,6 +12,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeDictationTest {
+    @Test fun sendIconStaysReadableWhileSpeechEnablesSending() {
+        val accents = listOf(
+            Color(0xFFCAB6FF), Color(0xFF594095), Color(0xFF777777), Color(0xFF757575),
+            Color.White, Color.Black, Color.Red, Color.Green, Color.Blue,
+        )
+        for (accent in accents) {
+            for (foreground in listOf(Color(0xFF191721), Color.White, accent)) {
+                val palette = sendPalette(accent, foreground)
+                val ink = palette.ink.luminance() + .05f
+                assertEquals(1f, palette.ink.alpha, 0f)
+                assertEquals(accent, palette.active)
+                assertFalse(palette.waiting == palette.active)
+                for (frame in 0..20) {
+                    val fill = lerp(palette.waiting, palette.active, frame / 20f)
+                    val surface = fill.luminance() + .05f
+                    assertEquals(1f, fill.alpha, 0f)
+                    assertTrue("accent=$accent frame=$frame", maxOf(surface, ink) / minOf(surface, ink) >= 4.5f)
+                }
+            }
+        }
+    }
+
     @Test fun tapAndRailDictateEvenForConversationalAgents() {
         for (canTalk in listOf(false, true)) {
             assertEquals(HomeVoiceRoute.Dictate, homeVoiceRoute(HomeVoiceEntry.Mic, canTalk))

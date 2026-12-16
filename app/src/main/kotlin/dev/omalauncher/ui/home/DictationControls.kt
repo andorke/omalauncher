@@ -31,6 +31,8 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -40,8 +42,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.R
@@ -54,8 +54,6 @@ private const val MIC_HOLD_MS = 260L
 
 internal enum class InputAction(val label: Int) {
     Mic(R.string.edge_wake_start),
-    Stop(R.string.voice_stop),
-    Revoke(R.string.files_cancel),
     Send(R.string.voice_send),
     Queue(R.string.voice_send),
     StopJob(R.string.deck_stop),
@@ -110,7 +108,6 @@ internal fun InputControl(
     accent: Color,
     foreground: Color,
     enabled: Boolean,
-    primary: Boolean,
     onTap: () -> Unit,
     onHold: () -> Unit,
     onRelease: () -> Unit,
@@ -123,14 +120,13 @@ internal fun InputControl(
     val current by rememberUpdatedState(action)
     val available by rememberUpdatedState(enabled)
     val label = stringResource(action.label)
-    val cancelLabel = stringResource(R.string.files_cancel)
     val lastSend = remember { longArrayOf(-1000L) }
     val bounds = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val timeout = androidx.compose.ui.platform.LocalViewConfiguration.current.doubleTapTimeoutMillis
     fun activate(): Boolean {
         if (!available) return false
         val now = android.os.SystemClock.uptimeMillis()
-        if (primary && now - lastSend[0] < timeout) return false
+        if (now - lastSend[0] < timeout) return false
         if (current == InputAction.Send || current == InputAction.Queue) lastSend[0] = now
         tap()
         return true
@@ -142,17 +138,25 @@ internal fun InputControl(
         animationSpec = if (reduced) snap() else tween(490, easing = FastOutSlowInEasing),
         label = "homeSend",
     )
+    val job = animateFloatAsState(
+        if (action == InputAction.StopJob) 1f else 0f,
+        if (reduced) snap() else tween(250, easing = FastOutSlowInEasing),
+        label = "stopJob",
+    )
+    val readiness = animateFloatAsState(
+        if (enabled) 1f else 0f,
+        if (reduced) snap() else tween(195, easing = FastOutSlowInEasing),
+        label = "sendReady",
+    )
+    val palette = remember(accent, foreground) { sendPalette(accent, foreground) }
     val path = remember { Path() }
     Canvas(
         Modifier
-            .size(if (primary) PromptBarHeight else 48.dp)
+            .size(PromptBarHeight)
             .semantics {
                 contentDescription = label
                 role = Role.Button
                 if (!enabled) disabled()
-                if (action == InputAction.Stop) {
-                    customActions = listOf(CustomAccessibilityAction(cancelLabel) { cancel(); true })
-                }
                 onClick { activate() }
             }
             .keyActivated({ activate() }, null, ring = true)
@@ -164,11 +168,7 @@ internal fun InputControl(
                     val atDown = current
                     val origin = bounds[0]?.takeIf { it.isAttached }?.localToWindow(down.position) ?: return@awaitEachGesture
                     down.consume()
-                    if (!available || primary && down.uptimeMillis - lastSend[0] < timeout) return@awaitEachGesture
-                    if (atDown == InputAction.Stop || atDown == InputAction.Revoke) {
-                        tap()
-                        return@awaitEachGesture
-                    }
+                    if (!available || down.uptimeMillis - lastSend[0] < timeout) return@awaitEachGesture
                     val short = withTimeoutOrNull(if (atDown == InputAction.Mic) MIC_HOLD_MS else viewConfiguration.longPressTimeoutMillis) {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -215,26 +215,41 @@ internal fun InputControl(
     ) {
         val scale = size.minDimension / 56f
         withTransform({ scale(scale, scale, Offset.Zero) }) {
-            val center = Offset(28f, 28f)
-            if (action == InputAction.Stop || action == InputAction.Revoke || action == InputAction.StopJob) {
-                val color = if (action == InputAction.StopJob) accent else Color(0xFFFFBBAA)
-                drawCircle(if (action == InputAction.StopJob) foreground else Color(0xFF442C2C), 22f, center)
-                if (action == InputAction.Revoke) {
-                    drawLine(color, Offset(22f, 22f), Offset(34f, 34f), 2.5f, StrokeCap.Round)
-                    drawLine(color, Offset(34f, 22f), Offset(22f, 34f), 2.5f, StrokeCap.Round)
-                } else {
-                    drawRoundRect(color, Offset(21f, 21f), Size(14f, 14f), CornerRadius(3.2f))
-                }
-            } else {
-                val p = frame.value
-                if (primary) {
-                    val radius = 18f + 8f * p
-                    drawRoundRect(accent.copy(alpha = if (enabled) 1f else .43f), Offset(2f, 2f), Size(52f, 52f), CornerRadius(radius))
-                }
-                drawCrownedSend(path, p, if (primary) foreground else accent, enabled)
+            val p = frame.value
+            val stop = job.value
+            val ready = readiness.value
+            val radius = 18f + 8f * p * (1f - stop) + 2f * stop
+            val tile = lerp(palette.waiting, palette.active, ready)
+            val bounds = Offset(2f, 2f)
+            val extent = Size(52f, 52f)
+            drawRoundRect(tile, bounds, extent, CornerRadius(radius))
+            if (ready < 1f) {
+                drawRoundRect(
+                    Color.White.copy(alpha = .38f * (1f - ready)),
+                    Offset(2.6f, 2.6f), Size(50.8f, 50.8f), CornerRadius(radius - .6f), style = Stroke(1.2f),
+                )
             }
+            drawCrownedSend(path, p, stop, palette.ink, ready)
         }
     }
+}
+
+internal class SendPalette(val waiting: Color, val active: Color, val ink: Color)
+
+internal fun sendPalette(accent: Color, foreground: Color): SendPalette {
+    val active = accent.copy(alpha = 1f)
+    val darkInk = active.luminance() >= .18f
+    val waiting = lerp(if (darkInk) Color(0xFFA6A4B5) else Color(0xFF515061), active, .16f)
+    val preferred = foreground.copy(alpha = 1f)
+    val luma = preferred.luminance() + .05f
+    val worst = if (darkInk) minOf(waiting.luminance(), active.luminance()) + .05f
+        else maxOf(waiting.luminance(), active.luminance()) + .05f
+    val ink = when {
+        darkInk && worst >= 4.5f * luma || !darkInk && luma >= 4.5f * worst -> preferred
+        darkInk -> Color.Black
+        else -> Color.White
+    }
+    return SendPalette(waiting, active, ink)
 }
 
 private val capsule = floatArrayOf(
@@ -247,15 +262,20 @@ private val plane = floatArrayOf(
 )
 private val crown = floatArrayOf(-4f,1.4f, -5.25f,-3.65f, -2.1f,-1.9f, 0f,-5.8f, 2.1f,-1.9f, 5.25f,-3.65f, 4f,1.4f)
 
-private fun DrawScope.drawCrownedSend(path: Path, phase: Float, color: Color, enabled: Boolean) {
+private val stopSquare = floatArrayOf(
+    -6f,-3.6f, -5.3f,-5.3f, -3.6f,-6f, 0f,-6f, 3.6f,-6f, 5.3f,-5.3f, 6f,-3.6f, 6f,0f,
+    6f,3.6f, 5.3f,5.3f, 3.6f,6f, 0f,6f, -3.6f,6f, -5.3f,5.3f, -6f,3.6f, -6f,0f,
+)
+
+private fun DrawScope.drawCrownedSend(path: Path, phase: Float, stop: Float, ink: Color, ready: Float) {
     val u = (phase / .76f).coerceIn(0f, 1f)
-    val scale = 1f - .17f * phase
-    val x = 28f - phase
-    val y = 28f + 2.7f * phase
-    val ink = color.copy(alpha = if (enabled) 1f else .76f)
-    if (u < 1f) {
-        val half = 8.5f * (1f - u)
-        val stem = ink.copy(alpha = ink.alpha * (1f - u))
+    val flight = phase * (1f - stop)
+    val scale = 1f - (.09f - .055f * ready) * flight
+    val x = 28f - flight
+    val y = 28f + (3.4f - .85f * ready) * flight
+    if (u < 1f && stop < 1f) {
+        val half = 8.5f * (1f - u) * (1f - stop)
+        val stem = ink.copy(alpha = (1f - u) * (1f - stop))
         path.reset()
         path.moveTo(28f - half, 27f)
         path.cubicTo(28f - half, 38f - u * 8f, 28f + half, 38f - u * 8f, 28f + half, 27f)
@@ -263,21 +283,25 @@ private fun DrawScope.drawCrownedSend(path: Path, phase: Float, color: Color, en
         drawLine(stem, Offset(28f, 35f - 6f * u), Offset(28f, 38.6f - 9f * u), 2.3f, StrokeCap.Round)
     }
     path.reset()
-    fun coord(i: Int) = scale * (capsule[i] + (plane[i] - capsule[i]) * u)
+    fun coord(i: Int): Float {
+        val point = scale * (capsule[i] + (plane[i] - capsule[i]) * u)
+        return point + (stopSquare[i] - point) * stop
+    }
     path.moveTo(x + coord(0), y + coord(1))
     for (i in 2 until plane.size step 2) path.lineTo(x + coord(i), y + coord(i + 1))
     path.close()
-    drawPath(path, ink, style = Stroke(2.1f * scale, join = StrokeJoin.Round))
-    if (u > 0f) drawLine(ink.copy(alpha = ink.alpha * u), Offset(x - 2.7f * u * scale, y + 2.8f * u * scale), Offset(x + 9.1f * u * scale, y - 8.9f * u * scale), 2f * scale, StrokeCap.Round)
-    val g = ((phase - .26f) / .74f).coerceIn(0f, 1f)
+    if (stop > 0f) drawPath(path, ink, alpha = stop)
+    drawPath(path, ink, style = Stroke(2.15f, join = StrokeJoin.Round))
+    if (u > 0f && stop < 1f) drawLine(ink.copy(alpha = (1f - stop) * u), Offset(x - 2.7f * u * scale, y + 2.8f * u * scale), Offset(x + 9.1f * u * scale, y - 8.9f * u * scale), 2f * scale, StrokeCap.Round)
+    val g = ((phase - .26f) / .74f).coerceIn(0f, 1f) * (1f - stop)
     if (g == 0f) return
     withTransform({ rotate(-9f, Offset(22f, 23f - 4f * g)) }) {
         path.reset()
         path.moveTo(22f + crown[0] * g, 23f + (crown[1] - 4f) * g)
         for (i in 2 until crown.size step 2) path.lineTo(22f + crown[i] * g, 23f + (crown[i + 1] - 4f) * g)
         path.close()
-        drawPath(path, Color(0xFFFFCE62).copy(alpha = ink.alpha))
-        drawPath(path, Color(0xFF512B25).copy(alpha = ink.alpha), style = Stroke(1.3f * g, join = StrokeJoin.Round))
+        drawPath(path, lerp(Color(0xFFFFEDBA), Color(0xFFFFCE62), ready))
+        drawPath(path, Color(0xFF512B25), style = Stroke(1.3f * g, join = StrokeJoin.Round))
         for (i in 2..10 step 4) drawCircle(Color(0xFF512B25), 1.05f * g, Offset(22f + crown[i] * g, 23f + (crown[i + 1] - 4f) * g))
     }
 }

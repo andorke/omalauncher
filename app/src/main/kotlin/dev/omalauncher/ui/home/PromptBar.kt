@@ -17,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,10 +79,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -721,17 +716,15 @@ internal fun PromptBar(
             attachStore.loadingCount == 0 && (editName == null || editSpec != null)
         val latestSubmit by rememberUpdatedState { submitInput() }
         @Composable
-        fun Control(action: InputAction, main: Boolean) {
+        fun PrimaryAction(action: InputAction) {
             InputControl(
                 action = action,
-                primary = main,
                 accent = activeAccent,
                 foreground = if (nothing) MaterialTheme.colorScheme.onPrimary else Palette.background,
                 enabled = action != InputAction.Send && action != InputAction.Queue || canSubmit,
                 onTap = {
                     when (action) {
                         InputAction.Mic -> tapMic()
-                        InputAction.Stop, InputAction.Revoke -> endRecording(false)
                         InputAction.Send, InputAction.Queue -> latestSubmit()
                         InputAction.StopJob -> activeDeckTab?.let { runtime.agentHub.cancel(it.bin) }
                     }
@@ -743,32 +736,25 @@ internal fun PromptBar(
         }
         @Composable
         fun LeadingAction() {
-            if (listening) {
-                Control(if (turn.sending) InputAction.Revoke else InputAction.Stop, false)
-            } else {
+            ComposerLeadingButton(
+                icon = when {
+                    canAttach -> ComposerIcon.Media
+                    panelShown -> ComposerIcon.Search
+                    else -> ComposerIcon.Apps
+                },
+                recording = listening,
+                revoking = turn.sending,
+                open = attachSheetOpen,
+                attached = attachCount > 0,
+                accent = activeAccent,
+                onStop = { endRecording(false) },
+                onCancel = { cancelRecording() },
+            ) {
                 if (canAttach) {
-                    ComposerMediaButton(attachSheetOpen, attachCount > 0, activeAccent) {
-                        keyboard?.hide()
-                        if (ime.getBottom(density) <= 0) focusManager.clearFocus()
-                        attachSheetOpen = !attachSheetOpen
-                    }
-                } else {
-                    val apps = stringResource(R.string.home_prompt_hint_short)
-                    Box(
-                        Modifier.size(48.dp).clip(CircleShape).clickable(onClickLabel = apps, role = Role.Button) {
-                            if (panelShown) focus.requestFocus() else state.open()
-                        }.semantics { contentDescription = apps },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (panelShown) {
-                            Canvas(Modifier.size(20.dp)) {
-                                val u = size.width / 20
-                                drawCircle(activeAccent, 6f * u, Offset(8f * u, 8f * u), style = Stroke(1.8f * u))
-                                drawLine(activeAccent, Offset(12.5f * u, 12.5f * u), Offset(18f * u, 18f * u), 1.8f * u, StrokeCap.Round)
-                            }
-                        } else AppsGridGlyph(activeAccent)
-                    }
-                }
+                    keyboard?.hide()
+                    if (ime.getBottom(density) <= 0) focusManager.clearFocus()
+                    attachSheetOpen = !attachSheetOpen
+                } else if (panelShown) focus.requestFocus() else state.open()
             }
             if (deckDirect) SpeechActionSlot(reading, stopReading) { Spacer(Modifier.width(0.dp)) }
         }
@@ -968,7 +954,7 @@ internal fun PromptBar(
                         ClearAction()
                     }
 
-                    Control(primary, true)
+                    PrimaryAction(primary)
                 }
             } else {
                 Row(
@@ -1003,7 +989,7 @@ internal fun PromptBar(
                         },
                     )
                     ClearAction()
-                    Control(primary, true)
+                    PrimaryAction(primary)
                 }
             }
             if (attachSheetOpen && canAttach && !listening) {
