@@ -14,7 +14,10 @@ import kotlin.math.sin
 data class PointF2(
     val x: Float,
     val y: Float,
-)
+) {
+    internal fun toward(other: PointF2, progress: Float) =
+        PointF2(x + (other.x - x) * progress, y + (other.y - y) * progress)
+}
 
 data class RectF2(
     val left: Float,
@@ -271,7 +274,10 @@ object GooseLiquidGeometry {
         timeSec: Float = 0f,
         impactWave: Float = 0f,
         steps: Int = 84,
+        fromDrop: UnifiedDropGeometry? = null,
+        arrival: Float = 1f,
     ): List<ContourOp> {
+        if (fromDrop != null && arrival <= 0f) return fromDrop.ops
         val m = morph.coerceIn(0f, 1f)
         val d = density.coerceAtLeast(1f)
         val isRight = side == PerimeterWall.Right
@@ -325,6 +331,10 @@ object GooseLiquidGeometry {
             cushionPoints()
         }
 
+        if (fromDrop != null && arrival < 1f) {
+            val arc = sampleDropEdge(fromDrop, steps)
+            for (i in finalPts.indices) finalPts[i] = arc[i].toward(finalPts[i], arrival)
+        }
         val ops = ArrayList<ContourOp>(steps + 5)
         ops.add(ContourOp.Move(PointF2(outerX, finalPts[0].y)))
         ops.add(ContourOp.Line(finalPts[0]))
@@ -908,6 +918,22 @@ object GooseLiquidGeometry {
         val p1 = PointF2(p0.x + dx / 3f + nx * curve, p0.y + dy / 3f + ny * curve)
         val p2 = PointF2(p3.x - dx / 3f + nx * curve, p3.y - dy / 3f + ny * curve)
         return UnifiedDropGeometry(ops = ops, p0 = p0, p1 = p1, p2 = p2, p3 = p3, stretchNorm = stretchNorm)
+    }
+
+    private fun sampleDropEdge(drop: UnifiedDropGeometry, steps: Int): Array<PointF2> {
+        val arc = ArrayList<PointF2>(61)
+        for (op in drop.ops) {
+            when (op) {
+                is ContourOp.Line -> if (arc.isEmpty()) arc.add(op.p)
+                is ContourOp.Cubic -> {
+                    val start = arc.last()
+                    for (i in 1..20) arc.add(evalCubicPoint(start, op.c1, op.c2, op.end, i / 20f))
+                }
+                else -> Unit
+            }
+        }
+        if (arc.first().y > arc.last().y) arc.reverse()
+        return resamplePolylineUniform(arc, steps)
     }
 
     private const val NECK_SEGMENTS = 44

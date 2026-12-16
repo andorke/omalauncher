@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.util.lerp
 import dev.omalauncher.digitalassistant.physics.PointF2
+import dev.omalauncher.digitalassistant.physics.UnifiedDropGeometry
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -29,6 +30,12 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+internal class SideLanding(
+    val progress: Float,
+    val root: PerimeterSample,
+    val contour: (UnifiedDropGeometry) -> List<ContourOp>,
+)
 
 data class EmotionNeckChoreography(
     val headDx: Float,
@@ -346,27 +353,30 @@ object GooseFacePainter {
         edgeInsetPx: Float = 0f,
         camera: CameraCatch? = null,
         wave: BeakWave? = null,
+        landing: SideLanding? = null,
     ) {
         if (cell <= 0.4f) return
         val t = timeSec
+        val arrival = landing?.progress ?: 0f
         val choreo = emotionNeckChoreography(
             emotion = emotion,
             timeSec = t,
             cell = cell,
             dir = dir,
             voiceLevel = voiceLevel,
-            compact = compact,
-            inBlackBg = inBlackBg,
+            compact = compact || landing != null,
+            inBlackBg = inBlackBg || landing != null,
         )
 
         val range = if (compact) 0.48f else ((root.y - headY) / (cell * 26f)).coerceIn(0.35f, 1f)
         val accentNod = wave?.nod ?: 0f
         val stretch = wave?.stretch ?: 0f
-        val reach = choreo.headDx * dir / cell + neckPose.reach * range - accentNod + stretch * 1.35f
-        val drop = choreo.headDy / cell + neckPose.drop * range - .5f * accentNod - .85f * stretch
+        val posture = if (landing == null) 1f else arrival
+        val reach = choreo.headDx * posture * dir / cell + neckPose.reach * range - accentNod + stretch * 1.35f
+        val drop = choreo.headDy * posture / cell + neckPose.drop * range - .5f * accentNod - .85f * stretch
         val hx = headX + reach.coerceIn(-3.4f, MAX_FORWARD_HEAD_EXCURSION_CELLS) * dir * cell
         val hy = headY + drop.coerceAtLeast(-2.2f) * cell
-        val rotation = choreo.pitchRad + neckPose.pitch * range + expression.tilt
+        val rotation = choreo.pitchRad * posture + neckPose.pitch * range + expression.tilt
         val rotRad = worldRotRad + (rotation - accentNod * .085f - stretch * .05f) * dir
         val cosR = cos(rotRad)
         val sinR = sin(rotRad)
@@ -384,15 +394,23 @@ object GooseFacePainter {
                 edgeInsetPx = edgeInsetPx,
                 camera = camera,
             )
-            fillPath(drop.ops, scratch.casingPath)
+            val shape = landing?.contour?.invoke(drop) ?: drop.ops
+            fillPath(shape, scratch.casingPath)
+            val dock = landing?.let {
+                GooseLiquidGeometry.neckControlPoints(
+                    it.root, hx, hy, midLagX * .35f, midLagY * .35f, cell, dir, true, rotRad,
+                    choreo.midDx, choreo.midDy,
+                )
+            }
+            fun blend(p: PointF2, i: Int) = if (dock == null) p else p.toward(dock[i], arrival)
             GooseLiquidGeometry.sampleCubicNeckFromHead(
-                p0 = drop.p0,
-                p1 = drop.p1,
-                p2 = drop.p2,
-                p3 = drop.p3,
+                p0 = blend(drop.p0, 0),
+                p1 = blend(drop.p1, 1),
+                p2 = blend(drop.p2, 2),
+                p3 = blend(drop.p3, 3),
                 cell = cell,
-                startFromHeadPx = 2.0f * cell,
-                stretchNorm = drop.stretchNorm,
+                startFromHeadPx = 2f * cell * (1f - arrival),
+                stretchNorm = drop.stretchNorm * (1f - arrival),
                 camera = camera,
                 timeSec = timeSec,
             )

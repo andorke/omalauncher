@@ -804,6 +804,55 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
+    fun landingWrapsBothEdgesAndKeepsTheNeckInsideOneContour() {
+        for (right in listOf(false, true)) {
+            val edge = if (right) PerimeterWall.Right else PerimeterWall.Left
+            val dock = GooseLiquidGeometry.buildSeamlessSideMorph(400f, edge, 330f, 0f, 65f, 84f, 276f, 200f, 1f)
+            val root = PerimeterTrack.samplePerimeter(if (right) 725f else 2075f, 400f, 800f)
+            val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(root, if (right) 370f else 30f, 325f, 0f, 0f, 0f, 3.85f)
+            fun land(progress: Float) = GooseLiquidGeometry.buildSeamlessSideMorph(
+                400f, edge, 330f, 0f, 65f, 84f, 276f, 200f, 1f, fromDrop = drop, arrival = progress,
+            )
+            assertEquals(drop.ops, land(0f))
+            assertEquals(dock, land(1f))
+            for (frame in 1..19) {
+                val path = land(frame / 20f)
+                assertEquals(dock.size, path.size)
+                assertEquals(ContourOp.Close, path.last())
+                val points = path.filterIsInstance<ContourOp.Line>().map { it.p }
+                assertTrue(points.first().y < 325f && points.last().y > 325f)
+                val depth = points.maxOf { if (right) 400f - it.x else it.x }
+                assertTrue(depth in 60f..68f)
+            }
+        }
+        for (hz in listOf(30, 60, 90, 120)) {
+            val samples = (0..hz).map { GooseMotionController.sideArrival(it.toFloat() / hz, 0f) }
+            assertEquals(0f, samples.first(), 0f)
+            assertEquals(1f, samples.last(), 0f)
+            assertTrue(samples.zipWithNext().all { (a, b) -> b - a in 0f..(9f / hz) })
+        }
+        assertEquals(0f, GooseMotionController.sideArrival(1f, 84f), 0f)
+    }
+
+    @Test
+    fun landingStartsAtRestAndHasNoSecondKick() {
+        for (rate in listOf(30, 60, 90, 120)) {
+            var previous = 1f
+            var recovering = false
+            for (i in 0..rate) {
+                val (depth, span) = GooseMotionController.landingSquashScale(i.toFloat() / rate)
+                assertTrue("depth=$depth at frame $i on $rate Hz", depth in .96f..1f)
+                assertTrue(span in 1f..1.03f)
+                if (depth > previous) recovering = true
+                if (recovering) assertTrue(depth >= previous)
+                previous = depth
+            }
+            assertTrue(recovering)
+            assertEquals(1f, previous, 0f)
+        }
+    }
+
+    @Test
     fun motionControllerLiftsDragHeadAboveFingerAndComputesElasticEffects() {
         val d = 3f
         val topInset = 90f

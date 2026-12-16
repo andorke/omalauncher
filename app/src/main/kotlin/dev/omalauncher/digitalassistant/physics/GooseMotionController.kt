@@ -130,13 +130,18 @@ object GooseMotionController {
         return PointF2(gx, gy)
     }
 
+    fun sideArrival(elapsed: Float, distanceDp: Float): Float {
+        val time = (elapsed / .18f).coerceIn(0f, 1f)
+        val position = (1f - distanceDp / 80f).coerceIn(0f, 1f)
+        val t = minOf(time, position)
+        return t * t * (3f - 2f * t)
+    }
+
     fun landingSquashScale(elapsedSec: Float): Pair<Float, Float> {
         if (elapsedSec < 0f || elapsedSec >= LANDING_SQUASH_DURATION_SEC) return 1f to 1f
-        val decay = exp(-elapsedSec * 9.5f)
-        val wave = -sin(elapsedSec * 28f) * decay
-        val depthScale = (1f + wave * 0.24f).coerceIn(0.78f, 1.24f)
-        val spanScale = (1f - wave * 0.14f).coerceIn(0.86f, 1.16f)
-        return depthScale to spanScale
+        val t = elapsedSec / LANDING_SQUASH_DURATION_SEC
+        val pulse = 16f * t * t * (1f - t) * (1f - t)
+        return (1f - .035f * pulse) to (1f + .022f * pulse)
     }
 
     fun headShakeOffsetX(

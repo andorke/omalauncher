@@ -17,13 +17,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -40,6 +38,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -268,14 +267,7 @@ internal fun SidePocketContent(
         val isRight = state.dock == DockEdge.Right
         val align = if (isRight) Alignment.End else Alignment.Start
         if (state.mode == PresentationMode.Listening) {
-            Column(
-                modifier = modifier.width(186.dp),
-                horizontalAlignment = align,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, lane = voiceLane)
-                ListeningActions(onType = onEditVoice, onStop = onStop)
-            }
+            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier.width(186.dp), voiceLane)
             return@AssistantBlackSpaceTheme
         }
         val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
@@ -340,7 +332,6 @@ private fun VoiceInputPanel(
     lane: Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val reduced = LocalReduceMotion.current
     val transcript = state.content.liveTranscript.trim()
     val spoken = remember(transcript, accent) {
         buildAnnotatedString {
@@ -349,36 +340,19 @@ private fun VoiceInputPanel(
             withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) { append(transcript.drop(boundary)) }
         }
     }
-    if (!state.isSideDocked) {
-        Column(
-            modifier = modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            VoiceTranscript(
-                state, spoken, onType,
-                Modifier.weight(1f, fill = false).fillMaxWidth(),
-                Modifier.absolutePadding(left = 12.dp, right = PrilivMotion.BOTTOM_RAIL_DP.dp).then(lane),
-            )
-            ListeningActions(onType, onStop, onFinish = onFinish, canSend = spoken.any(Char::isLetterOrDigit))
-        }
-        return
-    }
-    val direction = LocalLayoutDirection.current
-    val facing = if (state.dock == DockEdge.Right) LayoutDirection.Rtl else LayoutDirection.Ltr
-    CompositionLocalProvider(LocalLayoutDirection provides facing) {
-        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                VoiceTranscript(state, spoken, onType, Modifier.weight(1f), lane)
-            }
-            AnimatedVisibility(
-                visible = spoken.isNotEmpty(),
-                enter = fadeIn(tween(if (reduced) 0 else 120)) + expandHorizontally(tween(if (reduced) 0 else 160)),
-                exit = fadeOut(tween(if (reduced) 0 else 100)) + shrinkHorizontally(tween(if (reduced) 0 else 140)),
-            ) {
-                GooseButton(stringResource(R.string.voice_send), onFinish, accent) { SendUpGlyph(Color.Black) }
-            }
-        }
+    val side = state.isSideDocked
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (side) 4.dp else 8.dp),
+    ) {
+        val content = Modifier.weight(1f, fill = false).fillMaxWidth()
+        VoiceTranscript(
+            state, spoken, onType,
+            if (side) content.height(114.dp) else content,
+            if (side) lane else Modifier.absolutePadding(left = 12.dp, right = PrilivMotion.BOTTOM_RAIL_DP.dp).then(lane),
+        )
+        ListeningActions(onType, onStop, onFinish, side, canSend = spoken.any(Char::isLetterOrDigit))
     }
 }
 
@@ -396,7 +370,7 @@ private fun VoiceTranscript(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        val waveSpace = if (state.isSideDocked) Modifier else Modifier.layout { measurable, constraints ->
+        val waveSpace = Modifier.layout { measurable, constraints ->
             val room = (constraints.maxHeight - 48.dp.roundToPx()).coerceAtLeast(constraints.minHeight)
             val body = measurable.measure(constraints.copy(maxHeight = room))
             layout(body.width, body.height) { body.place(0, 0) }
@@ -424,7 +398,7 @@ private fun VoiceTranscript(
                 }
             }
         } else Modifier
-        val line = if (state.isSideDocked) Modifier else Modifier
+        val line = if (state.isSideDocked) Modifier.fillMaxWidth().heightIn(min = 48.dp).wrapContentHeight() else Modifier
             .fillMaxWidth().padding(horizontal = 76.dp).then(edit)
             .heightIn(min = 48.dp).wrapContentHeight()
         BasicText(
@@ -445,44 +419,54 @@ private fun VoiceTranscript(
 private fun ListeningActions(
     onType: () -> Unit,
     onStop: () -> Unit,
-    onFinish: (() -> Unit)? = null,
-    canSend: Boolean = false,
+    onFinish: () -> Unit,
+    side: Boolean,
+    canSend: Boolean,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val bottom = onFinish != null
-    val sideButton = if (bottom) Modifier.size(50.dp) else Modifier
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(if (bottom) 8.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        GooseButton(stringResource(R.string.voice_type), onType, modifier = sideButton) {
-            Canvas(Modifier.size(20.dp)) {
-                val u = size.width / 20f
-                drawRoundRect(Color.White, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
-                for (x in 0..3) for (y in 0..1) {
-                    drawCircle(Color.White, 0.87f * u, Offset((4.6f + x * 3.6f) * u, (6.7f + y * 3.25f) * u))
-                }
-                drawLine(Color.White, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
-            }
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val compact = side || maxWidth < 172.dp
+        val showKeyboard = maxWidth >= 148.dp
+        val sideButton = Modifier.size(if (compact) 48.dp else 50.dp)
+        val center = when {
+            !compact -> 56.dp
+            maxWidth >= 156.dp -> 52.dp
+            else -> 48.dp
         }
-        val stop by rememberUpdatedState(onStop)
-        GooseButton(
-            stringResource(R.string.voice_stop), onStop, if (bottom) AssistantErrColor.copy(alpha = .21f) else accent,
-            Modifier.size(if (bottom) 56.dp else 48.dp).pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                    down.consume()
-                    stop()
+        val gap = if (compact) 2.dp else 8.dp
+        val visualScale = if (side) .88f else 1f
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (showKeyboard) GooseButton(stringResource(R.string.voice_type), onType, modifier = sideButton, visualScale = visualScale) {
+                Canvas(Modifier.size(20.dp)) {
+                    val u = size.width / 20f
+                    drawRoundRect(Color.White, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
+                    for (x in 0..3) for (y in 0..1) {
+                        drawCircle(Color.White, 0.87f * u, Offset((4.6f + x * 3.6f) * u, (6.7f + y * 3.25f) * u))
+                    }
+                    drawLine(Color.White, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
                 }
-            },
-        ) { StopGlyph(if (bottom) Color(0xFFFF928B) else Color.Black) }
-        if (onFinish != null) {
+            }
+            val stop by rememberUpdatedState(onStop)
+            GooseButton(
+                stringResource(R.string.voice_stop), onStop, AssistantErrColor.copy(alpha = .21f),
+                Modifier.size(center).pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        down.consume()
+                        stop()
+                    }
+                },
+                visualScale = visualScale,
+            ) { StopGlyph(Color(0xFFFF928B)) }
             val fill by animateColorAsState(
                 if (canSend) accent else AssistantHeaderPillFill,
                 tween(if (LocalReduceMotion.current) 0 else 160),
                 label = "voiceSendReady",
             )
-            GooseButton(stringResource(R.string.voice_send), onFinish, fill, sideButton, enabled = canSend) {
+            GooseButton(stringResource(R.string.voice_send), onFinish, fill, sideButton, enabled = canSend, visualScale = visualScale) {
                 SendUpGlyph(if (canSend) Color.Black else AssistantSecondaryColor)
             }
         }
@@ -496,6 +480,7 @@ internal fun GooseButton(
     fill: Color = AssistantHeaderPillFill,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    visualScale: Float = 1f,
     icon: @Composable () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -511,8 +496,8 @@ internal fun GooseButton(
             .clickable(enabled = enabled, interactionSource = interaction, indication = null, role = Role.Button, onClick = action)
             .padding(5.dp)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = scale * visualScale
+                scaleY = scale * visualScale
             }
             .background(fill, CircleShape),
         contentAlignment = Alignment.Center,

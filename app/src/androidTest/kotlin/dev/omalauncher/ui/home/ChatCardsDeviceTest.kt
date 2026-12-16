@@ -53,7 +53,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatCardsDeviceTest {
-    @Test fun bottomVoiceControlsStayCenteredAsWordsArrive() {
+    @Test fun bottomVoiceControlsStayCenteredAsWordsArrive() = checkVoiceControls(DockEdge.Bottom)
+
+    @Test fun sideVoiceControlsStayCenteredAsWordsArrive() {
+        checkVoiceControls(DockEdge.Left)
+        checkVoiceControls(DockEdge.Right)
+    }
+
+    private fun checkVoiceControls(edge: DockEdge) {
         val inst = InstrumentationRegistry.getInstrumentation()
         val activity = inst.startActivitySync(
             Intent(inst.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -81,10 +88,16 @@ class ChatCardsDeviceTest {
                                 LocalReduceMotion provides compact,
                             ) {
                                 val state = AssistantOverlayState(
-                                    visible = true, dock = DockEdge.Bottom, mode = PresentationMode.Listening,
+                                    visible = true, dock = edge, mode = PresentationMode.Listening,
                                     content = AssistantContent(liveTranscript = words),
                                 )
-                                BottomBlackSpaceContent(
+                                if (edge != DockEdge.Bottom) {
+                                    SidePocketContent(
+                                        {}, 186.dp, history, runtime, {}, {}, state, {}, {}, {}, {},
+                                        {}, {}, {}, { stops++ }, { _, _ -> },
+                                        modifier = Modifier.widthIn(max = if (edge == DockEdge.Left) 160.dp else 186.dp),
+                                    )
+                                } else BottomBlackSpaceContent(
                                     history, {}, runtime, {}, { _, _ -> }, state, { 0f }, {}, {}, {},
                                     {}, {}, {}, {}, { stops++ }, { _, _ -> }, {}, {}, {}, {}, {},
                                     modifier = if (compact) Modifier.widthIn(max = 320.dp) else Modifier,
