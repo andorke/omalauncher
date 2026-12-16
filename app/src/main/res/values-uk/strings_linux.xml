@@ -77,11 +77,11 @@
     <string name="linux_welcome_body">Проведи вгору й утримуй застосунок, щоб додати його. «Додому» відкриває попередній лаунчер. Linux і агенти необов’язкові.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">також налаштувати Arch Linux</string>
-    <string name="linux_welcome_choice_detail">термінальні додатки, агенти, pacman · ~1 ГБ завантаження, 3 ГБ місця</string>
+    <string name="linux_welcome_choice_detail">Для чату й термінала. Завантаження Linux займає близько 1 ГБ. Потрібно від 3 ГБ вільного місця, для кількох агентів більше.</string>
     <string name="linux_welcome_start">Відкрити робочий стіл</string>
     <string name="linux_welcome_start_linux">почати й налаштувати linux</string>
     <string name="linux_welcome_start_hint">Зараз завантажуються шпалери теми, а інші теми Omarchy (близько 70 МБ) — у фоні.</string>
-    <string name="linux_welcome_start_linux_hint">Linux завантажує близько 1 ГБ, тож краще через Wi-Fi, і займає 3 ГБ місця. Він встановлюється у фоні за 10–20 хвилин; головний екран готовий одразу.</string>
+    <string name="linux_welcome_start_linux_hint">Встановлення продовжиться у фоновому режимі. Стежити за ним можна в розділі «Налаштування → Linux».</string>
     <string name="linux_welcome_getting">завантаження %1$s</string>
     <string name="linux_welcome_theme_failed">тема не завантажилася</string>
     <string name="linux_welcome_wallpaper">завантажити її шпалери</string>

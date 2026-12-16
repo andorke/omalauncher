@@ -74,11 +74,11 @@
     <string name="linux_welcome_body">Geser ke atas lalu tahan aplikasi untuk menambahkannya. Beranda tetap membuka peluncur lama. Linux dan agen opsional.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">siapkan Arch Linux juga</string>
-    <string name="linux_welcome_choice_detail">aplikasi terminal, agen, pacman · unduhan ~1 GB, ruang 3 GB</string>
+    <string name="linux_welcome_choice_detail">Untuk obrolan dan terminal. Unduhan Linux sekitar 1 GB. Sediakan minimal 3 GB ruang kosong, lebih banyak jika memilih beberapa agen.</string>
     <string name="linux_welcome_start">Buka layar utama</string>
     <string name="linux_welcome_start_linux">mulai dan siapkan linux</string>
     <string name="linux_welcome_start_hint">Mengunduh wallpaper tema sekarang, dan tema Omarchy lainnya (sekitar 70 MB) di latar belakang.</string>
-    <string name="linux_welcome_start_linux_hint">Linux mengunduh sekitar 1 GB, jadi sebaiknya pakai Wi-Fi, dan memakai ruang 3 GB. Penginstalan berjalan di latar belakang selama 10 sampai 20 menit; layar utama langsung siap.</string>
+    <string name="linux_welcome_start_linux_hint">Instalasi berlanjut di latar belakang. Lihat progres di Setelan → Linux.</string>
     <string name="linux_welcome_getting">mengunduh %1$s</string>
     <string name="linux_welcome_theme_failed">tema gagal diunduh</string>
     <string name="linux_welcome_wallpaper">unduh wallpaper-nya</string>

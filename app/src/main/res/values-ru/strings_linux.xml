@@ -77,11 +77,11 @@
     <string name="linux_welcome_body">Выбери тему. Кнопка «Домой» пока открывает прежний лаунчер. Linux можно установить позже.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">Установить Arch Linux</string>
-    <string name="linux_welcome_choice_detail">Для чата с Петром и терминала. Загрузка около 1 ГБ. Нужно от 3 ГБ свободного места.</string>
+    <string name="linux_welcome_choice_detail">Для чата с Петром и терминала. Загрузка Linux около 1 ГБ. На телефоне нужно от 3 ГБ, с несколькими агентами больше.</string>
     <string name="linux_welcome_start">Открыть рабочий стол</string>
     <string name="linux_welcome_start_linux">Установить и открыть рабочий стол</string>
     <string name="linux_welcome_start_hint">Остальные темы скачаются в фоне, около 70 МБ.</string>
-    <string name="linux_welcome_start_linux_hint">Установка продолжится в фоне. Ход установки — в настройках Linux.</string>
+    <string name="linux_welcome_start_linux_hint">Установка продолжится в фоне. Следить за ней можно в «Настройки → Linux».</string>
     <string name="linux_welcome_getting">загрузка темы %1$s</string>
     <string name="linux_welcome_theme_failed">тема не скачалась</string>
     <string name="linux_welcome_wallpaper">скачать её обои</string>

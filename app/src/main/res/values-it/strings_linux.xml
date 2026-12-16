@@ -76,11 +76,11 @@
     <string name="linux_welcome_body">Scorri verso l’alto e tieni premuta un’app per aggiungerla. Home apre ancora il launcher precedente. Linux e gli agenti sono facoltativi.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">configura anche Arch Linux</string>
-    <string name="linux_welcome_choice_detail">app da terminale, agenti, pacman · ~1 GB da scaricare, 3 GB di spazio</string>
+    <string name="linux_welcome_choice_detail">Per la chat e il terminale. Il download di Linux è di circa 1 GB. Lascia almeno 3 GB liberi e più spazio se scegli più agenti.</string>
     <string name="linux_welcome_start">Apri Home</string>
     <string name="linux_welcome_start_linux">inizia e configura linux</string>
     <string name="linux_welcome_start_hint">Scarica subito lo sfondo del tema e, in background, gli altri temi di Omarchy (circa 70 MB).</string>
-    <string name="linux_welcome_start_linux_hint">Linux scarica circa 1 GB, quindi meglio il Wi-Fi, e occupa 3 GB di spazio. Si installa in background in 10–20 minuti; la schermata home è pronta subito.</string>
+    <string name="linux_welcome_start_linux_hint">L’installazione continua in background. Segui i progressi in Impostazioni → Linux.</string>
     <string name="linux_welcome_getting">download di %1$s</string>
     <string name="linux_welcome_theme_failed">il tema non è stato scaricato</string>
     <string name="linux_welcome_wallpaper">scarica il suo sfondo</string>

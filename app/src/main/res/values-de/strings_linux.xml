@@ -75,11 +75,11 @@
     <string name="linux_welcome_body">wische hoch und halte eine app gedrückt, um sie hinzuzufügen. home öffnet weiter deinen bisherigen launcher. linux und agenten sind optional.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">auch Arch Linux einrichten</string>
-    <string name="linux_welcome_choice_detail">terminal-apps, agenten, pacman · ~1 GB download, 3 GB speicher</string>
+    <string name="linux_welcome_choice_detail">für chat und terminal. etwa 1 GB download für linux. halte mindestens 3 GB frei, bei mehreren agenten mehr.</string>
     <string name="linux_welcome_start">startbildschirm öffnen</string>
     <string name="linux_welcome_start_linux">starten und linux einrichten</string>
     <string name="linux_welcome_start_hint">Lädt jetzt den Hintergrund des Themes und nebenbei die anderen Themes von Omarchy (etwa 70 MB).</string>
-    <string name="linux_welcome_start_linux_hint">Linux lädt etwa 1 GB, also am besten im WLAN, und braucht 3 GB Platz. Es installiert sich in 10 bis 20 Minuten im Hintergrund; der Startbildschirm ist sofort startklar.</string>
+    <string name="linux_welcome_start_linux_hint">die installation läuft im hintergrund. den fortschritt siehst du unter einstellungen → linux.</string>
     <string name="linux_welcome_getting">lädt %1$s</string>
     <string name="linux_welcome_theme_failed">das theme hat nicht geladen</string>
     <string name="linux_welcome_wallpaper">hintergrund herunterladen</string>

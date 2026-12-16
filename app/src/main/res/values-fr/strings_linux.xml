@@ -76,11 +76,11 @@
     <string name="linux_welcome_body">Balayez vers le haut et maintenez une appli pour l’ajouter. Accueil ouvre toujours votre ancien lanceur. Linux et les agents sont facultatifs.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">installer aussi Arch Linux</string>
-    <string name="linux_welcome_choice_detail">applis de terminal, agents, pacman · ~1 Go à télécharger, 3 Go d’espace</string>
+    <string name="linux_welcome_choice_detail">Pour le chat et le terminal. Environ 1 Go à télécharger pour Linux. Prévoyez au moins 3 Go libres et davantage pour plusieurs agents.</string>
     <string name="linux_welcome_start">Ouvrir l’accueil</string>
     <string name="linux_welcome_start_linux">commencer et installer linux</string>
     <string name="linux_welcome_start_hint">Télécharge le fond d’écran du thème maintenant, et les autres thèmes d’Omarchy (environ 70 Mo) en arrière-plan.</string>
-    <string name="linux_welcome_start_linux_hint">Linux télécharge environ 1 Go, donc le Wi-Fi est conseillé, et prend 3 Go d’espace. Il s’installe en arrière-plan en 10 à 20 minutes ; l’écran d’accueil est prêt tout de suite.</string>
+    <string name="linux_welcome_start_linux_hint">L’installation continue en arrière-plan. Suivez sa progression dans Paramètres → Linux.</string>
     <string name="linux_welcome_getting">téléchargement de %1$s</string>
     <string name="linux_welcome_theme_failed">le thème ne s’est pas téléchargé</string>
     <string name="linux_welcome_wallpaper">télécharger son fond d’écran</string>

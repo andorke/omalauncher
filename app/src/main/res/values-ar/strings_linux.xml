@@ -110,11 +110,11 @@
     <!-- A section heading, shown in capitals. -->
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">إعداد Arch Linux أيضا</string>
-    <string name="linux_welcome_choice_detail">تطبيقات الطرفية، الوكلاء، pacman · تنزيل نحو 1 GB، ومساحة 3 GB</string>
+    <string name="linux_welcome_choice_detail">للمحادثة والطرفية. حجم تنزيل Linux نحو 1 غيغابايت. وفّر 3 غيغابايت على الأقل ومساحة إضافية عند اختيار عدة وكلاء.</string>
     <string name="linux_welcome_start">افتح الشاشة الرئيسية</string>
     <string name="linux_welcome_start_linux">بدء وإعداد linux</string>
     <string name="linux_welcome_start_hint">تُنزَّل خلفية السمة الآن، وباقي سمات Omarchy (نحو 70 MB) في الخلفية.</string>
-    <string name="linux_welcome_start_linux_hint">ينزّل Linux نحو 1 GB، فالأفضل استخدام Wi-Fi، ويشغل 3 GB من المساحة. يُثبَّت في الخلفية خلال 10 إلى 20 دقيقة، والشاشة الرئيسية جاهزة فورا.</string>
+    <string name="linux_welcome_start_linux_hint">يستمر التثبيت في الخلفية. تابع التقدّم في الإعدادات ← Linux.</string>
     <!-- %1$s: the theme's name, lowercased. -->
     <string name="linux_welcome_getting">جارٍ تنزيل ⁨%1$s⁩</string>
     <string name="linux_welcome_theme_failed">تعذر تنزيل السمة</string>

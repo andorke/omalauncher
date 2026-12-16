@@ -106,11 +106,11 @@
     <!-- A section heading, shown in capitals. -->
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">also set up Arch Linux</string>
-    <string name="linux_welcome_choice_detail">terminal apps, agents, pacman · ~1 GB download, 3 GB space</string>
+    <string name="linux_welcome_choice_detail">For chat and the terminal. Linux downloads about 1 GB. Allow at least 3 GB of free space, more for multiple agents.</string>
     <string name="linux_welcome_start">Open home screen</string>
     <string name="linux_welcome_start_linux">start and set up linux</string>
     <string name="linux_welcome_start_hint">Downloads the theme\'s wallpaper now and Omarchy\'s other themes (about 70 MB) in the background.</string>
-    <string name="linux_welcome_start_linux_hint">Linux downloads about 1 GB, so Wi-Fi is best, and takes 3 GB of space. It installs in the background in 10 to 20 minutes; the home screen is ready right away.</string>
+    <string name="linux_welcome_start_linux_hint">Setup continues in the background. Check progress in Settings → Linux.</string>
     <!-- %1$s: the theme's name, lowercased. -->
     <string name="linux_welcome_getting">getting %1$s</string>
     <string name="linux_welcome_theme_failed">the theme didn\'t download</string>

@@ -76,11 +76,11 @@
     <string name="linux_welcome_body">Desliza hacia arriba y mantén pulsada una app para añadirla. Inicio conserva tu lanzador. Linux y los agentes son opcionales.</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">configurar también Arch Linux</string>
-    <string name="linux_welcome_choice_detail">apps de terminal, agentes, pacman · ~1 GB de descarga, 3 GB de espacio</string>
+    <string name="linux_welcome_choice_detail">Para el chat y la terminal. La descarga de Linux ocupa cerca de 1 GB. Deja al menos 3 GB libres y más si eliges varios agentes.</string>
     <string name="linux_welcome_start">Abrir inicio</string>
     <string name="linux_welcome_start_linux">empezar y configurar linux</string>
     <string name="linux_welcome_start_hint">Descarga ahora el fondo del tema, y los demás temas de Omarchy (unos 70 MB) en segundo plano.</string>
-    <string name="linux_welcome_start_linux_hint">Linux descarga aproximadamente 1 GB, así que mejor por Wi-Fi, y ocupa 3 GB. Se instala en segundo plano en 10 a 20 minutos; la pantalla principal está lista enseguida.</string>
+    <string name="linux_welcome_start_linux_hint">La instalación continúa en segundo plano. Consulta el progreso en Ajustes → Linux.</string>
     <string name="linux_welcome_getting">descargando %1$s</string>
     <string name="linux_welcome_theme_failed">el tema no se descargó</string>
     <string name="linux_welcome_wallpaper">descargar su fondo</string>

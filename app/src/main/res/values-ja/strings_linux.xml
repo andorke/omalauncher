@@ -74,11 +74,11 @@
     <string name="linux_welcome_body">上にスワイプしてアプリを長押しすると追加できます。ホームは元のランチャーを開きます。Linux とエージェントは任意です。</string>
     <string name="linux_welcome_linux">linux</string>
     <string name="linux_welcome_choice">Arch Linux もセットアップする</string>
-    <string name="linux_welcome_choice_detail">ターミナルアプリ、エージェント、pacman · ダウンロード約 1 GB、空き容量 3 GB</string>
+    <string name="linux_welcome_choice_detail">チャットとターミナル用です。Linux のダウンロードは約 1 GB です。空き容量は 3 GB 以上、複数のエージェントを使う場合はさらに必要です。</string>
     <string name="linux_welcome_start">ホーム画面を開く</string>
     <string name="linux_welcome_start_linux">linux もセットアップしてはじめる</string>
     <string name="linux_welcome_start_hint">テーマの壁紙を今すぐダウンロードし、Omarchy のほかのテーマ（約 70 MB）はバックグラウンドでダウンロードします。</string>
-    <string name="linux_welcome_start_linux_hint">Linux は約 1 GB をダウンロードするため Wi-Fi がおすすめです。空き容量は 3 GB 必要です。インストールはバックグラウンドで進み、10〜20 分ほどかかります。ホーム画面はすぐに使えます。</string>
+    <string name="linux_welcome_start_linux_hint">インストールはバックグラウンドで続きます。進み具合は「設定 → Linux」で確認できます。</string>
     <string name="linux_welcome_getting">%1$s を取得中</string>
     <string name="linux_welcome_theme_failed">テーマをダウンロードできませんでした</string>
     <string name="linux_welcome_wallpaper">壁紙をダウンロード</string>
