@@ -3,6 +3,8 @@ package dev.omalauncher.digitalassistant.vis
 import android.content.pm.PackageManager
 import android.view.WindowManager
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
+import dev.omalauncher.digitalassistant.state.AssistantOverlayState
+import dev.omalauncher.digitalassistant.state.DockEdge
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -17,6 +19,26 @@ class DigitalAssistantVisTest {
         assertFalse(confirmedOtherHome("oma", false, "oma", true))
         assertFalse(confirmedOtherHome("oma", false, "android", false))
         assertFalse(confirmedOtherHome("oma", false, null, false))
+    }
+
+    @Test fun onlyTheSameActivationAndEdgeCanAcceptOneLaunch() {
+        val state = AssistantOverlayState(visible = true, dock = DockEdge.Left, voiceSequence = 1)
+        val launch = DeckLaunch()
+        val id = requireNotNull(launch.begin(state))
+        assertNull(launch.begin(state))
+        assertFalse(launch.consume(null, state))
+        assertFalse(launch.consume("stale", state))
+        assertTrue(launch.consume(id, state.copy(inputText = "draft")))
+        assertFalse(launch.consume(id, state))
+        val moved = launch.begin(state)
+        assertFalse(launch.consume(moved, state.copy(dock = DockEdge.Right)))
+        val restarted = launch.begin(state)
+        assertFalse(launch.consume(restarted, state.copy(voiceSequence = 2)))
+        val expired = launch.begin(state)
+        launch.cancel()
+        val fresh = launch.begin(state)
+        assertFalse(launch.consume(expired, state))
+        assertTrue(launch.consume(fresh, state))
     }
 
     @Test fun automaticAndRepeatedPresentationsDoNotStartTheRuntime() {

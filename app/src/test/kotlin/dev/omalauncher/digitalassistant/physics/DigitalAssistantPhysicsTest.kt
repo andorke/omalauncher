@@ -1006,6 +1006,20 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
+    fun dismissalFadesTogetherAndStaysTransparentUntilHidden() {
+        for (frames in listOf(1, 6, 11, 22)) {
+            var opacity = GooseMotionController.dismissOpacity(0f)
+            assertEquals(1f, opacity, 0f)
+            for (frame in 1..frames + 3) {
+                val alpha = GooseMotionController.dismissOpacity(frame.toFloat() / frames)
+                assertTrue(alpha in 0f..opacity)
+                if (frame >= frames) assertEquals(0f, alpha, 0f)
+                opacity = alpha
+            }
+        }
+    }
+
+    @Test
     fun sideIdle113ContainsCrownBeakAndSleepZWithMargin() {
         val depth = GooseLiquidGeometry.SIDE_IDLE_DEPTH_DP
         val span = GooseLiquidGeometry.SIDE_IDLE_SPAN_DP

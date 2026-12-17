@@ -140,6 +140,14 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Omalauncher.Dialog" />
         <activity
+            android:name=".digitalassistant.vis.AssistantDeckActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|fontWeightAdjustment"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.assistantDeck"
+            android:theme="@style/Theme.Omalauncher.AssistantWindow"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".digitalassistant.ui.AssistantPickActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:excludeFromRecents="true"

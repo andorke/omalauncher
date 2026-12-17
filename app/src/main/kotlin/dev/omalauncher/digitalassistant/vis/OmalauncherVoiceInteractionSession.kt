@@ -36,7 +36,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
+import dev.omalauncher.digitalassistant.state.DeckStage
+import dev.omalauncher.digitalassistant.ui.AssistantStageState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -97,7 +104,7 @@ internal class OmalauncherVoiceInteractionSession(
             runtime = runtime,
             controller = controller,
             screenContext = screenContext,
-            onRequestRecapture = { OmalauncherVoiceInteractionService.current()?.requestRecaptureScreenContext() == true },
+            onRequestRecapture = { deckActivity == null && OmalauncherVoiceInteractionService.current()?.requestRecaptureScreenContext() == true },
         )
     }
 
@@ -110,12 +117,14 @@ internal class OmalauncherVoiceInteractionSession(
             runtime = runtime,
             controller = controller,
             screenContext = screenContext,
-            onRequestRecapture = { OmalauncherVoiceInteractionService.current()?.requestRecaptureScreenContext() == true },
+            onRequestRecapture = { deckActivity == null && OmalauncherVoiceInteractionService.current()?.requestRecaptureScreenContext() == true },
         ).also { bridge = it }
 
         decor?.viewTreeObserver?.addOnWindowFocusChangeListener { host.requestLayout() }
         return host.createView(decorView = decor) {
+            if (deckActivity != null) return@createView
             val state = controller.state.collectAsState().value
+            if (!state.visible) return@createView
             if (activeBridge.locked && !state.sideMinimized) {
                 Box(Modifier.fillMaxSize().onSizeChanged { touchRegion.expandFullScreen(it.width, it.height, false) }
                     .clickable { hide() }, contentAlignment = Alignment.BottomCenter) {
@@ -157,40 +166,119 @@ internal class OmalauncherVoiceInteractionSession(
                         activeBridge.revoke()
                     }
                 }
-                GooseAssistantStage(
-                controller = controller,
-                runtime = runtime,
-                touchRegion = touchRegion,
-                cornerRadiiProvider = ::currentCornerRadii,
-                onConnectKeyboard = ::setKeyboardFocus,
-                onHideKeyboard = ::hideKeyboard,
-                onUpdateSideExclusion = ::updateSideGestureExclusion,
-                onAskPrompt = activeBridge::submitPrompt,
-                onStartListening = activeBridge::startVoiceCapture,
-                onStopAction = activeBridge::stopActiveTurn,
-                onStopListening = { activeBridge.stopListening() },
-                onFinishListening = activeBridge::finishListening,
-                onEditListening = activeBridge::editListening,
-                onSaveListening = activeBridge::saveListening,
-                onApprove = activeBridge::answerApproval,
-                onChoiceSelected = activeBridge::selectChoice,
-                onSendQueuedNow = activeBridge::sendQueuedNow,
-                onRemoveQueued = activeBridge::removeQueued,
-                onResumeQueue = activeBridge::resumeQueue,
-                onOpenSettings = { if (activeBridge.openAssistantOrAgentSettings()) hide() },
-                onDismissOverlay = {
-                    if (!controller.state.value.dismissRequested && runtime.deviceControl.sessionsState.value.hasActiveSession) {
-                        controller.screenGooseDismissed.value = true
-                    }
-                    hide()
-                },
-                )
+                androidx.compose.runtime.key(stageState) { AssistantContent(activeBridge, null) }
             }
         }
     }
 
+    private var stageState by mutableStateOf(AssistantStageState())
+    private var deckActivity by mutableStateOf<AssistantDeckActivity?>(null)
+    private val deckRequest = DeckLaunch()
+    private val expireRequest = Runnable { cancelDeckRequest() }
+
+    private fun openDeck() {
+        val service = OmalauncherVoiceInteractionService.current() ?: return
+        if (!windowShown || closing || deckActivity != null ||
+            !context.voiceUnlocked() || bridge?.locked != false || !context.hasOtherHome()) return
+        val id = deckRequest.begin(controller.state.value) ?: return
+        service.deckSession = this
+        mainHandler.postDelayed(expireRequest, 3000L)
+        val intent = Intent(context, AssistantDeckActivity::class.java)
+            .putExtra(AssistantDeckActivity.EXTRA_LAUNCH, id)
+            .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        runCatching { startAssistantActivity(intent) }.onFailure { cancelDeckRequest() }
+    }
+
+    private fun cancelDeckRequest() {
+        mainHandler.removeCallbacks(expireRequest)
+        deckRequest.cancel()
+        val service = OmalauncherVoiceInteractionService.current()
+        if (service?.deckSession === this) service.deckSession = null
+    }
+
+    internal fun attachDeck(activity: AssistantDeckActivity, id: String?): Boolean {
+        if (deckActivity != null || !deckRequest.consume(id, controller.state.value)) return false
+        cancelDeckRequest()
+        if (!windowShown || closing || !context.voiceUnlocked() || bridge?.locked != false || !context.hasOtherHome()) return false
+        controller.expandDeck(otherHome = true)
+        if (controller.state.value.deck != DeckStage.Opening) return false
+        stopWatchingActivities?.invoke()
+        stopWatchingActivities = null
+        deckActivity = activity
+        touchRegion.clear()
+        updateSideGestureExclusion(null)
+        activity.onFirstFrame(hostWindow()?.decorView) {
+            if (deckActivity === activity) hide()
+        }
+        return true
+    }
+
+    internal fun deckStopped(activity: AssistantDeckActivity) {
+        if (runtime.agentHub.activeTab?.assistantPick == null) closeDeck(activity)
+    }
+
+    internal fun closeDeck(activity: AssistantDeckActivity) {
+        if (deckActivity !== activity) return
+        val wasShown = windowShown
+        cleanupActiveResources()
+        if (wasShown) hide()
+    }
+
+    @Composable
+    internal fun DeckContent(activity: AssistantDeckActivity) {
+        val state = controller.state.collectAsState().value
+        if (deckActivity !== activity) return
+        val activeBridge = bridge
+        if (!state.visible || state.dismissRequested || activeBridge == null || activeBridge.locked ||
+            state.deck == DeckStage.Compact
+        ) {
+            LaunchedEffect(activity) { closeDeck(activity) }
+        } else {
+            AssistantContent(activeBridge, activity)
+        }
+    }
+
+    @Composable
+    private fun AssistantContent(activeBridge: AssistantAgentBridge, activity: AssistantDeckActivity?) {
+        val dismiss = { if (activity != null) closeDeck(activity) else hide() }
+        GooseAssistantStage(
+            controller = controller,
+            runtime = runtime,
+            touchRegion = activity?.region ?: touchRegion,
+            cornerRadiiProvider = ::currentCornerRadii,
+            onConnectKeyboard = { if (activity == null && deckActivity == null) setKeyboardFocus(it) },
+            onHideKeyboard = { if (activity == null) hideKeyboard() else activity.hideInput() },
+            onUpdateSideExclusion = { if (activity == null) updateSideGestureExclusion(it) },
+            onAskPrompt = activeBridge::submitPrompt,
+            onStartListening = activeBridge::startVoiceCapture,
+            onStopAction = activeBridge::stopActiveTurn,
+            onStopListening = { activeBridge.stopListening() },
+            onFinishListening = activeBridge::finishListening,
+            onEditListening = activeBridge::editListening,
+            onSaveListening = activeBridge::saveListening,
+            onApprove = activeBridge::answerApproval,
+            onChoiceSelected = activeBridge::selectChoice,
+            onSendQueuedNow = activeBridge::sendQueuedNow,
+            onRemoveQueued = activeBridge::removeQueued,
+            onResumeQueue = activeBridge::resumeQueue,
+            onOpenSettings = { if (activeBridge.openAssistantOrAgentSettings()) dismiss() },
+            onDismissOverlay = {
+                if (!controller.state.value.dismissRequested && runtime.deviceControl.sessionsState.value.hasActiveSession) {
+                    controller.screenGooseDismissed.value = true
+                }
+                dismiss()
+            },
+            stageState = stageState,
+            onOpenDeck = ::openDeck,
+            deckWindow = activity != null,
+            editorReady = activity == null || activity.editorReady,
+        )
+    }
+
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
+        setUiEnabled(deckActivity == null)
+        if (deckActivity != null) return
         if (args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true) return
         val isRecapture = args?.getBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, false) == true
         if (!isRecapture && windowShown && controller.state.value.preserveInteraction) return
@@ -217,6 +305,11 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        if (deckActivity != null) {
+            if (!context.voiceUnlocked()) cleanupActiveResources()
+            hide()
+            return
+        }
         val launcherScreens = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true
         if (launcherScreens) {
             if (windowShown && controller.windowDrawn.value) return
@@ -309,6 +402,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHandleAssist(state: AssistState) {
         super.onHandleAssist(state)
+        if (deckActivity != null) return
         if (state.isFocused) focusedActivity = state.activityId
         if (bridge?.acceptsContext != true || !controller.state.value.prefs.attachScreenContext) return
         val pkg = state.assistData?.getString("package") ?: state.assistStructure?.activityComponent?.packageName
@@ -325,6 +419,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         super.onHandleScreenshot(screenshot)
+        if (deckActivity != null) return
         if (bridge?.acceptsContext != true || !controller.state.value.prefs.attachScreenContext) return
         screenContext.onScreenshot(screenshot)
     }
@@ -361,7 +456,8 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     private fun handleSystemNavigation() {
-        if (!windowShown || closing || runtime.deviceControl.viewerVisible.value) return
+        if (!windowShown || closing || deckActivity != null || runtime.deviceControl.viewerVisible.value) return
+        cancelDeckRequest()
         val state = controller.state.value
         if (!state.visible || state.dismissRequested) return
         screenContext.clear()
@@ -388,7 +484,7 @@ internal class OmalauncherVoiceInteractionSession(
     override fun onTaskFinished(intent: Intent, taskId: Int) = handleSystemNavigation()
 
     override fun onBackPressed() {
-        val dispatcher = composeHost?.onBackPressedDispatcher
+        val dispatcher = deckActivity?.onBackPressedDispatcher ?: composeHost?.onBackPressedDispatcher
         if (dispatcher != null && dispatcher.hasEnabledCallbacks()) {
             dispatcher.onBackPressed()
         } else {
@@ -397,7 +493,14 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     override fun onHide() {
-        cleanupActiveResources()
+        if (deckActivity == null) {
+            cleanupActiveResources()
+        } else {
+            windowShown = false
+            deckActivity?.onPanelClosed()
+            composeHost?.onHide()
+            focusedActivity = null
+        }
         super.onHide()
     }
 
@@ -502,6 +605,10 @@ internal class OmalauncherVoiceInteractionSession(
     private fun cleanupActiveResources() {
         closing = true
         windowShown = false
+        cancelDeckRequest()
+        deckActivity?.closeWindow()
+        deckActivity = null
+        stageState = AssistantStageState()
         stopWatchingActivities?.invoke()
         stopWatchingActivities = null
         focusedActivity = null

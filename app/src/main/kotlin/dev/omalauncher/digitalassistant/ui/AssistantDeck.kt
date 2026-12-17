@@ -21,6 +21,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import dev.omalauncher.ui.home.GooseKingMatrix
+import dev.omalauncher.ui.home.MascotActivityClassifier
+import dev.omalauncher.ui.home.MascotNameBadge
+import dev.omalauncher.ui.home.awakeForTransition
+import kotlin.math.roundToInt
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
@@ -94,6 +107,80 @@ internal fun deckRevealBounds(
 internal fun hasDeckArrowRoom(side: Boolean, speaking: Boolean, heightDp: Float): Boolean =
     !side || heightDp >= if (speaking) 216f else 128f
 
+@Composable
+internal fun DeckSurface(progress: Float, focusY: Float, modifier: Modifier) {
+    val frame = RoundedCornerShape(24.dp)
+    Box(
+        modifier.graphicsLayer {
+            alpha = ((progress - .78f) / .22f).coerceIn(0f, 1f)
+            scaleX = .94f + alpha * .06f
+            scaleY = scaleX
+        }.border(1.dp, Color(0xff30303a), frame).clip(frame).drawWithCache {
+            val pitch = 16.dp.toPx()
+            val area = size
+            val dots = buildList {
+                var y = pitch / 2
+                while (y < area.height) {
+                    var x = area.width / 2 % pitch
+                    while (x < area.width) {
+                        add(Offset(x, y))
+                        x += pitch
+                    }
+                    y += pitch
+                }
+            }
+            val glow = Brush.radialGradient(
+                listOf(Color(0x302f2a58), Color.Transparent),
+                center = Offset(size.width / 2, focusY),
+                radius = size.width.coerceAtLeast(1f) * .75f,
+            )
+            onDrawBehind {
+                drawRect(Color(0xff0d0e13))
+                drawRect(glow)
+                drawPoints(dots, PointMode.Points, Color(0x20c7c3ec), 1.25.dp.toPx(), StrokeCap.Round)
+            }
+        },
+    )
+}
+
+@Composable
+internal fun DeckPortrait(
+    runtime: Runtime,
+    history: AssistantHistory,
+    size: Dp,
+    centerY: Float,
+    progress: Float,
+    modifier: Modifier,
+) {
+    val tab = history.tab
+    val pose = runtime.voice.gooseState.awakeForTransition()
+    val entrance = ((progress - .86f) / .14f).coerceIn(0f, 1f)
+    Box(
+        modifier.offset { IntOffset(0, (centerY - size.toPx() / 2).roundToInt()) }
+            .size(size).graphicsLayer {
+                scaleX = .5f + .5f * entrance
+                scaleY = scaleX
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        GooseKingMatrix(
+            state = pose,
+            size = size,
+            activity = tab?.let { MascotActivityClassifier.classify(pose, it.lastAct) },
+            actions = tab?.gooseActions,
+        )
+        if (size > 56.dp) {
+            MascotNameBadge(
+                stringResource(R.string.digital_assistant_petr_name),
+                Modifier.align(Alignment.BottomCenter).offset(y = 7.dp).graphicsLayer {
+                    alpha = ((size.value - 56f) / 10f).coerceIn(0f, 1f) * entrance
+                },
+                compact = true,
+            )
+        }
+    }
+}
+
 internal enum class AssistantMenu { Agent, Session, Attach, Tasks, Apps }
 
 @Composable
@@ -101,6 +188,7 @@ internal fun AssistantDeckHeader(
     runtime: Runtime,
     history: AssistantHistory,
     progress: Float,
+    portraitGap: Dp,
     reading: Boolean,
     stopReading: () -> Unit,
     settings: () -> Unit,
@@ -126,18 +214,19 @@ internal fun AssistantDeckHeader(
         translationY = -30.dp.toPx() * (1f - progress)
     }) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(48.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 13.dp).height(48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val badge = active?.takeIf { installed }?.let { AgentUsageTracker.formatCompactBadge(it.usageState) }
             val label = active?.takeIf { installed }?.label?.uppercase() ?: stringResource(R.string.deck_install_agents)
-            DeckPill(
+            DeckPillContent(
                 listOfNotNull(label, badge ?: active?.contextPercent?.let { "$it%" }).joinToString("  ·  "),
                 Modifier.weight(1f),
+                agent = true,
             ) {
                 if (active == null) settings() else history.menu = AssistantMenu.Agent
             }
-            Box(Modifier.width(40.dp))
+            Box(Modifier.width(portraitGap))
             Box(Modifier.weight(1f).padding(end = 48.dp), contentAlignment = Alignment.CenterEnd) {
                 if (reading) SpeechActionSlot(true, stopReading)
                 else DeckPill(active?.sessionTitle?.takeIf { it.isNotBlank() } ?: stringResource(R.string.deck_session_title)) {
@@ -244,13 +333,27 @@ internal fun AssistantDeckHeader(
 
 @Composable
 internal fun DeckPill(text: String, modifier: Modifier = Modifier, click: () -> Unit) {
+    DeckPillContent(text, modifier, false, click)
+}
+
+@Composable
+private fun DeckPillContent(text: String, modifier: Modifier, agent: Boolean, click: () -> Unit) {
     Box(modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.CenterStart) {
-        BasicText(
-            text, Modifier.clip(CircleShape).background(Color(0xff1a1b22))
-                .border(1.dp, Color(0xff35353d), CircleShape).padding(horizontal = 10.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium.copy(color = Color(0xffeeeeff), fontSize = 12.sp),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            Modifier.clip(CircleShape).background(Color(0xff1d1e26))
+                .border(1.dp, Color(0xff393a45), CircleShape).padding(horizontal = 9.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (agent) {
+                Box(Modifier.padding(end = 6.dp).size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+            }
+            BasicText(
+                text, Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelMedium.copy(color = Color(0xffeeeeff), fontSize = 12.sp),
+                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 12.sp),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
