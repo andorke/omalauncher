@@ -29,6 +29,9 @@ sealed interface GestureOutcome {
 }
 
 object GooseGestureClassifier {
+    internal fun pullingThroughBottom(snapshot: DragSnapshot, x: Float, y: Float): Boolean =
+        snapshot.originWall == PerimeterWall.Bottom && y - snapshot.startY > abs(x - snapshot.startX)
+
     fun outwardDismissProgress(
         snapshot: DragSnapshot,
         x: Float,

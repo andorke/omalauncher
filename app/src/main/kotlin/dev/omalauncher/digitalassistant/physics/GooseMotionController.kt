@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 object GooseMotionController {
     const val DRAG_ABOVE_FINGER_DP = 86f
     const val DRAG_LIFT_RAMP_DP = 32f
-    const val DISMISS_DURATION_MS = 180
+    const val DISMISS_DURATION_MS = 270
     const val HEAD_SHAKE_DURATION_SEC = 0.28f
     const val LANDING_SQUASH_DURATION_SEC = 0.34f
     const val SIDE_IDLE_SLEEP_DELAY_SEC = 1.5f
@@ -167,13 +167,33 @@ object GooseMotionController {
     }
 
     fun dismissOpacity(progress: Float): Float {
-        val p = progress.coerceIn(0f, 1f)
+        val p = ((progress - .8f) * 5f).coerceIn(0f, 1f)
         return 1f - p * p * (3f - 2f * p)
     }
 
-    fun dismissRetractScale(progress: Float): Float {
+    internal fun dismissTravel(progress: Float): Float {
         val p = progress.coerceIn(0f, 1f)
-        return (1f - p * p * p).coerceIn(0f, 1f)
+        return p * p * (2.5f - 1.5f * p)
+    }
+
+    internal data class Retraction(val root: PerimeterSample, val x: Float, val y: Float, val pitch: Float)
+
+    internal fun retract(root: PerimeterSample, x: Float, y: Float, cell: Float, progress: Float): Retraction {
+        val travel = dismissTravel(progress)
+        if (travel == 0f) return Retraction(root, x, y, 0f)
+        val pulse = 4f * travel * (1f - travel)
+        val bend = 2.6f * cell * pulse
+        val depth = 14f * cell * travel
+        val base = root.copy(x = root.x - root.nx * depth, y = root.y - root.ny * depth)
+        val across = travel + .25f * pulse
+        val along = (x - root.x) * root.nx + (y - root.y) * root.ny
+        val offset = ((x - root.x) * root.tx + (y - root.y) * root.ty) * (1f - across) + bend
+        return Retraction(
+            base,
+            base.x + root.nx * along * (1f - travel) + root.tx * offset,
+            base.y + root.ny * along * (1f - travel) + root.ty * offset,
+            .24f * pulse,
+        )
     }
 
     fun dragSpeedBeakOpen(

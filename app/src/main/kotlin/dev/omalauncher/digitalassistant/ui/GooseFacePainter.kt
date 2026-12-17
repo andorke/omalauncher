@@ -20,6 +20,7 @@ import dev.omalauncher.digitalassistant.physics.CameraCatch
 import dev.omalauncher.digitalassistant.physics.CameraJump
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
+import dev.omalauncher.digitalassistant.physics.GooseMotionController
 import dev.omalauncher.digitalassistant.physics.NeckPose
 import dev.omalauncher.digitalassistant.physics.PerimeterSample
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
@@ -354,6 +355,7 @@ object GooseFacePainter {
         camera: CameraCatch? = null,
         wave: BeakWave? = null,
         landing: SideLanding? = null,
+        dismissProgress: Float = 0f,
     ) {
         if (cell <= 0.4f) return
         val t = timeSec
@@ -374,17 +376,21 @@ object GooseFacePainter {
         val posture = if (landing == null) 1f else arrival
         val reach = choreo.headDx * posture * dir / cell + neckPose.reach * range - accentNod + stretch * 1.35f
         val drop = choreo.headDy * posture / cell + neckPose.drop * range - .5f * accentNod - .85f * stretch
-        val hx = headX + reach.coerceIn(-3.4f, MAX_FORWARD_HEAD_EXCURSION_CELLS) * dir * cell
-        val hy = headY + drop.coerceAtLeast(-2.2f) * cell
+        val x = headX + reach.coerceIn(-3.4f, MAX_FORWARD_HEAD_EXCURSION_CELLS) * dir * cell
+        val y = headY + drop.coerceAtLeast(-2.2f) * cell
+        val retreat = if (dismissProgress > 0f) GooseMotionController.retract(root, x, y, cell, dismissProgress) else null
+        val base = retreat?.root ?: root
+        val hx = retreat?.x ?: x
+        val hy = retreat?.y ?: y
         val rotation = choreo.pitchRad * posture + neckPose.pitch * range + expression.tilt
-        val rotRad = worldRotRad + (rotation - accentNod * .085f - stretch * .05f) * dir
+        val rotRad = worldRotRad + (rotation - accentNod * .085f - stretch * .05f + (retreat?.pitch ?: 0f)) * dir
         val cosR = cos(rotRad)
         val sinR = sin(rotRad)
 
         val bottom = inBlackBg && root.wall == PerimeterWall.Bottom && !compact
         val neckSamples = if (!inBlackBg) {
             val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(
-                root = root,
+                root = base,
                 headX = hx,
                 headY = hy,
                 rotRad = rotRad,
@@ -416,7 +422,7 @@ object GooseFacePainter {
             )
         } else {
             val cp = GooseLiquidGeometry.neckControlPoints(
-                root = root,
+                root = base,
                 headX = hx,
                 headY = hy,
                 midLagX = midLagX,

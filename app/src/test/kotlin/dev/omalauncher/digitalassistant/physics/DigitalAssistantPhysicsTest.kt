@@ -910,8 +910,8 @@ class DigitalAssistantPhysicsTest {
         assertTrue(abs(GooseMotionController.headShakeOffsetX(0.035f, d)) > 1f)
         assertEquals(0f, GooseMotionController.headShakeOffsetX(0.35f, d), 0.001f)
 
-        assertEquals(1f, GooseMotionController.dismissRetractScale(0f), 0.001f)
-        assertEquals(0f, GooseMotionController.dismissRetractScale(1f), 0.001f)
+        assertEquals(0f, GooseMotionController.dismissTravel(0f), 0f)
+        assertEquals(1f, GooseMotionController.dismissTravel(1f), 0f)
     }
 
     @Test
@@ -1006,7 +1006,8 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
-    fun dismissalFadesTogetherAndStaysTransparentUntilHidden() {
+    fun dismissalKeepsTheNeckVisibleUntilTheFinalFrames() {
+        assertEquals(1f, GooseMotionController.dismissOpacity(.75f), 0f)
         for (frames in listOf(1, 6, 11, 22)) {
             var opacity = GooseMotionController.dismissOpacity(0f)
             assertEquals(1f, opacity, 0f)
@@ -1015,6 +1016,46 @@ class DigitalAssistantPhysicsTest {
                 assertTrue(alpha in 0f..opacity)
                 if (frame >= frames) assertEquals(0f, alpha, 0f)
                 opacity = alpha
+            }
+        }
+    }
+
+    @Test
+    fun downwardDragKeepsTheBottomAnchorEvenInTheRightEdgeZone() {
+        val drag = DragSnapshot(1L, PerimeterWall.Bottom, 342f, 600f, 0L, 400f, 800f, 1f)
+        assertTrue(GooseGestureClassifier.pullingThroughBottom(drag, 345f, 617f))
+        assertTrue(GooseGestureClassifier.pullingThroughBottom(drag, 350f, 738f))
+        assertFalse(GooseGestureClassifier.pullingThroughBottom(drag, 340f, 560f))
+        assertFalse(GooseGestureClassifier.pullingThroughBottom(drag, 380f, 610f))
+        assertFalse(GooseGestureClassifier.pullingThroughBottom(drag.copy(originWall = PerimeterWall.Right), 342f, 730f))
+    }
+
+    @Test
+    fun neckRetractsThroughItsOwnEdgeFromTheReleasePose() {
+        val cell = 8f
+        val corners = ScreenCornerRadii.uniform(80f)
+        for (s in listOf(540f, 2000f, 3480f, 4020f, 5280f)) {
+            val root = PerimeterTrack.edgePoint(s, 1080f, 2400f, corners)
+            for (reach in listOf(6f, 50f, 150f)) {
+                val x = root.x + root.nx * cell * reach
+                val y = root.y + root.ny * cell * reach
+                var previous = Float.MAX_VALUE
+                for (i in 0..30) {
+                    val frame = GooseMotionController.retract(root, x, y, cell, i / 30f)
+                    val dx = frame.x - root.x
+                    val dy = frame.y - root.y
+                    val inside = dx * root.nx + dy * root.ny
+                    assertTrue(inside <= previous + .001f)
+                    previous = inside
+                    assertTrue((frame.root.x - root.x) * root.nx + (frame.root.y - root.y) * root.ny <= .001f)
+                    if (i == 0) {
+                        assertEquals(root, frame.root)
+                        assertEquals(x, frame.x, .001f)
+                        assertEquals(y, frame.y, .001f)
+                    }
+                    if (i == 15) assertTrue(abs(dx * root.tx + dy * root.ty) > cell)
+                    if (i == 30) assertTrue(inside < -10f * cell)
+                }
             }
         }
     }
