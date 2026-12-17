@@ -20,6 +20,49 @@ class DigitalAssistantStateTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun endingCaptureDuringDismissDoesNotReplaceTheListeningPanel() {
+        val controller = AssistantController(AssistantPrefsStore(tmp.newFile()))
+        controller.onDockChanged(DockEdge.Bottom)
+        controller.onSystemActivate()
+        controller.updateVoiceInput(.8f, "Пётр")
+        controller.onOutsideTouch()
+        controller.endVoiceInput()
+        controller.updateVoiceInput(.9f, "late")
+        with(controller.state.value) {
+            assertTrue(dismissRequested)
+            assertEquals(0f, voiceAmplitude, 0f)
+            assertTrue(content.liveTranscript.isEmpty())
+            assertEquals(PresentationMode.Listening, presentation().mode)
+            assertEquals("Пётр", presentation().content.liveTranscript)
+            assertFalse(checkNotNull(dismissal).byGesture)
+        }
+        controller.onSystemActivate(micAvailable = false)
+        assertFalse(controller.state.value.dismissRequested)
+        assertEquals(PresentationMode.Dialog, controller.state.value.presentationMode)
+    }
+
+    @Test
+    fun anOutwardDragClosesAnyDockOnlyOnceUntilTheNextActivation() {
+        for (edge in DockEdge.entries) {
+            val controller = AssistantController(AssistantPrefsStore(tmp.newFile()))
+            controller.onDockChanged(edge)
+            controller.onSystemActivate()
+            controller.onDismissGesture()
+            val exit = controller.state.value.dismissal
+            controller.endVoiceInput()
+            controller.onOutsideTouch()
+            controller.onDismissGesture()
+            assertTrue(checkNotNull(exit).byGesture)
+            assertTrue(exit === controller.state.value.dismissal)
+            controller.onSessionHidden()
+            controller.onDismissGesture()
+            assertNull(controller.state.value.dismissal)
+            controller.onSystemActivate()
+            assertFalse(controller.state.value.dismissRequested)
+        }
+    }
+
+    @Test
     fun fullDeckNeedsAnotherHomeAndNeverMovesTheDock() {
         for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
             val controller = AssistantController(AssistantPrefsStore(tmp.newFile()))

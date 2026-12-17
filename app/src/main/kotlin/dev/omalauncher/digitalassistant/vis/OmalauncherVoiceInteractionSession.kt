@@ -125,6 +125,10 @@ internal class OmalauncherVoiceInteractionSession(
             if (deckActivity != null) return@createView
             val state = controller.state.collectAsState().value
             if (!state.visible) return@createView
+            if (state.dismissRequested && activeBridge.locked) {
+                LaunchedEffect(Unit) { hide() }
+                return@createView
+            }
             if (activeBridge.locked && !state.sideMinimized) {
                 Box(Modifier.fillMaxSize().onSizeChanged { touchRegion.expandFullScreen(it.width, it.height, false) }
                     .clickable { hide() }, contentAlignment = Alignment.BottomCenter) {
@@ -263,7 +267,7 @@ internal class OmalauncherVoiceInteractionSession(
             onResumeQueue = activeBridge::resumeQueue,
             onOpenSettings = { if (activeBridge.openAssistantOrAgentSettings()) dismiss() },
             onDismissOverlay = {
-                if (!controller.state.value.dismissRequested && runtime.deviceControl.sessionsState.value.hasActiveSession) {
+                if (controller.state.value.dismissal?.byGesture != false && runtime.deviceControl.sessionsState.value.hasActiveSession) {
                     controller.screenGooseDismissed.value = true
                 }
                 dismiss()

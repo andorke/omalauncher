@@ -57,7 +57,7 @@ class AssistantController(
                 savedDockBeforeIme = if (fromLauncher) null else cur.savedDockBeforeIme,
                 sideMinimized = false,
                 screenCoilsOpen = fromLauncher,
-                dismissRequested = false,
+                dismissal = null,
                 mode = nextMode,
                 agentThinking = cur.agentThinking && cur.visible,
                 inputRequested = nextInput,
@@ -113,7 +113,7 @@ class AssistantController(
         _state.update { cur ->
             if (cur.launcherDock && cur.visible && cur.isSideDocked &&
                 (cur.sideMinimized || coilsOpen || cur.screenCoilsOpen) && cur.canMoveForScreens
-            ) cur.copy(dismissRequested = true, screenCoilsOpen = false) else cur.copy(screenCoilsOpen = false)
+            ) cur.dismiss().copy(screenCoilsOpen = false) else cur.copy(screenCoilsOpen = false)
         }
     }
 
@@ -145,6 +145,8 @@ class AssistantController(
 
     fun onOutsideTouch() = leaveSurface(systemNavigation = false)
 
+    internal fun onDismissGesture() = _state.update { it.dismiss(byGesture = true) }
+
     fun onSystemNavigation() = leaveSurface(systemNavigation = true)
 
     private fun leaveSurface(systemNavigation: Boolean) {
@@ -153,7 +155,7 @@ class AssistantController(
                 !cur.visible || cur.dismissRequested -> cur
                 cur.isSideDocked && (!systemNavigation || cur.prefs.alwaysOn) ->
                     cur.copy(sideMinimized = true, inputRequested = false, screenCoilsOpen = false, deck = DeckStage.Compact)
-                else -> cur.copy(dismissRequested = true, inputRequested = false, deck = DeckStage.Compact)
+                else -> cur.dismiss()
             }
         }
     }
@@ -177,7 +179,7 @@ class AssistantController(
                 deck = DeckStage.Compact,
                 screenCoilsOpen = false,
                 sideMinimized = false,
-                dismissRequested = false,
+                dismissal = null,
                 dock = cur.prefs.lastDock,
                 savedDockBeforeIme = null,
                 mode = PresentationMode.Idle,

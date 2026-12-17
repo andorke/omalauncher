@@ -10,7 +10,7 @@ import kotlin.math.sqrt
 object GooseMotionController {
     const val DRAG_ABOVE_FINGER_DP = 86f
     const val DRAG_LIFT_RAMP_DP = 32f
-    const val DISMISS_DURATION_SEC = 0.18f
+    const val DISMISS_DURATION_MS = 180
     const val HEAD_SHAKE_DURATION_SEC = 0.28f
     const val LANDING_SQUASH_DURATION_SEC = 0.34f
     const val SIDE_IDLE_SLEEP_DELAY_SEC = 1.5f

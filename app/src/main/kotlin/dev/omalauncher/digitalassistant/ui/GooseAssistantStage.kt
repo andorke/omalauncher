@@ -7,6 +7,8 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -169,7 +172,6 @@ internal class GooseStagePhysics {
     var dismissProgress = 0f
     var dismissBar = 0f
     var dismissPocket = 0f
-    var dismissSequence = 0L
     var dragOutwardProg = 0f
     var dragMovedPx = 0f
     var fingerX = 0f
@@ -279,7 +281,7 @@ internal fun GooseAssistantStage(
             if (current.voiceAmplitude == 0f) current else current.copy(voiceAmplitude = 0f)
         }
     }
-    val state = if (overlay.presentationMode == overlay.mode) overlay else overlay.copy(mode = overlay.presentationMode)
+    val state = overlay.presentation()
     val density = LocalDensity.current
     val view = LocalView.current
     val screenViewer by deviceControl.viewerVisible.collectAsState()
@@ -431,36 +433,36 @@ internal fun GooseAssistantStage(
     val latestReduceMotion by rememberUpdatedState(reduceMotion)
     val latestOnDismiss by rememberUpdatedState(onDismissOverlay)
 
-    fun triggerAnimatedDismiss() {
-        if (phys.dismissing) return
-        phys.dismissing = true
-        phys.dismissSequence = latestState.voiceSequence
-        phys.dismissBar = phys.botBarSp.value
-        phys.dismissPocket = phys.pocketSp.value
-        phys.dismissProgress = if (latestReduceMotion) 1f else 0f
-        phys.dragging = false
-        phys.flyingToDock = false
-        phys.dragOutwardProg = 0f
-        draggingUi = false
-        flyingUi = false
-        dismissingUi = true
-        onUpdateSideExclusion(null)
-        if (latestReduceMotion) {
-            touchRegion.clear()
-            latestOnDismiss()
-        }
-        motionImpulse++
-        frameTick++
-    }
-
-    LaunchedEffect(state.voiceSequence, state.dismissRequested) {
-        if (phys.dismissing && state.voiceSequence != phys.dismissSequence) {
+    LaunchedEffect(state.dismissRequested) {
+        if (state.dismissRequested) {
+            phys.dismissing = true
+            phys.dismissBar = phys.botBarSp.value
+            phys.dismissPocket = phys.pocketSp.value
+            phys.dismissProgress = if (reduceMotion) 1f else 0f
+            dismissingUi = true
+            onUpdateSideExclusion(null)
+            if (!reduceMotion) {
+                animate(0f, 1f, animationSpec = tween(GooseMotionController.DISMISS_DURATION_MS, easing = LinearEasing)) { progress, _ ->
+                    phys.dismissProgress = progress
+                    frameTick++
+                }
+            }
+            if (controller.state.value.dismissRequested) {
+                touchRegion.clear()
+                latestOnDismiss()
+            }
+        } else if (phys.dismissing) {
             phys.dismissing = false
             phys.dismissProgress = 0f
+            phys.dragging = false
+            phys.flyingToDock = false
+            phys.dragOutwardProg = 0f
+            phys.activeSnapshot = null
+            draggingUi = false
+            flyingUi = false
             dismissingUi = false
             frameTick++
         }
-        if (state.dismissRequested) triggerAnimatedDismiss()
     }
 
     fun toggleSidePocket() {
@@ -554,7 +556,7 @@ internal fun GooseAssistantStage(
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize().then(stage).graphicsLayer {
         alpha = when {
-            viewerVisible -> 0f
+            viewerVisible || state.dismissRequested && reduceMotion -> 0f
             dismissingUi -> {
                 frameTick
                 GooseMotionController.dismissOpacity(phys.dismissProgress)
@@ -879,16 +881,7 @@ internal fun GooseAssistantStage(
                 val curNavBottom = if (kbOpen && cur.isSideDocked) 0f else latestNavBottom
                 val desiredDockY = sideCenter()
 
-                if (phys.dismissing) {
-                    if (phys.dismissProgress >= 1f) break
-                    phys.dismissProgress = (phys.dismissProgress + dt / GooseMotionController.DISMISS_DURATION_SEC).coerceAtMost(1f)
-                    if (phys.dismissProgress >= 1f) {
-                        frameTick++
-                        touchRegion.clear()
-                        latestOnDismiss()
-                        break
-                    }
-                }
+                if (phys.dismissing && (phys.dragging || phys.flyingToDock || phys.dismissProgress >= 1f)) break
 
                 var neckInFlight = phys.dragging || phys.flyingToDock
                 phys.neckMotion.step(dt, enabled = !latestRail && !curReduce && !neckInFlight && !phys.dismissing,
@@ -1420,8 +1413,8 @@ internal fun GooseAssistantStage(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(widthPx, heightPx, inDeck) {
-                    if (inDeck || phys.dismissing) return@pointerInput
+                .pointerInput(widthPx, heightPx, inDeck, state.dismissRequested) {
+                    if (inDeck || state.dismissRequested) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!phys.flyingToDock && latestRail && down.position.y >= phys.hy - pocketHeight * .5f + CoilLayout.head * d) return@awaitEachGesture
@@ -1561,12 +1554,6 @@ internal fun GooseAssistantStage(
                             return@awaitEachGesture
                         }
 
-                        phys.dragging = false
-                        phys.upperThrow = null
-                        phys.flightAge = 0f
-                        phys.dragOutwardProg = 0f
-                        phys.activeSnapshot = null
-                        draggingUi = false
                         val curAfter = latestState
                         val outcome = GooseGestureClassifier.classifyRelease(
                             snapshot = snap,
@@ -1577,12 +1564,20 @@ internal fun GooseAssistantStage(
                             kbTopY = if (curAfter.isSideDocked) heightPx else heightPx - latestNavBottom,
                             lastSideEdge = curAfter.lastSideEdge.toPerimeterWall(),
                         )
+                        if (outcome != GestureOutcome.Dismiss) {
+                            phys.dragging = false
+                            phys.upperThrow = null
+                            phys.flightAge = 0f
+                            phys.dragOutwardProg = 0f
+                            phys.activeSnapshot = null
+                            draggingUi = false
+                        }
                         when (outcome) {
                             GestureOutcome.Dismiss -> {
                                 if (curAfter.prefs.hapticsEnabled) {
                                     view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
                                 }
-                                triggerAnimatedDismiss()
+                                controller.onDismissGesture()
                             }
                             GestureOutcome.TapToggle -> toggleSidePocket()
                             GestureOutcome.OpenBottomDialog -> {
@@ -1961,8 +1956,11 @@ internal fun GooseAssistantStage(
                     }
                 }
                 if (state.isSideDocked && (showChat || sidePocketReveal > 0.02f)) {
+                    var lastOpen by remember(history, state.dock) { mutableStateOf(inputState) }
+                    if (showChat) SideEffect { lastOpen = inputState }
+                    val pocketState = if (state.sideMinimized) lastOpen.copy(inputRequested = false) else inputState
                     val align = if (state.dock == DockEdge.Right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft
-                    val inset = if (voicePanel) (maxPocketWidth / d - 220f).coerceIn(8f, 22f).dp else 22.dp
+                    val inset = if (pocketState.mode == PresentationMode.Listening) (maxPocketWidth / d - 220f).coerceIn(8f, 22f).dp else 22.dp
                     Box(
                         modifier = Modifier
                             .align(align)
@@ -2007,7 +2005,7 @@ internal fun GooseAssistantStage(
                                 onOpenSettings = onOpenSettings,
                                 history = history,
                                 runtime = runtime,
-                                state = inputState,
+                                state = pocketState,
                                 voiceLane = phys.beakWave.lane,
                                 onEditVoice = onEditListening,
                                 onFinishListening = onFinishListening,

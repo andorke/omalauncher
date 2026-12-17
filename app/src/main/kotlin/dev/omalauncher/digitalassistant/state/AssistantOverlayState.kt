@@ -149,6 +149,12 @@ data class AssistantPrefs(
 
 enum class DeckStage { Compact, Opening, Full, Closing }
 
+data class AssistantDismissal(
+    val mode: PresentationMode,
+    val content: AssistantContent,
+    val byGesture: Boolean,
+)
+
 data class AssistantOverlayState(
     val deck: DeckStage = DeckStage.Compact,
     val visible: Boolean = false,
@@ -159,7 +165,7 @@ data class AssistantOverlayState(
     val agentThinking: Boolean = false,
     val sideMinimized: Boolean = false,
     val screenCoilsOpen: Boolean = false,
-    val dismissRequested: Boolean = false,
+    val dismissal: AssistantDismissal? = null,
     val inputRequested: Boolean = false,
     val inputText: String = "",
     val voiceAmplitude: Float = 0f,
@@ -173,6 +179,17 @@ data class AssistantOverlayState(
     val prefs: AssistantPrefs = AssistantPrefs(),
     val content: AssistantContent = AssistantContent(),
 ) {
+    val dismissRequested: Boolean get() = dismissal != null
+
+    internal fun dismiss(byGesture: Boolean = false): AssistantOverlayState {
+        if (!visible || dismissRequested) return this
+        return copy(
+            dismissal = AssistantDismissal(presentationMode, content, byGesture),
+            inputRequested = false,
+            deck = DeckStage.Compact,
+        )
+    }
+
     internal val preserveInteraction: Boolean
         get() = visible && !dismissRequested && (deck != DeckStage.Compact || inputRequested || mode == PresentationMode.Listening ||
             mode == PresentationMode.Approval || content.approval != null)
@@ -186,7 +203,14 @@ data class AssistantOverlayState(
         isSideDocked || !inputRequested && !keyboardConnected
 
     val presentationMode: PresentationMode
-        get() = if (isSideDocked && sideMinimized && mode != PresentationMode.Stealth) PresentationMode.Idle else mode
+        get() = dismissal?.mode ?: if (isSideDocked && sideMinimized && mode != PresentationMode.Stealth) PresentationMode.Idle else mode
+
+    internal fun presentation(): AssistantOverlayState = when {
+        dismissal != null -> copy(mode = dismissal.mode, content = dismissal.content)
+        presentationMode != mode -> copy(mode = presentationMode)
+        else -> this
+    }
+
     val showsSidePocket: Boolean
         get() = isSideDocked && !sideMinimized && mode != PresentationMode.Idle && mode != PresentationMode.Stealth
 
