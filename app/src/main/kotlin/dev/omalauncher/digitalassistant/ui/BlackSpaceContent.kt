@@ -104,6 +104,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -759,6 +761,15 @@ private fun AssistantConversation(
                     approval != null -> androidx.compose.runtime.key(approval.id) {
                         ApprovalBubbleCard(approval, content.choices, onChoiceSelected, onApprove, shape, approval.id != initialApproval)
                     }
+                    failure != null && empty && state.deck != dev.omalauncher.digitalassistant.state.DeckStage.Compact -> Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BasicText(failure, style = MaterialTheme.typography.titleMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center,
+                        ))
+                        AssistantSetupAction(runtime, onOpenSettings)
+                    }
                     failure != null -> ChatCard(
                         shape,
                         border = if (content.agentError != null || linux is LinuxState.Failed) {
@@ -972,7 +983,6 @@ private fun CompactPromptComposerRow(
     val hasText = inputText.isNotBlank() || hasFiles
     val accent = MaterialTheme.colorScheme.primary
     val reduced = LocalReduceMotion.current
-    val shape = RoundedCornerShape(25.dp)
     val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = if (pocket) 14.sp else 16.sp, lineHeight = 21.sp)
     val currentRequest by rememberUpdatedState(onRequestInput)
     val currentStop by rememberUpdatedState(onStop)
@@ -1031,9 +1041,16 @@ private fun CompactPromptComposerRow(
     }
     Row(
         modifier = (if (pocket && !fillPocket) Modifier.width(186.dp) else Modifier.fillMaxWidth())
-            .clip(shape)
-            .background(AssistantPromptFill)
-            .border(1.dp, pillBorder, shape)
+            .drawWithCache {
+                val width = (size.width - 56.dp.toPx() * progress).coerceAtLeast(1f)
+                val frame = Size(width, size.height)
+                val origin = Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - width else 0f, 0f)
+                val radius = CornerRadius(25.dp.toPx())
+                onDrawBehind {
+                    drawRoundRect(AssistantPromptFill, origin, frame, radius)
+                    drawRoundRect(pillBorder, origin, frame, radius, style = Stroke(1.dp.toPx()))
+                }
+            }
             .padding(start = (16f - 15f * progress).dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
@@ -1041,8 +1058,11 @@ private fun CompactPromptComposerRow(
             AssistantAttachButton(history, progress)
         }
         BasicTextField(
-            value = inputText,
-            onValueChange = onInputChanged,
+            value = history.editor.takeIf { it.text == inputText } ?: TextFieldValue(inputText, TextRange(inputText.length)),
+            onValueChange = {
+                history.editor = it
+                if (it.text != inputText) onInputChanged(it.text)
+            },
             maxLines = if (pocket) 5 else 3,
             textStyle = fieldStyle.copy(color = AssistantUserBubbleFg),
             cursorBrush = SolidColor(accent),
@@ -1051,6 +1071,7 @@ private fun CompactPromptComposerRow(
             onTextLayout = { focusSync.onTextLaidOut(inputText) },
             modifier = Modifier
                 .weight(1f)
+                .padding(end = (progress * 16f).dp)
                 .composerHeight(reduced)
                 .focusRequester(focusRequester)
                 .pointerInput(tapGate) {
@@ -1099,13 +1120,16 @@ private fun CompactPromptComposerRow(
                         else -> onStartListening()
                     }
                 }
-                .padding(5.dp)
+                .padding((5f * (1f - progress)).dp)
                 .graphicsLayer {
                     val scale = (1f + smoothVoiceFrac * 0.12f) * pressScale
                     scaleX = scale
                     scaleY = scale
                 }
-                .background(orbBg, RoundedCornerShape(orbCorner)),
+                .background(
+                    if (action == R.string.permissions_mic && progress > 0f) androidx.compose.ui.graphics.lerp(orbBg, accent, progress) else orbBg,
+                    RoundedCornerShape(orbCorner - (4f * progress).dp),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             AnimatedContent(
@@ -1123,7 +1147,7 @@ private fun CompactPromptComposerRow(
                 when (mode) {
                     R.string.voice_send -> SendUpGlyph(MaterialTheme.colorScheme.onPrimary)
                     R.string.voice_stop -> StopGlyph(if (listening) Color.White else MaterialTheme.colorScheme.onPrimary)
-                    else -> MicGlyph(accent)
+                    else -> MicGlyph(androidx.compose.ui.graphics.lerp(accent, MaterialTheme.colorScheme.onPrimary, progress))
                 }
             }
         }

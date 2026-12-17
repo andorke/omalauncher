@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class OmalauncherVoiceInteractionService : VoiceInteractionService() {
+    internal var deckSession: OmalauncherVoiceInteractionSession? = null
+
     override fun onReady() {
         super.onReady()
         readyState.value = this

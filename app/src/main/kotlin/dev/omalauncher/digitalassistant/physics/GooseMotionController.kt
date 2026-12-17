@@ -166,6 +166,11 @@ object GooseMotionController {
         return if (abs(diff) <= step) target else current + if (diff > 0f) step else -step
     }
 
+    fun dismissOpacity(progress: Float): Float {
+        val p = progress.coerceIn(0f, 1f)
+        return 1f - p * p * (3f - 2f * p)
+    }
+
     fun dismissRetractScale(progress: Float): Float {
         val p = progress.coerceIn(0f, 1f)
         return (1f - p * p * p).coerceIn(0f, 1f)

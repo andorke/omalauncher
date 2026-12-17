@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.TextFieldValue
 import dev.omalauncher.Runtime
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.PresentationMode
@@ -103,9 +104,11 @@ internal fun DeckFeedProjector.assistantHistory(
     }
 
 internal class AssistantHistory(tab: AgentTab?) {
+    val epoch = tab?.chat?.epoch
     val tab = tab
     class Gallery(val session: DeckGallerySession, val cwd: String)
 
+    var editor by mutableStateOf(TextFieldValue())
     var menu by mutableStateOf<AssistantMenu?>(null)
 
     var gallery by mutableStateOf<Gallery?>(null)
@@ -235,9 +238,9 @@ internal fun AssistantHistoryList(
         LazyColumn(
             state = scroll,
             cacheWindow = remember { LazyLayoutCacheWindow(ahead = 240.dp, behind = 160.dp) },
-            modifier = bounds.verticalFadeMask(16f),
-            verticalArrangement = Arrangement.spacedBy(spacing, Alignment.Bottom),
-            contentPadding = PaddingValues(vertical = inset),
+            modifier = if (full) bounds else bounds.verticalFadeMask(16f),
+            verticalArrangement = Arrangement.spacedBy(spacing, if (full && entries.isEmpty()) Alignment.Top else Alignment.Bottom),
+            contentPadding = if (full) PaddingValues(start = 4.dp, end = 4.dp, top = inset, bottom = 16.dp) else PaddingValues(vertical = inset),
         ) {
             if (tab != null) {
                 itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry -> entry.contentType }) { index, entry ->

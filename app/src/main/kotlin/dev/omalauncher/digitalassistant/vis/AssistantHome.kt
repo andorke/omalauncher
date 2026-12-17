@@ -36,10 +36,10 @@ internal fun Context.hasOtherHome(): Boolean = runCatching {
 }.getOrDefault(false)
 
 @Composable
-internal fun otherHomeActive(visible: Boolean, activation: Long): Boolean {
+internal fun otherHomeActive(visible: Boolean, activation: Long, confirmed: Boolean = false): Boolean {
     val context = LocalContext.current
     if (!visible) return false
-    val allowed by produceState(false, context, activation) {
+    val allowed by produceState(confirmed, context, activation) {
         val changes = Channel<Unit>(Channel.CONFLATED)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {

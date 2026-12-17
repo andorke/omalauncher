@@ -495,14 +495,18 @@ they cover, in `owl/src/test` or `app/src/test`.
   passes through touches outside Petr's silhouette (`TOUCHABLE_INSETS_REGION` +
   `FLAG_NOT_TOUCH_MODAL`), `VisKeyboardConnection` holds input focus until IME
   dismissal completes.
-  Когда в текущем профиле подтверждён другой HOME, `GooseAssistantStage`
-  раскрывает нижнюю панель или карман до границ окна. Переход
-  `Compact → Opening → Full → Closing → Compact` сохраняет исходный край,
-  `AssistantHistory` и черновик вкладки. На время перехода и полного режима
-  касания остаются в VIS. При системной навигации нижняя панель закрывается,
-  закреплённый боковой Пётр сворачивается. Для собственного или неизвестного HOME
-  остаётся компактное поведение. Переход не запускает Activity. Явные действия
-  выбора вложений и открытия настроек используют отдельные системные окна.
+  При подтверждённом другом HOME стрелка запускает приватную
+  `AssistantDeckActivity` через `VoiceInteractionSession.startAssistantActivity`.
+  Сессия выдаёт одноразовый идентификатор. При подключении экран повторно
+  проверяет HOME, разблокировку и активную сессию. После первого кадра Activity
+  сессия закрывает системное окно через `hide()`. Отказ или просроченный идентификатор оставляет панель на месте.
+  На обеих поверхностях `GooseAssistantStage` использует общие контроллер,
+  `AssistantHistory`, черновик и геометрию. В приложении переход
+  `Opening → Full → Closing` ведёт от исходного края к AgentDeck и обратно.
+  Скрытие VIS при передаче сохраняет активное подключение к агенту.
+  После закрытия Activity сессия освобождает его и не показывает панель
+  заново. При блокировке или уходе в Home экран закрывается.
+  При своём или неизвестном HOME доступен только компактный режим.
   After an APK update, Android can keep the selected assistant but lose its
   service binding. On `MY_PACKAGE_REPLACED`, `AssistantUpdateReceiver` waits
   two seconds for `onReady`. If our service is still selected and unbound,

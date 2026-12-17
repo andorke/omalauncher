@@ -92,6 +92,7 @@ class SidePocketDeviceTest {
                         GooseAssistantStage(
                             controller, runtime, region, { ScreenCornerRadii.uniform(0f) },
                             onConnectKeyboard = {}, onHideKeyboard = {}, onUpdateSideExclusion = {},
+                            onOpenDeck = { controller.expandDeck(true) },
                             onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
@@ -177,6 +178,7 @@ class SidePocketDeviceTest {
                         GooseAssistantStage(
                             controller, runtime, region, { ScreenCornerRadii.uniform(0f) },
                             onConnectKeyboard = {}, onHideKeyboard = {}, onUpdateSideExclusion = {},
+                            onOpenDeck = { controller.expandDeck(true) },
                             onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
