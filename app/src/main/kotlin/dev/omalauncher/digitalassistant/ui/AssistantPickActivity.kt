@@ -1,6 +1,6 @@
 package dev.omalauncher.digitalassistant.ui
 
-import android.content.Context
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -94,20 +94,19 @@ internal class AssistantPickActivity : ComponentActivity() {
     }
 
     companion object {
-        fun open(context: Context, runtime: Runtime, tab: AgentTab, source: AssistantAttachmentSource): Boolean {
-            if (!context.voiceUnlocked() || runtime.agentHub.activeTab !== tab) return false
+        fun open(activity: Activity, runtime: Runtime, tab: AgentTab, source: AssistantAttachmentSource) {
+            if (activity.isFinishing || activity.isDestroyed || !activity.voiceUnlocked() || runtime.agentHub.activeTab !== tab) return
             val store = runtime.assistantAttachments(tab)
             val id = UUID.randomUUID().toString()
             tab.assistantPick = id
-            return runCatching {
-                context.startActivity(Intent(context, AssistantPickActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching {
+                activity.startActivity(Intent(activity, AssistantPickActivity::class.java)
                     .putExtra("request", id)
                     .putExtra("source", source.name))
             }.onFailure {
                 tab.assistantPick = null
                 store.lastError = AttachmentErrorKind.Failed
-            }.isSuccess
+            }
         }
     }
 }

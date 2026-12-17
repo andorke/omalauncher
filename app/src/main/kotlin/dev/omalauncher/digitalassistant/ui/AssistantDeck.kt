@@ -47,7 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -198,7 +198,7 @@ internal fun AssistantDeckHeader(
     val hub = runtime.agentHub
     val active = history.tab
     val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
+    val activity = LocalActivity.current
     val terminalTitle = stringResource(R.string.activity_terminal)
     val menu = history.menu
     val installed = active != null && runtime.voice.voiceAgents.any { it.bin == active.bin }
@@ -321,7 +321,7 @@ internal fun AssistantDeckHeader(
                             DeckPill(stringResource(source.label), Modifier.fillMaxWidth()) {
                                 close()
                                 if (!runtime.bootstrap.rootfsReady) settings()
-                                else if (AssistantPickActivity.open(context, runtime, active, source)) dismiss()
+                                else if (activity != null) AssistantPickActivity.open(activity, runtime, active, source)
                             }
                         }
                     }
