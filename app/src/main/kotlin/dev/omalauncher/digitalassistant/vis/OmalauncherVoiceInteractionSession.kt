@@ -85,7 +85,6 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onCreate() {
         super.onCreate()
-        runtime.start()
         ContextCompat.registerReceiver(
             context,
             screenOffReceiver,
@@ -178,8 +177,7 @@ internal class OmalauncherVoiceInteractionSession(
                 onSendQueuedNow = activeBridge::sendQueuedNow,
                 onRemoveQueued = activeBridge::removeQueued,
                 onResumeQueue = activeBridge::resumeQueue,
-                onOpenFullDeck = activeBridge::openFullAgentDeck,
-                onOpenSettings = activeBridge::openAssistantOrAgentSettings,
+                onOpenSettings = { if (activeBridge.openAssistantOrAgentSettings()) hide() },
                 onDismissOverlay = {
                     if (!controller.state.value.dismissRequested && runtime.deviceControl.sessionsState.value.hasActiveSession) {
                         controller.screenGooseDismissed.value = true
@@ -248,11 +246,12 @@ internal class OmalauncherVoiceInteractionSession(
         val fresh = !windowShown
         configureHostWindow()
         val isRecapture = args?.getBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, false) == true
+        val preserve = !fresh && controller.state.value.preserveInteraction
+        if (VisSessionLifecyclePolicy.startsRuntime(launcherScreens, isRecapture, fresh, preserve)) runtime.start()
         windowShown = true
         closing = false
         shownAtUptimeMs = SystemClock.uptimeMillis()
         watchActivityChanges()
-        val preserve = !fresh && controller.state.value.preserveInteraction
         if (!launcherScreens && !preserve) screenContext.onSurfaceShown(launchSeq)
         composeHost?.onShow()
         watchFirstFrame()
@@ -445,7 +444,7 @@ internal class OmalauncherVoiceInteractionSession(
         hostWindow.decorView.setOnTouchListener(
             outsideTouchListener {
                 val state = controller.state.value
-                if (windowShown && (state.showsBottomBlackSpace || state.showsSidePocket)) {
+                if (windowShown && state.deck == dev.omalauncher.digitalassistant.state.DeckStage.Compact && (state.showsBottomBlackSpace || state.showsSidePocket)) {
                     controller.onOutsideTouch()
                     bridge?.stopListening()
                 }

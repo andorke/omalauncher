@@ -357,7 +357,7 @@ internal fun PromptBar(
             }
             return offerLinux()
         }
-        if (runtime.bootstrap.rootfsReady && !linux) {
+        if (runtime.bootstrap.rootfsReady && !runtime.linuxRunning) {
             pendingStart = ticket
             runtime.runWhenLinuxReady { dispatchAfterStart() }
             return

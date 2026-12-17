@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">apri</string>
     <string name="digital_assistant_quick_weather">meteo</string>
     <string name="digital_assistant_quick_remind">ricordamelo</string>
+    <string name="digital_assistant_service_retry">Servizio Linux in background non disponibile · riprova</string>
+    <string name="digital_assistant_terminal">Nuova sessione del terminale</string>
 </resources>

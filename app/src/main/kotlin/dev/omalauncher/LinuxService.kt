@@ -8,7 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Resources
+import android.os.Build
 import android.os.IBinder
+import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.omalauncher.linux.LinuxState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +23,42 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+
+internal enum class ServiceStatus { Off, Starting, Running, Restricted }
+
+internal class LinuxServiceState {
+    var status by mutableStateOf(ServiceStatus.Off)
+        private set
+    private var wanted = false
+    private var pending = false
+
+    fun request(on: Boolean): Boolean {
+        wanted = on
+        if (!on) {
+            status = ServiceStatus.Off
+            return !pending
+        }
+        if (status == ServiceStatus.Running) return false
+        status = ServiceStatus.Starting
+        if (pending) return false
+        pending = true
+        return true
+    }
+
+    fun started(success: Boolean): Boolean {
+        pending = false
+        status = when {
+            !wanted -> ServiceStatus.Off
+            success -> ServiceStatus.Running
+            else -> ServiceStatus.Restricted
+        }
+        return wanted && success
+    }
+
+    fun destroyed() {
+        if (!pending) status = if (wanted) ServiceStatus.Restricted else ServiceStatus.Off
+    }
+}
 
 class LinuxService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -33,18 +74,25 @@ class LinuxService : Service() {
         startId: Int,
     ): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.linux_notification_channel), NotificationManager.IMPORTANCE_LOW))
         val state = (application as App).runtime.bootstrap.state
-        startForeground(1, notification(state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        pending = (pending - 1).coerceAtLeast(0)
-        if (!wanted) {
-            if (pending == 0) stopSelf()
+        val started = runCatching {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.linux_notification_channel), NotificationManager.IMPORTANCE_LOW))
+            val foreground = notification(state.value)
+            if (Build.VERSION.SDK_INT >= 34) startForeground(1, foreground, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            else startForeground(1, foreground)
+        }.onFailure { Log.w("LinuxService", "Cannot enter foreground", it) }
+        if (!lifecycle.started(started.isSuccess)) {
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         if (watch == null) {
             watch =
                 scope.launch {
-                    state.map(::text).distinctUntilChanged().collect { nm.notify(1, build(it)) }
+                    state.map(::text).distinctUntilChanged().collect {
+                        runCatching { nm.notify(1, build(it)) }.onFailure { error ->
+                            Log.w("LinuxService", "Cannot update notification", error)
+                        }
+                    }
                 }
         }
         // Android 12+ may refuse startForeground() in a restart from the background.
@@ -53,6 +101,7 @@ class LinuxService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        lifecycle.destroyed()
         super.onDestroy()
     }
 
@@ -81,21 +130,21 @@ class LinuxService : Service() {
         private const val CHANNEL = "session"
 
         // Main thread only, like onStartCommand.
-        private var wanted = false
-
-        private var pending = 0
+        private val lifecycle = LinuxServiceState()
+        internal val status get() = lifecycle.status
 
         /** Android kills the app when a service started with startForegroundService() is stopped before it calls startForeground(). */
         fun set(
             context: Context,
             on: Boolean,
         ) {
-            wanted = on
+            if (!lifecycle.request(on)) return
             val intent = Intent(context, LinuxService::class.java)
             if (on) {
-                context.startForegroundService(intent)
-                pending++
-            } else if (pending == 0) {
+                runCatching { context.startForegroundService(intent) }
+                    .onFailure { Log.w("LinuxService", "Cannot start service", it) }
+                    .getOrNull() ?: lifecycle.started(false)
+            } else {
                 context.stopService(intent)
             }
         }

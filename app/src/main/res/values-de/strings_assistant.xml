@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">öffnen</string>
     <string name="digital_assistant_quick_weather">wetter</string>
     <string name="digital_assistant_quick_remind">erinnere mich</string>
+    <string name="digital_assistant_service_retry">linux-hintergrunddienst nicht verfügbar · erneut versuchen</string>
+    <string name="digital_assistant_terminal">neue Terminalsitzung</string>
 </resources>

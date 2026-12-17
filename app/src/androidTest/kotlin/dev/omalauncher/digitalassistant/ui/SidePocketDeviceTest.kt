@@ -17,6 +17,8 @@ import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.state.ActivationTrigger
 import dev.omalauncher.digitalassistant.state.AssistantController
 import dev.omalauncher.digitalassistant.state.AssistantPrefsStore
+import dev.omalauncher.digitalassistant.state.DeckStage
+import dev.omalauncher.digitalassistant.vis.hasOtherHome
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.vis.VisTouchRegion
@@ -93,7 +95,7 @@ class SidePocketDeviceTest {
                             onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
-                            onResumeQueue = {}, onOpenFullDeck = {}, onOpenSettings = {}, onDismissOverlay = {},
+                            onResumeQueue = {}, onOpenSettings = {}, onDismissOverlay = {},
                             deviceControl = host,
                         )
                     }
@@ -178,7 +180,7 @@ class SidePocketDeviceTest {
                             onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
-                            onResumeQueue = {}, onOpenFullDeck = {}, onOpenSettings = {}, onDismissOverlay = {},
+                            onResumeQueue = {}, onOpenSettings = {}, onDismissOverlay = {},
                             activeTab = tab ?: runtime.agentHub.activeTab,
                         )
                     }
@@ -188,6 +190,95 @@ class SidePocketDeviceTest {
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
             prefs.delete()
+        }
+    }
+
+    @Test fun expandAndCollapseKeepTheChatAtItsOriginalEdge() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val automation = inst.uiAutomation
+        var focused = false
+        val region = VisTouchRegion { _, focusable -> focused = focusable }
+        val insets = VoiceInteractionSession.Insets()
+        val tab = AgentTab("agy", "agy", "ACP", "/root")
+        val external = context.hasOtherHome()
+        fun button(label: Int): AccessibilityNodeInfo? {
+            fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null || node.contentDescription?.toString() == context.getString(label)) return node
+                for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }
+                return null
+            }
+            return find(automation.rootInActiveWindow)
+        }
+        fun tap(label: Int) {
+            val end = SystemClock.uptimeMillis() + 5000
+            do {
+                val node = button(label)
+                if (node != null) {
+                    val bounds = Rect().also(node::getBoundsInScreen)
+                    val screen = Rect().also { automation.rootInActiveWindow?.getBoundsInScreen(it) }
+                    if (!bounds.isEmpty && screen.contains(bounds) && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+                }
+                SystemClock.sleep(80)
+            } while (SystemClock.uptimeMillis() < end)
+            error("Missing " + context.getString(label))
+        }
+        tab.chat.onUserPrompt("Освободи место на телефоне")
+        tab.chat.onText("Старые видео занимают 7 ГБ. Удалить их?")
+        tab.chat.onDone(null, false)
+        tab.assistantDraft = "draft"
+        withAssistantStage(tab, region) { controller, _ ->
+            fun awaitStage(stage: DeckStage, expectFocus: Boolean? = null) {
+                val end = SystemClock.uptimeMillis() + 5000
+                do {
+                    var reached = false
+                    inst.runOnMainSync {
+                        reached = controller.state.value.deck == stage && region.applyTo(insets) &&
+                            (expectFocus == null || focused == expectFocus) &&
+                            insets.touchableRegion.contains(1, 1) == (stage == DeckStage.Full)
+                    }
+                    if (reached) return
+                    SystemClock.sleep(32)
+                } while (SystemClock.uptimeMillis() < end)
+                error("Expected $stage focus=$expectFocus, got ${controller.state.value.deck} focus=$focused ${insets.touchableRegion.bounds}")
+            }
+            for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
+                inst.runOnMainSync {
+                    controller.onDockChanged(edge, .52f)
+                    controller.setMode(PresentationMode.Dialog)
+                    controller.openSidePocket()
+                    controller.requestTextInput(external)
+                }
+                SystemClock.sleep(1100)
+                if (external) {
+                    if (edge == DockEdge.Bottom) {
+                        assertTrue("No expand while typing", button(R.string.deck_expand) == null)
+                        inst.runOnMainSync { controller.requestTextInput(false) }
+                    }
+                    tap(R.string.deck_expand)
+                    awaitStage(DeckStage.Full)
+                    inst.runOnMainSync {
+                        if (edge == DockEdge.Bottom) controller.requestTextInput(true)
+                        else assertTrue("$edge lost input on expand", controller.state.value.inputRequested)
+                    }
+                    tap(R.string.deck_collapse)
+                } else if (edge == DockEdge.Bottom) {
+                    assertTrue(button(R.string.deck_expand) == null)
+                } else {
+                    tap(R.string.digital_assistant_open_chat)
+                }
+                awaitStage(DeckStage.Compact)
+                if (external && edge == DockEdge.Bottom) {
+                    assertTrue("No expand after collapse into input", button(R.string.deck_expand) == null)
+                }
+                inst.runOnMainSync {
+                    if (external) assertTrue("$edge lost input on collapse", controller.state.value.inputRequested)
+                    controller.requestTextInput(false)
+                    assertTrue(controller.state.value.dock == if (external) edge else DockEdge.Bottom)
+                    assertTrue(tab.assistantDraft == "draft")
+                }
+                awaitStage(DeckStage.Compact, expectFocus = false)
+            }
         }
     }
 

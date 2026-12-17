@@ -732,6 +732,7 @@ class AgentHubTest {
                 awaitProxyReady = { gate.await() },
                 proxyScope = this,
             )
+        assertNull(hub.ensureStarted("agy"))
         assertTrue(hub.sendPrompt("check outfit", bin = "agy"))
         val tab = hub.tab("agy")!!
         assertTrue(tab.busy)

@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">فتح</string>
     <string name="digital_assistant_quick_weather">الطقس</string>
     <string name="digital_assistant_quick_remind">ذكّرني لاحقاً</string>
+    <string name="digital_assistant_service_retry">خدمة Linux في الخلفية غير متاحة · إعادة المحاولة</string>
+    <string name="digital_assistant_terminal">جلسة طرفية جديدة</string>
 </resources>

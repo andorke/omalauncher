@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">باز کردن</string>
     <string name="digital_assistant_quick_weather">آب‌وهوا</string>
     <string name="digital_assistant_quick_remind">یادم بینداز</string>
+    <string name="digital_assistant_service_retry">سرویس پس‌زمینه لینوکس در دسترس نیست · تلاش دوباره</string>
+    <string name="digital_assistant_terminal">نشست جدید ترمینال</string>
 </resources>

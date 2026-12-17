@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">buka</string>
     <string name="digital_assistant_quick_weather">cuaca</string>
     <string name="digital_assistant_quick_remind">ingatkan nanti</string>
+    <string name="digital_assistant_service_retry">Layanan latar belakang Linux tidak tersedia · coba lagi</string>
+    <string name="digital_assistant_terminal">Sesi terminal baru</string>
 </resources>

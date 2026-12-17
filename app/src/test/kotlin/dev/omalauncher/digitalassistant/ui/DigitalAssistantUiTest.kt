@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DigitalAssistantUiTest {
+    @Test fun sideArrowNeverTakesThePlaybackStopSlot() {
+        assertTrue(hasDeckArrowRoom(side = false, speaking = true, heightDp = 80f))
+        assertFalse(hasDeckArrowRoom(side = true, speaking = false, heightDp = 127f))
+        assertTrue(hasDeckArrowRoom(side = true, speaking = false, heightDp = 128f))
+        assertFalse(hasDeckArrowRoom(side = true, speaking = true, heightDp = 215f))
+        assertTrue(hasDeckArrowRoom(side = true, speaking = true, heightDp = 216f))
+    }
+
     @Test
     fun focusSyncWaitsUntilTargetTextLayoutArrives() = runBlocking {
         val sync = TextInputFocusSync()

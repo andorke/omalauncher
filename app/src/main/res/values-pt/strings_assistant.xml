@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">abrir</string>
     <string name="digital_assistant_quick_weather">tempo</string>
     <string name="digital_assistant_quick_remind">lembrar depois</string>
+    <string name="digital_assistant_service_retry">Serviço Linux em segundo plano indisponível · tentar novamente</string>
+    <string name="digital_assistant_terminal">Nova sessão de terminal</string>
 </resources>

@@ -348,7 +348,13 @@ class AgentTab(
     internal var draft by mutableStateOf("")
     internal var attachmentStore by mutableStateOf<DeckAttachmentStore?>(null)
 
+    internal var assistantPick: String? = null
+    internal var assistantStore by mutableStateOf<DeckAttachmentStore?>(null)
+
     internal fun discardAttachments() {
+        assistantPick = null
+        assistantStore?.discard()
+        assistantStore = null
         attachmentStore?.discard()
         attachmentStore = null
     }
@@ -568,6 +574,7 @@ class AgentHub(
         val target = tabs.firstOrNull { it.bin == bin } ?: return
         if (activeBin != target.bin) {
             transfer = null
+            activeTab?.assistantPick = null
             activeTab?.chat?.apply {
                 clearConfirmations()
                 handoff = null
@@ -590,7 +597,7 @@ class AgentHub(
         force: Boolean = false,
     ) {
         val t = tab(bin) ?: return
-        if (t.refreshingQuota || !canLaunch()) return
+        if (t.refreshingQuota || !canLaunch() || !proxyFastReady(bin)) return
         val now = System.currentTimeMillis()
         val hasQuota = t.usageState is UsageQuotaState.QuotaWindow
         val minInterval = if (hasQuota) QUOTA_REFRESH_MIN_MS else QUOTA_RETRY_MIN_MS
@@ -608,10 +615,13 @@ class AgentHub(
         }
     }
 
-    fun ensureStarted(bin: String = activeBin): AgentTab? {
+    fun ensureStarted(bin: String = activeBin): AgentTab? =
+        if (proxyFastReady(bin)) startAgent(bin) else null
+
+    private fun startAgent(bin: String): AgentTab? {
         val t = tab(bin) ?: return null
-        if (t.handle != null) return t
         if (!canLaunch()) return null
+        if (t.handle != null) return t
         loadPersistedIfEmpty(t)
         refreshBranch(t)
         t.phase = VoiceSession.Phase.Starting
@@ -793,7 +803,7 @@ class AgentHub(
             failProxyWait(t, readiness.reason)
             return
         }
-        val started = ensureStarted(t.bin)
+        val started = startAgent(t.bin)
         val handle = started?.handle
         if (handle == null) {
             failProxyWait(t, "failed to start ${t.label}")
@@ -1159,6 +1169,7 @@ class AgentHub(
     }
 
     fun refreshBranch(tab: AgentTab) {
+        if (!canLaunch()) return
         val cwd = tab.activeCwd
         files.execute {
             val branch = runCatching { branchReader(cwd) }.getOrNull()

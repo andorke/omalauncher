@@ -147,7 +147,10 @@ data class AssistantPrefs(
     val activationRipple: Boolean = true,
 )
 
+enum class DeckStage { Compact, Opening, Full, Closing }
+
 data class AssistantOverlayState(
+    val deck: DeckStage = DeckStage.Compact,
     val visible: Boolean = false,
     val dock: DockEdge = DockEdge.Default,
     val lastSideEdge: DockEdge = DockEdge.Right,
@@ -171,13 +174,16 @@ data class AssistantOverlayState(
     val content: AssistantContent = AssistantContent(),
 ) {
     internal val preserveInteraction: Boolean
-        get() = visible && !dismissRequested && (inputRequested || mode == PresentationMode.Listening ||
+        get() = visible && !dismissRequested && (deck != DeckStage.Compact || inputRequested || mode == PresentationMode.Listening ||
             mode == PresentationMode.Approval || content.approval != null)
     internal val canMoveForScreens: Boolean
-        get() = !dismissRequested && !inputRequested && savedDockBeforeIme == null &&
+        get() = deck == DeckStage.Compact && !dismissRequested && !inputRequested && savedDockBeforeIme == null &&
             mode != PresentationMode.Listening && mode != PresentationMode.Approval && content.approval == null
     internal val launcherDock: Boolean get() = lastTrigger == ActivationTrigger.LauncherScreens
     val isSideDocked: Boolean get() = dock == DockEdge.Left || dock == DockEdge.Right
+
+    internal fun canExpandWhileTyping(keyboardConnected: Boolean) =
+        isSideDocked || !inputRequested && !keyboardConnected
 
     val presentationMode: PresentationMode
         get() = if (isSideDocked && sideMinimized && mode != PresentationMode.Stealth) PresentationMode.Idle else mode

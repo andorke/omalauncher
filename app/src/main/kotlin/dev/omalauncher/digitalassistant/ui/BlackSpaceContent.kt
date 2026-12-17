@@ -1,5 +1,7 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.OmalauncherExpressiveTheme
+import dev.omalauncher.ui.home.MascotNameBadge
 import dev.omalauncher.ui.home.ChatStyle
 import dev.omalauncher.ui.home.ChatCard
 import dev.omalauncher.ui.home.ChatAction
@@ -43,6 +45,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -61,6 +64,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import dev.omalauncher.linux.LinuxState
+import dev.omalauncher.LinuxService
+import dev.omalauncher.ServiceStatus
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -244,11 +251,14 @@ internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SidePocketContent(
+    progress: Float,
+    onSendQueuedNow: (String) -> Unit,
+    onRemoveQueued: (String) -> Unit,
+    onResumeQueue: () -> Unit,
     onShowScreens: () -> Unit,
     maxWidth: androidx.compose.ui.unit.Dp,
     history: AssistantHistory,
     runtime: Runtime,
-    onOpenFullDeck: () -> Unit,
     onOpenSettings: () -> Unit,
     state: AssistantOverlayState,
     onEditVoice: () -> Unit,
@@ -266,12 +276,12 @@ internal fun SidePocketContent(
     AssistantBlackSpaceTheme {
         val isRight = state.dock == DockEdge.Right
         val align = if (isRight) Alignment.End else Alignment.Start
-        if (state.mode == PresentationMode.Listening) {
+        if (state.mode == PresentationMode.Listening && progress == 0f) {
             VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier.width(186.dp), voiceLane)
             return@AssistantBlackSpaceTheme
         }
         val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
-        val reading = history.showSideHistory(state)
+        val reading = history.showSideHistory(state) || progress > 0f
         val summary = when {
             reading -> ""
             state.content.approval != null -> state.content.approval.title
@@ -282,8 +292,9 @@ internal fun SidePocketContent(
         }
         Column(
             modifier = modifier
+                .then(if (progress > 0f) Modifier.fillMaxSize() else Modifier)
                 .then(
-                    if (reading) Modifier.scrollable(history.scroll, Orientation.Vertical, reverseDirection = true)
+                    if (reading && progress == 0f) Modifier.scrollable(history.scroll, Orientation.Vertical, reverseDirection = true)
                     else Modifier,
                 )
                 .padding(vertical = 3.dp),
@@ -292,9 +303,9 @@ internal fun SidePocketContent(
         ) {
             if (reading) {
                 AssistantConversation(
-                    history, runtime, state, onOpenFullDeck, onOpenSettings, onChoiceSelected, onApprove,
-                    modifier = Modifier.weight(1f, fill = false),
-                    pocket = true,
+                    history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
+                    modifier = Modifier.weight(1f, fill = progress > 0f),
+                    pocket = progress == 0f,
                     controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth) },
                 )
             } else if (state.content.deviceControlBanner?.active == true) {
@@ -308,7 +319,17 @@ internal fun SidePocketContent(
                     )
                 }
             }
+            if (state.mode == PresentationMode.Listening) {
+                VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
+                return@Column
+            }
+            if (progress > 0f && state.content.queuedPrompts.isNotEmpty()) {
+                AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
+            }
             CompactPromptComposerRow(
+                runtime = runtime,
+                history = history,
+                progress = progress,
                 host = runtime.deviceControl,
                 state = state,
                 fillPocket = reading,
@@ -505,28 +526,50 @@ internal fun GooseButton(
 }
 
 @Composable
-internal fun SideExpandButton(modifier: Modifier, onExpand: () -> Unit) {
-    GooseButton(stringResource(R.string.digital_assistant_open_chat), onExpand, modifier = modifier) {
-        Canvas(Modifier.size(17.dp)) {
-            val u = size.width / 16f
-            for (sign in listOf(-1f, 1f)) {
-                val p = center + Offset(sign * 5f * u, -sign * 5f * u)
-                for (v in listOf(Offset(-4f, 0f), Offset(0f, 4f), Offset(-3.5f, 3.5f))) {
-                    drawLine(Color.White, p, p + v * (sign * u), 1.55f * u, StrokeCap.Round)
-                }
+internal fun SideExpandButton(modifier: Modifier, expanded: Boolean? = null, onExpand: () -> Unit) {
+    val label = when (expanded) {
+        true -> R.string.deck_collapse
+        false -> R.string.deck_expand
+        null -> R.string.digital_assistant_open_chat
+    }
+    GooseButton(stringResource(label),
+        onExpand, modifier = modifier.size(48.dp)) {
+        ArrowGlyph(if (expanded == true) 1f else 0f)
+    }
+}
+
+@Composable
+internal fun DeckArrows(modifier: Modifier, progress: Float) {
+    Box(modifier.size(48.dp).padding(5.dp).background(AssistantHeaderPillFill, CircleShape),
+        contentAlignment = Alignment.Center) {
+        ArrowGlyph(progress)
+    }
+}
+
+@Composable
+private fun ArrowGlyph(progress: Float) {
+    Canvas(Modifier.size(17.dp)) {
+        val u = size.width / 16f
+        val angle = (progress * Math.PI).toFloat()
+        val c = kotlin.math.cos(angle)
+        val s = kotlin.math.sin(angle)
+        for (sign in listOf(-1f, 1f)) {
+            val p = center + Offset((5f - 3.8f * progress) * u, (-5f + 3.8f * progress) * u) * sign
+            for (v in listOf(Offset(-4f, 0f), Offset(0f, 4f), Offset(-3.5f, 3.5f))) {
+                val rotated = Offset(v.x * c - v.y * s, v.x * s + v.y * c)
+                drawLine(Color.White, p, p + rotated * (sign * u), 1.55f * u, StrokeCap.Round)
             }
         }
     }
 }
 
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BottomBlackSpaceContent(
+    progress: Float,
     history: AssistantHistory,
     onShowScreens: () -> Unit,
     runtime: Runtime,
-    onOpenFullDeck: () -> Unit,
     onImpulse: (String?, Boolean) -> Unit,
     state: AssistantOverlayState,
     keyboardProgress: () -> Float,
@@ -548,7 +591,7 @@ internal fun BottomBlackSpaceContent(
     voiceLane: Modifier = Modifier,
 ) {
     AssistantBlackSpaceTheme {
-        if (state.mode == PresentationMode.Listening) {
+        if (state.mode == PresentationMode.Listening && progress == 0f) {
             VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier, voiceLane)
             return@AssistantBlackSpaceTheme
         }
@@ -568,11 +611,11 @@ internal fun BottomBlackSpaceContent(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f, fill = false)
+                    .weight(1f, fill = progress > 0f)
                     .layout { measurable, constraints ->
                         val body = measurable.measure(constraints)
                         layout(body.width, body.height) {
-                            val alpha = (1f - keyboardProgress() * 1.5f).coerceIn(0f, 1f)
+                            val alpha = (1f - keyboardProgress() * 1.5f * (1f - progress)).coerceIn(0f, 1f)
                             if (alpha > 0f) body.placeRelativeWithLayer(0, 0) { this.alpha = alpha }
                         }
                     }
@@ -587,26 +630,26 @@ internal fun BottomBlackSpaceContent(
                     CompactEmptyStage(onQuickSend = onSubmitInput)
                 } else {
                     AssistantConversation(
-                        history, runtime, state, onOpenFullDeck, onOpenSettings, onChoiceSelected, onApprove,
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 24.dp),
+                        history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = progress > 0f).heightIn(min = 24.dp),
                         onSelection = { onImpulse(resultKey, true) },
                         controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens) },
                     )
                 }
                 if (state.content.queuedPrompts.isNotEmpty()) {
-                    PromptQueueStrip(
-                        items = state.content.queuedPrompts,
-                        paused = state.content.queuePaused,
-                        onRemove = onRemoveQueued,
-                        onEdit = null,
-                        onSendNow = onSendQueuedNow,
-                        onResume = onResumeQueue,
-                    )
+                    AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
                 }
             }
 
+            if (state.mode == PresentationMode.Listening) {
+                VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
+                return@Column
+            }
             Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
                 CompactPromptComposerRow(
+                    runtime = runtime,
+                    history = history,
+                    progress = progress,
                     host = runtime.deviceControl,
                     state = state,
                     onInputChanged = onInputChanged,
@@ -656,17 +699,15 @@ internal fun AssistantBubbleSurface(
 
 @Composable
 internal fun PetrBadge(modifier: Modifier) {
-    val ink = Color(0xFFD8C8FF)
-    BasicText(
-        text = stringResource(R.string.digital_assistant_petr_name),
-        modifier = modifier
-            .background(Color(0xFF17131F), CircleShape)
-            .border(1.dp, ink.copy(alpha = 0.55f), CircleShape)
-            .padding(horizontal = 5.dp, vertical = 3.dp),
-        style = Mono.copy(fontWeight = FontWeight.SemiBold, fontSize = 9.sp, lineHeight = 12.sp, color = ink, textAlign = TextAlign.Center),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
+    OmalauncherExpressiveTheme {
+        MascotNameBadge(
+            label = stringResource(R.string.digital_assistant_petr_name),
+            modifier = modifier.pointerInput(Unit) {
+                awaitEachGesture { awaitFirstDown().consume() }
+            },
+            compact = true,
+        )
+    }
 }
 
 @Composable
@@ -674,7 +715,6 @@ private fun AssistantConversation(
     history: AssistantHistory,
     runtime: Runtime,
     state: AssistantOverlayState,
-    onOpenFullDeck: () -> Unit,
     onOpenSettings: () -> Unit,
     onChoiceSelected: (String) -> Unit,
     onApprove: (Boolean, Boolean) -> Unit,
@@ -687,8 +727,16 @@ private fun AssistantConversation(
     val approval = content.approval
     val empty = history.entries.isEmpty()
     val hasControls = content.deviceControlBanner?.active == true && approval == null
+    val linux by runtime.bootstrap.state.collectAsState()
+    val restricted = runtime.linuxRunning && LinuxService.status == ServiceStatus.Restricted
     val failure = when {
         approval != null -> null
+        runtime.linuxStopped -> stringResource(R.string.settings_linux_stopped)
+        linux is LinuxState.Installing -> stringResource(R.string.settings_linux_installing, stringResource((linux as LinuxState.Installing).stage.label))
+        linux == LinuxState.Removing -> stringResource(R.string.linux_notification_removing)
+        linux is LinuxState.Failed -> stringResource(R.string.settings_linux_failed)
+        runtime.linuxPreparing -> stringResource(R.string.linux_session_starting)
+        linux == LinuxState.NotInstalled && content.agentUnavailable -> stringResource(R.string.share_in_no_linux)
         content.agentError != null -> failureText(content.agentError)
         content.agentUnavailable -> stringResource(R.string.digital_assistant_no_agent)
         empty && content.micDenied -> stringResource(R.string.digital_assistant_mic_denied)
@@ -698,10 +746,11 @@ private fun AssistantConversation(
     val fallback = empty && content.body.isNotBlank()
     val initialApproval = remember(history) { approval?.id }
     val initialBody = remember(history) { content.body }
-    val hasCard = approval != null || failure != null || step != null || state.showsThinking || fallback
+    val hasCard = approval != null || failure != null || step != null || state.showsThinking || fallback || restricted
     var expanded by remember(history, history.entries.lastOrNull()?.key, step?.summary) { mutableStateOf(false) }
     AssistantHistoryList(
-        history, runtime, onOpenFullDeck, onOpenSettings, modifier, pocket, onSelection,
+        history, runtime, onOpenSettings, modifier, pocket, onSelection,
+        full = state.deck != dev.omalauncher.digitalassistant.state.DeckStage.Compact,
         footerIsCard = hasCard,
         requestId = approval?.id,
         footer = if (!hasCard && !hasControls) null else ({ shape ->
@@ -710,8 +759,16 @@ private fun AssistantConversation(
                     approval != null -> androidx.compose.runtime.key(approval.id) {
                         ApprovalBubbleCard(approval, content.choices, onChoiceSelected, onApprove, shape, approval.id != initialApproval)
                     }
-                    failure != null -> ChatCard(shape, border = AssistantErrColor.copy(alpha = .4f)) {
-                        BasicText(failure, style = ChatStyle.body.copy(color = AssistantErrColor))
+                    failure != null -> ChatCard(
+                        shape,
+                        border = if (content.agentError != null || linux is LinuxState.Failed) {
+                            AssistantErrColor.copy(alpha = .4f)
+                        } else AssistantBorder,
+                    ) {
+                        Column {
+                            BasicText(failure, style = ChatStyle.body)
+                            AssistantSetupAction(runtime, onOpenSettings)
+                        }
                     }
                     step != null -> CompactToolStepCard(step, expanded, { expanded = !expanded }, shape)
                     state.showsThinking -> DeckTurnHeaderPill(
@@ -720,6 +777,9 @@ private fun AssistantConversation(
                     fallback -> AssistantBubbleSurface(!pocket, shape) {
                         ReplyMarkdown(content.body, emptyList(), state.agentThinking, initialBody != content.body)
                     }
+                }
+                if (restricted && approval == null) {
+                    DeckPill(stringResource(R.string.digital_assistant_service_retry), click = runtime::retryLinuxService)
                 }
                 if (hasControls) controls()
             }
@@ -837,7 +897,37 @@ private fun ApprovalBubbleCard(
 }
 
 @Composable
+private fun AssistantQueue(
+    runtime: Runtime,
+    history: AssistantHistory,
+    state: AssistantOverlayState,
+    send: (String) -> Unit,
+    remove: (String) -> Unit,
+    resume: () -> Unit,
+) {
+    val tab = history.tab
+    PromptQueueStrip(
+        items = state.content.queuedPrompts,
+        paused = state.content.queuePaused,
+        onRemove = remove,
+        onEdit = if (tab == null || tab.assistantDraft.isNotBlank() || tab.assistantStore?.items?.isNotEmpty() == true) null else { id ->
+            if (runtime.agentHub.activeTab === tab) {
+                runtime.agentHub.takeQueuedForEdit(id, tab.bin)?.let { item ->
+                    tab.assistantDraft = item.displayText ?: item.text
+                    runtime.assistantAttachments(tab).items.addAll(item.attachments)
+                }
+            }
+        },
+        onSendNow = send,
+        onResume = resume,
+    )
+}
+
+@Composable
 private fun CompactPromptComposerRow(
+    runtime: Runtime,
+    history: AssistantHistory,
+    progress: Float,
     host: DeviceControlHost,
     state: AssistantOverlayState,
     onInputChanged: (String) -> Unit,
@@ -852,7 +942,15 @@ private fun CompactPromptComposerRow(
     val listening = state.mode == PresentationMode.Listening
     val busy = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
     val voiceAmplitude = state.voiceAmplitude
-    val pocket = state.isSideDocked
+    val pocket = state.isSideDocked && progress == 0f
+    val tab = history.tab
+    val store = tab?.assistantStore
+    val hasFiles = store?.items?.isNotEmpty() == true && state.content.approval == null
+    if (store != null) {
+        dev.omalauncher.ui.home.ComposerAttachmentTray(
+            store.items, store.loadingCount, store.lastError, { store.lastError = null }, store::remove,
+        )
+    }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val focusSync = remember { TextInputFocusSync() }
@@ -869,9 +967,9 @@ private fun CompactPromptComposerRow(
     }
     fun onSubmit() {
         val trimmed = inputText.trim()
-        if (trimmed.isNotEmpty()) onSubmitInput(trimmed)
+        if (trimmed.isNotEmpty() || hasFiles) onSubmitInput(trimmed)
     }
-    val hasText = inputText.isNotBlank()
+    val hasText = inputText.isNotBlank() || hasFiles
     val accent = MaterialTheme.colorScheme.primary
     val reduced = LocalReduceMotion.current
     val shape = RoundedCornerShape(25.dp)
@@ -936,9 +1034,12 @@ private fun CompactPromptComposerRow(
             .clip(shape)
             .background(AssistantPromptFill)
             .border(1.dp, pillBorder, shape)
-            .padding(start = 16.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
+            .padding(start = (16f - 15f * progress).dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
+        if (progress > 0f && tab != null && state.content.approval == null) {
+            AssistantAttachButton(history, progress)
+        }
         BasicTextField(
             value = inputText,
             onValueChange = onInputChanged,

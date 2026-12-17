@@ -20,6 +20,103 @@ class DigitalAssistantStateTest {
     val tmp = TemporaryFolder()
 
     @Test
+    fun fullDeckNeedsAnotherHomeAndNeverMovesTheDock() {
+        for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
+            val controller = AssistantController(AssistantPrefsStore(tmp.newFile()))
+            controller.onDockChanged(edge, .38f)
+            controller.onSystemActivate(micAvailable = false)
+            controller.updateInputText("draft")
+            controller.requestTextInput(false)
+            controller.expandDeck(otherHome = false)
+            assertEquals(DeckStage.Compact, controller.state.value.deck)
+            controller.expandDeck(otherHome = true)
+            controller.expandDeck(otherHome = true)
+            controller.onSystemActivate()
+            assertEquals(DeckStage.Opening, controller.state.value.deck)
+            controller.collapseDeck()
+            controller.finishDeckTransition(DeckStage.Opening, true)
+            assertEquals(DeckStage.Closing, controller.state.value.deck)
+            controller.finishDeckTransition(DeckStage.Closing, false)
+            assertEquals(DeckStage.Compact, controller.state.value.deck)
+            assertEquals(edge, controller.state.value.dock)
+            assertEquals("draft", controller.state.value.inputText)
+            controller.expandDeck(true)
+            controller.finishDeckTransition(DeckStage.Opening, false)
+            assertEquals(DeckStage.Closing, controller.state.value.deck)
+            controller.onSessionHidden()
+            controller.finishDeckTransition(DeckStage.Opening, true)
+            assertEquals(DeckStage.Compact, controller.state.value.deck)
+        }
+    }
+
+    @Test fun typingOnlyBlocksExpansionAtTheBottomUntilTheImeDisconnects() {
+        for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
+            val controller = AssistantController(AssistantPrefsStore(tmp.newFile()))
+            controller.onDockChanged(edge)
+            controller.onSystemActivate(micAvailable = false)
+            controller.updateInputText("draft")
+            val bottom = edge == DockEdge.Bottom
+            assertEquals(!bottom, controller.state.value.canExpandWhileTyping(keyboardConnected = false))
+            assertEquals(!bottom, controller.state.value.canExpandWhileTyping(keyboardConnected = true))
+            controller.expandDeck(true)
+            if (bottom) {
+                assertEquals(DeckStage.Compact, controller.state.value.deck)
+                controller.requestTextInput(false)
+                assertFalse(controller.state.value.canExpandWhileTyping(keyboardConnected = true))
+                controller.expandDeck(otherHome = true, keyboardConnected = true)
+                assertEquals(DeckStage.Compact, controller.state.value.deck)
+                assertTrue(controller.state.value.canExpandWhileTyping(keyboardConnected = false))
+                controller.expandDeck(true)
+            }
+            controller.finishDeckTransition(DeckStage.Opening, true)
+            assertEquals(DeckStage.Full, controller.state.value.deck)
+            controller.requestTextInput(true)
+            controller.collapseDeck()
+            controller.finishDeckTransition(DeckStage.Closing, false)
+            assertTrue(controller.state.value.inputRequested)
+            assertEquals(!bottom, controller.state.value.canExpandWhileTyping(keyboardConnected = true))
+            assertEquals("draft", controller.state.value.inputText)
+        }
+    }
+
+    @Test fun aHomeChangeDuringAnyPhaseDoesNotMoveTheDockOrRestoreAnOldWindow() {
+        for (phase in DeckStage.entries) {
+            val controller = AssistantController(AssistantPrefsStore(tmp.newFile()))
+            controller.onDockChanged(DockEdge.Left)
+            controller.onSystemActivate(micAvailable = false)
+            controller.updateInputText("draft")
+            if (phase != DeckStage.Compact) controller.expandDeck(true)
+            if (phase == DeckStage.Full || phase == DeckStage.Closing) controller.finishDeckTransition(DeckStage.Opening, true)
+            if (phase == DeckStage.Closing) controller.collapseDeck()
+            assertEquals(phase, controller.state.value.deck)
+            controller.collapseDeck()
+            controller.finishDeckTransition(DeckStage.Opening, true)
+            controller.finishDeckTransition(DeckStage.Closing, false)
+            assertEquals(DeckStage.Compact, controller.state.value.deck)
+            assertEquals(DockEdge.Left, controller.state.value.dock)
+            assertEquals("draft", controller.state.value.inputText)
+        }
+    }
+
+    @Test
+    fun fullDeckSurvivesAReplyUntilNavigation() {
+        val controller = AssistantController(AssistantPrefsStore(tmp.newFile()))
+        controller.onDockChanged(DockEdge.Right)
+        controller.onSystemActivate(micAvailable = false)
+        controller.expandDeck(true)
+        controller.finishDeckTransition(DeckStage.Opening, true)
+        controller.setMode(PresentationMode.Idle)
+        assertTrue(controller.state.value.showsSidePocket)
+        controller.setMode(PresentationMode.Listening)
+        controller.endVoiceInput()
+        assertTrue(controller.state.value.showsSidePocket)
+        assertTrue(controller.state.value.preserveInteraction)
+        assertFalse(controller.state.value.canMoveForScreens)
+        controller.onSystemNavigation()
+        assertEquals(DeckStage.Compact, controller.state.value.deck)
+    }
+
+    @Test
     fun screensWaitForSpeechAndInputAndKeepTheConversationWhenMovingToTheSide() {
         val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "from-chat.json")))
         controller.onDockChanged(DockEdge.Left, .55f)

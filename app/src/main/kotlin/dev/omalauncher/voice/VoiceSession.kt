@@ -536,6 +536,7 @@ class VoiceSession(
         text: String,
         target: AssistantTarget? = null,
         screen: List<Attachment> = emptyList(),
+        files: List<DeckAttachment> = emptyList(),
         spoken: Boolean = false,
         guarded: Boolean = false,
         comparison: Double? = null,
@@ -548,7 +549,7 @@ class VoiceSession(
         } else null
         if (ticket?.invoke() == false) return false
         val said = text.trim()
-        if (said.isEmpty() && (target != null || attached.isEmpty() || approvals.isNotEmpty())) return false
+        if (said.isEmpty() && (approvals.isNotEmpty() || if (target != null) files.isEmpty() else attached.isEmpty())) return false
         if (target != null) {
             val selected = target.resolve(hub ?: return false, voiceAgents) ?: return false
             if (agent != selected) {
@@ -609,6 +610,7 @@ class VoiceSession(
             admission = ticket,
                 bin = currentAgent.bin,
                 displayText = said,
+                attachments = files,
                 extraEntries = extra,
                 guarded = guarded,
             )
