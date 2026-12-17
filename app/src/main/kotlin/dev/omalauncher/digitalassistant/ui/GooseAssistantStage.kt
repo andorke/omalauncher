@@ -58,7 +58,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
@@ -103,7 +102,7 @@ import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.ui.GooseFacePainter.drawLedWhiteNeckPetr
-import dev.omalauncher.digitalassistant.ui.GooseFacePainter.drawObsidianPath
+import dev.omalauncher.digitalassistant.ui.GooseFacePainter.drawLiquidPanel
 import dev.omalauncher.digitalassistant.vis.IntRectBounds
 import dev.omalauncher.digitalassistant.vis.VisKeyboardConnection
 import dev.omalauncher.digitalassistant.vis.VisTouchPolicy
@@ -113,7 +112,7 @@ import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.DeckImageGalleryContent
 import dev.omalauncher.ui.home.resolveDeckImageFile
 import dev.omalauncher.ui.SpeechActionSlot
-import dev.omalauncher.ui.Palette
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.voice.AgentTab
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -1406,7 +1405,7 @@ internal fun GooseAssistantStage(
         }
 
         val ledScratch = remember { LedDotScratch() }
-        val accent = Palette.accent
+        val colors = LocalNothingSurfaceColors.current
 
         val showBottomContent = initializedUi && !draggingUi && !flyingUi && state.showsBottomBlackSpace
         val contentReveal by animateFloatAsState(
@@ -1678,16 +1677,16 @@ internal fun GooseAssistantStage(
                 if (!neckInFlight && progress < 1f) {
                     val shift = panelShift()
                     if (shift == Offset.Zero) {
-                        drawObsidianPath(ledScratch, body = phys.clip, contour = phys.lastMainOps)
+                        drawLiquidPanel(ledScratch, colors.deckFill, body = phys.clip, contour = phys.lastMainOps)
                     } else {
                         ledScratch.casingPath.reset()
                         ledScratch.casingPath.addPath(phys.clip, shift)
-                        drawObsidianPath(ledScratch)
+                        drawLiquidPanel(ledScratch, colors.deckFill)
                     }
                 }
 
                 if (inDeck) {
-                    drawDeckReveal(progress, cur.dock, phys.hy, pocketWidth, pocketHeight, phys.botBarSp.value, d)
+                    drawDeckReveal(progress, cur.dock, phys.hy, pocketWidth, pocketHeight, phys.botBarSp.value, d, colors.deckFill)
                     if (progress >= .86f) return@Canvas
                 }
 
@@ -1742,7 +1741,7 @@ internal fun GooseAssistantStage(
                         timeSec = t,
                         emotion = emotion,
                         expression = phys.face,
-                        accentColor = accent,
+                        colors = colors,
                         inBlackBg = false,
                         compact = false,
                         voiceLevel = voice,
@@ -1782,7 +1781,7 @@ internal fun GooseAssistantStage(
                         timeSec = t,
                         emotion = emotion,
                         expression = phys.face,
-                        accentColor = accent,
+                        colors = colors,
                         inBlackBg = true,
                         compact = keyboard.progress > 0.8f,
                         voiceLevel = voice,
@@ -1824,7 +1823,7 @@ internal fun GooseAssistantStage(
                             timeSec = t,
                             emotion = emotion,
                             expression = phys.face,
-                            accentColor = accent,
+                            colors = colors,
                             inBlackBg = true,
                             compact = true,
                             voiceLevel = voice,
@@ -1851,8 +1850,8 @@ internal fun GooseAssistantStage(
                             val from = min(top + pulseStart, phys.hy + pocketHeight * .5f - 18f * d)
                             val end = phys.hy - sideHeadLift() + 8f*d
                             val pt = Offset(phys.hx, end + (from - end) * remaining)
-                            drawCircle(accent.copy(alpha = .28f), 11f*d, pt)
-                            drawCircle(Color.White, 4f*d, pt)
+                            drawCircle(colors.signal.copy(alpha = .28f), 11f*d, pt)
+                            drawCircle(colors.signal, 4f*d, pt)
                         }
                     }
                 }
@@ -1919,59 +1918,57 @@ internal fun GooseAssistantStage(
                         .graphicsLayer {
                             alpha = panelOpen
                         }
-                    AssistantBlackSpaceTheme {
-                        Box(panel) {
-                            Box(Modifier.align(edge).width(CoilLayout.railWidth.dp).padding(top = 8.dp), contentAlignment = Alignment.Center) {
-                                PetrBadge(Modifier.graphicsLayer {
-                                    alpha = motion.rail
-                                })
-                            }
+                    Box(panel) {
+                        Box(Modifier.align(edge).width(CoilLayout.railWidth.dp).padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                            PetrBadge(Modifier.graphicsLayer {
+                                alpha = motion.rail
+                            })
                         }
-                        if (coils || motion.coils > 0f) {
-                            CoilPanel(
-                                host = deviceControl, screens = screens, preview = preview.takeIf { coils },
-                                hint = hint.takeIf { coils }, error = screenError.takeIf { coils },
-                                right = right, reduced = reduceMotion || viewerVisible, height = pocketHeight / d,
-                                cardOffsetPx = {
-                                    phys.fixedCardOffset.roundToInt()
-                                },
-                                cardHeight = cardHeight / d,
-                                onSelect = { id ->
-                                    if (deviceControl.sessionsState.value.actionTarget(id) != null) {
-                                        if (previewId == id) previewId = null else {
-                                            previewId = id
-                                            deviceControl.focusSession(id)
-                                        }
+                    }
+                    if (coils || motion.coils > 0f) {
+                        CoilPanel(
+                            host = deviceControl, screens = screens, preview = preview.takeIf { coils },
+                            hint = hint.takeIf { coils }, error = screenError.takeIf { coils },
+                            right = right, reduced = reduceMotion || viewerVisible, height = pocketHeight / d,
+                            cardOffsetPx = {
+                                phys.fixedCardOffset.roundToInt()
+                            },
+                            cardHeight = cardHeight / d,
+                            onSelect = { id ->
+                                if (deviceControl.sessionsState.value.actionTarget(id) != null) {
+                                    if (previewId == id) previewId = null else {
+                                        previewId = id
+                                        deviceControl.focusSession(id)
                                     }
-                                },
-                                onHint = { hintId = it },
-                                onChat = closeCoils,
-                                modifier = panel.pocketActions(coils).graphicsLayer {
-                                    alpha = ((motion.coils - .25f) / .75f).coerceIn(0f, 1f)
-                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
-                                        if (right) 1f else 0f, (CoilLayout.head * d / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f),
-                                    )
-                                    scaleY = .8f + .2f * motion.coils
-                                },
-                            )
-                        }
-                        if (compact || motion.compact > 0f) {
-                            Box(panel, contentAlignment = Alignment.TopCenter) {
-                                EdgeScreens(
-                                    screens = screens, waiting = screens.any { it.needsResponse }, reduced = reduceMotion || viewerVisible, open = openCoils,
-                                    iconOnly = launcherDock,
-                                    modifier = Modifier.offset { IntOffset(0, (CoilLayout.counterTop(pocketHeight / d) * d).roundToInt()) }
-                                        .padding(horizontal = 10.dp)
-                                        .width(if (launcherDock) CoilLayout.buttonHeight.dp else (CoilLayout.compactWidth - 20).dp)
-                                        .height(CoilLayout.buttonHeight.dp)
-                                        .pocketActions(compact)
-                                        .graphicsLayer {
-                                            alpha = ((motion.compact - .45f) / .55f).coerceIn(0f, 1f)
-                                            scaleX = .72f + .28f * motion.compact
-                                            scaleY = scaleX
-                                        },
+                                }
+                            },
+                            onHint = { hintId = it },
+                            onChat = closeCoils,
+                            modifier = panel.pocketActions(coils).graphicsLayer {
+                                alpha = ((motion.coils - .25f) / .75f).coerceIn(0f, 1f)
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
+                                    if (right) 1f else 0f, (CoilLayout.head * d / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f),
                                 )
-                            }
+                                scaleY = .8f + .2f * motion.coils
+                            },
+                        )
+                    }
+                    if (compact || motion.compact > 0f) {
+                        Box(panel, contentAlignment = Alignment.TopCenter) {
+                            EdgeScreens(
+                                screens = screens, waiting = screens.any { it.needsResponse }, reduced = reduceMotion || viewerVisible, open = openCoils,
+                                iconOnly = launcherDock,
+                                modifier = Modifier.offset { IntOffset(0, (CoilLayout.counterTop(pocketHeight / d) * d).roundToInt()) }
+                                    .padding(horizontal = 10.dp)
+                                    .width(if (launcherDock) CoilLayout.buttonHeight.dp else (CoilLayout.compactWidth - 20).dp)
+                                    .height(CoilLayout.buttonHeight.dp)
+                                    .pocketActions(compact)
+                                    .graphicsLayer {
+                                        alpha = ((motion.compact - .45f) / .55f).coerceIn(0f, 1f)
+                                        scaleX = .72f + .28f * motion.compact
+                                        scaleY = scaleX
+                                    },
+                            )
                         }
                     }
                 }
@@ -2067,19 +2064,17 @@ internal fun GooseAssistantStage(
                             )
                             .width(48.dp)
                             .graphicsLayer { alpha = sidePocketReveal }
-                        AssistantBlackSpaceTheme {
-                            SpeechActionSlot(readingAloud, stopReading, actionSlot) {
-                                if (!otherHome && pocketSize.height > 136f * d) {
-                                    SideExpandButton(
-                                        modifier = Modifier,
-                                        onExpand = {
-                                            if (!readingAloud && !view.context.hasOtherHome()) {
-                                                controller.onDockChanged(DockEdge.Bottom)
-                                                if (state.mode == PresentationMode.Idle) controller.setMode(PresentationMode.Dialog)
-                                            }
-                                        },
-                                    )
-                                }
+                        SpeechActionSlot(readingAloud, stopReading, actionSlot) {
+                            if (!otherHome && pocketSize.height > 136f * d) {
+                                SideExpandButton(
+                                    modifier = Modifier,
+                                    onExpand = {
+                                        if (!readingAloud && !view.context.hasOtherHome()) {
+                                            controller.onDockChanged(DockEdge.Bottom)
+                                            if (state.mode == PresentationMode.Idle) controller.setMode(PresentationMode.Dialog)
+                                        }
+                                    },
+                                )
                             }
                         }
                     }
@@ -2108,9 +2103,7 @@ internal fun GooseAssistantStage(
                             .align(AbsoluteAlignment.BottomRight)
                             .absolutePadding(right = PrilivMotion.BOTTOM_RAIL_DP.dp - 48.dp, bottom = navBottomDp + 11.dp)
                             .graphicsLayer { alpha = contentReveal }
-                        AssistantBlackSpaceTheme {
-                            SpeechActionSlot(readingAloud, stopReading, actionSlot)
-                        }
+                        SpeechActionSlot(readingAloud, stopReading, actionSlot)
                     }
                     Box(
                         modifier = Modifier
@@ -2186,42 +2179,40 @@ internal fun GooseAssistantStage(
                     val startX = if (state.dock == DockEdge.Right) widthPx - 57f * d else 9f * d
                     val startY = if (side) panelY + sideActionTop() - if (sideSpeech) 50f * d else 0f
                         else heightPx - barHeight + 13f * d
-                    AssistantBlackSpaceTheme {
-                        val endX = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 9f * d else widthPx - 57f * d
-                        val arrow = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset {
-                            IntOffset(lerp(startX, endX, progress).roundToInt(), lerp(startY, deckTop, progress).roundToInt())
-                        }
-                        if (inDeck && progress > .5f) {
-                            if (progress >= .86f) {
-                                DeckPortrait(
-                                    runtime, history, portraitSize.dp, deckTop + portraitY, progress,
-                                    Modifier.align(Alignment.TopCenter),
-                                )
-                            }
-                            AssistantDeckHeader(
-                                runtime, history, progress, ((small + 8f) * (1f - large)).dp,
-                                readingAloud, stopReading, onOpenSettings, onDismissOverlay,
-                                modifier = Modifier.fillMaxSize().absolutePadding(top = (deckTop / d).dp, bottom = (deckBottom / d).dp),
+                    val endX = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 9f * d else widthPx - 57f * d
+                    val arrow = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset {
+                        IntOffset(lerp(startX, endX, progress).roundToInt(), lerp(startY, deckTop, progress).roundToInt())
+                    }
+                    if (inDeck && progress > .5f) {
+                        if (progress >= .86f) {
+                            DeckPortrait(
+                                runtime, history, portraitSize.dp, deckTop + portraitY, progress,
+                                Modifier.align(Alignment.TopCenter),
                             )
                         }
-                        if (!inMotion) {
-                            androidx.compose.runtime.key(inDeck, state.dock, sideSpeech) {
-                                SideExpandButton(
-                                    modifier = arrow.graphicsLayer {
-                                        alpha = if (side || inDeck) 1f else waveArrow
-                                    },
-                                    expanded = inDeck,
-                                    onExpand = if (inDeck) controller::collapseDeck else expand,
-                                )
-                            }
-                        } else {
-                            Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                                }
-                            })
-                            DeckArrows(arrow.graphicsLayer { alpha = if (allowExpansion) 1f else progress }, progress)
+                        AssistantDeckHeader(
+                            runtime, history, progress, ((small + 8f) * (1f - large)).dp,
+                            readingAloud, stopReading, onOpenSettings, onDismissOverlay,
+                            modifier = Modifier.fillMaxSize().absolutePadding(top = (deckTop / d).dp, bottom = (deckBottom / d).dp),
+                        )
+                    }
+                    if (!inMotion) {
+                        androidx.compose.runtime.key(inDeck, state.dock, sideSpeech) {
+                            SideExpandButton(
+                                modifier = arrow.graphicsLayer {
+                                    alpha = if (side || inDeck) 1f else waveArrow
+                                },
+                                expanded = inDeck,
+                                onExpand = if (inDeck) controller::collapseDeck else expand,
+                            )
                         }
+                    } else {
+                        Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        })
+                        DeckArrows(arrow.graphicsLayer { alpha = if (allowExpansion) 1f else progress }, progress)
                     }
                 }
             }

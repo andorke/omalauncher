@@ -1,5 +1,6 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -83,8 +84,8 @@ internal fun ScreenAccessActions(runtime: Runtime) {
     } else {
         sessions.mainSession?.let { main ->
             key(main.sessionId) {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(AssistantCardFill).padding(8.dp)) {
-                    BasicText(stringResource(R.string.device_control_main_screen), style = MaterialTheme.typography.titleSmall.copy(color = Color.White))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LocalNothingSurfaceColors.current.cardFill).padding(8.dp)) {
+                    BasicText(stringResource(R.string.device_control_main_screen), style = MaterialTheme.typography.titleSmall.copy(color = MaterialTheme.colorScheme.onSurface))
                     PhoneControls(host, main)
                 }
             }
@@ -116,10 +117,10 @@ internal fun AssistantScreensButton(
     val ui by host.sessionsState.collectAsState()
     val screens = ui.assistantScreens
     if (screens.isEmpty()) return
-    val accent = Color(0xffcbbaff)
+    val accent = LocalNothingSurfaceColors.current.signal
     val waiting = screens.any { it.needsResponse }
     Row(
-        Modifier.clip(DeckBubbleShape.shape(false, false, false)).background(AssistantCardFill)
+        Modifier.clip(DeckBubbleShape.shape(false, false, false)).background(LocalNothingSurfaceColors.current.cardFill)
             .clickable(role = Role.Button, onClick = showCoils)
             .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -145,11 +146,11 @@ internal fun AssistantScreensButton(
 @Composable
 internal fun PhoneControls(host: DeviceControlHost, screen: DeviceSessionUiState) {
     if (screen.currentAppLabel.isNotBlank()) {
-        BasicText(screen.currentAppLabel, style = MaterialTheme.typography.bodyMedium.copy(color = Color.White))
+        BasicText(screen.currentAppLabel, style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface))
     }
     BasicText(
         DeviceActionFormatter.format(LocalContext.current, screen),
-        style = MaterialTheme.typography.bodySmall.copy(color = if (screen.needsResponse) Color(0xffffce7b) else Color.White.copy(.84f)),
+        style = MaterialTheme.typography.bodySmall.copy(color = if (screen.needsResponse) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant),
         maxLines = 4,
         overflow = TextOverflow.Ellipsis,
     )
@@ -176,7 +177,7 @@ internal fun VirtualPreview(
     val open = stringResource(if (screen.heldForChat && onChat != null) R.string.device_control_notif_open_chat else R.string.device_control_chip_open)
     var confirmation by remember(id, count) { mutableStateOf<Set<String>?>(null) }
     Box(
-        Modifier.fillMaxWidth().height(frameHeight).clip(RoundedCornerShape(14.dp)).background(Color.Black)
+        Modifier.fillMaxWidth().height(frameHeight).clip(RoundedCornerShape(14.dp)).background(LocalNothingSurfaceColors.current.deckFill)
             .clickable(role = Role.Button, onClickLabel = open) { if (screen.heldForChat && onChat != null) onChat() else host.openViewer(id) },
         contentAlignment = Alignment.Center,
     ) {
@@ -202,8 +203,9 @@ internal fun VirtualPreview(
                         },
                         contentAlignment = Alignment.Center,
                     ) {
+                        val ink = MaterialTheme.colorScheme.onSurface
                         Canvas(Modifier.size(20.dp)) {
-                            for (i in -1..1) drawCircle(Color.White, 1.8.dp.toPx(), center.copy(x = center.x + i * 6.dp.toPx()))
+                            for (i in -1..1) drawCircle(ink, 1.8.dp.toPx(), center.copy(x = center.x + i * 6.dp.toPx()))
                         }
                     }
                 }
@@ -220,7 +222,7 @@ private fun PreviewFrame(host: DeviceControlHost, screen: DeviceSessionUiState) 
     if (bitmap != null && !bitmap.isRecycled) {
         Image(bitmap.asImageBitmap(), screen.label(1), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
     } else {
-        BasicText(stringResource(R.string.device_control_waiting_frame), style = MaterialTheme.typography.labelMedium.copy(color = Color.White))
+        BasicText(stringResource(R.string.device_control_waiting_frame), style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface))
     }
 }
 
@@ -234,8 +236,8 @@ internal fun StopAllConfirmation(onCancel: () -> Unit, onConfirm: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        SessionTextButton(stringResource(android.R.string.cancel), Color.White, onCancel)
-        SessionTextButton(stringResource(R.string.device_control_stop_all), Color(0xffffb3ac), onConfirm)
+        SessionTextButton(stringResource(android.R.string.cancel), MaterialTheme.colorScheme.onSurface, onCancel)
+        SessionTextButton(stringResource(R.string.device_control_stop_all), MaterialTheme.colorScheme.error, onConfirm)
     }
 }
 
@@ -248,6 +250,7 @@ private fun SessionTextButton(text: String, color: Color, onClick: () -> Unit) {
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.SessionActions(host: DeviceControlHost, screen: DeviceSessionUiState) {
+    val scheme = MaterialTheme.colorScheme
     val paused = screen.isPaused
     val id = screen.sessionId
     val action = stringResource(if (paused) R.string.device_control_resume else R.string.device_control_pause)
@@ -257,7 +260,7 @@ private fun androidx.compose.foundation.layout.RowScope.SessionActions(host: Dev
         BasicText(
             if (host.automaticStepLabels || screen.needsResponse || paused) step else screen.label(1),
             Modifier.weight(1f).padding(horizontal = 5.dp),
-            style = MaterialTheme.typography.labelSmall.copy(color = if (screen.needsResponse) Color(0xffffce7b) else Color.White.copy(.84f)),
+            style = MaterialTheme.typography.labelSmall.copy(color = if (screen.needsResponse) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant),
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
@@ -271,7 +274,7 @@ private fun androidx.compose.foundation.layout.RowScope.SessionActions(host: Dev
                     if (paused) host.resumeSession(id) else host.pauseSession(id)
                 }
             }) {
-            val tint = Color(0xffcebaff)
+            val tint = scheme.primary
             drawCircle(tint.copy(.14f), 18.dp.toPx())
             val unit = 6.dp.toPx()
             for (i in 0..6) {
@@ -286,7 +289,7 @@ private fun androidx.compose.foundation.layout.RowScope.SessionActions(host: Dev
         .clickable(role = Role.Button) {
             if (host.sessionsState.value.actionTarget(id) != null) host.stopSession(id)
         }) {
-        val tint = Color(0xffffa79f)
+        val tint = scheme.error
         drawCircle(tint.copy(.13f), 18.dp.toPx())
         val half = 6.dp.toPx()
         drawRoundRect(tint, center - Offset(half, half), androidx.compose.ui.geometry.Size(half * 2, half * 2), androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()))

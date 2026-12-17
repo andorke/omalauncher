@@ -1,5 +1,6 @@
 package dev.omalauncher.digitalassistant.vis
 
+import androidx.compose.material3.MaterialTheme
 import android.Manifest
 import android.app.assist.AssistStructure
 import android.content.BroadcastReceiver
@@ -50,7 +51,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.ui.Mono
-import dev.omalauncher.ui.Palette
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.voice.WakeHandoff
 import dev.omalauncher.voice.WakeListening
 import dev.omalauncher.voice.voiceUnlocked
@@ -132,34 +133,34 @@ internal class OmalauncherVoiceInteractionSession(
             if (activeBridge.locked && !state.sideMinimized) {
                 Box(Modifier.fillMaxSize().onSizeChanged { touchRegion.expandFullScreen(it.width, it.height, false) }
                     .clickable { hide() }, contentAlignment = Alignment.BottomCenter) {
-                    Column(Modifier.fillMaxWidth().background(Palette.surface).navigationBarsPadding().padding(24.dp),
+                    Column(Modifier.fillMaxWidth().background(LocalNothingSurfaceColors.current.deckFill).navigationBarsPadding().padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         val hint = when {
                             activeBridge.prompt.isNotEmpty() -> stringResource(R.string.edge_prompt) + " · " + activeBridge.prompt
                             activeBridge.isListening -> stringResource(R.string.edge_live)
                             else -> activeBridge.denial ?: stringResource(R.string.edge_owner)
                         }
-                        BasicText(hint, style = Mono.copy(color = Palette.foreground))
+                        BasicText(hint, style = Mono.copy(color = MaterialTheme.colorScheme.onSurface))
                         if (activeBridge.isListening) {
                             if (activeBridge.prompt.isEmpty()) {
                                 BasicText(
                                     stringResource(R.string.voice_send),
                                     Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.finishListening() }
                                         .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    style = Mono.copy(color = Palette.accent),
+                                    style = Mono.copy(color = LocalNothingSurfaceColors.current.signal),
                                 )
                             }
                             BasicText(
                                 stringResource(R.string.voice_stop),
                                 Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.stopListening() }
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                                style = Mono.copy(color = Palette.accent),
+                                style = Mono.copy(color = LocalNothingSurfaceColors.current.signal),
                             )
                         } else {
                             BasicText(stringResource(R.string.edge_wake_start), Modifier.clickable { activeBridge.startVoiceCapture() }.padding(10.dp),
-                                style = Mono.copy(color = Palette.accent))
+                                style = Mono.copy(color = LocalNothingSurfaceColors.current.signal))
                             BasicText(stringResource(R.string.edge_access), Modifier.clickable { activeBridge.requestManual() }.padding(10.dp),
-                                style = Mono.copy(color = Palette.accent))
+                                style = Mono.copy(color = LocalNothingSurfaceColors.current.signal))
                         }
                     }
                 }

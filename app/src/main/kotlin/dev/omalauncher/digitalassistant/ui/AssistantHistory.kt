@@ -1,5 +1,6 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.res.stringResource
 import dev.omalauncher.R
@@ -255,8 +256,6 @@ internal fun AssistantHistoryList(
                                 entry.steps, entry.running, entry.expanded, { history.togglePlan(entry) },
                                 shape = entries.agentShapeAt(index, tail),
                                 arrived = arrived && entry.messageId == tab.chat.state.messages.lastOrNull()?.id,
-                                fill = AssistantCardFill,
-                                border = AssistantBorder,
                             )
                         } else {
                             AssistantHistoryEntry(entry, tab, runtime, history, history::openGallery, onOpenSettings, onSelection, fillWidth, tail)
@@ -384,8 +383,8 @@ private fun AssistantHistoryEntry(
                     collapsedSummary = tab.chat.openUiCollapsed[key],
                     approvalMode = runtime.agentHub.approvalMode,
                     bubbleShape = DeckBubbleShape.shape(false, entry.connectTop, entry.connectBottom || continues),
-                    bubbleFill = AssistantCardFill,
-                    bubbleBorder = AssistantBorder,
+                    bubbleFill = LocalNothingSurfaceColors.current.cardFill,
+                    bubbleBorder = LocalNothingSurfaceColors.current.border,
                     onSaveState = { json ->
                         if (interaction.snapshot != json && !reduced) onSelection()
                         interaction.save(json)

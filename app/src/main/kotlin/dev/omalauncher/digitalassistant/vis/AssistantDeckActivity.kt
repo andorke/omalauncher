@@ -1,5 +1,8 @@
 package dev.omalauncher.digitalassistant.vis
 
+import androidx.compose.runtime.SideEffect
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.digitalassistant.ui.AssistantTheme
 import android.content.Context
 import android.os.Bundle
 import android.view.View
@@ -65,9 +68,16 @@ internal class AssistantDeckActivity : ComponentActivity() {
         owner = session
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val bars = WindowCompat.getInsetsController(window, window.decorView)
-        bars.isAppearanceLightStatusBars = false
-        bars.isAppearanceLightNavigationBars = false
-        setContent { session.DeckContent(this) }
+        setContent {
+            AssistantTheme {
+                val light = LocalNothingSurfaceColors.current.isLight
+                SideEffect {
+                    bars.isAppearanceLightStatusBars = light
+                    bars.isAppearanceLightNavigationBars = light
+                }
+                session.DeckContent(this)
+            }
+        }
     }
 
     internal fun onPanelClosed() {

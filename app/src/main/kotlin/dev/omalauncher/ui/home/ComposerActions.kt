@@ -44,6 +44,11 @@ import dev.omalauncher.ui.keyActivated
 
 internal enum class ComposerIcon { Media, Apps, Search }
 
+internal object RecordingStopColors {
+    val ink = Color(0xFFFFBBAA)
+    val fill = Color(0xFF442C2C)
+}
+
 @Composable
 internal fun ComposerLeadingButton(
     icon: ComposerIcon,
@@ -99,12 +104,12 @@ internal fun ComposerLeadingButton(
         val u = size.minDimension / 48f * (1f - .14f * press.value)
         withTransform({ scale(u, u, center) }) {
             val f = frame.value
-            val rose = Color(0xFFFFBBAA)
+            val rose = RecordingStopColors.ink
             val ink = lerp(lerp(accent, Color.White, .12f * f), rose, p)
             val radius = if (media) 19f else 19f * p
             if (radius > 0f) {
                 val idle = if (media) colors.headerPillFill else Color.Transparent
-                drawCircle(lerp(idle, Color(0xFF442C2C), p), radius)
+                drawCircle(lerp(idle, RecordingStopColors.fill, p), radius)
                 if (media) drawCircle(accent, radius, alpha = rest * if (attached) .18f else .07f + f * .08f)
                 val border = if (attached) accent else colors.border
                 drawCircle(lerp(border, rose.copy(alpha = .24f), p), (radius - .5f).coerceAtLeast(0f), style = Stroke(1f))

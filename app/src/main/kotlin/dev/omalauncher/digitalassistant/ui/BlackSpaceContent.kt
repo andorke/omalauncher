@@ -1,5 +1,7 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.home.sendPalette
+import dev.omalauncher.ui.home.RecordingStopColors
 import dev.omalauncher.ui.OmalauncherExpressiveTheme
 import dev.omalauncher.ui.home.MascotNameBadge
 import dev.omalauncher.ui.home.ChatStyle
@@ -62,7 +64,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import dev.omalauncher.linux.LinuxState
@@ -91,7 +92,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
@@ -122,9 +122,6 @@ import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.MonoCode
-import dev.omalauncher.ui.NothingSurface
-import dev.omalauncher.ui.NothingSurfaceColors
-import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.home.DeckTurnHeaderPill
 import dev.omalauncher.ui.home.DeckTurnHeaderMode
 import dev.omalauncher.ui.home.AgentQuestionBubble
@@ -146,19 +143,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-
-internal val AssistantCardFill = Color(0xFF19191C)
-private val AssistantHeaderPillFill = Color(0xFF232428)
-private val AssistantPromptFill = Color(0xFF1E1F23)
-private val AssistantUserBubbleFill = Color(0xFF2B2C31)
-private val AssistantUserBubbleFg = Color(0xFFF6F7FA)
-internal val AssistantBorder = Color(0x24FFFFFF)
-private val AssistantBorderStrong = Color(0x3DFFFFFF)
-private val AssistantOkColor = Color(0xFF7CE38B)
-private val AssistantErrColor = Color(0xFFE85D5D)
-private val AssistantGoldColor = Color(0xFFFFD04A)
-private val AssistantMutedColor = Color(0x88FFFFFF)
-private val AssistantSecondaryColor = Color(0xC2FFFFFF)
 
 class TextInputFocusSync {
     private val laidOutText = MutableStateFlow<String?>(null)
@@ -187,66 +171,13 @@ class DictationFieldTapGate {
 }
 
 @Composable
-internal fun AssistantBlackSpaceTheme(content: @Composable () -> Unit) {
-    val signal = Palette.accent.takeIf { it.luminance() > 0.42f && it != Color.White } ?: Color(0xFFC5B5FF)
-    val scheme = remember(signal) {
-        darkColorScheme(
-            primary = signal,
-            onPrimary = Color(0xFF0A0B0F),
-            primaryContainer = AssistantUserBubbleFill,
-            onPrimaryContainer = AssistantUserBubbleFg,
-            secondary = AssistantGoldColor,
-            onSecondary = Color(0xFF0A0B0F),
-            tertiary = AssistantOkColor,
-            onTertiary = Color(0xFF0A0B0F),
-            background = Color.Black,
-            onBackground = AssistantUserBubbleFg,
-            surface = Color(0xFF18181D),
-            onSurface = AssistantUserBubbleFg,
-            onSurfaceVariant = Color(0xFF9EA6B8),
-            surfaceContainerLowest = Color.Black,
-            surfaceContainerLow = Color(0xFF14161B),
-            surfaceContainer = AssistantCardFill,
-            surfaceContainerHigh = AssistantHeaderPillFill,
-            surfaceContainerHighest = AssistantUserBubbleFill,
-            outline = AssistantBorderStrong,
-            outlineVariant = AssistantBorder,
-            error = AssistantErrColor,
-            onError = Color.White,
-            errorContainer = Color(0xFF2B1416),
-            onErrorContainer = Color(0xFFFFC7C7),
-        )
-    }
-    val surfaces = remember(signal) {
-        NothingSurfaceColors(
-            backdrop = Color.Black,
-            deckFill = Color(0xFF111113),
-            cardFill = AssistantCardFill,
-            headerPillFill = AssistantHeaderPillFill,
-            promptBarFill = AssistantPromptFill,
-            folderFill = Color(0xFF17181B),
-            menuFill = Color(0xFF191A1E),
-            drawerBg = Color.Black,
-            userBubbleFill = AssistantUserBubbleFill,
-            userBubbleFg = AssistantUserBubbleFg,
-            border = AssistantBorder,
-            borderStrong = AssistantBorderStrong,
-            signal = signal,
-            onSignal = Color(0xFF0A0B0F),
-            dotTint = Color(0xFFD0D0D6),
-            dotBg = Color.Black,
-            isLight = false,
-            surface = NothingSurface.Oled,
-        )
-    }
-    MaterialTheme(colorScheme = scheme) {
+internal fun AssistantTheme(content: @Composable () -> Unit) {
+    OmalauncherExpressiveTheme {
         CompositionLocalProvider(
             LocalLayoutDirection provides if (LocalResources.current.getBoolean(R.bool.rtl)) LayoutDirection.Rtl else LayoutDirection.Ltr,
-            LocalNothingSurfaceColors provides surfaces,
             LocalOpenUiReducedMotion provides LocalReduceMotion.current,
-        ) {
-            content()
-        }
+            content = content,
+        )
     }
 }
 
@@ -275,73 +206,71 @@ internal fun SidePocketContent(
     modifier: Modifier = Modifier,
     voiceLane: Modifier = Modifier,
 ) {
-    AssistantBlackSpaceTheme {
-        val isRight = state.dock == DockEdge.Right
-        val align = if (isRight) Alignment.End else Alignment.Start
-        if (state.mode == PresentationMode.Listening && progress == 0f) {
-            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier.width(186.dp), voiceLane)
-            return@AssistantBlackSpaceTheme
-        }
-        val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
-        val reading = history.showSideHistory(state) || progress > 0f
-        val summary = when {
-            reading -> ""
-            state.content.approval != null -> state.content.approval.title
-            state.content.micDenied -> stringResource(R.string.digital_assistant_mic_denied)
-            state.content.deviceControlBanner?.active == true -> state.content.deviceControlBanner.stepLabel
-            isWorking -> state.content.activeToolStep?.summary ?: state.content.headline
-            else -> state.content.headline
-        }
-        Column(
-            modifier = modifier
-                .then(if (progress > 0f) Modifier.fillMaxSize() else Modifier)
-                .then(
-                    if (reading && progress == 0f) Modifier.scrollable(history.scroll, Orientation.Vertical, reverseDirection = true)
-                    else Modifier,
-                )
-                .padding(vertical = 3.dp),
-            horizontalAlignment = align,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (reading) {
-                AssistantConversation(
-                    history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
-                    modifier = Modifier.weight(1f, fill = progress > 0f),
-                    pocket = progress == 0f,
-                    controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth) },
-                )
-            } else if (state.content.deviceControlBanner?.active == true) {
-                AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth)
-            } else if (summary.isNotBlank()) {
-                AssistantBubbleSurface(fillWidth = false) {
-                    BasicText(
-                        text = summary,
-                        style = ChatStyle.body,
-                        modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
-                    )
-                }
-            }
-            if (state.mode == PresentationMode.Listening) {
-                VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
-                return@Column
-            }
-            if (progress > 0f && state.content.queuedPrompts.isNotEmpty()) {
-                AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
-            }
-            CompactPromptComposerRow(
-                runtime = runtime,
-                history = history,
-                progress = progress,
-                host = runtime.deviceControl,
-                state = state,
-                fillPocket = reading,
-                onInputChanged = onInputChanged,
-                onSubmitInput = onSubmitInput,
-                onRequestInput = onRequestInput,
-                onStartListening = onStartListening,
-                onStop = onStop,
+    val isRight = state.dock == DockEdge.Right
+    val align = if (isRight) Alignment.End else Alignment.Start
+    if (state.mode == PresentationMode.Listening && progress == 0f) {
+        VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier.width(186.dp), voiceLane)
+        return
+    }
+    val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
+    val reading = history.showSideHistory(state) || progress > 0f
+    val summary = when {
+        reading -> ""
+        state.content.approval != null -> state.content.approval.title
+        state.content.micDenied -> stringResource(R.string.digital_assistant_mic_denied)
+        state.content.deviceControlBanner?.active == true -> state.content.deviceControlBanner.stepLabel
+        isWorking -> state.content.activeToolStep?.summary ?: state.content.headline
+        else -> state.content.headline
+    }
+    Column(
+        modifier = modifier
+            .then(if (progress > 0f) Modifier.fillMaxSize() else Modifier)
+            .then(
+                if (reading && progress == 0f) Modifier.scrollable(history.scroll, Orientation.Vertical, reverseDirection = true)
+                else Modifier,
             )
+            .padding(vertical = 3.dp),
+        horizontalAlignment = align,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (reading) {
+            AssistantConversation(
+                history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
+                modifier = Modifier.weight(1f, fill = progress > 0f),
+                pocket = progress == 0f,
+                controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth) },
+            )
+        } else if (state.content.deviceControlBanner?.active == true) {
+            AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth)
+        } else if (summary.isNotBlank()) {
+            AssistantBubbleSurface(fillWidth = false) {
+                BasicText(
+                    text = summary,
+                    style = ChatStyle.body,
+                    modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
+                )
+            }
         }
+        if (state.mode == PresentationMode.Listening) {
+            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
+            return@Column
+        }
+        if (progress > 0f && state.content.queuedPrompts.isNotEmpty()) {
+            AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
+        }
+        CompactPromptComposerRow(
+            runtime = runtime,
+            history = history,
+            progress = progress,
+            host = runtime.deviceControl,
+            state = state,
+            fillPocket = reading,
+            onInputChanged = onInputChanged,
+            onSubmitInput = onSubmitInput,
+            onRequestInput = onRequestInput,
+            onStartListening = onStartListening,
+            onStop = onStop,
+        )
     }
 }
 
@@ -429,7 +358,7 @@ private fun VoiceTranscript(
                 .animateContentSize(tween(if (reduced) 0 else 145)).verticalScroll(scroll),
             text = if (spoken.isEmpty()) AnnotatedString(stringResource(R.string.prompt_listening)) else spoken,
             style = MaterialTheme.typography.bodyLarge.copy(
-                color = if (spoken.isEmpty()) AssistantSecondaryColor else AssistantUserBubbleFg,
+                color = if (spoken.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
                 fontSize = if (state.isSideDocked) 15.sp else 17.sp,
                 lineHeight = 21.sp,
                 textAlign = TextAlign.Center,
@@ -446,7 +375,9 @@ private fun ListeningActions(
     side: Boolean,
     canSend: Boolean,
 ) {
-    val accent = MaterialTheme.colorScheme.primary
+    val scheme = MaterialTheme.colorScheme
+    val colors = LocalNothingSurfaceColors.current
+    val send = remember(colors.signal, colors.onSignal) { sendPalette(colors.signal, colors.onSignal) }
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val compact = side || maxWidth < 172.dp
         val showKeyboard = maxWidth >= 148.dp
@@ -465,16 +396,16 @@ private fun ListeningActions(
             if (showKeyboard) GooseButton(stringResource(R.string.voice_type), onType, modifier = sideButton, visualScale = visualScale) {
                 Canvas(Modifier.size(20.dp)) {
                     val u = size.width / 20f
-                    drawRoundRect(Color.White, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
+                    drawRoundRect(scheme.onSurface, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
                     for (x in 0..3) for (y in 0..1) {
-                        drawCircle(Color.White, 0.87f * u, Offset((4.6f + x * 3.6f) * u, (6.7f + y * 3.25f) * u))
+                        drawCircle(scheme.onSurface, 0.87f * u, Offset((4.6f + x * 3.6f) * u, (6.7f + y * 3.25f) * u))
                     }
-                    drawLine(Color.White, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
+                    drawLine(scheme.onSurface, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
                 }
             }
             val stop by rememberUpdatedState(onStop)
             GooseButton(
-                stringResource(R.string.voice_stop), onStop, AssistantErrColor.copy(alpha = .21f),
+                stringResource(R.string.voice_stop), onStop, RecordingStopColors.fill,
                 Modifier.size(center).pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -483,14 +414,14 @@ private fun ListeningActions(
                     }
                 },
                 visualScale = visualScale,
-            ) { StopGlyph(Color(0xFFFF928B)) }
+            ) { StopGlyph(RecordingStopColors.ink) }
             val fill by animateColorAsState(
-                if (canSend) accent else AssistantHeaderPillFill,
+                if (canSend) send.active else send.waiting,
                 tween(if (LocalReduceMotion.current) 0 else 160),
                 label = "voiceSendReady",
             )
             GooseButton(stringResource(R.string.voice_send), onFinish, fill, sideButton, enabled = canSend, visualScale = visualScale) {
-                SendUpGlyph(if (canSend) Color.Black else AssistantSecondaryColor)
+                SendUpGlyph(send.ink)
             }
         }
     }
@@ -500,7 +431,7 @@ private fun ListeningActions(
 internal fun GooseButton(
     label: String,
     action: () -> Unit,
-    fill: Color = AssistantHeaderPillFill,
+    fill: Color = LocalNothingSurfaceColors.current.headerPillFill,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     visualScale: Float = 1f,
@@ -542,7 +473,7 @@ internal fun SideExpandButton(modifier: Modifier, expanded: Boolean? = null, onE
 
 @Composable
 internal fun DeckArrows(modifier: Modifier, progress: Float) {
-    Box(modifier.size(48.dp).padding(5.dp).background(AssistantHeaderPillFill, CircleShape),
+    Box(modifier.size(48.dp).padding(5.dp).background(LocalNothingSurfaceColors.current.headerPillFill, CircleShape),
         contentAlignment = Alignment.Center) {
         ArrowGlyph(progress)
     }
@@ -550,6 +481,7 @@ internal fun DeckArrows(modifier: Modifier, progress: Float) {
 
 @Composable
 private fun ArrowGlyph(progress: Float) {
+    val ink = MaterialTheme.colorScheme.onSurface
     Canvas(Modifier.size(17.dp)) {
         val u = size.width / 16f
         val angle = (progress * Math.PI).toFloat()
@@ -559,7 +491,7 @@ private fun ArrowGlyph(progress: Float) {
             val p = center + Offset((5f - 3.8f * progress) * u, (-5f + 3.8f * progress) * u) * sign
             for (v in listOf(Offset(-4f, 0f), Offset(0f, 4f), Offset(-3.5f, 3.5f))) {
                 val rotated = Offset(v.x * c - v.y * s, v.x * s + v.y * c)
-                drawLine(Color.White, p, p + rotated * (sign * u), 1.55f * u, StrokeCap.Round)
+                drawLine(ink, p, p + rotated * (sign * u), 1.55f * u, StrokeCap.Round)
             }
         }
     }
@@ -592,75 +524,73 @@ internal fun BottomBlackSpaceContent(
     modifier: Modifier = Modifier,
     voiceLane: Modifier = Modifier,
 ) {
-    AssistantBlackSpaceTheme {
-        if (state.mode == PresentationMode.Listening && progress == 0f) {
-            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier, voiceLane)
-            return@AssistantBlackSpaceTheme
-        }
-        val tab = history.tab
-        val last = history.entries.lastOrNull()
-        val resultKey = when (last) {
-            is DeckFeedItem.AssistantBubble -> last.message.id
-            is DeckFeedItem.OpenUiCard -> last.message.id
-            else -> null
-        }
-        val reduced = LocalReduceMotion.current
-        LaunchedEffect(history, resultKey) {
-            if (resultKey != null && !reduced) onImpulse("${tab?.bin}:${tab?.chat?.epoch}:$resultKey", false)
-        }
+    if (state.mode == PresentationMode.Listening && progress == 0f) {
+        VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier, voiceLane)
+        return
+    }
+    val tab = history.tab
+    val last = history.entries.lastOrNull()
+    val resultKey = when (last) {
+        is DeckFeedItem.AssistantBubble -> last.message.id
+        is DeckFeedItem.OpenUiCard -> last.message.id
+        else -> null
+    }
+    val reduced = LocalReduceMotion.current
+    LaunchedEffect(history, resultKey) {
+        if (resultKey != null && !reduced) onImpulse("${tab?.bin}:${tab?.chat?.epoch}:$resultKey", false)
+    }
 
-        Column(modifier = modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = progress > 0f)
-                    .layout { measurable, constraints ->
-                        val body = measurable.measure(constraints)
-                        layout(body.width, body.height) {
-                            val alpha = (1f - keyboardProgress() * 1.5f * (1f - progress)).coerceIn(0f, 1f)
-                            if (alpha > 0f) body.placeRelativeWithLayer(0, 0) { this.alpha = alpha }
-                        }
+    Column(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = progress > 0f)
+                .layout { measurable, constraints ->
+                    val body = measurable.measure(constraints)
+                    layout(body.width, body.height) {
+                        val alpha = (1f - keyboardProgress() * 1.5f * (1f - progress)).coerceIn(0f, 1f)
+                        if (alpha > 0f) body.placeRelativeWithLayer(0, 0) { this.alpha = alpha }
                     }
-                    .padding(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                }
+                .padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val content = state.content
+            if (last == null && !state.showsThinking && content.activeToolStep == null &&
+                content.approval == null && !content.agentUnavailable && content.agentError == null &&
+                !content.micDenied && content.body.isBlank() && content.deviceControlBanner?.active != true
             ) {
-                val content = state.content
-                if (last == null && !state.showsThinking && content.activeToolStep == null &&
-                    content.approval == null && !content.agentUnavailable && content.agentError == null &&
-                    !content.micDenied && content.body.isBlank() && content.deviceControlBanner?.active != true
-                ) {
-                    CompactEmptyStage(onQuickSend = onSubmitInput)
-                } else {
-                    AssistantConversation(
-                        history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
-                        modifier = Modifier.fillMaxWidth().weight(1f, fill = progress > 0f).heightIn(min = 24.dp),
-                        onSelection = { onImpulse(resultKey, true) },
-                        controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens) },
-                    )
-                }
-                if (state.content.queuedPrompts.isNotEmpty()) {
-                    AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
-                }
-            }
-
-            if (state.mode == PresentationMode.Listening) {
-                VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
-                return@Column
-            }
-            Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
-                CompactPromptComposerRow(
-                    runtime = runtime,
-                    history = history,
-                    progress = progress,
-                    host = runtime.deviceControl,
-                    state = state,
-                    onInputChanged = onInputChanged,
-                    onSubmitInput = onSubmitInput,
-                    onRequestInput = onRequestInput,
-                    onStartListening = onStartListening,
-                    onStop = onStop,
+                CompactEmptyStage(onQuickSend = onSubmitInput)
+            } else {
+                AssistantConversation(
+                    history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = progress > 0f).heightIn(min = 24.dp),
+                    onSelection = { onImpulse(resultKey, true) },
+                    controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens) },
                 )
             }
+            if (state.content.queuedPrompts.isNotEmpty()) {
+                AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
+            }
+        }
+
+        if (state.mode == PresentationMode.Listening) {
+            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
+            return@Column
+        }
+        Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
+            CompactPromptComposerRow(
+                runtime = runtime,
+                history = history,
+                progress = progress,
+                host = runtime.deviceControl,
+                state = state,
+                onInputChanged = onInputChanged,
+                onSubmitInput = onSubmitInput,
+                onRequestInput = onRequestInput,
+                onStartListening = onStartListening,
+                onStop = onStop,
+            )
         }
     }
 }
@@ -701,15 +631,13 @@ internal fun AssistantBubbleSurface(
 
 @Composable
 internal fun PetrBadge(modifier: Modifier) {
-    OmalauncherExpressiveTheme {
-        MascotNameBadge(
-            label = stringResource(R.string.digital_assistant_petr_name),
-            modifier = modifier.pointerInput(Unit) {
-                awaitEachGesture { awaitFirstDown().consume() }
-            },
-            compact = true,
-        )
-    }
+    MascotNameBadge(
+        label = stringResource(R.string.digital_assistant_petr_name),
+        modifier = modifier.pointerInput(Unit) {
+            awaitEachGesture { awaitFirstDown().consume() }
+        },
+        compact = true,
+    )
 }
 
 @Composable
@@ -773,8 +701,8 @@ private fun AssistantConversation(
                     failure != null -> ChatCard(
                         shape,
                         border = if (content.agentError != null || linux is LinuxState.Failed) {
-                            AssistantErrColor.copy(alpha = .4f)
-                        } else AssistantBorder,
+                            MaterialTheme.colorScheme.error.copy(alpha = .4f)
+                        } else LocalNothingSurfaceColors.current.border,
                     ) {
                         Column {
                             BasicText(failure, style = ChatStyle.body)
@@ -807,7 +735,7 @@ private fun CompactToolStepCard(
 ) {
     val reduced = LocalReduceMotion.current
     val statusColor = when {
-        step.error -> AssistantErrColor
+        step.error -> MaterialTheme.colorScheme.error
         step.running -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -816,12 +744,12 @@ private fun CompactToolStepCard(
         step.running -> R.string.deck_tool_running
         else -> R.string.deck_tool_done
     }
-    val cardBg = AssistantCardFill
+    val cardBg = LocalNothingSurfaceColors.current.cardFill
     val cardBorder by animateColorAsState(
         targetValue = when {
-            step.error -> AssistantErrColor.copy(alpha = 0.52f)
-            open -> Palette.accent.copy(alpha = 0.48f)
-            else -> AssistantBorder
+            step.error -> MaterialTheme.colorScheme.error.copy(alpha = 0.52f)
+            open -> MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)
+            else -> LocalNothingSurfaceColors.current.border
         },
         animationSpec = tween(if (reduced) 0 else 180, easing = FastOutSlowInEasing),
         label = "toolCardBorder",
@@ -861,11 +789,11 @@ private fun CompactToolStepCard(
                 )
             }
             Box(modifier = Modifier.weight(1f))
-            ChevronDownGlyph(color = AssistantMutedColor, flipped = open)
+            ChevronDownGlyph(color = MaterialTheme.colorScheme.onSurfaceVariant, flipped = open)
         }
         BasicText(
             text = step.summary,
-            style = MonoCode.copy(fontSize = 12.sp, lineHeight = 17.sp, color = AssistantUserBubbleFg),
+            style = MonoCode.copy(fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurface),
             maxLines = if (open) Int.MAX_VALUE else 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -875,10 +803,10 @@ private fun CompactToolStepCard(
             exit = if (reduced) androidx.compose.animation.ExitTransition.None else shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(AssistantBorder))
+                Box(modifier = Modifier.fillMaxWidth().height(0.5.dp).background(LocalNothingSurfaceColors.current.border))
                 BasicText(
                     text = step.output,
-                    style = MonoCode.copy(fontSize = 12.sp, lineHeight = 17.sp, color = AssistantSecondaryColor),
+                    style = MonoCode.copy(fontSize = 12.sp, lineHeight = 17.sp, color = MaterialTheme.colorScheme.onSurfaceVariant),
                 )
             }
         }
@@ -981,14 +909,16 @@ private fun CompactPromptComposerRow(
         if (trimmed.isNotEmpty() || hasFiles) onSubmitInput(trimmed)
     }
     val hasText = inputText.isNotBlank() || hasFiles
-    val accent = MaterialTheme.colorScheme.primary
+    val colors = LocalNothingSurfaceColors.current
+    val send = remember(colors.signal, colors.onSignal) { sendPalette(colors.signal, colors.onSignal) }
+    val accent = colors.signal
     val reduced = LocalReduceMotion.current
     val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = if (pocket) 14.sp else 16.sp, lineHeight = 21.sp)
     val currentRequest by rememberUpdatedState(onRequestInput)
     val currentStop by rememberUpdatedState(onStop)
     val requested by rememberUpdatedState(inputRequested)
     val pillBorder by animateColorAsState(
-        targetValue = if (listening || inputRequested) accent.copy(alpha = 0.78f) else AssistantBorderStrong,
+        targetValue = if (listening || inputRequested) accent else colors.border,
         animationSpec = tween(if (reduced) 0 else 160, easing = FastOutSlowInEasing),
         label = "composerPillBorder",
     )
@@ -1003,11 +933,7 @@ private fun CompactPromptComposerRow(
         label = "assistantOrbCorner",
     )
     val orbBg by animateColorAsState(
-        targetValue = when {
-            listening -> AssistantErrColor
-            hasText || busy -> accent
-            else -> accent.copy(alpha = 0.17f)
-        },
+        targetValue = if (listening) RecordingStopColors.fill else send.active,
         animationSpec = tween(if (reduced) 0 else 190, easing = FastOutSlowInEasing),
         label = "assistantOrbBg",
     )
@@ -1047,7 +973,7 @@ private fun CompactPromptComposerRow(
                 val origin = Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - width else 0f, 0f)
                 val radius = CornerRadius(25.dp.toPx())
                 onDrawBehind {
-                    drawRoundRect(AssistantPromptFill, origin, frame, radius)
+                    drawRoundRect(colors.promptBarFill, origin, frame, radius)
                     drawRoundRect(pillBorder, origin, frame, radius, style = Stroke(1.dp.toPx()))
                 }
             }
@@ -1064,7 +990,7 @@ private fun CompactPromptComposerRow(
                 if (it.text != inputText) onInputChanged(it.text)
             },
             maxLines = if (pocket) 5 else 3,
-            textStyle = fieldStyle.copy(color = AssistantUserBubbleFg),
+            textStyle = fieldStyle.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (hasText && !listening) onSubmit() }),
@@ -1096,7 +1022,7 @@ private fun CompactPromptComposerRow(
                     if (inputText.isEmpty()) {
                         BasicText(
                             text = stringResource(if (listening) R.string.prompt_listening else R.string.digital_assistant_ask_hint),
-                            style = fieldStyle.copy(color = if (listening) accent else Color(0xFFA8A9B2)),
+                            style = fieldStyle.copy(color = if (listening) accent else MaterialTheme.colorScheme.onSurfaceVariant),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1127,7 +1053,7 @@ private fun CompactPromptComposerRow(
                     scaleY = scale
                 }
                 .background(
-                    if (action == R.string.permissions_mic && progress > 0f) androidx.compose.ui.graphics.lerp(orbBg, accent, progress) else orbBg,
+                    orbBg,
                     RoundedCornerShape(orbCorner - (4f * progress).dp),
                 ),
             contentAlignment = Alignment.Center,
@@ -1145,9 +1071,9 @@ private fun CompactPromptComposerRow(
                 label = "assistantOrbIcon",
             ) { mode ->
                 when (mode) {
-                    R.string.voice_send -> SendUpGlyph(MaterialTheme.colorScheme.onPrimary)
-                    R.string.voice_stop -> StopGlyph(if (listening) Color.White else MaterialTheme.colorScheme.onPrimary)
-                    else -> MicGlyph(androidx.compose.ui.graphics.lerp(accent, MaterialTheme.colorScheme.onPrimary, progress))
+                    R.string.voice_send -> SendUpGlyph(send.ink)
+                    R.string.voice_stop -> StopGlyph(if (listening) RecordingStopColors.ink else send.ink)
+                    else -> MicGlyph(send.ink)
                 }
             }
         }
@@ -1229,10 +1155,11 @@ private fun StatusDot(
     )
 }
 
-internal fun Modifier.verticalFadeMask(fadePx: Float): Modifier =
+@Composable
+internal fun Modifier.verticalFadeMask(fadePx: Float, fill: Color = LocalNothingSurfaceColors.current.deckFill): Modifier =
     drawWithCache {
         val f = fadePx.coerceAtMost(size.height * 0.22f)
-        val shadow = Color(0xE6000000)
+        val shadow = fill.copy(alpha = .9f)
         val top = Brush.verticalGradient(listOf(shadow, Color.Transparent), endY = f)
         val bottom = Brush.verticalGradient(listOf(Color.Transparent, shadow), startY = size.height - f, endY = size.height)
         val strip = Size(size.width, f)

@@ -1,5 +1,8 @@
 package dev.omalauncher.digitalassistant.ui
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.Color
 import android.graphics.Paint
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -16,9 +19,6 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val listeningInk = intArrayOf(0xffff842e.toInt(), 0xffffb689.toInt(), 0xffe6d1ff.toInt(), 0xffc7abff.toInt(), 0xffaa87ff.toInt())
-private val speakingInk = intArrayOf(0xffff842e.toInt(), 0xffffae43.toInt(), 0xffffd677.toInt(), 0xffffecc4.toInt(), 0xffc7abff.toInt())
-
 private fun ease(value: Float): Float {
     val f = value.coerceIn(0f, 1f)
     return f * f * (3f - 2f * f)
@@ -30,6 +30,7 @@ internal class BeakWave {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val buckets = Array(25) { FloatArray(10 * 7 * 2) }
     private val sizes = IntArray(buckets.size)
+    private val ink = IntArray(5)
     private var stage: LayoutCoordinates? = null
     private var listeningLane: LayoutCoordinates? = null
     private var replyLane: LayoutCoordinates? = null
@@ -140,9 +141,19 @@ internal class BeakWave {
         bucket[sizes[slot]++] = y
     }
 
-    fun draw(scope: DrawScope, x: Float, y: Float, dir: Float, cell: Float, cosR: Float, sinR: Float) {
+    fun draw(
+        scope: DrawScope, x: Float, y: Float, dir: Float, cell: Float, cosR: Float, sinR: Float,
+        beak: Color, crown: Color, signal: Color,
+    ) {
         if (source == null) return
-        val ink = if (reply) speakingInk else listeningInk
+        val middle = if (reply) crown else signal
+        if (ink[2] != middle.toArgb() || ink[4] != signal.toArgb()) {
+            ink[0] = beak.toArgb()
+            ink[1] = lerp(beak, middle, .5f).toArgb()
+            ink[2] = middle.toArgb()
+            ink[3] = lerp(middle, signal, .5f).toArgb()
+            ink[4] = signal.toArgb()
+        }
         val d = scope.density
         val bounds = if (extent > 0f) laneBounds() else null
         val room = if (bounds == null) 0f else if (dir > 0f) bounds.right - x else x - bounds.left

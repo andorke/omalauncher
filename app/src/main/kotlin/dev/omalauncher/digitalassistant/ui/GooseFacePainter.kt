@@ -1,5 +1,6 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.NothingSurfaceColors
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -156,7 +157,6 @@ object GooseFacePainter {
     private const val CHEEK = 7
     private const val OK = 8
 
-    val ObsidianFill = Color(0xFF000000)
     private val ColorFg = Color(0xFFF6F7FA)
     private val ColorDim = Color(0xFF6A7282)
     private val ColorError = Color(0xFFE85D5D)
@@ -166,7 +166,7 @@ object GooseFacePainter {
     private val ColorOk = Color(0xFF7CE38B)
 
     private val drawOrder = intArrayOf(FG, DIM, OFF, SIGNAL, ERROR, CROWN, BEAK, CHEEK, OK)
-    private val palette = listOf(ObsidianFill, ColorFg, ColorDim, Color.Unspecified, ColorError, ColorCrown, ColorBeak, ColorCheek, ColorOk)
+    private val palette = listOf(Color.Black, ColorFg, ColorDim, Color.Unspecified, ColorError, ColorCrown, ColorBeak, ColorCheek, ColorOk)
 
     private val HeadRows = arrayOf(
         " WWWW ",
@@ -317,13 +317,14 @@ object GooseFacePainter {
         }
     }
 
-    fun DrawScope.drawObsidianPath(
+    fun DrawScope.drawLiquidPanel(
         scratch: LedDotScratch,
+        fill: Color,
         stretched: Boolean = false,
         body: Path = scratch.casingPath,
         contour: List<ContourOp>? = null,
     ) {
-        drawPath(scratch.liquid.join(body, density, stretched, contour), ObsidianFill)
+        drawPath(scratch.liquid.join(body, density, stretched, contour), fill)
     }
 
     internal fun DrawScope.drawLedWhiteNeckPetr(
@@ -335,7 +336,7 @@ object GooseFacePainter {
         timeSec: Float,
         emotion: GooseEmotion,
         expression: PetrExpression,
-        accentColor: Color,
+        colors: NothingSurfaceColors,
         inBlackBg: Boolean,
         compact: Boolean,
         voiceLevel: Float,
@@ -463,7 +464,7 @@ object GooseFacePainter {
                 scratch.jumpPath.addOval(Rect(center, 11.6f * jump.cell))
                 scratch.casingPath.op(scratch.casingPath, scratch.jumpPath, PathOperation.Union)
             }
-            drawObsidianPath(scratch, stretched = true)
+            drawLiquidPanel(scratch, colors.deckFill, stretched = true)
         }
         scratch.clearDots()
         fun addDot(x: Float, y: Float, code: Int, glow: Boolean = true, small: Boolean = false) {
@@ -558,7 +559,10 @@ object GooseFacePainter {
         if (wave != null) {
             val bx = 5.18f * dir * cell
             val by = openBill * .42f * cell
-            wave.draw(this, hx + bx * cosR - by * sinR, hy + bx * sinR + by * cosR, dir, cell, cosR, sinR)
+            wave.draw(
+                this, hx + bx * cosR - by * sinR, hy + bx * sinR + by * cosR, dir, cell, cosR, sinR,
+                ColorBeak, ColorCrown, colors.signal,
+            )
         }
         for (i in 0..3) {
             put(3f + i, -.5f - openBill * i * .24f, BEAK)
@@ -623,14 +627,19 @@ object GooseFacePainter {
         val dot = cell * 0.84f
         val canvas = drawContext.canvas.nativeCanvas
         val paint = scratch.paint
+        if (colors.isLight) {
+            val outline = colors.dotTint
+            scratch.buckets[FG].draw(canvas, paint, outline, dot * 1.33f)
+            if (jump != null) scratch.jumpBuckets[FG].draw(canvas, paint, outline, jump.cell * 1.12f)
+        }
         if (jump != null) {
             for (code in drawOrder) {
-                val color = if (code == SIGNAL) accentColor else palette[code]
+                val color = if (code == SIGNAL) colors.signal else palette[code]
                 scratch.jumpBuckets[code].draw(canvas, paint, color, jump.cell * 0.84f)
             }
         }
         for (code in drawOrder) {
-            val color = if (code == SIGNAL) accentColor else palette[code]
+            val color = if (code == SIGNAL) colors.signal else palette[code]
             val diameter = when (code) {
                 DIM -> dot * 0.90f
                 OFF -> dot * 1.08f

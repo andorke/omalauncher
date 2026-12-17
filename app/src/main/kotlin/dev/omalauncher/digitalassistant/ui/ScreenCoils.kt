@@ -1,5 +1,7 @@
 package dev.omalauncher.digitalassistant.ui
 
+import androidx.compose.ui.graphics.lerp
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -89,12 +91,8 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val Lilac = Color(0xffcbb9ff)
-private val Amber = Color(0xffffd675)
-private val Ink = Color(0xff211d2b)
-
-private class CoilDots(private val unit: Float) {
-    private val colors = intArrayOf(0xff6c6d80.toInt(), 0xffabaabb.toInt(), 0xffdbdae9.toInt(), 0xfff6f7fa.toInt(), 0xff747486.toInt(), 0xffbebfd0.toInt())
+private class CoilDots(private val unit: Float, surface: Color, ink: Color) {
+    private val colors = floatArrayOf(.41f, .68f, .89f, 1f, .46f, .76f).map { lerp(surface, ink, it).toArgb() }
     private val radius = kotlin.math.ceil(38f * unit).toInt()
     private val padding = kotlin.math.ceil(6f * unit).toInt()
     private fun layer() = android.graphics.Bitmap.createBitmap(
@@ -196,8 +194,9 @@ private fun coilClock(enabled: Boolean) = if (enabled) {
 
 @Composable
 internal fun ScreenCounter(count: Int, waiting: Boolean, animated: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
     val clock = coilClock(animated)
-    val tint = if (waiting) Amber else Lilac
+    val tint = if (waiting) scheme.tertiary else scheme.primary
     Box(Modifier.size(30.dp), contentAlignment = Alignment.BottomStart) {
         Box(Modifier.align(Alignment.TopEnd).graphicsLayer {
             val lift = clock?.let { sin(it.value * 2f) } ?: 0f
@@ -205,7 +204,7 @@ internal fun ScreenCounter(count: Int, waiting: Boolean, animated: Boolean = fal
             translationY = -2.dp.toPx() * lift
         }.padding(top = 2.dp).size(23.dp, 19.dp).border(2.dp, tint, RoundedCornerShape(6.dp)))
         Box(Modifier.padding(bottom = 2.dp).size(23.dp, 20.dp).background(tint, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
-            val style = MaterialTheme.typography.labelMedium.copy(color = Ink)
+            val style = MaterialTheme.typography.labelMedium.copy(color = if (waiting) scheme.onTertiary else scheme.onPrimary)
             if (LocalReduceMotion.current) BasicText(count.toString(), style = style)
             else AnimatedContent(count, label = "screenCount") { n -> BasicText(n.toString(), style = style) }
         }
@@ -214,6 +213,8 @@ internal fun ScreenCounter(count: Int, waiting: Boolean, animated: Boolean = fal
 
 @Composable
 internal fun EdgeScreens(screens: List<DeviceSessionUiState>, waiting: Boolean, reduced: Boolean, open: () -> Unit, iconOnly: Boolean, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = LocalNothingSurfaceColors.current
     val label = screensTitle(screens)
     if (iconOnly) {
         Box(
@@ -225,7 +226,7 @@ internal fun EdgeScreens(screens: List<DeviceSessionUiState>, waiting: Boolean, 
         return
     }
     androidx.compose.foundation.layout.Row(
-        modifier.clip(RoundedCornerShape(18.dp)).background(Ink).border(1.dp, Lilac.copy(.2f), RoundedCornerShape(18.dp))
+        modifier.clip(RoundedCornerShape(18.dp)).background(colors.cardFill).border(1.dp, colors.border, RoundedCornerShape(18.dp))
             .clickable(role = Role.Button, onClick = open).padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -236,11 +237,11 @@ internal fun EdgeScreens(screens: List<DeviceSessionUiState>, waiting: Boolean, 
             if (split < 0) append(label) else {
                 append(label.substring(0, split))
                 append('\n')
-                withStyle(SpanStyle(color = Lilac)) { append(label.substring(split + 1)) }
+                withStyle(SpanStyle(color = colors.signal)) { append(label.substring(split + 1)) }
             }
         }
         BasicText(text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, color = Color.White))
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, color = scheme.onSurface))
     }
 }
 
@@ -254,10 +255,12 @@ internal fun ScreenCoils(
     onHint: (String?) -> Unit,
     modifier: Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = LocalNothingSurfaceColors.current
     val scroll = rememberLazyListState()
     val clock = coilClock(!reduced && screens.any { !it.isPaused })
     val density = LocalDensity.current.density
-    val dots = remember(density) { CoilDots(density) }
+    val dots = remember(density, scheme) { CoilDots(density, scheme.surface, scheme.onSurface) }
     val ids = screens.map { it.sessionId }
     val chosen = preview?.sessionId
     val appeared = remember { mutableSetOf<String>() }
@@ -297,13 +300,13 @@ internal fun ScreenCoils(
             val latestHint by androidx.compose.runtime.rememberUpdatedState(onHint)
             val sign = if (right == (index % 2 == 0)) 1f else -1f
             val icon = if (screen.mode == DisplayMode.Main) null else rememberScreenIcon(screen.currentPackage)
-            val accent = if (screen.needsResponse) Amber else icon?.color ?: Lilac
+            val accent = if (screen.needsResponse) scheme.tertiary else icon?.color ?: colors.signal
             val paused = screen.isPaused
             val phase = if (reduced || paused) null else clock
             val emphasis = androidx.compose.animation.core.animateFloatAsState(
                 if (held || active) 1.08f else 1f, tween(if (reduced) 0 else 175), label = "coilScale",
             )
-            val helix = remember(dots, sign, index, phase, paused, active, accent) {
+            val helix = remember(dots, sign, index, phase, paused, active, accent, colors, scheme) {
                 Modifier.drawWithCache {
                     val u = size.height / CoilLayout.pitch
                     val glow = Brush.radialGradient(listOf(accent.copy(.25f), Color.Transparent), center = Offset(size.width * .5f, size.height * .5f), radius = 36f * u)
@@ -330,8 +333,8 @@ internal fun ScreenCoils(
                         val r = 21f * u * scale
                         if (r > .5f) {
                             drawCircle(glow, 36f * u * scale, alpha = if (paused) .22f else .78f + .13f * wave)
-                            drawCircle(Color(0xff050508), r * 1.07f)
-                            drawCircle(if (active) Lilac else if (paused) Color(0xff938d9d) else Color(0xff474855), r)
+                            drawCircle(colors.deckFill, r * 1.07f)
+                            drawCircle(if (active) colors.signal else if (paused) scheme.onSurfaceVariant else scheme.outline, r)
                             if (!paused) {
                                 drawArc(accent, t * 85.94f - index * 62f, if (active) 126f else 60f, false,
                                     topLeft = center - Offset(r, r), size = Size(2f * r, 2f * r), style = orbit)
@@ -386,13 +389,13 @@ internal fun ScreenCoils(
                         rotationZ = wave * 1.8f + bounce * 8f * sign
                         translationX = -sign * 18.dp.toPx() * (1f - open)
                         translationY = 9.dp.toPx() * (1f - open)
-                    }.clip(CircleShape).background(Ink),
+                    }.clip(CircleShape).background(colors.cardFill),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (screen.mode == DisplayMode.Main) {
                         PhoneGlyph(accent, Modifier.size(36.dp))
                     } else if (icon == null) {
-                        BasicText((index + 1).toString(), style = MaterialTheme.typography.labelLarge.copy(color = Lilac))
+                        BasicText((index + 1).toString(), style = MaterialTheme.typography.labelLarge.copy(color = colors.signal))
                     } else {
                         Image(icon.bitmap, null, Modifier.size(39.dp))
                     }
@@ -401,18 +404,18 @@ internal fun ScreenCoils(
                     Canvas(Modifier.align(if (right) Alignment.TopEnd else Alignment.TopStart)
                         .graphicsLayer { alpha = appear.value }
                         .padding(horizontal = 17.dp, vertical = 10.dp).size(16.dp)) {
-                        drawCircle(Color.Black, size.width * .61f)
-                        drawCircle(Amber)
+                        drawCircle(colors.deckFill, size.width * .61f)
+                        drawCircle(scheme.tertiary)
                         val u = size.width / 16f
                         if (screen.needsResponse) {
-                            drawArc(Ink, 185f, 260f, false, Offset(5f * u, 3f * u), Size(6f * u, 5f * u),
+                            drawArc(scheme.onTertiary, 185f, 260f, false, Offset(5f * u, 3f * u), Size(6f * u, 5f * u),
                                 style = Stroke(1.8f * u, cap = StrokeCap.Round))
-                            drawLine(Ink, center, center + Offset(0f, 1.5f * u), 1.8f * u, StrokeCap.Round)
-                            drawCircle(Ink, 1.1f * u, center + Offset(0f, 4.5f * u))
+                            drawLine(scheme.onTertiary, center, center + Offset(0f, 1.5f * u), 1.8f * u, StrokeCap.Round)
+                            drawCircle(scheme.onTertiary, 1.1f * u, center + Offset(0f, 4.5f * u))
                         } else {
                             for (side in -1..1 step 2) {
                                 val x = center.x + side * 2f * u
-                                drawLine(Ink, Offset(x, 5f * u), Offset(x, 11f * u), 1.8f * u, StrokeCap.Round)
+                                drawLine(scheme.onTertiary, Offset(x, 5f * u), Offset(x, 11f * u), 1.8f * u, StrokeCap.Round)
                             }
                         }
                     }
@@ -422,11 +425,12 @@ internal fun ScreenCoils(
     }
 }
 
-private data class ScreenIcon(val bitmap: ImageBitmap, val color: Color)
+private data class ScreenIcon(val bitmap: ImageBitmap, val color: Color?)
 private val icons = android.util.LruCache<String, ScreenIcon>(12)
 
 @Composable
 internal fun ScreenStack(screens: List<DeviceSessionUiState>, waiting: Boolean) {
+    val colors = LocalNothingSurfaceColors.current
     val step = minOf(13f, 42f / (screens.size - 1).coerceAtLeast(1)).dp
     Box(Modifier.width(90.dp).height(30.dp)) {
         screens.forEachIndexed { index, screen ->
@@ -436,13 +440,13 @@ internal fun ScreenStack(screens: List<DeviceSessionUiState>, waiting: Boolean) 
                     step * index, tween(if (LocalReduceMotion.current) 0 else 180), label = "stackIndex",
                 )
                 Box(
-                    Modifier.offset(x = shift).size(28.dp).clip(CircleShape).background(Ink).padding(2.dp),
+                    Modifier.offset(x = shift).size(28.dp).clip(CircleShape).background(colors.cardFill).padding(2.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (screen.mode == DisplayMode.Main) {
-                        PhoneGlyph(Lilac, Modifier.size(23.dp))
+                        PhoneGlyph(colors.signal, Modifier.size(23.dp))
                     } else if (icon == null) {
-                        BasicText((index + 1).toString(), style = MaterialTheme.typography.labelSmall.copy(color = Lilac))
+                        BasicText((index + 1).toString(), style = MaterialTheme.typography.labelSmall.copy(color = colors.signal))
                     } else {
                         Image(icon.bitmap, null, Modifier.size(24.dp).clip(CircleShape))
                     }
@@ -453,8 +457,8 @@ internal fun ScreenStack(screens: List<DeviceSessionUiState>, waiting: Boolean) 
     }
 }
 
-private fun iconAccent(bitmap: android.graphics.Bitmap): Color {
-    var best = Lilac
+private fun iconAccent(bitmap: android.graphics.Bitmap): Color? {
+    var best: Color? = null
     var score = 0
     for (row in 1..8) for (col in 1..8) {
         val pixel = bitmap.getPixel(bitmap.width * col / 9, bitmap.height * row / 9)
@@ -491,8 +495,9 @@ private fun rememberScreenIcon(pkg: String): ScreenIcon? {
 
 @Composable
 internal fun ScreenBadge(screens: List<DeviceSessionUiState>, waiting: Boolean, animated: Boolean = false) {
+    val scheme = MaterialTheme.colorScheme
     if (screens.singleOrNull()?.mode == DisplayMode.Main) {
-        PhoneGlyph(if (waiting) Amber else Lilac, Modifier.size(30.dp))
+        PhoneGlyph(if (waiting) scheme.tertiary else scheme.primary, Modifier.size(30.dp))
     } else {
         ScreenCounter(screens.size, waiting, animated)
     }
@@ -570,6 +575,8 @@ internal fun CoilPanel(
     onChat: () -> Unit,
     modifier: Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = LocalNothingSurfaceColors.current
     val railAlign = if (right) androidx.compose.ui.AbsoluteAlignment.TopRight else androidx.compose.ui.AbsoluteAlignment.TopLeft
     val stripHeight = CoilLayout.stripHeight(screens.size, height)
     val rail = CoilLayout.railWidth.dp
@@ -588,7 +595,7 @@ internal fun CoilPanel(
                     val step = 3.95f / kotlin.math.hypot(dx, dy)
                     for (n in 0..3) {
                         val offset = (n - 1.5f) * step * u
-                        drawCircle(if (n == 0) Color(0xffa6a6b0) else Color.White, 1.7f * u, Offset(x - dy * offset, y + dx * offset))
+                        drawCircle(if (n == 0) scheme.onSurfaceVariant else scheme.onSurface, 1.7f * u, Offset(x - dy * offset, y + dx * offset))
                     }
                     f += step
                 }
@@ -604,22 +611,22 @@ internal fun CoilPanel(
                     BasicText(
                         error,
                         Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                            .background(Ink, RoundedCornerShape(18.dp)).padding(12.dp),
-                        style = MaterialTheme.typography.bodySmall.copy(color = Amber),
+                            .background(colors.cardFill, RoundedCornerShape(18.dp)).padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall.copy(color = scheme.error),
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else if (subject != null) key(subject.sessionId) {
                     Column(
                         Modifier.fillMaxWidth().heightIn(max = (minOf(height, cardHeight) - 22f).coerceAtLeast(1f).dp)
-                            .clip(RoundedCornerShape(18.dp)).background(Ink).verticalScroll(rememberScrollState()).padding(8.dp),
+                            .clip(RoundedCornerShape(18.dp)).background(colors.cardFill).verticalScroll(rememberScrollState()).padding(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        BasicText(subject.label(screens.indexOf(subject) + 1), style = MaterialTheme.typography.titleSmall.copy(color = Color.White),
+                        BasicText(subject.label(screens.indexOf(subject) + 1), style = MaterialTheme.typography.titleSmall.copy(color = scheme.onSurface),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (hint != null) {
-                            BasicText(DeviceActionFormatter.format(LocalContext.current, subject), style = MaterialTheme.typography.bodySmall.copy(color = Lilac))
-                            if (subject.goal.isNotBlank()) BasicText(subject.goal, style = MaterialTheme.typography.labelSmall.copy(color = Color.White), maxLines = 3)
+                            BasicText(DeviceActionFormatter.format(LocalContext.current, subject), style = MaterialTheme.typography.bodySmall.copy(color = colors.signal))
+                            if (subject.goal.isNotBlank()) BasicText(subject.goal, style = MaterialTheme.typography.labelSmall.copy(color = scheme.onSurface), maxLines = 3)
                         } else if (subject.mode == DisplayMode.Main) {
                             PhoneControls(host, subject)
                         } else {

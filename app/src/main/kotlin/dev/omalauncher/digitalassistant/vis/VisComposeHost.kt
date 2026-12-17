@@ -1,5 +1,6 @@
 package dev.omalauncher.digitalassistant.vis
 
+import dev.omalauncher.digitalassistant.ui.AssistantTheme
 import android.app.LocaleManager
 import android.content.Context
 import android.content.res.Configuration
@@ -95,8 +96,7 @@ internal class VisComposeHost(
             LocalContext provides localized,
             LocalConfiguration provides localized.resources.configuration,
             LocalResources provides localized.resources,
-            content = content,
-        )
+        ) { AssistantTheme(content) }
     }
 
     fun onShow() {

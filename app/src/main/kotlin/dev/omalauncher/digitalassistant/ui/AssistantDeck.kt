@@ -1,5 +1,6 @@
 package dev.omalauncher.digitalassistant.ui
 
+import dev.omalauncher.ui.LocalNothingSurfaceColors
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,10 +75,11 @@ internal fun DrawScope.drawDeckReveal(
     pocketHeight: Float,
     bar: Float,
     density: Float,
+    fill: Color,
 ) {
     val bounds = deckRevealBounds(size, progress, edge, centerY, pocketWidth, pocketHeight, bar, density)
     val pad = (if (edge == DockEdge.Bottom) 18f else 32f) * density * (1f - progress)
-    drawRoundRect(Color.Black, bounds.topLeft, bounds.size, CornerRadius(pad))
+    drawRoundRect(fill, bounds.topLeft, bounds.size, CornerRadius(pad))
 }
 
 internal fun deckRevealBounds(
@@ -109,13 +111,14 @@ internal fun hasDeckArrowRoom(side: Boolean, speaking: Boolean, heightDp: Float)
 
 @Composable
 internal fun DeckSurface(progress: Float, focusY: Float, modifier: Modifier) {
+    val colors = LocalNothingSurfaceColors.current
     val frame = RoundedCornerShape(24.dp)
     Box(
         modifier.graphicsLayer {
             alpha = ((progress - .78f) / .22f).coerceIn(0f, 1f)
             scaleX = .94f + alpha * .06f
             scaleY = scaleX
-        }.border(1.dp, Color(0xff30303a), frame).clip(frame).drawWithCache {
+        }.border(1.dp, colors.border, frame).clip(frame).drawWithCache {
             val pitch = 16.dp.toPx()
             val area = size
             val dots = buildList {
@@ -130,14 +133,14 @@ internal fun DeckSurface(progress: Float, focusY: Float, modifier: Modifier) {
                 }
             }
             val glow = Brush.radialGradient(
-                listOf(Color(0x302f2a58), Color.Transparent),
+                listOf(colors.signal.copy(alpha = .07f), Color.Transparent),
                 center = Offset(size.width / 2, focusY),
                 radius = size.width.coerceAtLeast(1f) * .75f,
             )
             onDrawBehind {
-                drawRect(Color(0xff0d0e13))
+                drawRect(colors.deckFill)
                 drawRect(glow)
-                drawPoints(dots, PointMode.Points, Color(0x20c7c3ec), 1.25.dp.toPx(), StrokeCap.Round)
+                drawPoints(dots, PointMode.Points, colors.dotTint.copy(alpha = .12f), 1.25.dp.toPx(), StrokeCap.Round)
             }
         },
     )
@@ -266,7 +269,7 @@ internal fun AssistantDeckHeader(
                     )
                     AssistantMenu.Apps -> Column(
                         Modifier.width(256.dp).clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .background(LocalNothingSurfaceColors.current.headerPillFill)
                             .verticalScroll(rememberScrollState()).padding(8.dp),
                     ) {
                         for (app in runtime.linuxApps.apps) {
@@ -314,7 +317,7 @@ internal fun AssistantDeckHeader(
                     )
                     AssistantMenu.Attach -> Column(
                         Modifier.width(220.dp).clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .background(LocalNothingSurfaceColors.current.headerPillFill)
                             .verticalScroll(rememberScrollState()).padding(8.dp),
                     ) {
                         for (source in AssistantAttachmentSource.entries) {
@@ -340,8 +343,8 @@ internal fun DeckPill(text: String, modifier: Modifier = Modifier, click: () -> 
 private fun DeckPillContent(text: String, modifier: Modifier, agent: Boolean, click: () -> Unit) {
     Box(modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.CenterStart) {
         Row(
-            Modifier.clip(CircleShape).background(Color(0xff1d1e26))
-                .border(1.dp, Color(0xff393a45), CircleShape).padding(horizontal = 9.dp, vertical = 7.dp),
+            Modifier.clip(CircleShape).background(LocalNothingSurfaceColors.current.headerPillFill)
+                .border(1.dp, LocalNothingSurfaceColors.current.border, CircleShape).padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (agent) {
@@ -349,7 +352,7 @@ private fun DeckPillContent(text: String, modifier: Modifier, agent: Boolean, cl
             }
             BasicText(
                 text, Modifier.weight(1f, fill = false),
-                style = MaterialTheme.typography.labelMedium.copy(color = Color(0xffeeeeff), fontSize = 12.sp),
+                style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp),
                 autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 12.sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -367,11 +370,12 @@ internal fun AssistantSetupAction(runtime: Runtime, settings: () -> Unit) {
 
 @Composable
 internal fun AssistantAttachButton(history: AssistantHistory, progress: Float) {
+    val ink = MaterialTheme.colorScheme.onSurface
     GooseButton(stringResource(R.string.deck_attach_title), { history.menu = AssistantMenu.Attach },
         modifier = Modifier.width((48f * progress).dp).height(48.dp).graphicsLayer { alpha = progress }) {
         androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
-            drawLine(Color.White, Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx())
-            drawLine(Color.White, Offset(center.x, 0f), Offset(center.x, size.height), 2.dp.toPx())
+            drawLine(ink, Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx())
+            drawLine(ink, Offset(center.x, 0f), Offset(center.x, size.height), 2.dp.toPx())
         }
     }
 }
