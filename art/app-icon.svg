@@ -1,27 +1,27 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="6 6 24 24">
-  <rect x="6" y="6" width="24" height="24" fill="#0A0B0D"/>
-  <path stroke="#F6F7FA" stroke-width="0.84" stroke-linecap="round" d="M19,12h.01 M20,12h.01 M21,12h.01
-    M18,13h.01 M19,13h.01 M20,13h.01 M22,13h.01
-    M18,14h.01 M19,14h.01 M20,14h.01 M21,14h.01 M22,14h.01
-    M19,15h.01 M20,15h.01 M21,15h.01
-    M19,16h.01 M20,16h.01
-    M19,17h.01 M20,17h.01 M21,17h.01
-    M10,18h.01 M11,18h.01 M20,18h.01 M21,18h.01
-    M11,19h.01 M12,19h.01 M13,19h.01 M20,19h.01 M21,19h.01
-    M12,20h.01 M13,20h.01 M14,20h.01 M15,20h.01 M16,20h.01 M17,20h.01 M18,20h.01 M19,20h.01 M20,20h.01 M21,20h.01 M22,20h.01
-    M12,21h.01 M13,21h.01 M18,21h.01 M19,21h.01 M20,21h.01 M21,21h.01
+  <rect x="6" y="6" width="24" height="24" fill="#000000"/>
+  <path stroke="#FFFFFF" stroke-width="0.91" stroke-linecap="round" d="M18,12h.01 M19,12h.01 M20,12h.01 M21,12h.01 M22,12h.01
+    M17,13h.01 M18,13h.01 M19,13h.01 M20,13h.01 M22,13h.01
+    M17,14h.01 M18,14h.01 M19,14h.01 M20,14h.01 M21,14h.01 M22,14h.01
+    M18,15h.01 M19,15h.01 M20,15h.01 M21,15h.01
+    M18,16h.01 M19,16h.01 M20,16h.01
+    M18,17h.01 M19,17h.01 M20,17h.01
+    M9,18h.01 M10,18h.01 M19,18h.01 M20,18h.01 M21,18h.01
+    M10,19h.01 M11,19h.01 M12,19h.01 M19,19h.01 M20,19h.01 M21,19h.01
+    M11,20h.01 M12,20h.01 M13,20h.01 M14,20h.01 M15,20h.01 M16,20h.01 M17,20h.01 M18,20h.01 M19,20h.01 M20,20h.01 M21,20h.01 M22,20h.01
+    M11,21h.01 M12,21h.01 M13,21h.01 M18,21h.01 M19,21h.01 M20,21h.01 M21,21h.01 M22,21h.01
     M12,22h.01 M13,22h.01 M14,22h.01 M19,22h.01 M20,22h.01 M21,22h.01 M22,22h.01
-    M13,23h.01 M14,23h.01 M19,23h.01 M20,23h.01 M21,23h.01
-    M14,24h.01 M15,24h.01 M16,24h.01 M17,24h.01 M18,24h.01 M19,24h.01 M20,24h.01"/>
-  <path stroke="#6A7282" stroke-width="0.76" stroke-linecap="round" d="M14,21h.01 M15,21h.01 M16,21h.01 M17,21h.01
+    M12,23h.01 M13,23h.01 M14,23h.01 M15,23h.01 M19,23h.01 M20,23h.01 M21,23h.01
+    M13,24h.01 M14,24h.01 M15,24h.01 M16,24h.01 M17,24h.01 M18,24h.01 M19,24h.01 M20,24h.01"/>
+  <path stroke="#8994A9" stroke-width="0.82" stroke-linecap="round" d="M14,21h.01 M15,21h.01 M16,21h.01 M17,21h.01
     M15,22h.01 M16,22h.01 M17,22h.01 M18,22h.01
-    M15,23h.01 M16,23h.01 M17,23h.01 M18,23h.01"/>
-  <path stroke="#FFD04A" stroke-width="0.84" stroke-linecap="round" d="M18,9h.01 M20,9h.01 M22,9h.01
-    M18,10h.01 M19,10h.01 M20,10h.01 M21,10h.01 M22,10h.01
-    M18,11h.01 M19,11h.01 M20,11h.01 M21,11h.01 M22,11h.01"/>
-  <path stroke="#FF7E29" stroke-width="0.84" stroke-linecap="round" d="M23,13h.01 M24,13h.01 M25,13h.01 M26,13h.01
-    M23,14h.01 M24,14h.01 M25,14h.01
-    M15,25h.01 M19,25h.01
-    M15,26h.01 M19,26h.01
+    M16,23h.01 M17,23h.01 M18,23h.01"/>
+  <path stroke="#FFE269" stroke-width="0.91" stroke-linecap="round" d="M18,9h.01 M20,9h.01 M22,9h.01
+    M18,10h.01 M19,10h.01 M20,10h.01 M21,10h.01 M22,10h.01"/>
+  <path stroke="#FFB72C" stroke-width="0.91" stroke-linecap="round" d="M18,11h.01 M19,11h.01 M20,11h.01 M21,11h.01 M22,11h.01"/>
+  <path stroke="#FF9132" stroke-width="0.91" stroke-linecap="round" d="M23,13h.01 M24,13h.01 M25,13h.01 M26,13h.01
     M15,27h.01 M16,27h.01 M17,27h.01 M19,27h.01 M20,27h.01 M21,27h.01"/>
+  <path stroke="#FF6222" stroke-width="0.91" stroke-linecap="round" d="M23,14h.01 M24,14h.01 M25,14h.01
+    M15,25h.01 M19,25h.01
+    M15,26h.01 M19,26h.01"/>
 </svg>

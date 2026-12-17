@@ -1,28 +1,24 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="36" android:viewportHeight="36">
-    <path android:strokeColor="#FFFFFF" android:strokeWidth="0.84" android:strokeLineCap="round"
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="0.91" android:strokeLineCap="round"
         android:pathData="M18,9h.01 M20,9h.01 M22,9h.01
             M18,10h.01 M19,10h.01 M20,10h.01 M21,10h.01 M22,10h.01
             M18,11h.01 M19,11h.01 M20,11h.01 M21,11h.01 M22,11h.01
-            M19,12h.01 M20,12h.01 M21,12h.01
-            M18,13h.01 M19,13h.01 M20,13h.01 M22,13h.01 M23,13h.01 M24,13h.01 M25,13h.01 M26,13h.01
-            M18,14h.01 M19,14h.01 M20,14h.01 M21,14h.01 M22,14h.01 M23,14h.01 M24,14h.01 M25,14h.01
-            M19,15h.01 M20,15h.01 M21,15h.01
-            M19,16h.01 M20,16h.01
-            M19,17h.01 M20,17h.01 M21,17h.01
-            M10,18h.01 M11,18h.01 M20,18h.01 M21,18h.01
-            M11,19h.01 M12,19h.01 M13,19h.01 M20,19h.01 M21,19h.01
-            M12,20h.01 M13,20h.01 M14,20h.01 M15,20h.01 M16,20h.01 M17,20h.01 M18,20h.01 M19,20h.01 M20,20h.01 M21,20h.01 M22,20h.01
-            M12,21h.01 M13,21h.01 M18,21h.01 M19,21h.01 M20,21h.01 M21,21h.01
+            M18,12h.01 M19,12h.01 M20,12h.01 M21,12h.01 M22,12h.01
+            M17,13h.01 M18,13h.01 M19,13h.01 M20,13h.01 M22,13h.01 M23,13h.01 M24,13h.01 M25,13h.01 M26,13h.01
+            M17,14h.01 M18,14h.01 M19,14h.01 M20,14h.01 M21,14h.01 M22,14h.01 M23,14h.01 M24,14h.01 M25,14h.01
+            M18,15h.01 M19,15h.01 M20,15h.01 M21,15h.01
+            M18,16h.01 M19,16h.01 M20,16h.01
+            M18,17h.01 M19,17h.01 M20,17h.01
+            M9,18h.01 M10,18h.01 M19,18h.01 M20,18h.01 M21,18h.01
+            M10,19h.01 M11,19h.01 M12,19h.01 M19,19h.01 M20,19h.01 M21,19h.01
+            M11,20h.01 M12,20h.01 M13,20h.01 M14,20h.01 M15,20h.01 M16,20h.01 M17,20h.01 M18,20h.01 M19,20h.01 M20,20h.01 M21,20h.01 M22,20h.01
+            M11,21h.01 M12,21h.01 M13,21h.01 M18,21h.01 M19,21h.01 M20,21h.01 M21,21h.01 M22,21h.01
             M12,22h.01 M13,22h.01 M14,22h.01 M19,22h.01 M20,22h.01 M21,22h.01 M22,22h.01
-            M13,23h.01 M14,23h.01 M19,23h.01 M20,23h.01 M21,23h.01
-            M14,24h.01 M15,24h.01 M16,24h.01 M17,24h.01 M18,24h.01 M19,24h.01 M20,24h.01
+            M12,23h.01 M13,23h.01 M14,23h.01 M15,23h.01 M19,23h.01 M20,23h.01 M21,23h.01
+            M13,24h.01 M14,24h.01 M15,24h.01 M16,24h.01 M17,24h.01 M18,24h.01 M19,24h.01 M20,24h.01
             M15,25h.01 M19,25h.01
             M15,26h.01 M19,26h.01
             M15,27h.01 M16,27h.01 M17,27h.01 M19,27h.01 M20,27h.01 M21,27h.01"/>
-    <path android:strokeColor="#FFFFFF" android:strokeAlpha="0.45" android:strokeWidth="0.76" android:strokeLineCap="round"
-        android:pathData="M14,21h.01 M15,21h.01 M16,21h.01 M17,21h.01
-            M15,22h.01 M16,22h.01 M17,22h.01 M18,22h.01
-            M15,23h.01 M16,23h.01 M17,23h.01 M18,23h.01"/>
 </vector>

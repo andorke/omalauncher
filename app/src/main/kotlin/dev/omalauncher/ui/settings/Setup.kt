@@ -152,6 +152,7 @@ private fun WelcomeGoose() {
             state = if (reduced) GooseState.Ready else GooseState.Starting,
             size = 64.dp,
             modifier = tap.semantics { contentDescription = name },
+            lightFace = Palette.isLight,
             faceModifier = Modifier.clipToBounds().graphicsLayer { translationY = lift.value * size.height },
         )
     }

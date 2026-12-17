@@ -175,6 +175,7 @@ internal fun GooseKingMatrix(
     exposed: Boolean = true,
     modifier: Modifier = Modifier,
     faceModifier: Modifier = Modifier,
+    lightFace: Boolean = false,
 ) {
     val policy = agentMotionPolicy()
     val visible = policy.visible && exposed
@@ -184,13 +185,24 @@ internal fun GooseKingMatrix(
     val haptics = LocalHapticFeedback.current
     val shape = if (mini) CircleShape else RoundedCornerShape((size.value * 0.22f).dp)
     val light = Palette.isLight
-    val housing = if (light) Color(0xFF141518) else Color(0xFF0A0B0D)
+    val housing = when {
+        lightFace -> Color.White
+        light -> Color(0xFF141518)
+        else -> Color(0xFF0A0B0D)
+    }
     val signal = if (LauncherStyle.isNothing) MaterialTheme.colorScheme.primary else LauncherStyle.signalColor
-    val colors = remember(light, signal) {
-        arrayOf(
-            Color(0xFF1C1E24), Color(0xFFF6F7FA), Color(0xFF6A7282), signal,
-            if (light) Color(0xFFD14343) else Color(0xFFE85D5D), Color(0xFFFFD04A), Color(0xFFFF7E29),
-        )
+    val colors = remember(light, lightFace, signal) {
+        if (lightFace) {
+            arrayOf(
+                Color(0xFFE6E8ED), Color(0xFF11141A), Color(0xFF778399), signal,
+                Color(0xFFD14343), Color(0xFFEDA50A), Color(0xFFDE4A05),
+            )
+        } else {
+            arrayOf(
+                Color(0xFF1C1E24), Color(0xFFF6F7FA), Color(0xFF6A7282), signal,
+                if (light) Color(0xFFD14343) else Color(0xFFE85D5D), Color(0xFFFFD04A), Color(0xFFFF7E29),
+            )
+        }
     }
     val latestColors by rememberUpdatedState(colors)
     val inset = if (mini) 2.dp else 3.dp

@@ -1,0 +1,9 @@
+<resources>
+    <color name="goose_icon_background">#000000</color>
+    <color name="goose_icon_body">#FFFFFF</color>
+    <color name="goose_icon_wing">#8994A9</color>
+    <color name="goose_icon_crown">#FFE269</color>
+    <color name="goose_icon_crown_base">#FFB72C</color>
+    <color name="goose_icon_bill">#FF9132</color>
+    <color name="goose_icon_orange">#FF6222</color>
+</resources>
