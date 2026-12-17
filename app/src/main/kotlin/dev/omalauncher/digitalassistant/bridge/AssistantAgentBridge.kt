@@ -13,11 +13,8 @@ import androidx.compose.runtime.snapshotFlow
 import dev.ai.elements.core.model.FilePart
 import dev.ai.elements.core.model.TextPart
 import dev.ai.elements.core.model.ToolPart
-import dev.omalauncher.ui.home.DeckFeedItem
-import dev.omalauncher.ui.home.DeckFeedProjector
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.ai.elements.core.model.ToolState
-import dev.omalauncher.MainActivity
 import dev.omalauncher.R
 import dev.omalauncher.voice.AssistantVoice
 import dev.omalauncher.voice.VoiceSource
@@ -64,10 +61,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 import java.io.File
 import java.io.FileOutputStream
 
@@ -461,6 +456,7 @@ internal class AssistantAgentBridge(
     }
 
     fun revoke() {
+        pendingSend?.cancel()
         generation++
         ending = null
         authorized = null
@@ -670,7 +666,7 @@ internal class AssistantAgentBridge(
     }
 
     fun submitPrompt(text: String) {
-        if (locked || preparing || isListening || text.isBlank()) return
+        if (locked || preparing || isListening || text.isBlank() && runtime.agentHub.activeTab?.assistantStore?.items.isNullOrEmpty()) return
         if (options.protected) {
             revoke()
             manualText = text
@@ -681,7 +677,7 @@ internal class AssistantAgentBridge(
     private fun submitPrompt(text: String, spoken: Boolean, guarded: Boolean) {
         val trimmed = text.trim()
         val activeScope = scope ?: return
-        if (trimmed.isEmpty() || preparing || locked || !context.voiceUnlocked()) return
+        if (preparing || locked || !context.voiceUnlocked()) return
         val snapshot = options
         val at = generation
         speech?.cancel()
@@ -696,6 +692,11 @@ internal class AssistantAgentBridge(
         } else null
         val draft = tab.assistantDraft
         val pending = tab.approvals.firstOrNull()
+        val store = tab.assistantStore
+        val files = store?.items?.toList().orEmpty()
+        if (store != null && (store.discarded || store.loadingCount > 0) ||
+            trimmed.isEmpty() && files.isEmpty() || pending != null && files.isNotEmpty()
+        ) return
         if (spoken && pending != null && pending.choices == null && (pending.guarded || guarded)) {
             runtime.voice.tryAsk(trimmed, target, spoken = true, guarded = guarded, comparison = speech?.comparison,
                 options = snapshot, admission = admission)
@@ -714,14 +715,7 @@ internal class AssistantAgentBridge(
             var picture: VoiceSession.Attachment.Picture? = null
             try {
                 val ready = withTimeoutOrNull(VoiceSession.SILENT_MS) {
-                    snapshotFlow { runtime.agents.loaded }.first { it }
-                    if (target.resolve(hub, runtime.voice.voiceAgents) == null) return@withTimeoutOrNull false
-                    if (!runtime.linuxRunning && !runtime.bootstrap.rootfsReady) return@withTimeoutOrNull false
-                    suspendCancellableCoroutine { continuation ->
-                        runtime.runWhenLinuxReady {
-                            if (continuation.isActive) continuation.resume(true)
-                        }
-                    }
+                    runtime.awaitLinuxReady() && target.resolve(hub, runtime.voice.voiceAgents) != null
                 }
                 if (ready != true || target.resolve(hub, runtime.voice.voiceAgents) == null ||
                     snapshot != options || !context.voiceUnlocked() || admission?.invoke() == false) return@launch
@@ -733,9 +727,13 @@ internal class AssistantAgentBridge(
                         picture?.let { attachments += it }
                     }
                 }
-                if (snapshot != options || !context.voiceUnlocked() || !target.isCurrent(hub)) return@launch
-                sent = runtime.voice.tryAsk(trimmed, target, attachments, spoken, guarded, options = snapshot, admission = admission)
+                if (at != generation || !acceptsContext || !runtime.linuxRunning || snapshot != options ||
+                    !target.isCurrent(hub) || controller.state.value.sideMinimized || controller.state.value.dismissRequested
+                ) return@launch
+                if (tab.assistantDraft != draft || files != tab.assistantStore?.items.orEmpty() || store?.discarded == true) return@launch
+                sent = runtime.voice.tryAsk(trimmed, target, attachments, files, spoken, guarded, options = snapshot, admission = admission)
                 if (sent) {
+                    store?.clear(deleteOwned = false)
                     controller.appendFeed(
                         role = AssistantFeedRole.User,
                         tag = strings.getString(R.string.digital_assistant_you),
@@ -827,30 +825,14 @@ internal class AssistantAgentBridge(
         }
     }
 
-    fun openAssistantOrAgentSettings() {
-        runCatching {
-            val page = if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux
+    fun openAssistantOrAgentSettings(): Boolean {
+        if (!acceptsContext) return false
+        return runCatching {
+            val page = if (runtime.linuxRunning) SettingsPage.Agents else SettingsPage.Linux
             context.startActivity(
                 SettingsActivity.intent(context, page, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-        }
-    }
-
-    fun openFullAgentDeck() {
-        val tab = runtime.agentHub.activeTab
-        val message = tab?.chat?.state?.messages?.lastOrNull()
-        val token = if (message != null) {
-            val result = DeckFeedProjector().compactResult(message, tab.activeCwd, tab.busy)
-            val card = result.filterIsInstance<DeckFeedItem.OpenUiCard>().lastOrNull()
-            runtime.agentHub.prepareDeckTransfer(message.id, card?.blockIndex)
-        } else null
-        runCatching {
-            context.startActivity(
-                Intent(context, MainActivity::class.java)
-                    .putExtra("dev.omalauncher.DECK_TRANSFER", token)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
-        }
+        }.isSuccess
     }
 
     fun sendQueuedNow(id: String) {

@@ -132,6 +132,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -210,7 +211,7 @@ class Runtime(
                 proot = proot,
                 agents = agents,
                 proxyBridge = proxyBridge,
-                canLaunch = { linuxRunning || (bootstrap.isInstalled && !linuxStopped && !proot.stopped) },
+                canLaunch = { linuxRunning },
                 deviceControlAvailable = deviceControl.available,
                 onCancelDeviceControl = { deviceControl.cancelActiveSession() },
                 onUserPromptStarted = { if (deviceControlLazy.isInitialized()) deviceControl.clearUserStopGuard() },
@@ -281,6 +282,9 @@ class Runtime(
             )
         }
     val digitalAssistant: dev.omalauncher.digitalassistant.state.AssistantController by digitalAssistantLazy
+
+    internal fun assistantAttachments(tab: dev.omalauncher.voice.AgentTab): dev.omalauncher.voice.DeckAttachmentStore =
+        tab.assistantStore ?: dev.omalauncher.voice.DeckAttachmentStore(context, proot).also { tab.assistantStore = it }
 
     internal fun deckAttachments(tab: dev.omalauncher.voice.AgentTab?): dev.omalauncher.voice.DeckAttachmentStore =
         tab?.attachmentStore ?: dev.omalauncher.voice.DeckAttachmentStore(context, proot).also { tab?.attachmentStore = it }
@@ -430,7 +434,12 @@ class Runtime(
 
     private var linux by mutableStateOf(false)
 
-    val linuxRunning get() = linux
+    val linuxRunning get() = linux && !linuxStopped && !proot.stopped && !linuxPreparing
+
+    internal var linuxPreparing by mutableStateOf(false)
+        private set
+    private var linuxGeneration by mutableStateOf(0L)
+    private var startup: Job? = null
 
     private var linuxJob: Job? = null
 
@@ -543,7 +552,8 @@ class Runtime(
         if (started) return
         started = true
         registerUnlockReceiver()
-        scope.launch {
+        val initialGeneration = ++linuxGeneration
+        startup = scope.launch {
             withContext(Dispatchers.IO) {
                 launcherFiles.sync()
                 agents.load()
@@ -554,15 +564,11 @@ class Runtime(
             themes.load()
             style.start()
             if (launcherReady) scope.launch { themes.ensureRelease() }
-            when {
-                !bootstrap.wanted -> bootstrap.run()
-                linuxStopped && bootstrap.installedWhileStopped() -> Unit
-                else -> {
-                    if (linuxStopped) {
-                        saveStopped(false)
-                        proot.stopped = false
-                    }
-                    runLinux { bootstrap.run() }
+            if (initialGeneration == linuxGeneration) {
+                when {
+                    !bootstrap.wanted -> bootstrap.run()
+                    linuxStopped -> bootstrap.installedWhileStopped()
+                    else -> runLinux(initialGeneration) { bootstrap.run() }
                 }
             }
         }
@@ -581,11 +587,17 @@ class Runtime(
         scope.launch { agents.install(agent) }
     }
 
+    internal fun retryLinuxService() {
+        if (linuxRunning) setService(true)
+    }
+
     fun retryLinux() = if (linuxStopped) startLinux() else runLinux { bootstrap.run() }
 
     fun cancelLinux() {
         val install = linuxJob
         if (!bootstrap.cancel()) return
+        linuxGeneration++
+        linuxPreparing = false
         linuxJob =
             scope.launch {
                 install?.cancel()
@@ -596,26 +608,40 @@ class Runtime(
             }
     }
 
-    private fun runLinux(work: suspend () -> Unit) {
-        if (linuxJob?.isActive == true) return
-        linuxJob = scope.launch { withService(work) }
+    private fun runLinux(reserved: Long? = null, work: suspend () -> Unit) {
+        if (linuxStopped || linuxJob?.isActive == true) return
+        val generation = reserved ?: ++linuxGeneration
+        linuxPreparing = true
+        linuxJob = scope.launch { withService(generation, work) }
     }
 
-    private suspend fun withService(work: suspend () -> Unit) {
-        setService(true)
-        withContext(Dispatchers.IO) {
-            if (!prepared) {
-                proot.prepare()
-                prepared = true
+    private suspend fun withService(generation: Long, work: suspend () -> Unit) {
+        if (generation != linuxGeneration || linuxStopped) return
+        try {
+            setService(true)
+            withContext(Dispatchers.IO) {
+                if (!prepared) {
+                    proot.prepare()
+                    prepared = true
+                }
+            }
+            if (generation != linuxGeneration) return
+            work()
+            if (generation == linuxGeneration && bootstrap.isInstalled && bootstrap.rootfsReady) onLinuxReady(generation)
+        } finally {
+            if (generation == linuxGeneration) {
+                linuxPreparing = false
+                if (!linux) setService(false)
             }
         }
-        work()
-        if (bootstrap.isInstalled) onLinuxReady() else setService(false)
     }
 
     fun stopLinux() {
         if (linuxStopped || !bootstrap.isInstalled) return
         saveStopped(true)
+        linuxGeneration++
+        linuxPreparing = false
+        linux = false
         val before = linuxJob
         linuxJob =
             scope.launch {
@@ -641,37 +667,41 @@ class Runtime(
             if (onReady != null) runWhenLinuxReady(onReady)
             return
         }
+        val generation = ++linuxGeneration
+        linuxPreparing = true
         saveStopped(false)
         val before = linuxJob
         linuxJob =
             scope.launch {
                 before?.join()
+                if (generation != linuxGeneration) return@launch
                 proot.stopped = false
-                withService { bootstrap.run() }
-                if (!linuxStopped && !proot.stopped) onReady?.invoke()
+                withService(generation) { bootstrap.run() }
+                if (generation == linuxGeneration && linuxRunning) onReady?.invoke()
             }
     }
 
     fun runWhenLinuxReady(action: () -> Unit) {
-        if (linux || (bootstrap.rootfsReady && !linuxStopped && !proot.stopped)) {
-            action()
-            return
+        when {
+            linuxRunning -> action()
+            bootstrap.rootfsReady && linuxStopped -> startLinux(action)
+            bootstrap.rootfsReady -> scope.launch { if (awaitLinuxReady()) action() }
         }
-        if (bootstrap.rootfsReady && linuxStopped) {
-            startLinux(action)
-            return
-        }
-        val activeJob = linuxJob
-        if (bootstrap.rootfsReady && !linuxStopped && activeJob != null) {
-            scope.launch {
-                activeJob.join()
-                if (!linuxStopped && !proot.stopped) action()
-            }
-        }
+    }
+
+    internal suspend fun awaitLinuxReady(): Boolean {
+        if (linuxStopped || !bootstrap.rootfsReady) return false
+        val attempt = linuxGeneration
+        startup?.join()
+        if (linuxStopped || attempt != linuxGeneration) return false
+        snapshotFlow { !linuxPreparing || attempt != linuxGeneration }.first { it }
+        return linuxRunning && attempt == linuxGeneration
     }
 
     fun removeLinux() {
         if (!bootstrap.isInstalled || linuxJob?.isActive == true) return
+        linuxGeneration++
+        linux = false
         linuxJob =
             scope.launch {
                 linux = false
@@ -711,10 +741,9 @@ class Runtime(
 
     private var servicesStarted = false
 
-    private suspend fun onLinuxReady() {
+    private suspend fun onLinuxReady(generation: Long) {
         if (linux) return
         if (!servicesStarted) {
-            servicesStarted = true
             updateOutput()
             val clipboard = AndroidClipboard(context, guestImages, server::clipboardChanged)
             synchronized(server) { server.selection.system = clipboard }
@@ -733,23 +762,30 @@ class Runtime(
                 phoneBridge.start()
                 dns.start()
             }
+            servicesStarted = true
         } else {
             terminalFont.write()
         }
+        if (linuxGeneration != generation) return
         withContext(Dispatchers.IO) { updates.load() }
-        linux = true
-        scope.launch { launcherFont.apply() }
-        scope.launch { refreshApps() }
-        themes.renderGuest()
+        if (linuxGeneration != generation) return
         withContext(Dispatchers.IO) {
             provisioner.sync()
-            audio.start()
-            sessionBus.start()
             proxyBridge.start()
-            gigaChat.onLinuxReady()
             synchronized(server) { server.input.setKeymap(proot.keymap.path) }
             agents.load()
         }
+        if (linuxGeneration != generation) return
+        withContext(Dispatchers.IO) {
+            audio.start()
+            sessionBus.start()
+            gigaChat.onLinuxReady()
+        }
+        if (linuxGeneration != generation) return
+        linux = true
+        linuxPreparing = false
+        scope.launch { launcherFont.apply() }
+        themes.renderGuest()
         widgets.linuxChanged(true)
         computerLink.linuxChanged(true)
         deviceSync.linuxChanged(true)
@@ -821,7 +857,7 @@ class Runtime(
             scope.launch { evaluateScheduledTasks() }
             val allowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
             assistantTasks.evaluatePendingNotifications(allowed) { decision ->
-                context.postNotification("assistant_tasks", context.getString(R.string.assistant_tasks_title), decision.title, decision.summary)
+                notifyTask(decision)
             }
         }
     }
@@ -921,8 +957,10 @@ class Runtime(
         name: String,
         agent: Agent? = null,
     ) {
-        if (!linux && !(bootstrap.rootfsReady && !linuxStopped)) {
-            openSettings(SettingsPage.Linux)
+        if (!linuxRunning) {
+            if (bootstrap.rootfsReady && !linuxStopped) {
+                scope.launch { if (awaitLinuxReady()) terminal(command, name, agent) }
+            } else openSettings(SettingsPage.Linux)
             return
         }
         if (builtInTerminal) {
@@ -1039,11 +1077,17 @@ class Runtime(
         InstantActivity.startInstantly(context, Intent(context, FilesActivity::class.java).putExtra(FilesActivity.EXTRA_PATH, path))
     }
 
+    private fun notifyTask(decision: dev.omalauncher.assistant.NotificationDecision.Deliver) =
+        context.postNotification(
+            "assistant_tasks", context.getString(R.string.assistant_tasks_title), decision.title, decision.summary,
+            dev.omalauncher.assistant.TaskResultActivity.intent(context, decision.taskId, decision.resultRevision),
+        )
+
     suspend fun runAssistantBackgroundTick() {
         val env = currentAssistantEnvironment()
         val notificationsAllowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
         assistantTasks.evaluateBackgroundTick(env, notificationsAllowed) { decision ->
-            context.postNotification("assistant_tasks", context.getString(R.string.assistant_tasks_title), decision.title, decision.summary)
+            notifyTask(decision)
         }
     }
 
@@ -1295,9 +1339,13 @@ class Runtime(
         keepChildren: Boolean,
         onExit: () -> Unit,
     ) {
-        if (!linux && !(bootstrap.rootfsReady && !linuxStopped)) {
-            openSettings(SettingsPage.Linux)
-            onExit()
+        if (!linuxRunning) {
+            if (bootstrap.rootfsReady && !linuxStopped) {
+                scope.launch { if (awaitLinuxReady()) start(command, keepChildren, onExit) else onExit() }
+            } else {
+                openSettings(SettingsPage.Linux)
+                onExit()
+            }
             return
         }
         val name = LogText.command(command)

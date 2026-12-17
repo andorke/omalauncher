@@ -11,6 +11,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DigitalAssistantVisTest {
+    @Test fun onlyAnotherConfirmedHomeAllowsExpansion() {
+        assertTrue(confirmedOtherHome("oma", false, "other", true))
+        assertFalse(confirmedOtherHome("oma", true, "other", true))
+        assertFalse(confirmedOtherHome("oma", false, "oma", true))
+        assertFalse(confirmedOtherHome("oma", false, "android", false))
+        assertFalse(confirmedOtherHome("oma", false, null, false))
+    }
+
+    @Test fun automaticAndRepeatedPresentationsDoNotStartTheRuntime() {
+        val policy = VisSessionLifecyclePolicy
+        assertTrue(policy.startsRuntime(false, false, true, false))
+        assertTrue(policy.startsRuntime(false, false, false, false))
+        assertFalse(policy.startsRuntime(true, false, true, false))
+        assertFalse(policy.startsRuntime(false, true, true, false))
+        assertFalse(policy.startsRuntime(false, false, false, true))
+    }
+
     @org.junit.Test
     fun aLockedScreenNeverAdmitsACommandEvenWhenDetectionContinues() {
         val options = dev.omalauncher.voice.VoiceOptions(area = dev.omalauncher.voice.WakeArea.Locked)

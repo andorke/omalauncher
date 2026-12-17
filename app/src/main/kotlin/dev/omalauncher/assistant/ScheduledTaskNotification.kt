@@ -8,7 +8,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import dev.omalauncher.App
-import dev.omalauncher.MainActivity
 import dev.omalauncher.R
 
 object ScheduledTaskNotifier {
@@ -30,9 +29,7 @@ object ScheduledTaskNotifier {
             PendingIntent.getActivity(
                 context,
                 notifId,
-                Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                },
+                TaskResultActivity.intent(context, task.taskId, task.result?.resultRevision ?: task.revision),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
         val runIntent = actionIntent(context, ACTION_RUN_NOW, task.taskId, notifId + 1)

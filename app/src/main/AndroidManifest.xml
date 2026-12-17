@@ -44,6 +44,10 @@
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
         <intent>
@@ -130,6 +134,13 @@
         <!-- Android's file picker for `omalauncher pick` (PhoneBridge); shows nothing itself. -->
         <activity
             android:name=".PickActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Omalauncher.Dialog" />
+        <activity
+            android:name=".digitalassistant.ui.AssistantPickActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -377,6 +388,13 @@
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:taskAffinity="${applicationId}.voice"
+            android:theme="@style/Theme.Omalauncher.Window" />
+
+        <activity
+            android:name=".assistant.TaskResultActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
             android:theme="@style/Theme.Omalauncher.Window" />
 
         <activity

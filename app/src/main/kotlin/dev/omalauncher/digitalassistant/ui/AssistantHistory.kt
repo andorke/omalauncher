@@ -1,5 +1,12 @@
 package dev.omalauncher.digitalassistant.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.res.stringResource
+import dev.omalauncher.R
+import dev.omalauncher.ui.home.ChatAction
+import dev.omalauncher.ui.home.DeckTurnHeaderPill
+import dev.omalauncher.ui.home.DeckInterimNoteCard
+import dev.omalauncher.ui.home.ToolStepCard
 import dev.omalauncher.ui.home.BubbleParts
 import dev.omalauncher.ui.home.ChatStyle
 import dev.omalauncher.ui.home.startsGroup
@@ -64,26 +71,42 @@ import dev.omalauncher.ui.home.resolveDeckImageFile
 import dev.omalauncher.ui.home.ReplyMarkdown
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.OpenUiBlockKey
+import dev.omalauncher.voice.voiceUnlocked
+import dev.omalauncher.voice.VoiceSession
 
-internal fun DeckFeedProjector.assistantHistory(tab: AgentTab, expanded: Map<String, Boolean> = emptyMap()): List<DeckFeedItem> =
+internal fun DeckFeedProjector.assistantHistory(
+    tab: AgentTab,
+    expanded: Map<String, Boolean> = emptyMap(),
+    tools: AssistantHistory? = null,
+): List<DeckFeedItem> =
     project(
         state = tab.chat.state,
         tabBusy = tab.busy,
         hasPendingApprovalOrInput = tab.approvals.isNotEmpty() || tab.chat.state.inputRequests.isNotEmpty(),
         cwd = tab.activeCwd,
-        durationForMessage = { null },
+        durationForMessage = { tab.chat.messageDurationsMs[it] },
         planForMessage = { tab.chat.messagePlans[it] },
-        chronologyForMessage = { null },
+        chronologyForMessage = { tab.chat.messageChronology[it] },
         isSystemNote = { tab.chat.systemNoteMessageIds[it] == true },
-        expandedToolGroups = emptyMap(),
-        showAllToolGroups = emptyMap(),
-        expandedToolCards = emptyMap(),
+        expandedToolGroups = tools?.groups.orEmpty(),
+        showAllToolGroups = tools?.allSteps.orEmpty(),
+        expandedToolCards = tools?.cards.orEmpty(),
         planExpandedOverrides = expanded,
-        bubblesOnly = true,
-    ).items
+        bubblesOnly = tools == null,
+    ).items.filterNot { item ->
+        when (item) {
+            is DeckFeedItem.ErrorBanner, is DeckFeedItem.InputPrompt, DeckFeedItem.TrailingThinking -> true
+            is DeckFeedItem.AssistantBubble -> item.renderBlocks.isEmpty() && item.docFiles.isEmpty()
+            is DeckFeedItem.TurnHeader -> !item.toggleable
+            else -> false
+        }
+    }
 
-internal class AssistantHistory(val tab: AgentTab?) {
+internal class AssistantHistory(tab: AgentTab?) {
+    val tab = tab
     class Gallery(val session: DeckGallerySession, val cwd: String)
+
+    var menu by mutableStateOf<AssistantMenu?>(null)
 
     var gallery by mutableStateOf<Gallery?>(null)
         private set
@@ -98,9 +121,12 @@ internal class AssistantHistory(val tab: AgentTab?) {
         gallery = null
     }
 
+    val groups = mutableStateMapOf<String, Boolean>()
+    val allSteps = mutableStateMapOf<String, Boolean>()
+    val cards = mutableStateMapOf<String, Boolean>()
     private val projector = DeckFeedProjector()
     private val expanded = mutableStateMapOf<String, Boolean>()
-    val entries by derivedStateOf { if (tab == null) emptyList() else projector.assistantHistory(tab, expanded) }
+    val entries by derivedStateOf { if (tab == null) emptyList() else projector.assistantHistory(tab, expanded, this) }
     fun togglePlan(plan: DeckFeedItem.WorkflowPlan) {
         expanded[plan.messageId] = !plan.expanded
     }
@@ -138,11 +164,11 @@ internal class AssistantHistory(val tab: AgentTab?) {
 internal fun AssistantHistoryList(
     history: AssistantHistory,
     runtime: Runtime,
-    onOpenFullDeck: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     pocket: Boolean = false,
     onSelection: () -> Unit = {},
+    full: Boolean = false,
     footerIsCard: Boolean = false,
     requestId: String? = null,
     footer: (@Composable (RoundedCornerShape) -> Unit)? = null,
@@ -186,7 +212,7 @@ internal fun AssistantHistoryList(
         val spacing = ChatStyle.gap
         val inset = 5.dp
         val question = history.turnStart
-        val compact = question >= 0 && history.replyAnchor != null
+        val compact = !full && question >= 0 && history.replyAnchor != null
         val heights = remember(history, entries.getOrNull(question)?.key) { mutableStateMapOf<String, Int>() }
         val listModifier = modifier.fillMaxWidth()
         val bounds = if (compact) {
@@ -230,7 +256,7 @@ internal fun AssistantHistoryList(
                                 border = AssistantBorder,
                             )
                         } else {
-                            AssistantHistoryEntry(entry, tab, runtime, history::openGallery, onOpenFullDeck, onOpenSettings, onSelection, fillWidth, tail)
+                            AssistantHistoryEntry(entry, tab, runtime, history, history::openGallery, onOpenSettings, onSelection, fillWidth, tail)
                         }
                     }
                 }
@@ -252,24 +278,53 @@ private fun AssistantHistoryEntry(
     entry: DeckFeedItem,
     tab: AgentTab,
     runtime: Runtime,
+    history: AssistantHistory,
     openGallery: (List<DeckImageItem>, Int) -> Unit,
-    onOpenFullDeck: () -> Unit,
     onOpenSettings: () -> Unit,
     onSelection: () -> Unit,
     fillWidth: Boolean,
     continues: Boolean,
 ) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val cwd = tab.activeCwd
     val resolveFile = remember(runtime, cwd) {
         { source: String -> resolveDeckImageFile(runtime, source, cwd) }
     }
     when (entry) {
+        is DeckFeedItem.TurnHeader -> DeckTurnHeaderPill(
+            shape = DeckBubbleShape.shape(false, false, false),
+            mode = entry.mode,
+            expanded = entry.expanded,
+            onToggle = {
+                history.stopFollowing()
+                history.groups[entry.messageId] = !entry.expanded
+            },
+        )
+        is DeckFeedItem.ToolsMore -> ChatAction(
+            stringResource(R.string.deck_tools_more, entry.hiddenCount),
+            { history.allSteps[entry.messageId] = true }, MaterialTheme.colorScheme.onSurfaceVariant, false,
+        )
+        is DeckFeedItem.ToolsLess -> ChatAction(
+            stringResource(R.string.deck_tools_show_less),
+            { history.allSteps[entry.messageId] = false }, MaterialTheme.colorScheme.onSurfaceVariant, false,
+        )
+        is DeckFeedItem.ToolStep -> ToolStepCard(
+            DeckBubbleShape.shape(false, false, false), entry.tool, entry.active, entry.open,
+            { history.cards[entry.cardKey] = !entry.open },
+            { clipboard.setText(androidx.compose.ui.text.AnnotatedString(it)) }, Modifier.fillMaxWidth(),
+        )
+        is DeckFeedItem.InterimNote -> DeckInterimNoteCard(
+            DeckBubbleShape.shape(false, false, false), entry.text, false, Modifier.fillMaxWidth(),
+        )
         is DeckFeedItem.SystemNote -> DeckSystemNoteRow(entry.text)
         is DeckFeedItem.UserTurn -> DeckUserBubble(
             item = entry,
             resolveImageFile = resolveFile,
             onExpandGallery = openGallery,
-            onMessageLongPress = { onOpenFullDeck() },
+            onMessageLongPress = {
+                if (entry.trimmedText.isNotEmpty()) clipboard.setText(androidx.compose.ui.text.AnnotatedString(entry.trimmedText))
+            },
         )
         is DeckFeedItem.AssistantBubble -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val slots = entry.docFiles.size + entry.renderBlocks.count { it !is DeckRenderBlock.OpenUi }
@@ -335,7 +390,10 @@ private fun AssistantHistoryEntry(
                     onCollapse = { tab.chat.collapseOpenUi(key, it) },
                     onExpand = { tab.chat.expandOpenUi(key) },
                     onContinueConversation = { sub ->
-                        if (runtime.agentHub.activeTab === tab && interaction.valid) {
+                        val target = VoiceSession.AssistantTarget(tab)
+                        if (context.voiceUnlocked() && interaction.valid && tab.approvals.isEmpty() &&
+                            target.resolve(runtime.agentHub, runtime.voice.voiceAgents) != null
+                        ) {
                             val sent = runtime.agentHub.sendPrompt(
                                 sub.agentPrompt.ifBlank { sub.displayText },
                                 bin = tab.bin,
@@ -345,7 +403,7 @@ private fun AssistantHistoryEntry(
                         }
                     },
                     onRunPhone = { command, args ->
-                        runtime.agentHub.activeTab === tab && interaction.valid &&
+                        context.voiceUnlocked() && runtime.linuxRunning && runtime.agentHub.activeTab === tab && interaction.valid &&
                             runtime.phoneBridge.runOpenUiCommand(command, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
                     },
                     modifier = Modifier.fillMaxWidth().clipToBounds(),

@@ -276,6 +276,7 @@ class AgentHubTest {
 
     @Test fun proxyChangeWhileWaitingForNetworkStartsOnlyOneNewProcess() = runBlocking {
         var revision = 0L
+        var ready = false
         val gate = CompletableDeferred<ProxyReadiness>()
         val sessions = mutableListOf<FakeSession>()
         val hub =
@@ -283,11 +284,15 @@ class AgentHubTest {
                 initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
                 launcher = { spec, _, emit -> FakeSession(spec.bin).also { it.emit = emit; sessions += it } },
                 proxyRevision = { revision },
-                proxyFastReady = { false },
+                proxyFastReady = { ready },
                 awaitProxyReady = { gate.await() },
                 proxyScope = this,
             )
+        assertNull(hub.ensureStarted())
+        assertTrue(sessions.isEmpty())
+        ready = true
         val tab = hub.ensureStarted()!!
+        ready = false
         assertTrue(hub.sendPrompt("question"))
         revision += 2
         gate.complete(ProxyReadiness.Ready)
@@ -833,6 +838,7 @@ class AgentHubTest {
                 awaitProxyReady = { gate.await() },
                 proxyScope = this,
             )
+        assertNull(hub.ensureStarted("agy"))
         assertTrue(hub.sendPrompt("check outfit", bin = "agy"))
         val tab = hub.tab("agy")!!
         assertTrue(tab.busy)

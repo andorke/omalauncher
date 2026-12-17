@@ -286,7 +286,8 @@ class DeckAttachmentStore(
     }
 
     suspend fun importCameraFile(tempFile: File): Boolean {
-        if (!tempFile.isFile || tempFile.length() <= 0L) {
+        if (!tempFile.isFile || tempFile.length() !in 1L..MAX_ATTACHMENT_BYTES) {
+            lastError = if (tempFile.length() > MAX_ATTACHMENT_BYTES) AttachmentErrorKind.TooLarge else AttachmentErrorKind.Failed
             tempFile.delete()
             return false
         }

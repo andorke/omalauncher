@@ -1,5 +1,8 @@
 package dev.omalauncher.digitalassistant.physics
 
+import androidx.compose.ui.geometry.Size
+import dev.omalauncher.digitalassistant.state.DockEdge
+import dev.omalauncher.digitalassistant.ui.deckRevealBounds
 import dev.omalauncher.digitalassistant.state.PresentationMode
 import dev.omalauncher.digitalassistant.ui.GooseEmotion
 import dev.omalauncher.digitalassistant.ui.GooseEmotionResolver
@@ -16,6 +19,26 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 class DigitalAssistantPhysicsTest {
+    @Test fun revealFromEveryEdgeReachesTheExactViewportWithoutReversing() {
+        for (size in listOf(Size(310f, 600f), Size(840f, 360f))) {
+            for (edge in listOf(DockEdge.Left, DockEdge.Right, DockEdge.Bottom)) {
+                fun bounds(t: Float) = deckRevealBounds(size, t, edge, size.height / 2, 200f, 160f, 190f, 1f)
+                var previous = bounds(0f)
+                for (i in 1..100) {
+                    val current = bounds(i / 100f)
+                    assertTrue(current.top <= previous.top && current.bottom >= previous.bottom - .01f)
+                    if (edge == DockEdge.Left) assertTrue(current.right >= previous.right)
+                    if (edge == DockEdge.Right) assertTrue(current.left <= previous.left)
+                    assertTrue(abs(current.top - previous.top) <= size.height / 100 + .01f)
+                    previous = current
+                }
+                assertEquals(0f, previous.left, .001f)
+                assertEquals(0f, previous.top, .001f)
+                assertEquals(size, previous.size)
+            }
+        }
+    }
+
     @Test
     fun neckEmergesFromTheEdgeAcrossAllCorners() {
         val corners = ScreenCornerRadii(25f, 48f, 40f, 36f)

@@ -62,6 +62,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -2096,6 +2097,27 @@ private fun FloatingDeckOverlay(
 }
 
 @Composable
+internal fun MascotNameBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    BasicText(
+        text = label.uppercase(),
+        modifier = modifier
+            .widthIn(max = 152.dp)
+            .clip(CircleShape)
+            .background(Color(0xFF0B0C10))
+            .border(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.62f), CircleShape)
+            .padding(horizontal = if (compact) 5.dp else 10.dp, vertical = 2.dp),
+        style = Display.copy(color = Color(0xFFF7F8FC), fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+        autoSize = if (compact) TextAutoSize.StepBased(minFontSize = 7.sp, maxFontSize = 9.5.sp) else null,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
 private fun CenterGooseCluster(
     tab: AgentTab,
     deckFill: Color,
@@ -2137,7 +2159,6 @@ private fun CenterGooseCluster(
         label = "goosePerchTop",
     )
     val banner = resolveMascotBanner(tab, poked, pokeCombo, activeEgg)
-    val mascotLabel = LauncherStyle.mascotName
     val bubbles = remember(eggSeq, activeEgg) { mutableStateListOf(0, 1, 2, 3, 4) }
     val activity = MascotActivityClassifier.classify(tab.gooseState, tab.lastAct)
     val nameHidden = snapActive || projection.stageActive.value
@@ -2228,8 +2249,9 @@ private fun CenterGooseCluster(
                 }
             }
 
-            Row(
-                Modifier
+            MascotNameBadge(
+                label = LauncherStyle.mascotName,
+                modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .offset(y = 6.dp)
                     .graphicsLayer {
@@ -2237,26 +2259,8 @@ private fun CenterGooseCluster(
                         scaleX = nameScale.value
                         scaleY = nameScale.value
                         translationY = nameLiftY.value.toPx()
-                    }
-                    .widthIn(max = 152.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF0B0C10))
-                    .border(1.2.dp, scheme.primary.copy(alpha = 0.62f), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    mascotLabel.uppercase(),
-                    style =
-                        Display.copy(
-                            color = Color(0xFFF7F8FC),
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+                    },
+            )
         }
 
         AnimatedContent(
@@ -2380,10 +2384,10 @@ internal fun WakeMenuRow() {
 }
 
 @Composable
-private fun AgentPickerPopover(
+internal fun AgentPickerPopover(
     runtime: Runtime,
     onManage: () -> Unit,
-    onApps: () -> Unit,
+    onApps: (() -> Unit)?,
     hub: AgentHub,
     active: AgentTab,
     styleStore: StyleStore,
@@ -2391,10 +2395,11 @@ private fun AgentPickerPopover(
     approvalMode: ApprovalMode,
     onSetApprovalMode: (ApprovalMode) -> Unit,
     onSetEffort: (String?) -> Unit,
-    onSet3d: (Boolean) -> Unit,
+    onSet3d: ((Boolean) -> Unit)?,
     onSelect: (String) -> Unit,
     onNewSession: () -> Unit,
     onOpenTerminal: () -> Unit,
+    assistantActions: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val surfaces = LocalNothingSurfaceColors.current
@@ -2409,7 +2414,9 @@ private fun AgentPickerPopover(
             Modifier.verticalScroll(rememberScrollState()).padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            val installed = runtime.voice.voiceAgents
             for (t in hub.tabs) {
+                if (assistantActions != null && installed.none { it.bin == t.bin }) continue
                 val selected = t.bin == active.bin
                 val live = t.phase != VoiceSession.Phase.Off
                 val badge = AgentUsageTracker.formatCompactBadge(t.usageState)
@@ -2462,8 +2469,18 @@ private fun AgentPickerPopover(
                     style = Mono.copy(color = scheme.primary, fontSize = 13.sp))
                 Box(Modifier.graphicsLayer { rotationZ = -90f }) { ChevronDownGlyph(scheme.primary, flipped = false) }
             }
-            dev.omalauncher.digitalassistant.ui.ScreenAccessActions(runtime)
-            WakeMenuRow()
+            if (assistantActions != null) assistantActions() else {
+                dev.omalauncher.digitalassistant.ui.ScreenAccessActions(runtime)
+                WakeMenuRow()
+            }
+            if (assistantActions != null && installed.isEmpty()) {
+                if (runtime.linuxRunning) {
+                    dev.omalauncher.digitalassistant.ui.DeckPill(
+                        stringResource(R.string.digital_assistant_terminal), Modifier.fillMaxWidth(), onOpenTerminal,
+                    )
+                }
+                return@Column
+            }
             DeckModelPicker(hub, active)
             Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
             Row(
@@ -2490,13 +2507,13 @@ private fun AgentPickerPopover(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 BasicText(
-                    stringResource(R.string.deck_open_terminal),
+                    stringResource(if (assistantActions == null) R.string.deck_open_terminal else R.string.digital_assistant_terminal),
                     style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 12.5.sp),
                 )
                 TerminalGlyph(scheme.onSurfaceVariant)
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
-            Row(
+            if (onApps != null) Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onApps)
                     .heightIn(min = 48.dp).padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2515,7 +2532,7 @@ private fun AgentPickerPopover(
                 onPick = onSetApprovalMode,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
             )
-            Row(
+            if (onSet3d != null) Row(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -2558,7 +2575,7 @@ private fun AgentPickerPopover(
                     }
                 }
             }
-            AccentSwatchRow(
+            if (onSet3d != null) AccentSwatchRow(
                 styleStore = styleStore,
                 compact = true,
                 showLabel = true,
@@ -2735,7 +2752,7 @@ private fun ApprovalModePickerRow(
 }
 
 @Composable
-private fun SessionInspectPopover(
+internal fun SessionInspectPopover(
     active: AgentTab,
     tabs: List<AgentTab>,
     approvalMode: ApprovalMode,
@@ -3975,7 +3992,7 @@ internal fun DeckSystemNoteRow(
 }
 
 @Composable
-private fun DeckInterimNoteCard(
+internal fun DeckInterimNoteCard(
     shape: RoundedCornerShape,
     text: String,
     arrived: Boolean,
@@ -3990,7 +4007,7 @@ private fun DeckInterimNoteCard(
 }
 
 @Composable
-private fun JumpToBottomButton(
+internal fun JumpToBottomButton(
     hasActivity: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -4770,7 +4787,7 @@ internal fun DeckTurnHeaderPill(
 }
 
 @Composable
-private fun ToolStepCard(
+internal fun ToolStepCard(
     cardShape: RoundedCornerShape,
     tool: ToolPart,
     active: Boolean,

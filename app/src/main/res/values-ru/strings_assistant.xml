@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">открыть</string>
     <string name="digital_assistant_quick_weather">погода</string>
     <string name="digital_assistant_quick_remind">напомни позже</string>
+    <string name="digital_assistant_service_retry">Фоновая служба Linux недоступна · повторить</string>
+    <string name="digital_assistant_terminal">Новый сеанс терминала</string>
 </resources>

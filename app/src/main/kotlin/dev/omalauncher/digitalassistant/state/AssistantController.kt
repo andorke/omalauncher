@@ -117,6 +117,32 @@ class AssistantController(
         }
     }
 
+    internal fun expandDeck(otherHome: Boolean, keyboardConnected: Boolean = false) {
+        if (!otherHome) return
+        _state.update { cur ->
+            if (!cur.visible || cur.dismissRequested || cur.sideMinimized || cur.screenCoilsOpen ||
+                cur.deck != DeckStage.Compact || !cur.canExpandWhileTyping(keyboardConnected) ||
+                cur.isSideDocked && !cur.showsSidePocket
+            ) cur else cur.copy(deck = DeckStage.Opening)
+        }
+    }
+
+    internal fun collapseDeck() {
+        _state.update { cur ->
+            if (cur.deck == DeckStage.Compact) cur else cur.copy(deck = DeckStage.Closing)
+        }
+    }
+
+    internal fun finishDeckTransition(from: DeckStage, otherHome: Boolean) {
+        _state.update { cur ->
+            if (cur.deck != from) cur else when (from) {
+                DeckStage.Opening -> cur.copy(deck = if (otherHome) DeckStage.Full else DeckStage.Closing)
+                DeckStage.Closing -> cur.copy(deck = DeckStage.Compact)
+                else -> cur
+            }
+        }
+    }
+
     fun onOutsideTouch() = leaveSurface(systemNavigation = false)
 
     fun onSystemNavigation() = leaveSurface(systemNavigation = true)
@@ -126,8 +152,8 @@ class AssistantController(
             when {
                 !cur.visible || cur.dismissRequested -> cur
                 cur.isSideDocked && (!systemNavigation || cur.prefs.alwaysOn) ->
-                    cur.copy(sideMinimized = true, inputRequested = false, screenCoilsOpen = false)
-                else -> cur.copy(dismissRequested = true, inputRequested = false)
+                    cur.copy(sideMinimized = true, inputRequested = false, screenCoilsOpen = false, deck = DeckStage.Compact)
+                else -> cur.copy(dismissRequested = true, inputRequested = false, deck = DeckStage.Compact)
             }
         }
     }
@@ -148,6 +174,7 @@ class AssistantController(
         _state.update { cur ->
             cur.copy(
                 visible = false,
+                deck = DeckStage.Compact,
                 screenCoilsOpen = false,
                 sideMinimized = false,
                 dismissRequested = false,
@@ -199,7 +226,7 @@ class AssistantController(
         _state.update { cur ->
             if (cur.imeOpenInHostApp == imeVisible) return@update cur
             if (imeVisible) {
-                val shouldHopToSide = cur.dock == DockEdge.Bottom && !cur.dismissRequested &&
+                val shouldHopToSide = cur.deck == DeckStage.Compact && cur.dock == DockEdge.Bottom && !cur.dismissRequested &&
                     !cur.inputRequested && cur.mode == PresentationMode.Idle
                 if (shouldHopToSide) {
                     cur.copy(
@@ -241,7 +268,7 @@ class AssistantController(
         _state.update { cur ->
             cur.copy(
                 voiceAmplitude = if (mode == PresentationMode.Listening && cur.mode == mode) cur.voiceAmplitude else 0f,
-                mode = if (cur.screenCoilsOpen && mode == PresentationMode.Idle) PresentationMode.Dialog else mode,
+                mode = if ((cur.screenCoilsOpen || cur.deck != DeckStage.Compact) && mode == PresentationMode.Idle) PresentationMode.Dialog else mode,
                 screenCoilsOpen = cur.screenCoilsOpen && mode != PresentationMode.Listening && mode != PresentationMode.Approval,
                 agentThinking = cur.agentThinking && (mode == PresentationMode.Working || mode == PresentationMode.Listening),
                 inputRequested = if (mode == PresentationMode.Idle || mode == PresentationMode.Stealth) false else cur.inputRequested,
@@ -334,7 +361,7 @@ class AssistantController(
                 cur.mode != PresentationMode.Listening -> cur.mode
                 cur.content.approval != null -> PresentationMode.Approval
                 cur.agentThinking || cur.content.activeToolStep?.running == true || cur.content.planRunning -> PresentationMode.Working
-                cur.inputRequested -> PresentationMode.Dialog
+                cur.inputRequested || cur.deck != DeckStage.Compact -> PresentationMode.Dialog
                 else -> PresentationMode.Idle
             }
             cur.copy(mode = mode, voiceAmplitude = 0f, voiceSequence = cur.voiceSequence + 1,

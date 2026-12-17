@@ -93,12 +93,12 @@ class ChatCardsDeviceTest {
                                 )
                                 if (edge != DockEdge.Bottom) {
                                     SidePocketContent(
-                                        {}, 186.dp, history, runtime, {}, {}, state, {}, {}, {}, {},
+                                        0f, {}, {}, {}, {}, 186.dp, history, runtime, {}, state, {}, {}, {}, {},
                                         {}, {}, {}, { stops++ }, { _, _ -> },
                                         modifier = Modifier.widthIn(max = if (edge == DockEdge.Left) 160.dp else 186.dp),
                                     )
                                 } else BottomBlackSpaceContent(
-                                    history, {}, runtime, {}, { _, _ -> }, state, { 0f }, {}, {}, {},
+                                    0f, history, {}, runtime, { _, _ -> }, state, { 0f }, {}, {}, {},
                                     {}, {}, {}, {}, { stops++ }, { _, _ -> }, {}, {}, {}, {}, {},
                                     modifier = if (compact) Modifier.widthIn(max = 320.dp) else Modifier,
                                 )
@@ -223,12 +223,12 @@ class ChatCardsDeviceTest {
                                     val state = AssistantOverlayState(visible = true, dock = dock, mode = PresentationMode.Approval, content = content)
                                     if (dock == DockEdge.Bottom) {
                                         BottomBlackSpaceContent(
-                                            history, {}, runtime, {}, { _, _ -> }, state, { 0f }, {}, {}, {},
+                                            0f, history, {}, runtime, { _, _ -> }, state, { 0f }, {}, {}, {},
                                             {}, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
                                         )
                                     } else {
                                         SidePocketContent(
-                                            {}, 238.dp, history, runtime, {}, {}, state, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> },
+                                            0f, {}, {}, {}, {}, 238.dp, history, runtime, {}, state, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> },
                                             Modifier.widthIn(max = 238.dp),
                                         )
                                     }
@@ -490,7 +490,7 @@ class ChatCardsDeviceTest {
                                     AgentTabFeed(runtime, {}, tab, hub, controller, {}, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
                                 } else {
                                     val side = dock != DockEdge.Bottom
-                                    AssistantHistoryList(history, runtime, {}, {},
+                                    AssistantHistoryList(history, runtime, {},
                                         Modifier.widthIn(max = if (side) 238.dp else 360.dp), pocket = side)
                                 }
                             }

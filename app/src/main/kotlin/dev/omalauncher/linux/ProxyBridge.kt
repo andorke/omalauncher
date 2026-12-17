@@ -292,7 +292,11 @@ class ProxyBridge(
             enabled = config.enabled
             if (!enabled) return
             runCatching { installWrappers(proot.home, config) }
-                .onFailure { Log.w(TAG, "cannot install proxy wrappers", it) }
+                .onFailure {
+                    configError = it.message ?: "cannot install proxy wrappers"
+                    Log.w(TAG, "cannot install proxy wrappers", it)
+                    return
+                }
             running = true
             val session = generation
             val previous = supervisor
@@ -320,12 +324,12 @@ class ProxyBridge(
 
     fun restart() = start()
 
-    fun isReadyOrNotRequired(bin: String): Boolean = readiness.isReadyOrNotRequired(bin)
+    fun isReadyOrNotRequired(bin: String): Boolean = configError == null && readiness.isReadyOrNotRequired(bin)
 
     suspend fun awaitReadyForBin(
         bin: String,
         timeoutMs: Long = DEFAULT_READY_TIMEOUT_MS,
-    ): ProxyReadiness = readiness.awaitReadyForBin(bin, timeoutMs)
+    ): ProxyReadiness = configError?.let { ProxyReadiness.Unavailable(it) } ?: readiness.awaitReadyForBin(bin, timeoutMs)
 
     fun status(): Value =
         Obj(

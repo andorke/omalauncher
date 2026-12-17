@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">mở</string>
     <string name="digital_assistant_quick_weather">thời tiết</string>
     <string name="digital_assistant_quick_remind">nhắc tôi sau</string>
+    <string name="digital_assistant_service_retry">Dịch vụ nền Linux không khả dụng · thử lại</string>
+    <string name="digital_assistant_terminal">Phiên dòng lệnh mới</string>
 </resources>

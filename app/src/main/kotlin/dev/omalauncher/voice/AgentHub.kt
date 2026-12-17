@@ -349,7 +349,13 @@ class AgentTab(
     internal var draft by mutableStateOf("")
     internal var attachmentStore by mutableStateOf<DeckAttachmentStore?>(null)
 
+    internal var assistantPick: String? = null
+    internal var assistantStore by mutableStateOf<DeckAttachmentStore?>(null)
+
     internal fun discardAttachments() {
+        assistantPick = null
+        assistantStore?.discard()
+        assistantStore = null
         attachmentStore?.discard()
         attachmentStore = null
     }
@@ -577,6 +583,7 @@ class AgentHub(
         val target = tabs.firstOrNull { it.bin == bin } ?: return
         if (activeBin != target.bin) {
             transfer = null
+            activeTab?.assistantPick = null
             activeTab?.chat?.apply {
                 clearConfirmations()
                 handoff = null
@@ -599,7 +606,7 @@ class AgentHub(
         force: Boolean = false,
     ) {
         val t = tab(bin) ?: return
-        if (t.refreshingQuota || !canLaunch()) return
+        if (t.refreshingQuota || !canLaunch() || !proxyFastReady(bin)) return
         val now = System.currentTimeMillis()
         val hasQuota = t.usageState is UsageQuotaState.QuotaWindow
         val minInterval = if (hasQuota) QUOTA_REFRESH_MIN_MS else QUOTA_RETRY_MIN_MS
@@ -617,14 +624,15 @@ class AgentHub(
         }
     }
 
-    fun ensureStarted(bin: String = activeBin): AgentTab? = startAgent(bin, forPrompt = false)
+    fun ensureStarted(bin: String = activeBin): AgentTab? =
+        if (proxyFastReady(bin)) startAgent(bin, forPrompt = false) else null
 
     private fun startAgent(bin: String, forPrompt: Boolean): AgentTab? {
         val t = tab(bin) ?: return null
+        if (!canLaunch()) return null
         val revision = proxyRevision()
         val previous = t.handle
         if (previous != null && (!forPrompt || t.proxyRevision == revision)) return t
-        if (!canLaunch()) return null
         if (previous != null) {
             t.generation++
             t.handle = null
@@ -1191,6 +1199,7 @@ class AgentHub(
     }
 
     fun refreshBranch(tab: AgentTab) {
+        if (!canLaunch()) return
         val cwd = tab.activeCwd
         files.execute {
             val branch = runCatching { branchReader(cwd) }.getOrNull()

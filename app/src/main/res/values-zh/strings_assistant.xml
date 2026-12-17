@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">打开</string>
     <string name="digital_assistant_quick_weather">天气</string>
     <string name="digital_assistant_quick_remind">稍后提醒</string>
+    <string name="digital_assistant_service_retry">Linux 后台服务不可用 · 重试</string>
+    <string name="digital_assistant_terminal">新建终端会话</string>
 </resources>

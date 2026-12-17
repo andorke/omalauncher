@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">開く</string>
     <string name="digital_assistant_quick_weather">天気</string>
     <string name="digital_assistant_quick_remind">あとで通知</string>
+    <string name="digital_assistant_service_retry">Linux バックグラウンドサービスを利用できません · 再試行</string>
+    <string name="digital_assistant_terminal">新しいターミナルセッション</string>
 </resources>

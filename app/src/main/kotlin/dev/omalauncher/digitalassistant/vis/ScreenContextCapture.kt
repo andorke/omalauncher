@@ -104,6 +104,9 @@ object VisSessionLifecyclePolicy {
     const val SELF_CLOSE_GUARD_MS = 350L
     const val EXTRA_RECAPTURE_CONTEXT = "dev.omalauncher.extra.RECAPTURE_CONTEXT"
 
+    fun startsRuntime(launcherScreens: Boolean, recapture: Boolean, fresh: Boolean, preserve: Boolean) =
+        !launcherScreens && !recapture && (fresh || !preserve)
+
     fun shouldHandleInvisible(focused: Boolean, hasActiveScreens: Boolean): Boolean =
         focused || !hasActiveScreens
 

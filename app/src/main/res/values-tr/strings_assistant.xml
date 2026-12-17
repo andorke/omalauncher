@@ -40,4 +40,6 @@
     <string name="digital_assistant_open_chat">aç</string>
     <string name="digital_assistant_quick_weather">hava durumu</string>
     <string name="digital_assistant_quick_remind">sonra hatırlat</string>
+    <string name="digital_assistant_service_retry">Linux arka plan hizmeti kullanılamıyor · yeniden dene</string>
+    <string name="digital_assistant_terminal">Yeni terminal oturumu</string>
 </resources>

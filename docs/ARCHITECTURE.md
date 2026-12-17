@@ -312,6 +312,17 @@ guest environment carry no state across an update. A guest command's leftover
 children die when it exits (`--kill-on-exit`), except an app's, whose command
 may only start it (`Proot.process`, `Runtime.launchApp`).
 
+Пётр, настройки и рабочий стол используют один `App.runtime`. Первый действительный
+вызов ассистента после разблокировки вызывает `Runtime.start()`. Регистрация
+службы, служебный показ виртуальных экранов и повторный захват контекста сами
+Linux не запускают. `rootfsReady` означает наличие файлов. Вызов агента ждёт
+`awaitLinuxReady()` до завершения подготовки proot, провижининга, мостов,
+настройки маршрута и загрузки агентов. Остановка, отмена и удаление меняют
+поколение запуска. `AgentHub` дополнительно проверяет доступность туннеля
+выбранного агента. Состояние `LinuxService` учитывается отдельно от готовности
+гостя. Успешный `startForeground` подтверждает работу службы, отказ допускает
+повтор из видимой панели.
+
 Settings › Linux can stop an installed Linux (`Runtime.stopLinux`): every
 guest process is killed, the foreground service goes, and `Proot.process`
 refuses to start another until it's started again. The `linux_stopped`
@@ -499,8 +510,15 @@ they cover, in `owl/src/test` or `app/src/test`.
   `SYSTEM_ALERT_WINDOW` (`play-permissions.txt` unchanged). `VisTouchRegion`
   passes through touches outside Petr's silhouette (`TOUCHABLE_INSETS_REGION` +
   `FLAG_NOT_TOUCH_MODAL`), `VisKeyboardConnection` holds input focus until IME
-  dismissal completes, and `onCloseSystemDialogs()` collapses only text input
-  in Always-On mode so the assistant survives Home, Recents, and app switching.
+  dismissal completes.
+  Когда в текущем профиле подтверждён другой HOME, `GooseAssistantStage`
+  раскрывает нижнюю панель или карман до границ окна. Переход
+  `Compact → Opening → Full → Closing → Compact` сохраняет исходный край,
+  `AssistantHistory` и черновик вкладки. На время перехода и полного режима
+  касания остаются в VIS. При системной навигации нижняя панель закрывается,
+  закреплённый боковой Пётр сворачивается. Для собственного или неизвестного HOME
+  остаётся компактное поведение. Переход не запускает Activity. Явные действия
+  выбора вложений и открытия настроек используют отдельные системные окна.
   After an APK update, Android can keep the selected assistant but lose its
   service binding. On `MY_PACKAGE_REPLACED`, `AssistantUpdateReceiver` waits
   two seconds for `onReady`. If our service is still selected and unbound,
