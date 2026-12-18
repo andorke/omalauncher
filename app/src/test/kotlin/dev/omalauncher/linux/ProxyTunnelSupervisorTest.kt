@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -47,6 +48,102 @@ class ProxyTunnelSupervisorTest {
             withTimeout(1_000L) { up.await() }
             assertTrue(proxyMonotonicMs() - startedAt < 2_000L)
         } finally { job.cancelAndJoin() }
+    }
+
+    @Test
+    fun coldStartLeavesTimeForTheJumpRouteAndClosesEachStalledSshProcess() = runBlocking {
+        val routes = listOf("v6", "v4", "jump").map { ProxyRoute(it, "/cfg", it) }
+        val handles = mutableListOf<Handle>()
+        val (status, active) = withTimeout(3_000L) {
+            ProxyTunnelRunner.selectRoute(
+                spec.copy(routes = routes),
+                startRoute = {
+                    assertTrue(handles.none { it.isAlive })
+                    Handle().also(handles::add)
+                },
+                probeRoute = { route, _ ->
+                    if (route.name != "jump") kotlinx.coroutines.awaitCancellation()
+                    true
+                },
+                coldStartBudgetMs = 900L,
+            )
+        }
+        assertEquals("jump", status.activeRoute)
+        assertEquals(3, handles.size)
+        assertTrue(active === handles.last())
+        active?.close()
+        Unit
+    }
+
+    @Test
+    fun aLiveDaemonOnlyRestartsAfterAConfirmedListenerFailure() = runBlocking {
+        val handles = mutableListOf<Handle>()
+        val states = mutableListOf<String>()
+        val recovered = CompletableDeferred<Unit>()
+        var attempts = 0
+        val supervisor = ProxyDaemonSupervisor(
+            spec = ProxyDaemonSpec("daemon", listOf(8890, 8896)),
+            startDaemon = {
+                assertTrue(handles.none { it.isAlive })
+                Handle().also(handles::add)
+            },
+            probePorts = { ++attempts !in listOf(2, 4, 5) },
+            publish = {
+                states += it.state
+                if (it.state == "up" && it.restarts == 1) recovered.complete(Unit)
+            },
+            healthCheckMs = 10L,
+            pollMs = 1L,
+            backoffMs = longArrayOf(1L),
+        )
+        val network = MutableStateFlow(ProxyNetworkState("wifi", true))
+        val job = launch { supervisor.run(network) }
+        try {
+            withTimeout(2_000L) { recovered.await() }
+            assertTrue(attempts >= 6)
+            assertEquals(2, handles.size)
+            assertEquals(listOf("starting", "up", "restarting", "starting", "up"), states)
+        } finally { job.cancelAndJoin() }
+        assertTrue(handles.none { it.isAlive })
+    }
+
+    @Test
+    fun daemonSurvivesBriefLossAndReopensOnAStableNewNetwork() = runBlocking {
+        val wifi = ProxyNetworkState("wifi", true, 1L)
+        val network = MutableStateFlow(wifi)
+        val handles = mutableListOf<Handle>()
+        val states = Channel<TunnelStatus>(Channel.UNLIMITED)
+        val supervisor = ProxyDaemonSupervisor(
+            spec = ProxyDaemonSpec("daemon", listOf(8890)),
+            startDaemon = {
+                assertTrue(handles.none { it.isAlive })
+                Handle().also(handles::add)
+            },
+            probePorts = { true },
+            publish = { if (it.state == "up" || it.state == "waiting-network") states.trySend(it) },
+            debounceMs = 50L,
+        )
+        val job = launch { supervisor.run(network) }
+        try {
+            withTimeout(3_000L) {
+                assertEquals(0, states.receive().restarts)
+                network.value = ProxyNetworkState()
+                yield()
+                network.value = wifi.copy(key = "wifi-new-dns")
+                delay(120L)
+                assertEquals(1, handles.size)
+                assertTrue(handles.first().isAlive)
+                network.value = ProxyNetworkState("mobile", true, 2L)
+                assertEquals(1, states.receive().restarts)
+                assertEquals(2, handles.size)
+                network.value = ProxyNetworkState()
+                assertEquals("waiting-network", states.receive().state)
+                assertTrue(handles.none { it.isAlive })
+                network.value = wifi
+                assertEquals(2, states.receive().restarts)
+            }
+        } finally { job.cancelAndJoin() }
+        assertTrue(handles.none { it.isAlive })
     }
 
     @Test

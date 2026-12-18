@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -314,7 +315,8 @@ class ProxyBridgeTest {
                 backoffMs = longArrayOf(20L),
             )
 
-        val job = launch { supervisor.run() }
+        val network = MutableStateFlow(ProxyNetworkState("wifi", true))
+        val job = launch { supervisor.run(network) }
         try {
             assertEquals(ProxyReadiness.Ready, gate.awaitReadyForBin("agy", 2_000L))
             assertTrue(gate.isReadyOrNotRequired("claude"))

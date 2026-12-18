@@ -302,16 +302,16 @@ class SidePocketDeviceTest {
                         inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                     }
                     tap(R.string.deck_collapse)
-                } else if (edge == DockEdge.Bottom) {
-                    assertTrue(button(R.string.deck_expand) == null)
                 } else {
-                    tap(R.string.digital_assistant_open_chat)
+                    automation.waitForIdle(320, 4000)
+                    assertTrue("Unexpected expand on $edge", button(R.string.deck_expand) == null)
+                    assertTrue("Unexpected dock switch on $edge", button(R.string.digital_assistant_open_chat) == null)
                 }
                 awaitStage(DeckStage.Compact)
                 inst.runOnMainSync {
                     if (external) assertTrue("$edge retained keyboard after close", !controller.state.value.inputRequested)
                     controller.requestTextInput(false)
-                    assertTrue(controller.state.value.dock == if (external) edge else DockEdge.Bottom)
+                    assertTrue(controller.state.value.dock == edge)
                     assertTrue(tab.assistantDraft == "draft")
                     assertTrue(tab.draft == "home")
                 }

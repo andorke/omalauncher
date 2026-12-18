@@ -32,6 +32,22 @@ class NothingLookTokensTest {
         assertTrue(monet.headerPillFill.alpha == 1f)
     }
 
+    @Test fun assistantHasAnOpaqueBlackCanvasAndKeepsTheDeckAccents() {
+        val scheme = buildPaletteColorScheme(ThemePalette(emptyMap()), Color(0xFF9AC5FF), Color(0xFFB7D8FF), isLight = false)
+        for (surface in NothingSurface.entries) {
+            val deck = buildNothingSurfaceColors(scheme, surface, isLight = false)
+            val assistant = buildAssistantSurfaceColors(scheme, surface)
+            assertFalse(assistant.isLight)
+            assertEquals(Color.Black, assistant.backdrop)
+            assertEquals(Color.Black, assistant.deckFill)
+            assertEquals(Color.Black, assistant.dotBg)
+            assertEquals(deck.cardFill, assistant.cardFill)
+            assertEquals(deck.userBubbleFill, assistant.userBubbleFill)
+            assertEquals(deck.signal, assistant.signal)
+            assertFalse(deck.deckFill == Color.Black)
+        }
+    }
+
     @Test fun oledAndGlassSurfacesDifferDistinctlyInDarkAndLight() {
         val darkScheme = buildPaletteColorScheme(ThemePalette(emptyMap()), primary = Color(0xFF9AC5FF), tertiary = Color(0xFFB7D8FF), isLight = false, isNothing = true)
         val oledDark = buildNothingSurfaceColors(darkScheme, NothingSurface.Oled, isLight = false)

@@ -2,6 +2,7 @@ package dev.omalauncher.linux
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -11,6 +12,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -20,7 +24,18 @@ import java.net.Socket
 import java.net.URI
 import kotlin.coroutines.resume
 
-internal data class ProxyNetworkState(val key: String = "", val usable: Boolean = false)
+internal data class ProxyNetworkState(val key: String = "", val usable: Boolean = false, val networkId: Long = 0L)
+
+private suspend fun TunnelProcessHandle.monitor(intervalMs: Long, check: suspend () -> Boolean) = coroutineScope {
+    val exit = async { awaitExit() }
+    try {
+        while (withTimeoutOrNull(intervalMs) { exit.await(); true } != true) {
+            if (!isAlive || !check()) break
+        }
+    } finally {
+        exit.cancel()
+    }
+}
 
 internal class ProxyTunnelSupervisor(
     private val spec: ProxyTunnelSpec,
@@ -80,16 +95,8 @@ internal class ProxyTunnelSupervisor(
                     backoff = 0
                     report("up")
                     val active = checkNotNull(handle)
-                    coroutineScope {
-                        val exit = async { active.awaitExit() }
-                        try {
-                            while (withTimeoutOrNull(healthCheckMs) { exit.await(); true } != true) {
-                                if (!healthy(active)) break
-                                report("up")
-                            }
-                        } finally {
-                            exit.cancel()
-                        }
+                    active.monitor(healthCheckMs) {
+                        healthy(active).also { if (it) report("up") }
                     }
                     val error = active.diagnostic ?: "upstream or tunnel disconnected"
                     closeHandle()
@@ -158,6 +165,8 @@ internal class ProxyDaemonSupervisor(
     private val probePorts: suspend (Long) -> Boolean,
     private val publish: (TunnelStatus) -> Unit,
     private val wake: Channel<Unit>? = null,
+    private val debounceMs: Long = 1_500L,
+    private val healthCheckMs: Long = 60_000L,
     private val startTimeoutMs: Long = 10_000L,
     private val pollMs: Long = 150L,
     private val backoffMs: LongArray = longArrayOf(2_000L, 5_000L, 15_000L, 30_000L),
@@ -165,7 +174,25 @@ internal class ProxyDaemonSupervisor(
     private var handle: TunnelProcessHandle? = null
     private var restarts = 0
 
-    suspend fun run() {
+    @OptIn(FlowPreview::class)
+    suspend fun run(network: StateFlow<ProxyNetworkState>) {
+        var started = false
+        network.map { if (it.usable) it.networkId else null }
+            .distinctUntilChanged()
+            .debounce { if (started) debounceMs else 0L }
+            .distinctUntilChanged()
+            .collectLatest { networkId ->
+                if (networkId == null) {
+                    report("waiting-network")
+                } else {
+                    if (started) restarts++
+                    started = true
+                    supervise()
+                }
+            }
+    }
+
+    private suspend fun supervise() {
         var backoff = 0
         try {
             while (currentCoroutineContext().isActive) {
@@ -199,11 +226,15 @@ internal class ProxyDaemonSupervisor(
                 }
                 backoff = 0
                 report("up")
-                candidate.awaitExit()
-                val error = candidate.diagnostic ?: "daemon exited"
-                closeHandle()
+                candidate.monitor(healthCheckMs) {
+                    if (probePorts(proxyMonotonicMs() + 2_000L)) return@monitor true
+                    delay(pollMs)
+                    candidate.isAlive && probePorts(proxyMonotonicMs() + 2_000L)
+                }
+                val error = candidate.diagnostic ?: if (candidate.isAlive) "daemon ports not listening" else "daemon exited"
                 restarts++
                 report("restarting", error)
+                closeHandle()
                 awaitDelayOrWake(backoffMs.first())
             }
         } finally {

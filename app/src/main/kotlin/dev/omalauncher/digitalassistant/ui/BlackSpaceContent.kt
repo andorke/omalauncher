@@ -172,7 +172,7 @@ class DictationFieldTapGate {
 
 @Composable
 internal fun AssistantTheme(content: @Composable () -> Unit) {
-    OmalauncherExpressiveTheme {
+    OmalauncherExpressiveTheme(assistant = true) {
         CompositionLocalProvider(
             LocalLayoutDirection provides if (LocalResources.current.getBoolean(R.bool.rtl)) LayoutDirection.Rtl else LayoutDirection.Ltr,
             LocalOpenUiReducedMotion provides LocalReduceMotion.current,
@@ -450,15 +450,10 @@ internal fun GooseButton(
 }
 
 @Composable
-internal fun SideExpandButton(modifier: Modifier, expanded: Boolean? = null, onExpand: () -> Unit) {
-    val label = when (expanded) {
-        true -> R.string.deck_collapse
-        false -> R.string.deck_expand
-        null -> R.string.digital_assistant_open_chat
-    }
-    GooseButton(stringResource(label),
-        onExpand, modifier = modifier.size(48.dp)) {
-        ArrowGlyph(if (expanded == true) 1f else 0f)
+internal fun SideExpandButton(modifier: Modifier, expanded: Boolean, onExpand: () -> Unit) {
+    val label = if (expanded) R.string.deck_collapse else R.string.deck_expand
+    GooseButton(stringResource(label), onExpand, modifier = modifier.size(48.dp)) {
+        ArrowGlyph(if (expanded) 1f else 0f)
     }
 }
 

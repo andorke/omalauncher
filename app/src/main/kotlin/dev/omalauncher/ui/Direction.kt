@@ -13,7 +13,7 @@ import dev.omalauncher.system.AppLanguage
 @Composable
 fun LauncherDirection(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides if (AppLanguage.rightToLeft) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        OmalauncherExpressiveTheme(content)
+        OmalauncherExpressiveTheme(content = content)
     }
 }
 

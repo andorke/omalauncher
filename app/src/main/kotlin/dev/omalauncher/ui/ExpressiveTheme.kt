@@ -212,15 +212,22 @@ private fun animateNothingSurfaceColors(
     )
 }
 
+internal fun buildAssistantSurfaceColors(scheme: ColorScheme, surface: NothingSurface): NothingSurfaceColors =
+    buildNothingSurfaceColors(scheme, surface, isLight = false).copy(
+        backdrop = Color.Black,
+        deckFill = Color.Black,
+        dotBg = Color.Black,
+    )
+
 @Composable
-fun OmalauncherExpressiveTheme(content: @Composable () -> Unit) {
-    if (LocalOmalauncherThemeApplied.current) {
+fun OmalauncherExpressiveTheme(assistant: Boolean = false, content: @Composable () -> Unit) {
+    if (LocalOmalauncherThemeApplied.current && !assistant) {
         content()
         return
     }
     val context = LocalContext.current
     val isNothing = LauncherStyle.isNothing
-    val isLight = Palette.effectiveIsLight
+    val isLight = !assistant && Palette.effectiveIsLight
     val epoch = Palette.systemPaletteEpoch
     val surfaceMode = LauncherStyle.nothingSurface
     val accentSource = LauncherStyle.style[Style.ACCENT_SOURCE]
@@ -232,7 +239,7 @@ fun OmalauncherExpressiveTheme(content: @Composable () -> Unit) {
     val reduceMotion = LocalReduceMotion.current
 
     val colorScheme =
-        remember(useDynamic, isNothing, isLight, epoch, surfaceMode, palette, signal, signalHi) {
+        remember(useDynamic, isNothing, isLight, epoch, surfaceMode, palette, signal, signalHi, assistant) {
             if (useDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val base = if (isLight) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
                 if (isLight) {
@@ -241,13 +248,14 @@ fun OmalauncherExpressiveTheme(content: @Composable () -> Unit) {
                     base.copy(background = Color.Black, surface = base.surfaceContainerLowest)
                 }
             } else {
-                buildPaletteColorScheme(palette, signal, signalHi, isLight, isNothing)
+                buildPaletteColorScheme(palette, signal, signalHi, isLight, isNothing || assistant)
             }
         }
 
     val targetSurfaceColors =
-        remember(colorScheme, surfaceMode, isLight) {
-            buildNothingSurfaceColors(colorScheme, surfaceMode, isLight)
+        remember(colorScheme, surfaceMode, isLight, assistant) {
+            if (assistant) buildAssistantSurfaceColors(colorScheme, surfaceMode)
+            else buildNothingSurfaceColors(colorScheme, surfaceMode, isLight)
         }
     val surfaceColors = animateNothingSurfaceColors(targetSurfaceColors, reduceMotion)
 

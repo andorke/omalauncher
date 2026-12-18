@@ -717,7 +717,7 @@ internal fun GooseAssistantStage(
             animationSpec = tween(if (reduceMotion) 0 else 150),
             label = "waveExpand",
         )
-        val hasSideAction = !voicePanel && (readingAloud || otherHome || pocketSize.height > 136f * d)
+        val hasSideAction = !voicePanel && (readingAloud || deckAvailable)
         val pocketMinDp = when {
             !state.showsSidePocket -> 92f
             voicePanel -> 158f
@@ -2030,19 +2030,7 @@ internal fun GooseAssistantStage(
                             )
                             .width(48.dp)
                             .graphicsLayer { alpha = sidePocketReveal }
-                        SpeechActionSlot(readingAloud, stopReading, actionSlot) {
-                            if (!otherHome && pocketSize.height > 136f * d) {
-                                SideExpandButton(
-                                    modifier = Modifier,
-                                    onExpand = {
-                                        if (!readingAloud && !view.context.hasOtherHome()) {
-                                            controller.onDockChanged(DockEdge.Bottom)
-                                            if (state.mode == PresentationMode.Idle) controller.setMode(PresentationMode.Dialog)
-                                        }
-                                    },
-                                )
-                            }
-                        }
+                        SpeechActionSlot(readingAloud, stopReading, actionSlot)
                     }
                 }
 

@@ -101,9 +101,11 @@ object ProxyTunnelRunner {
         startRoute: suspend (ProxyRoute) -> TunnelProcessHandle?,
         probeRoute: suspend (ProxyRoute, TunnelProcessHandle) -> Boolean,
         restarts: Int = 0,
+        coldStartBudgetMs: Long = ProxyBridge.DEFAULT_READY_TIMEOUT_MS - 1_000L,
     ): Pair<TunnelStatus, TunnelProcessHandle?> {
+        val deadline = if (restarts == 0 && spec.routes.size > 1) proxyMonotonicMs() + coldStartBudgetMs else null
         var lastError: String? = null
-        for (route in spec.routes) {
+        for ((index, route) in spec.routes.withIndex()) {
             var probeError: String? = null
             val handle =
                 try {
@@ -120,7 +122,15 @@ object ProxyTunnelRunner {
             }
             val ok =
                 try {
-                    probeRoute(route, handle)
+                    if (deadline == null) {
+                        probeRoute(route, handle)
+                    } else {
+                        val budget = (deadline - proxyMonotonicMs()) / (spec.routes.size - index)
+                        withTimeoutOrNull(budget) { probeRoute(route, handle) } ?: run {
+                            probeError = "connection timed out"
+                            false
+                        }
+                    }
                 } catch (e: CancellationException) {
                     withContext(NonCancellable) { handle.close() }
                     throw e
@@ -354,24 +364,6 @@ class ProxyBridge(
         session: Long,
         wakeChannels: Map<String, Channel<Unit>>,
     ): Unit {
-        val daemon = config.daemon
-        if (daemon != null) {
-            ProxyDaemonSupervisor(
-                spec = daemon,
-                startDaemon = { startProcess("proxy-$PROXY_DAEMON_NAME", daemon.command) },
-                probePorts = { deadline -> probeLocalPorts(daemon.ports, deadline) },
-                publish = { status ->
-                    synchronized(lock) {
-                        if (running && generation == session) {
-                            statuses[status.name] = status
-                            readiness.publish(status)
-                        }
-                    }
-                },
-                wake = wakeChannels[PROXY_DAEMON_NAME],
-            ).run()
-            return
-        }
         coroutineScope {
             val network = MutableStateFlow(ProxyNetworkState())
             val callback =
@@ -407,6 +399,7 @@ class ProxyBridge(
                             ProxyNetworkState(
                                 key,
                                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && !blocked,
+                                connection.networkHandle,
                             )
                     }
 
@@ -458,6 +451,24 @@ class ProxyBridge(
                     network.value = ProxyNetworkState("unobserved", true)
                 }.isSuccess
             try {
+                val daemon = config.daemon
+                if (daemon != null) {
+                    ProxyDaemonSupervisor(
+                        spec = daemon,
+                        startDaemon = { startProcess("proxy-$PROXY_DAEMON_NAME", daemon.command) },
+                        probePorts = { deadline -> probeLocalPorts(daemon.ports, deadline) },
+                        publish = { status ->
+                            synchronized(lock) {
+                                if (running && generation == session) {
+                                    statuses[status.name] = status
+                                    readiness.publish(status)
+                                }
+                            }
+                        },
+                        wake = wakeChannels[PROXY_DAEMON_NAME],
+                    ).run(network)
+                    return@coroutineScope
+                }
                 for (spec in config.tunnels) {
                     launch {
                         ProxyTunnelSupervisor(

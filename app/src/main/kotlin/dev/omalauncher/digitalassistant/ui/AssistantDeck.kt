@@ -16,14 +16,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -49,10 +47,8 @@ import dev.omalauncher.digitalassistant.vis.VisKeyboardPolicy
 import dev.omalauncher.digitalassistant.vis.hasOtherHome
 import dev.omalauncher.digitalassistant.vis.otherHomeActive
 import dev.omalauncher.ui.EdgeGap
-import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.LocalReduceMotion
-import dev.omalauncher.ui.Palette
 import dev.omalauncher.ui.home.AgentDeckMode
 import dev.omalauncher.ui.home.AgentDeckView
 import dev.omalauncher.ui.home.DeckWindowActions
@@ -207,7 +203,6 @@ internal fun AssistantDeckScreen(
         LocalPromptMotion provides motion,
     ) {
         val colors = LocalNothingSurfaceColors.current
-        val background = if (LauncherStyle.isNothing) colors.backdrop else Palette.background
         Box(Modifier.fillMaxSize().graphicsLayer {
             val p = progress.value.coerceIn(0f, 1f)
             if (p < 1f) {
@@ -222,9 +217,7 @@ internal fun AssistantDeckScreen(
                 clip = false
                 alpha = 1f
             }
-        }.drawBehind {
-            drawRect(lerp(colors.deckFill, background.copy(alpha = 1f), progress.value.coerceIn(0f, 1f)))
-        }) {
+        }.background(colors.backdrop)) {
             val covered = !full || settings.isNotEmpty()
             val keyboardInsets = if (heldIme.value > 0f) {
                 ime.union(WindowInsets.imeAnimationTarget).union(WindowInsets(bottom = heldIme.value.toInt()))
