@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantVoicePolicyTest {
+    @Test fun longReadoutFitsAndroidAndKeepsWholeWordsAndUnicode() {
+        assertEquals(listOf("Read ", "this"), speechParts("Read this", 6))
+        assertEquals(listOf("ab", "🪿c"), speechParts("ab🪿c", 3))
+        val message = "Первый ответ. Второй ответ. ".repeat(600)
+        val parts = speechParts(message, 4000)
+        assertTrue(parts.all { it.length in 1..4000 })
+        assertEquals(message, parts.joinToString(""))
+    }
+
     @Test fun persistentWakeDefaultsToAllScreensAndHonorsExplicitStop() {
         val area = VoiceOptions().area
         assertEquals(WakeArea.Locked, area)

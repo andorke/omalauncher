@@ -8,6 +8,9 @@ import dev.omalauncher.ui.home.ChatAction
 import dev.omalauncher.ui.home.DeckTurnHeaderPill
 import dev.omalauncher.ui.home.DeckInterimNoteCard
 import dev.omalauncher.ui.home.ToolStepCard
+import dev.ai.elements.core.model.Message
+import dev.omalauncher.ui.home.TelegramMessageMenu
+import dev.omalauncher.ui.home.bubbleLongPress
 import dev.omalauncher.ui.home.BubbleParts
 import dev.omalauncher.ui.home.ChatStyle
 import dev.omalauncher.ui.home.startsGroup
@@ -176,6 +179,21 @@ internal fun AssistantHistoryList(
     footer: (@Composable (RoundedCornerShape) -> Unit)? = null,
 ) {
     val tab = history.tab
+    var selected by remember(history, tab?.chat?.epoch) { mutableStateOf<Message?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    if (tab != null) selected?.let { message ->
+        TelegramMessageMenu(
+            runtime = runtime,
+            tab = tab,
+            message = message,
+            assistant = true,
+            onDismiss = { selected = null },
+            onCopy = { text ->
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                selected = null
+            },
+        )
+    }
     val entries = history.entries
     val seen = remember(history) { entries.mapTo(hashSetOf()) { it.key } }
     val continues = footer != null && footerIsCard
@@ -256,7 +274,9 @@ internal fun AssistantHistoryList(
                                 arrived = arrived && entry.messageId == tab.chat.state.messages.lastOrNull()?.id,
                             )
                         } else {
-                            AssistantHistoryEntry(entry, tab, runtime, history, history::openGallery, onOpenSettings, onSelection, fillWidth, tail)
+                            AssistantHistoryEntry(entry, tab, runtime, history, history::openGallery, onOpenSettings, onSelection, fillWidth, tail) {
+                                selected = it
+                            }
                         }
                     }
                 }
@@ -284,6 +304,7 @@ private fun AssistantHistoryEntry(
     onSelection: () -> Unit,
     fillWidth: Boolean,
     continues: Boolean,
+    onMessageLongPress: (Message) -> Unit,
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -322,9 +343,7 @@ private fun AssistantHistoryEntry(
             item = entry,
             resolveImageFile = resolveFile,
             onExpandGallery = openGallery,
-            onMessageLongPress = {
-                if (entry.trimmedText.isNotEmpty()) clipboard.setText(androidx.compose.ui.text.AnnotatedString(entry.trimmedText))
-            },
+            onMessageLongPress = onMessageLongPress,
         )
         is DeckFeedItem.AssistantBubble -> Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             val slots = entry.docFiles.size + entry.renderBlocks.count { it !is DeckRenderBlock.OpenUi }
@@ -335,7 +354,10 @@ private fun AssistantHistoryEntry(
             val lastMarkdown = entry.renderBlocks.indexOfLast { it is DeckRenderBlock.Markdown }
             for ((index, block) in entry.renderBlocks.withIndex()) {
                 when (block) {
-                    is DeckRenderBlock.Markdown -> AssistantBubbleSurface(fillWidth, parts.nextShape()) {
+                    is DeckRenderBlock.Markdown -> AssistantBubbleSurface(
+                        fillWidth, parts.nextShape(),
+                        Modifier.bubbleLongPress(entry.message.id) { onMessageLongPress(entry.message) },
+                    ) {
                         key(entry.key, index) {
                             val cursor = remember(tab.chat, entry.key, index) {
                                 tab.chat.replyCursor(entry.message.id, entry.key, index)

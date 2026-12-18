@@ -36,7 +36,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.ai.elements.ui.voice.rememberSpeechOutputState
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
 import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
@@ -53,7 +52,6 @@ import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.AgentDeckMode
 import dev.omalauncher.ui.home.AgentDeckView
 import dev.omalauncher.ui.home.DeckWindowActions
-import dev.omalauncher.ui.home.LocalDeckSpeech
 import dev.omalauncher.ui.home.LocalPromptMotion
 import dev.omalauncher.ui.home.PromptAttachSheet
 import dev.omalauncher.ui.home.PromptBar
@@ -95,8 +93,7 @@ internal fun deckRevealBounds(
     )
 }
 
-internal fun hasDeckArrowRoom(side: Boolean, speaking: Boolean, heightDp: Float): Boolean =
-    !side || heightDp >= if (speaking) 216f else 128f
+internal fun hasDeckArrowRoom(side: Boolean, heightDp: Float): Boolean = !side || heightDp >= 128f
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -116,7 +113,6 @@ internal fun AssistantDeckScreen(
     val settings = remember { mutableStateListOf<SettingsPage>() }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val speech = rememberSpeechOutputState()
     val motion = remember { PromptMotion() }
     val active = runtime.agentHub.activeTab
     val history = remember(active, active?.chat?.epoch) { stage.history(active) }
@@ -158,12 +154,10 @@ internal fun AssistantDeckScreen(
     fun open(page: SettingsPage) {
         if (!allowed || settings.isNotEmpty() || !bridge.acceptsContext) return
         releaseInput()
-        speech.stop()
         settings.add(page)
     }
     fun close() {
         releaseInput()
-        speech.stop()
         controller.collapseDeck()
     }
     BackHandler {
@@ -184,7 +178,6 @@ internal fun AssistantDeckScreen(
         else progress.animateTo(goal, spring(dampingRatio = 1f, stiffness = if (opening) 360f else 620f))
         controller.finishDeckTransition(phase, opening && context.hasOtherHome())
     }
-    LaunchedEffect(runtime.speaker.speaking) { if (runtime.speaker.speaking) speech.stop() }
     val actions = remember(history, bridge) {
         val epoch = active?.chat?.epoch
         DeckWindowActions(
@@ -202,7 +195,6 @@ internal fun AssistantDeckScreen(
     }
     CompositionLocalProvider(
         LocalReduceMotion provides reduced,
-        LocalDeckSpeech provides speech,
         LocalPromptMotion provides motion,
     ) {
         val colors = LocalNothingSurfaceColors.current
@@ -395,9 +387,9 @@ private fun AssistantPromptBar(
         focus = requester,
         onFocus = { if (ready && state.inputRequested != it) controller.requestTextInput(it) },
         shown = shown,
-        onEdit = ::update,
+        onEdit = { update(it) },
         onClear = { update(TextFieldValue()) },
-        onSubmit = ::submit,
+        onSubmit = { submit() },
         onStop = { if (current()) bridge.stopActiveTurn() },
         hint = when {
             listening -> stringResource(R.string.prompt_listening)
@@ -419,7 +411,7 @@ private fun AssistantPromptBar(
         attachStore = store,
         canAttach = tab != null && runtime.bootstrap.rootfsReady,
         inputEnabled = canFocus,
-        canEditQueue = ::current,
+        canEditQueue = { current() },
         attachSheetOpen = attach,
         onAttach = { if (current() && runtime.bootstrap.rootfsReady) attach = true else setup() },
     )

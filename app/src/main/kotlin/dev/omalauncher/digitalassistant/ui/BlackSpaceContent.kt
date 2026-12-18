@@ -2,6 +2,7 @@ package dev.omalauncher.digitalassistant.ui
 
 import dev.omalauncher.ui.home.sendPalette
 import dev.omalauncher.ui.home.RecordingStopColors
+import dev.omalauncher.ui.SpeechActionSlot
 import dev.omalauncher.ui.OmalauncherExpressiveTheme
 import dev.omalauncher.ui.home.MascotNameBadge
 import dev.omalauncher.ui.home.ChatStyle
@@ -581,9 +582,10 @@ private fun CompactEmptyStage(onQuickSend: (String) -> Unit) {
 internal fun AssistantBubbleSurface(
     fillWidth: Boolean = true,
     shape: RoundedCornerShape = DeckBubbleShape.shape(isUser = false, connectTop = false, connectBottom = false),
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    ChatCard(shape, if (fillWidth) Modifier.fillMaxWidth() else Modifier, content = content)
+    ChatCard(shape, if (fillWidth) modifier.fillMaxWidth() else modifier, content = content)
 }
 
 @Composable
@@ -980,6 +982,7 @@ private fun CompactPromptComposerRow(
                 }
             },
         )
+        SpeechActionSlot(runtime)
         Box(
             modifier = Modifier
                 .size(48.dp)

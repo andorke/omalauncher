@@ -1,5 +1,7 @@
 package dev.omalauncher.ui
 
+import dev.omalauncher.Runtime
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.LinearEasing
@@ -44,17 +46,18 @@ import dev.omalauncher.R
 import kotlin.math.PI
 import kotlin.math.sin
 
+internal fun Runtime.stopReadout() {
+    if (speaker.readout?.reply == true) voice.stopReading() else speaker.stop()
+}
+
 @Composable
-internal fun SpeechActionSlot(
-    reading: Boolean,
-    onStop: () -> Unit,
-    modifier: Modifier = Modifier,
-    idle: @Composable () -> Unit = { Spacer(Modifier.size(48.dp)) },
-) {
+internal fun SpeechActionSlot(runtime: Runtime) {
+    val reading = runtime.speaker.speaking
+    val current = runtime.speaker.readout
     val reduced = LocalReduceMotion.current
     AnimatedContent(
         targetState = reading,
-        modifier = modifier.height(48.dp),
+        modifier = Modifier.height(48.dp),
         contentAlignment = Alignment.Center,
         transitionSpec = {
             val enter = if (reduced) 0 else 170
@@ -66,7 +69,7 @@ internal fun SpeechActionSlot(
         label = "speechAction",
     ) { playing ->
         if (!playing) {
-            idle()
+            Spacer(Modifier.size(0.dp))
             return@AnimatedContent
         }
         val interaction = remember { MutableInteractionSource() }
@@ -82,7 +85,9 @@ internal fun SpeechActionSlot(
                 .size(48.dp)
                 .then(if (reading) Modifier
                     .semantics { contentDescription = label }
-                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onStop)
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                        if (current != null && current === runtime.speaker.readout) runtime.stopReadout()
+                    }
                 else Modifier),
             contentAlignment = Alignment.Center,
         ) {

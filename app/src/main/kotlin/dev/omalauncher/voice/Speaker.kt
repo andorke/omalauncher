@@ -311,7 +311,12 @@ class Speaker(
 
     private fun say(text: String) {
         apply(readingLocale)
-        queued++
+        val parts = speechParts(text, TextToSpeech.getMaxSpeechInputLength())
+        queued += parts.size
+        parts.forEach(::enqueue)
+    }
+
+    private fun enqueue(text: String) {
         // Refused (the engine went away): no progress callback comes for it, so it's done now.
         if (tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "s${next++}") != TextToSpeech.SUCCESS) {
             problem = CANT_READ
@@ -323,5 +328,22 @@ class Speaker(
         const val TAG = "speaker"
         const val NO_ENGINE = "no text-to-speech on this phone: replies aren't read aloud"
         const val CANT_READ = "text-to-speech couldn't read the reply; is a voice for its language installed?"
+    }
+}
+
+internal fun speechParts(text: String, limit: Int): List<String> {
+    require(limit >= 2)
+    if (text.length <= limit) return listOf(text)
+    return buildList {
+        var start = 0
+        while (text.length - start > limit) {
+            var end = start + limit
+            if (text[end].isLowSurrogate() && text[end - 1].isHighSurrogate()) end--
+            val space = (end - 1 downTo start + limit / 2).firstOrNull { text[it].isWhitespace() }
+            if (space != null) end = space + 1
+            add(text.substring(start, end))
+            start = end
+        }
+        add(text.substring(start))
     }
 }

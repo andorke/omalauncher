@@ -10,6 +10,10 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
@@ -34,6 +38,10 @@ import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.system.devicecontrol.OverlayPhase
 import dev.omalauncher.ui.OmalauncherExpressiveTheme
+import dev.omalauncher.ui.home.LauncherState
+import dev.omalauncher.ui.home.MessageReadKey
+import dev.omalauncher.ui.home.PromptBar
+import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.Engines
 import dev.omalauncher.voice.OutputEngine
@@ -419,6 +427,112 @@ class SidePocketDeviceTest {
                     assertTrue(tab.draft == "home")
                 }
                 awaitStage(DeckStage.Compact, expectFocus = false)
+            }
+        }
+    }
+
+    private fun press(label: String, hold: Boolean = false) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        var bounds = Rect()
+        awaitNode(label) {
+            if (!it.isVisibleToUser || it.text?.toString() != label && it.contentDescription?.toString() != label) return@awaitNode false
+            val next = Rect().also(it::getBoundsInScreen)
+            val stable = bounds == next && !next.isEmpty
+            bounds = next
+            stable
+        }
+        val xy = "${bounds.centerX()} ${bounds.centerY()}"
+        val command = if (hold) "input swipe $xy $xy 700" else "input tap $xy"
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
+    }
+
+    @Test fun homeSendUsesTheActiveDraftAfterTheDeckAppears() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        lateinit var runtime: dev.omalauncher.Runtime
+        inst.runOnMainSync { runtime = (context.applicationContext as App).runtime }
+        org.junit.Assume.assumeFalse(runtime.bootstrap.rootfsReady)
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val state = LauncherState()
+        val tab = checkNotNull(runtime.agentHub.activeTab)
+        val original = tab.draft
+        val actions = mutableListOf<SettingsPage>()
+        try {
+            inst.runOnMainSync {
+                state.onSettings = { page, _ -> actions.add(page) }
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                            PromptBar(runtime, state)
+                        }
+                    }
+                }
+            }
+            awaitNode("empty home search") { it.isEditable }
+            inst.runOnMainSync {
+                tab.draft = "current deck draft"
+                state.agentDeckActive = true
+            }
+            awaitNode("current draft") { it.isEditable && it.text?.toString() == tab.draft }
+            inst.runOnMainSync { runtime.speaker.speak("Reading a longer message while the composer has an unsent draft.") }
+            press(context.getString(R.string.deck_action_stop_speak))
+            inst.uiAutomation.waitForIdle(400, 4000)
+            press(context.getString(R.string.voice_send))
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                assertTrue(!runtime.speaker.speaking)
+                assertTrue(actions == listOf(SettingsPage.Linux))
+                assertTrue(tab.draft == "current deck draft" && state.query.isEmpty())
+            }
+        } finally {
+            inst.runOnMainSync {
+                runtime.speaker.stop()
+                tab.draft = original
+                activity.finish()
+            }
+        }
+    }
+
+    @Test fun readMessageFromPocketAndStopWithoutChangingDrafts() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val automation = inst.uiAutomation
+        val speak = context.getString(R.string.deck_action_speak)
+        val stop = context.getString(R.string.deck_action_stop_speak)
+        val tab = AgentTab("agy", "agy", "ACP", "/root")
+        val question = "Read this message all the way to the end please."
+        val answer = "This is a longer answer to test the playback controls in the composer."
+        tab.chat.onUserPrompt(question)
+        tab.chat.onText(answer)
+        tab.chat.onDone(null, false)
+        tab.draft = "home"
+        tab.assistantDraft = "draft"
+        withAssistantStage(tab) { controller, speaker ->
+            try {
+                inst.runOnMainSync {
+                    controller.onDockChanged(DockEdge.Right, .5f)
+                    controller.setMode(PresentationMode.Dialog)
+                    controller.openSidePocket()
+                }
+                automation.waitForIdle(400, 4000)
+                for (message in tab.chat.state.messages) {
+                    press(message.text, hold = true)
+                    press(speak)
+                    val owner = MessageReadKey(tab.bin, tab.chat.epoch, message.id)
+                    awaitNode("reading " + message.role) {
+                        it.contentDescription?.toString() == stop && speaker.speaking && speaker.deckId == owner
+                    }
+                }
+                press(stop)
+                awaitNode("draft after stop") { it.isEditable && !speaker.speaking }
+                inst.runOnMainSync {
+                    assertTrue(speaker.readout == null)
+                    assertTrue(tab.draft == "home" && tab.assistantDraft == "draft")
+                }
+            } finally {
+                inst.runOnMainSync { speaker.stop() }
             }
         }
     }

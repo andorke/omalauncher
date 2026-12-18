@@ -653,7 +653,7 @@ internal fun PromptBar(
         focus = focus,
         onFocus = { focused = it },
         shown = shown,
-        onEdit = ::changeEditor,
+        onEdit = { changeEditor(it) },
         onClear = {
             if (turn.saving) speech.cancel()
             if (!speech.listening) {
@@ -661,10 +661,10 @@ internal fun PromptBar(
                 updatePrompt("")
             }
         },
-        onSubmit = ::submitInput,
+        onSubmit = { submitInput() },
         onStop = { runtime.agentHub.activeTab?.let { runtime.agentHub.cancel(it.bin) } },
         enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask),
-        drawerKey = ::drawerKey,
+        drawerKey = { drawerKey(it) },
         hint = hint,
         enabled = editName == null || editSpec != null,
         speech = speech,
@@ -723,7 +723,7 @@ internal fun PromptBar(
                     attachStore.lastError = AttachmentErrorKind.Failed
                 }
             },
-            onCaptureScreen = ::captureCurrentScreen,
+            onCaptureScreen = { captureCurrentScreen() },
             onPasteClipboard = { pasteFromClipboard(context, runtime, attachStore, attachScope) },
             onSendNow = {
                 attachSheetOpen = false
@@ -813,7 +813,6 @@ internal fun PromptBar(
     }
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
-    val deckSpeech = LocalDeckSpeech.current
     Column(
         modifier
             .fillMaxWidth()
@@ -840,11 +839,6 @@ internal fun PromptBar(
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 style = Mono.copy(color = if (launcher == null) MaterialTheme.colorScheme.error else Palette.red, fontSize = TextSize.Small),
             )
-        }
-        val reading = deckSpeech?.speakingId != null || runtime.speaker.speaking
-        val stopReading: () -> Unit = {
-            deckSpeech?.stop()
-            if (runtime.speaker.readout?.reply == true) runtime.voice.stopReading() else runtime.speaker.stop()
         }
         val nothing = LauncherStyle.isNothing
         val activeAccent = if (nothing) LocalNothingSurfaceColors.current.signal else Palette.accent
@@ -906,7 +900,7 @@ internal fun PromptBar(
                     onAttach()
                 } else if (panelShown) focus.requestFocus() else launcher?.open() ?: onAttach()
             }
-            if (deckDirect) SpeechActionSlot(reading, stopReading) { Spacer(Modifier.width(0.dp)) }
+            SpeechActionSlot(runtime)
         }
         @Composable
         fun ClearAction() {

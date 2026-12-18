@@ -31,6 +31,16 @@ import java.util.Locale
 import kotlin.random.Random
 
 class AgentDeckRoutingTest {
+    @Test fun messageReadoutSkipsUiSourceAndDistinguishesChatOwners() {
+        val card = "```openui\nroot = Card()\n```"
+        assertEquals("", messageReadText(card))
+        assertEquals("Привет", messageReadText("Привет\n\n$card"))
+        val selected = MessageReadKey("agy", 1, "1")
+        assertNotEquals(selected, selected.copy(bin = "other"))
+        assertNotEquals(selected, selected.copy(epoch = 2))
+        assertNotEquals(selected, selected.copy(id = "2"))
+    }
+
     @Test fun assistantDeckDispatchesOnlyToTheCurrentAuthorizedTabAndPreservesBothDrafts() {
         val hub = AgentHub(
             initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root"), AgentTabSpec("claude", "claude", "STREAM", "/root")),

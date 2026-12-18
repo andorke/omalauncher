@@ -50,7 +50,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -85,8 +84,6 @@ import dev.omalauncher.Runtime
 import dev.omalauncher.overlay.overlayWorkspaceTransform
 import dev.omalauncher.theme.DotFieldCanvas
 import dev.omalauncher.theme.DotFieldController
-import dev.ai.elements.ui.voice.SpeechOutputState
-import dev.ai.elements.ui.voice.rememberSpeechOutputState
 import dev.omalauncher.theme.LocalDotField
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
@@ -125,7 +122,6 @@ import dev.omalauncher.ui.store.ShareWidgetScreen
 import dev.omalauncher.ui.store.SharedWidgetScreen
 import dev.omalauncher.ui.wallpaperCrop
 
-internal val LocalDeckSpeech = staticCompositionLocalOf<SpeechOutputState?> { null }
 
 @Composable
 fun LauncherRoot(
@@ -148,12 +144,8 @@ fun LauncherRoot(
             .keysRoot(),
     ) {
         if (ready) {
-            val speech = if (LauncherStyle.agentDeck) rememberSpeechOutputState() else null
-            androidx.compose.runtime.LaunchedEffect(runtime.speaker.speaking) {
-                if (runtime.speaker.speaking) speech?.stop()
-            }
             val motion = remember { PromptMotion() }
-            CompositionLocalProvider(LocalDeckSpeech provides speech, LocalPromptMotion provides motion) {
+            CompositionLocalProvider(LocalPromptMotion provides motion) {
                 DesktopScreen(runtime, state)
                 PromptFlightOverlay(motion)
             }

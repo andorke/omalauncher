@@ -154,7 +154,7 @@ import dev.ai.elements.core.model.TextPart
 import dev.ai.elements.core.model.ToolPart
 import dev.ai.elements.core.model.ToolState
 import dev.ai.elements.ui.markdown.MarkdownContent
-import dev.ai.elements.ui.voice.rememberSpeechOutputState
+import dev.omalauncher.ui.stopReadout
 import dev.ai.elements.ui.voice.speakableText
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
@@ -592,7 +592,7 @@ internal fun AgentDeckView(
             }
         } else {
             var popover by remember { mutableStateOf<DeckPopover>(DeckPopover.None) }
-            var contextMessage by remember { mutableStateOf<Message?>(null) }
+            var contextMessage by remember(active, active.chat.epoch) { mutableStateOf<Message?>(null) }
             var lightboxGallery by remember { mutableStateOf<DeckGallerySession?>(null) }
             androidx.activity.compose.BackHandler(
                 windowActions != null && (lightboxGallery != null || contextMessage != null || popover != DeckPopover.None),
@@ -625,7 +625,6 @@ internal fun AgentDeckView(
             val requested3d = LauncherStyle.mascot3d
             val is3d = rendered3d && !snapActive
             val uiScope = rememberCoroutineScope()
-            val speech = LocalDeckSpeech.current ?: rememberSpeechOutputState()
             val clipboard = LocalClipboardManager.current
             val haptics = LocalHapticFeedback.current
             val view = LocalView.current
@@ -849,7 +848,7 @@ internal fun AgentDeckView(
                     }
                 }
             val handleMessageLongPress =
-                remember(haptics) {
+                remember(haptics, active, active.chat.epoch) {
                     { msg: Message ->
                         popover = DeckPopover.None
                         smartspaceOpen = false
@@ -1377,36 +1376,17 @@ internal fun AgentDeckView(
 
                 contextMessage?.let { selectedMsg ->
                     val text = selectedMsg.text.trim()
-                    val spokenSource = remember(text) { stripOpenUiBlocks(text) }
-                    val openUiSource = remember(text) { extractOpenUiSources(text).joinToString("\n\n").takeIf { it.isNotBlank() } }
-                    val voices = dev.omalauncher.voice.AssistantVoice.options(androidx.compose.ui.platform.LocalContext.current)
-                    val homeVoice = if (windowActions == null) voices.home else voices.assistant
-                    val overrideVoice = windowActions != null || EdgeNative.available || homeVoice.output != dev.omalauncher.voice.OutputEngine.Auto || homeVoice.language.isNotEmpty()
-                    val readingHere = runtime.speaker.speaking && runtime.speaker.deckId == selectedMsg.id
-                    val isSpeaking = readingHere || speech.isSpeaking(selectedMsg.id)
                     TelegramMessageMenu(
+                        runtime = runtime,
+                        tab = active,
                         message = selectedMsg,
-                        isSpeaking = isSpeaking,
-                        canSpeak = spokenSource.isNotBlank() && (overrideVoice || speech.isAvailable),
-                        openUiSource = openUiSource,
+                        assistant = windowActions != null,
                         onDismiss = { contextMessage = null },
                         onCopy = { copyText ->
                             if (copyText.isNotEmpty()) {
                                 clipboard.setText(AnnotatedString(copyText))
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 copiedToast = true
-                            }
-                            contextMessage = null
-                        },
-                        onToggleSpeak = {
-                            if (isSpeaking) {
-                                if (readingHere) runtime.speaker.stop() else speech.stop()
-                            } else if (spokenSource.isNotBlank()) {
-                                if (runtime.speaker.speaking) runtime.voice.stopReading()
-                                if (overrideVoice) {
-                                    speech.stop()
-                                    runtime.speaker.speakWith(speakableText(spokenSource), homeVoice, selectedMsg.id)
-                                } else speech.speak(speakableText(spokenSource), selectedMsg.id)
                             }
                             contextMessage = null
                         },
@@ -4120,17 +4100,36 @@ internal fun JumpToBottomButton(
     }
 }
 
+internal data class MessageReadKey(val bin: String, val epoch: Long, val id: String)
+
+internal fun messageReadText(text: String): String = speakableText(stripOpenUiBlocks(text)).trim()
+
 @Composable
-private fun TelegramMessageMenu(
+internal fun TelegramMessageMenu(
+    runtime: Runtime,
+    tab: AgentTab,
     message: Message,
-    isSpeaking: Boolean,
-    canSpeak: Boolean,
-    openUiSource: String?,
+    assistant: Boolean,
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
-    onToggleSpeak: () -> Unit,
-    onRetry: () -> Unit,
+    onRetry: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val owner = remember(tab, tab.chat.epoch, message.id) { MessageReadKey(tab.bin, tab.chat.epoch, message.id) }
+    val spoken = remember(message.text) { messageReadText(message.text) }
+    val openUiSource = remember(message.text) { extractOpenUiSources(message.text).joinToString("\n\n").takeIf { it.isNotBlank() } }
+    val isSpeaking = runtime.speaker.speaking && runtime.speaker.deckId == owner
+    val onToggleSpeak: () -> Unit = {
+        val playing = runtime.speaker.speaking && runtime.speaker.deckId == owner
+        if (playing) {
+            runtime.stopReadout()
+        } else if (!isSpeaking && spoken.isNotEmpty() && owner.epoch == tab.chat.epoch) {
+            if (runtime.speaker.speaking) runtime.stopReadout()
+            val voices = AssistantVoice.options(context)
+            runtime.speaker.speakWith(spoken, if (assistant) voices.assistant else voices.home, owner)
+        }
+        onDismiss()
+    }
     val scheme = MaterialTheme.colorScheme
     val isUser = message.role == Role.USER
     val preview = message.text.trim()
@@ -4255,7 +4254,7 @@ private fun TelegramMessageMenu(
                                     },
                                 )
                             }
-                            if (canSpeak) {
+                            if (spoken.isNotEmpty() || isSpeaking) {
                                 Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
                                 ContextMenuRow(
                                     label = stringResource(if (isSpeaking) R.string.deck_action_stop_speak else R.string.deck_action_speak),
@@ -4264,12 +4263,14 @@ private fun TelegramMessageMenu(
                                     icon = { SpeakActionGlyph(if (isSpeaking) scheme.primary else scheme.onSurface) },
                                 )
                             }
-                            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
-                            ContextMenuRow(
-                                label = stringResource(if (isUser) R.string.deck_action_resend else R.string.deck_action_retry),
-                                onClick = onRetry,
-                                icon = { RetryActionGlyph(scheme.onSurface) },
-                            )
+                            if (onRetry != null) {
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(0.5.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
+                                ContextMenuRow(
+                                    label = stringResource(if (isUser) R.string.deck_action_resend else R.string.deck_action_retry),
+                                    onClick = onRetry,
+                                    icon = { RetryActionGlyph(scheme.onSurface) },
+                                )
+                            }
                         }
                     }
                 }
@@ -4393,7 +4394,7 @@ private fun RetryActionGlyph(color: Color) {
 }
 
 @Composable
-private fun Modifier.bubbleLongPress(
+internal fun Modifier.bubbleLongPress(
     key: Any,
     onLongPress: () -> Unit,
 ): Modifier {

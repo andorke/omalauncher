@@ -118,7 +118,6 @@ import dev.omalauncher.digitalassistant.vis.imeHidden
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.DeckImageGalleryContent
 import dev.omalauncher.ui.home.resolveDeckImageFile
-import dev.omalauncher.ui.SpeechActionSlot
 import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.voice.AgentTab
 import kotlinx.coroutines.delay
@@ -718,11 +717,16 @@ internal fun GooseAssistantStage(
             animationSpec = tween(if (reduceMotion) 0 else 150),
             label = "waveExpand",
         )
-        val hasSideAction = !voicePanel && (readingAloud || deckAvailable)
+        val sideActionHeight by animateFloatAsState(
+            targetValue = if (deckAvailable) 48f * d else 0f,
+            animationSpec = tween(if (reduceMotion) 0 else 180),
+            label = "sideActionHeight",
+        )
+
         val pocketMinDp = when {
             !state.showsSidePocket -> 92f
             voicePanel -> 158f
-            hasSideAction && (readingAloud || state.mode == PresentationMode.Working || state.mode == PresentationMode.Approval) -> 206f
+            deckAvailable && (state.mode == PresentationMode.Working || state.mode == PresentationMode.Approval) -> 206f
             else -> 164f
         }
         val upper = statusBarTopPx / d + 8f
@@ -778,12 +782,6 @@ internal fun GooseAssistantStage(
 
         fun sideHeadLift() =
             (GooseLiquidGeometry.SIDE_HEAD_LIFT_DP + phys.pocketSp.value.coerceIn(0f, 1f) * 4f) * d + sideExtension()
-
-        val sideActionHeight by animateFloatAsState(
-            targetValue = if (hasSideAction) 48f * d else 0f,
-            animationSpec = tween(if (reduceMotion) 0 else 180),
-            label = "sideActionHeight",
-        )
 
         fun sideActionTop() = pocketHeight * 0.5f - sideActionHeight
 
@@ -1359,7 +1357,6 @@ internal fun GooseAssistantStage(
             }
         }
         val bodyReveal = remember { Animatable(1f) }
-        val stopReading = { runtime.voice.stopReading() }
         val speechClearance by animateFloatAsState(
             targetValue = if (showingReply) 1f else 0f,
             animationSpec = tween(if (reduceMotion) 0 else 180),
@@ -2023,20 +2020,6 @@ internal fun GooseAssistantStage(
                                 .graphicsLayer { alpha = sidePocketReveal * bodyReveal.value },
                         )
                     }
-                    if (showChat && !voicePanel) {
-                        val actionSlot = Modifier
-                            .align(align)
-                            .offset {
-                                IntOffset(0, (panelY + sideActionTop()).roundToInt())
-                            }
-                            .absolutePadding(
-                                left = if (state.dock == DockEdge.Left) 9.dp else 0.dp,
-                                right = if (state.dock == DockEdge.Right) 9.dp else 0.dp,
-                            )
-                            .width(48.dp)
-                            .graphicsLayer { alpha = sidePocketReveal }
-                        SpeechActionSlot(readingAloud, stopReading, actionSlot)
-                    }
                 }
 
                 if (!state.isSideDocked && contentReveal > 0.02f) {
@@ -2057,13 +2040,6 @@ internal fun GooseAssistantStage(
                     }
                     val maxOverlayContentDp = PrilivMotion.bottomContentLimitDp(heightPx / d, navBarBottomPx / d).dp
 
-                    if (!voicePanel) {
-                        val actionSlot = Modifier
-                            .align(AbsoluteAlignment.BottomRight)
-                            .absolutePadding(right = PrilivMotion.BOTTOM_RAIL_DP.dp - 48.dp, bottom = navBottomDp + 11.dp)
-                            .graphicsLayer { alpha = contentReveal }
-                        SpeechActionSlot(readingAloud, stopReading, actionSlot)
-                    }
                     Box(
                         modifier = Modifier
                             .align(AbsoluteAlignment.BottomLeft)
@@ -2128,13 +2104,12 @@ internal fun GooseAssistantStage(
             }
             if (showExpand) {
                 val side = state.isSideDocked
-                val sideSpeech = side && readingAloud
-                val room = hasDeckArrowRoom(side, sideSpeech, pocketHeight / d)
+                val room = hasDeckArrowRoom(side, pocketHeight / d)
                 if (room) {
                     val startX = if (state.dock == DockEdge.Right) widthPx - 57f * d else 9f * d
-                    val startY = if (side) panelY + sideActionTop() - if (sideSpeech) 50f * d else 0f
+                    val startY = if (side) panelY + sideActionTop()
                         else heightPx - barHeight + 13f * d
-                    androidx.compose.runtime.key(state.dock, sideSpeech) {
+                    androidx.compose.runtime.key(state.dock) {
                         SideExpandButton(
                             modifier = Modifier.align(AbsoluteAlignment.TopLeft)
                                 .absoluteOffset { IntOffset(startX.roundToInt(), startY.roundToInt()) }
