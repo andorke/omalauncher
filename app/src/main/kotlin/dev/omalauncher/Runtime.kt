@@ -1091,6 +1091,7 @@ class Runtime(
     ) {
         scope.launch {
             try {
+                start()
                 evaluateScheduledTasks(triggerTaskId = taskId)
             } finally {
                 onDone()
@@ -1163,6 +1164,21 @@ class Runtime(
     }
 
     private fun dispatchScheduledTaskToAgent(task: AssistantTask) {
+        if (linuxRunning) {
+            dispatchScheduledTaskToAgentNow(task)
+            return
+        }
+        if (!linuxStopped && bootstrap.rootfsReady) {
+            start()
+            scope.launch(Dispatchers.Main.immediate) {
+                if (awaitLinuxReady()) {
+                    dispatchScheduledTaskToAgentNow(task)
+                }
+            }
+        }
+    }
+
+    private fun dispatchScheduledTaskToAgentNow(task: AssistantTask) {
         val installed = agents.installed.map { it.bin }
         val targetBin =
             task.targetAgentBin?.takeIf { it in installed }

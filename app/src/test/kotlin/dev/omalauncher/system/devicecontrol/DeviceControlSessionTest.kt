@@ -1644,6 +1644,15 @@ class DeviceControlSessionTest {
                 assertFalse(rMainLocked.ok)
                 assertEquals("screen_locked", JSONObject(rMainLocked.jsonPayload).getString("status"))
 
+                val disabledLockedSettings = newSettings().apply { allowLockedVirtualScreen = false }
+                val sDisabledLocked = DeviceControlSession(mainLocked, disabledLockedSettings, scope)
+                val rDisabledAuto = sDisabledLocked.start("p1", "check delivery", DisplayMode.Auto)
+                assertFalse(rDisabledAuto.ok)
+                assertEquals("screen_locked", JSONObject(rDisabledAuto.jsonPayload).getString("status"))
+                val rDisabledVirtual = sDisabledLocked.start("p1", "check delivery", DisplayMode.Virtual)
+                assertFalse(rDisabledVirtual.ok)
+                assertEquals("screen_locked", JSONObject(rDisabledVirtual.jsonPayload).getString("status"))
+
                 val okBackend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true)
                 okBackend.screenLocked = true
                 val sOk = DeviceControlSession(okBackend, newSettings(), scope)

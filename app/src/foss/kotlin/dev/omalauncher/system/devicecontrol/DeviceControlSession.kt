@@ -1728,6 +1728,9 @@ class DeviceControlSession internal constructor(
             return ModeResolution.Selected(DisplayMode.Main)
         }
         val requireVirtual = requestedMode == DisplayMode.Virtual || locked
+        if (locked && !settings.allowLockedVirtualScreen) {
+            return ModeResolution.Error("screen_locked", "virtual display on locked screen is disabled in settings")
+        }
         if (requireVirtual) {
             if (backend.sdkInt < VIRTUAL_MIN_API_LEVEL) {
                 return ModeResolution.Error("unsupported_api", "virtual display requires Android 13 (API 33) or higher")

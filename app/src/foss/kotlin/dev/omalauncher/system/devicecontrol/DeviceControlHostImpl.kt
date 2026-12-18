@@ -31,7 +31,6 @@ import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayControll
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayLauncher
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePumpPool
 import dev.omalauncher.theme.ThemeStore
-import dev.omalauncher.voice.voiceUnlocked
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,7 +71,7 @@ class DeviceControlHostImpl(
     private val virtualDisplayLauncher = VirtualDisplayLauncher(appContext, shizuku)
     private val framePumpPool = VirtualScreenFramePumpPool(virtualDisplayController, scope)
     private val emptyFramesFlow = MutableStateFlow<Bitmap?>(null).asStateFlow()
-    private val screenLockedFlow = MutableStateFlow(isDeviceLocked())
+    private val screenLockedFlow = MutableStateFlow(isDeviceLocked() || !isDefaultDisplayOn())
     private val manualInputMutex = Mutex()
     private val diagSeq = AtomicLong(0L)
     private val perception =
@@ -343,7 +342,7 @@ class DeviceControlHostImpl(
         active.collectLatest { running ->
             if (!running) return@collectLatest
             val controller = app.runtime.digitalAssistant
-            if (app.voiceUnlocked()) screenLockedFlow.value = false
+            isScreenLockedNow()
             try {
                 coroutineScope {
                     launch {
@@ -366,7 +365,7 @@ class DeviceControlHostImpl(
                             if (viewer.value || !session.sessionsState.value.hasActiveSession ||
                                 service !== OmalauncherVoiceInteractionService.current()
                             ) return@maintainScreenWindow false
-                            if (app.voiceUnlocked()) {
+                            if (!isScreenLockedNow()) {
                                 android.util.Log.i("ScreenGoose", "Requesting session for active screens")
                                 service.requestLauncherScreens()
                             }
@@ -538,14 +537,11 @@ class DeviceControlHostImpl(
         }.getOrDefault(false)
 
     private fun isScreenLockedNow(): Boolean {
-        val keyguardLocked = isDeviceLocked()
-        if (!keyguardLocked && isDefaultDisplayOn()) {
-            if (screenLockedFlow.value) {
-                screenLockedFlow.value = false
-            }
-            return false
+        val locked = isDeviceLocked() || !isDefaultDisplayOn()
+        if (screenLockedFlow.value != locked) {
+            screenLockedFlow.value = locked
         }
-        return keyguardLocked || screenLockedFlow.value
+        return locked
     }
 
     private fun openMainChat() {
