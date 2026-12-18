@@ -431,8 +431,7 @@ class SidePocketDeviceTest {
         }
     }
 
-    private fun press(label: String, hold: Boolean = false) {
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+    private fun controlBounds(label: String): Rect {
         var bounds = Rect()
         awaitNode(label) {
             if (!it.isVisibleToUser || it.text?.toString() != label && it.contentDescription?.toString() != label) return@awaitNode false
@@ -441,6 +440,12 @@ class SidePocketDeviceTest {
             bounds = next
             stable
         }
+        return bounds
+    }
+
+    private fun press(label: String, hold: Boolean = false) {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val bounds = controlBounds(label)
         val xy = "${bounds.centerX()} ${bounds.centerY()}"
         val command = if (hold) "input swipe $xy $xy 700" else "input tap $xy"
         android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes() }
@@ -491,6 +496,71 @@ class SidePocketDeviceTest {
                 runtime.speaker.stop()
                 tab.draft = original
                 activity.finish()
+            }
+        }
+    }
+
+    @Test fun stopReadoutOnDownAndIgnoreReleaseDuringAnotherMessage() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val automation = inst.uiAutomation
+        val stop = inst.targetContext.getString(R.string.deck_action_stop_speak)
+        val tab = AgentTab("agy", "agy", "ACP", "/root")
+        tab.chat.onUserPrompt("Read this.")
+        tab.chat.onText("A message to read aloud.")
+        tab.chat.onDone(null, false)
+        tab.assistantDraft = "still editing"
+        val local = Engines(output = OutputEngine.Vits3, language = "ru")
+            .takeIf { it.tts(inst.targetContext, java.util.Locale("ru")) != null }
+        val text = if (local != null) "Я здесь. Слышу тебя. Что делаем дальше? ".repeat(3)
+            else "Keep reading this message until the user stops playback. ".repeat(4)
+        withAssistantStage(tab) { controller, speaker ->
+            try {
+                for (edge in listOf(DockEdge.Right, DockEdge.Left, DockEdge.Bottom)) {
+                    inst.runOnMainSync {
+                        controller.onDockChanged(edge, .5f)
+                        controller.setMode(PresentationMode.Dialog)
+                        controller.openSidePocket()
+                    }
+                    automation.waitForIdle(400, 4000)
+                    inst.runOnMainSync {
+                        if (local == null) speaker.speak(text) else speaker.speakWith(text, local)
+                    }
+                    if (local != null) awaitPlayback(speaker, edge)
+                    fun button() = awaitNode("readout control on $edge") {
+                        it.isVisibleToUser && it.contentDescription?.toString() == stop
+                    }
+                    button()
+                    automation.waitForIdle(250, 2000)
+                    val bounds = controlBounds(stop)
+                    val now = SystemClock.uptimeMillis()
+                    fun touch(action: Int) {
+                        val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+                        event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                        try {
+                            check(automation.injectInputEvent(event, true))
+                        } finally {
+                            event.recycle()
+                        }
+                    }
+                    touch(MotionEvent.ACTION_DOWN)
+                    try {
+                        inst.runOnMainSync {
+                            assertTrue("Still reading while pressed on $edge", !speaker.speaking && speaker.readout == null)
+                            assertTrue(speaker.playbackLevel() == 0f)
+                            speaker.speak(text)
+                        }
+                        button()
+                    } finally {
+                        touch(MotionEvent.ACTION_UP)
+                    }
+                    inst.runOnMainSync { assertTrue("Release stopped the next message on $edge", speaker.speaking) }
+                    val action = generateSequence(button()) { it.parent }.first { it.isClickable }
+                    assertTrue(action.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                    awaitNode("draft after accessible stop on $edge") { it.isEditable && !speaker.speaking }
+                    inst.runOnMainSync { assertTrue(tab.assistantDraft == "still editing") }
+                }
+            } finally {
+                inst.runOnMainSync { speaker.stop() }
             }
         }
     }
@@ -687,6 +757,17 @@ class SidePocketDeviceTest {
         }
     }
 
+    private fun awaitPlayback(speaker: Speaker, edge: DockEdge) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val end = SystemClock.uptimeMillis() + 15000
+        var peak = 0f
+        while (peak < .05f && SystemClock.uptimeMillis() < end) {
+            instrumentation.runOnMainSync { peak = maxOf(peak, speaker.playbackLevel()) }
+            SystemClock.sleep(24)
+        }
+        assertTrue("No audio on $edge", peak >= .05f)
+    }
+
     @Test fun stoppingPlaybackAndStartingDictationDoesNotCarryThePreviousLevel() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val engines = Engines(output = OutputEngine.Vits3, language = "ru")
@@ -702,13 +783,7 @@ class SidePocketDeviceTest {
                         controller.setMode(PresentationMode.Speaking)
                         speaker.speakWith(answer.repeat(3), engines, reply = true)
                     }
-                    val end = SystemClock.uptimeMillis() + 15000
-                    var peak = 0f
-                    while (peak < .05f && SystemClock.uptimeMillis() < end) {
-                        instrumentation.runOnMainSync { peak = maxOf(peak, speaker.playbackLevel()) }
-                        SystemClock.sleep(24)
-                    }
-                    assertTrue("No audio on $edge", peak >= .05f)
+                    awaitPlayback(speaker, edge)
                     SystemClock.sleep(1600)
                     instrumentation.runOnMainSync {
                         speaker.stop()

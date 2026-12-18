@@ -1,7 +1,5 @@
 package dev.omalauncher.ui
 
-import dev.omalauncher.Runtime
-
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.LinearEasing
@@ -18,6 +16,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -37,12 +37,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.R
+import dev.omalauncher.Runtime
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -75,6 +78,9 @@ internal fun SpeechActionSlot(runtime: Runtime) {
         val interaction = remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
         val scale = animateFloatAsState(if (pressed) 0.87f else 1f, tween(if (reduced) 0 else 120), label = "speechPress")
+        val stop: () -> Unit = {
+            if (current != null && current === runtime.speaker.readout) runtime.stopReadout()
+        }
         val label = stringResource(R.string.deck_action_stop_speak)
         val scheme = MaterialTheme.colorScheme
         val ink = scheme.onPrimary
@@ -85,9 +91,14 @@ internal fun SpeechActionSlot(runtime: Runtime) {
                 .size(48.dp)
                 .then(if (reading) Modifier
                     .semantics { contentDescription = label }
-                    .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
-                        if (current != null && current === runtime.speaker.readout) runtime.stopReadout()
+                    .pointerInput(current) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                            down.consume()
+                            stop()
+                        }
                     }
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = stop)
                 else Modifier),
             contentAlignment = Alignment.Center,
         ) {
