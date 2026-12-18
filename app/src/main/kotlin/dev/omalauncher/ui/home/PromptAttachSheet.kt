@@ -331,7 +331,7 @@ internal fun PromptAttachSheet(
     onPickGallery: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickFiles: () -> Unit,
-    onCaptureScreen: () -> Unit,
+    onCaptureScreen: (() -> Unit)?,
     onPasteClipboard: () -> Unit,
     onSendNow: () -> Unit,
     onDismiss: () -> Unit,
@@ -446,7 +446,7 @@ internal fun PromptAttachSheet(
                                 icon = { FileIconGlyph(Color.White) },
                                 modifier = Modifier.weight(1f),
                             )
-                            TelegramActionCircle(
+                            if (onCaptureScreen != null) TelegramActionCircle(
                                 index = 3,
                                 label = stringResource(R.string.deck_attach_screen),
                                 color = Color(0xFF10B981),

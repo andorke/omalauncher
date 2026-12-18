@@ -542,6 +542,7 @@ class VoiceSession(
         comparison: Double? = null,
         options: VoiceOptions = AssistantVoice.options(context),
         admission: (() -> Boolean)? = null,
+        displayText: String? = null,
     ): Boolean {
         val source = if (target != null) VoiceSource.Assistant else VoiceSource.Voice
         val ticket = admission ?: if (spoken && options.checks(source)) {
@@ -606,10 +607,10 @@ class VoiceSession(
             val accepted = hub.sendPrompt(
                 text = notedMessage(payload),
                 speakReplies = !typing && !hushed,
-            replyVoice = options.engines(source).let { it.copy(language = it.locale(speaker.locale).toLanguageTag()) },
-            admission = ticket,
+                replyVoice = options.engines(source).let { it.copy(language = it.locale(speaker.locale).toLanguageTag()) },
+                admission = ticket,
                 bin = currentAgent.bin,
-                displayText = said,
+                displayText = displayText ?: said,
                 attachments = files,
                 extraEntries = extra,
                 guarded = guarded,

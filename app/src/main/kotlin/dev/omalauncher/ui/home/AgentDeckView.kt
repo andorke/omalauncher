@@ -41,6 +41,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -462,17 +463,54 @@ internal val DECK_TOP_FADE_HEIGHT = 90.dp
 
 internal fun computeDeckHeaderCutoutDp(scrolledUnder: Boolean): Float = if (scrolledUnder) 70f else 92f
 
+internal class DeckWindowActions(
+    val settings: () -> Unit,
+    val canAct: (AgentTab) -> Boolean,
+    val submit: (AgentTab, String, String?) -> Unit,
+    val menu: @Composable (AgentTab, () -> Unit, () -> Unit) -> Unit,
+    initialPosition: Pair<Any, Int>?,
+) {
+    private var position = initialPosition
+
+    fun takePosition(): Pair<Any, Int>? = position.also { position = null }
+}
+
 @Composable
-fun AgentDeckView(
+private fun DeckWindowControls(runtime: Runtime, settings: () -> Unit, close: () -> Unit) {
+    val collapseLabel = stringResource(R.string.deck_collapse)
+    val surfaces = LocalNothingSurfaceColors.current
+    Row {
+        SettingsButton(runtime, compact = true, onClick = settings)
+        Box(
+            Modifier.size(48.dp).clickable(
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = close,
+            ).semantics { contentDescription = collapseLabel },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(28.dp).clip(CircleShape).background(surfaces.userBubbleFill)
+                    .border(1.dp, surfaces.signal.copy(alpha = 0.55f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                ExpandGlyph(full = true, color = surfaces.userBubbleFg)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AgentDeckView(
     runtime: Runtime,
     hub: AgentHub,
     glance: GlanceStore,
     mode: AgentDeckMode,
     onModeChange: (AgentDeckMode) -> Unit,
     onOpenAgents: () -> Unit,
-    onOpenApps: () -> Unit,
-    onSwipeDownShade: (() -> Unit)? = null,
+    onOpenApps: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    windowActions: DeckWindowActions? = null,
+    onSwipeDownShade: (() -> Unit)? = null,
     imeOverlapPx: () -> Int = { 0 },
 ) {
     val active = hub.activeTab
@@ -482,6 +520,10 @@ fun AgentDeckView(
     var smartspaceOpen by remember { mutableStateOf(false) }
     var tasksSheetOpen by remember { mutableStateOf(false) }
 
+    androidx.activity.compose.BackHandler(windowActions != null && (smartspaceOpen || tasksSheetOpen)) {
+        smartspaceOpen = false
+        tasksSheetOpen = false
+    }
     Box(modifier = modifier.fillMaxWidth()) {
         if (active == null) {
             Box(Modifier.fillMaxSize()) {
@@ -535,6 +577,9 @@ fun AgentDeckView(
                                     tasksSheetOpen = true
                                 },
                             )
+                            if (windowActions != null) {
+                                DeckWindowControls(runtime, windowActions.settings) { onModeChange(AgentDeckMode.Split) }
+                            }
                         }
                         EmptyDeckNotice(onOpenAgents)
                     }
@@ -549,6 +594,15 @@ fun AgentDeckView(
             var popover by remember { mutableStateOf<DeckPopover>(DeckPopover.None) }
             var contextMessage by remember { mutableStateOf<Message?>(null) }
             var lightboxGallery by remember { mutableStateOf<DeckGallerySession?>(null) }
+            androidx.activity.compose.BackHandler(
+                windowActions != null && (lightboxGallery != null || contextMessage != null || popover != DeckPopover.None),
+            ) {
+                when {
+                    lightboxGallery != null -> lightboxGallery = null
+                    contextMessage != null -> contextMessage = null
+                    else -> popover = DeckPopover.None
+                }
+            }
             var copiedToast by remember { mutableStateOf(false) }
             var poked by remember { mutableStateOf(false) }
             var pokeCombo by remember { mutableIntStateOf(0) }
@@ -728,7 +782,8 @@ fun AgentDeckView(
             }
             val openTerminal = {
                 popover = DeckPopover.None
-                val cmd = "cd ${shellQuote(active.cwd)} && ${active.bin}; exec bash"
+                val cmd = if (windowActions == null) "cd ${shellQuote(active.cwd)} && ${active.bin}; exec bash"
+                    else "cd ${shellQuote(active.activeCwd)}; exec bash"
                 val found = runtime.agents.installed.firstOrNull { it.bin == active.bin }
                 runtime.terminal(cmd, found?.name ?: active.label, found)
             }
@@ -804,9 +859,10 @@ fun AgentDeckView(
                     }
                 }
             val handleOpenUiRunPhone: suspend (String, List<String>) -> Boolean =
-                remember(runtime) {
+                remember(runtime, windowActions, active) {
                     { cmd, args ->
-                        runtime.phoneBridge.runOpenUiCommand(cmd, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
+                        windowActions?.canAct?.invoke(active) != false &&
+                            runtime.phoneBridge.runOpenUiCommand(cmd, args) is dev.omalauncher.linux.PhoneBridge.Answer.Ok
                     }
                 }
 
@@ -885,6 +941,7 @@ fun AgentDeckView(
                                     scrollController = tabScrollController,
                                     onOpenAgents = onOpenAgents,
                                     hasInstalledAgent = runtime.agents.installed.any { it.bin == tab.bin },
+                                    windowActions = windowActions,
                                     onSwipeDownShade = onSwipeDownShade,
                                     resolveImageFile = resolveImage,
                                     onExpandGallery = handleExpandGallery,
@@ -1023,6 +1080,7 @@ fun AgentDeckView(
                         tasksSheetOpen = true
                     },
                     onToggleFull = toggleFull,
+                    onSettings = windowActions?.settings,
                     modifier = Modifier.align(Alignment.TopCenter).zIndex(2.2f),
                 )
 
@@ -1212,9 +1270,11 @@ fun AgentDeckView(
                             popover = DeckPopover.None
                             onOpenAgents()
                         },
-                        onApps = {
-                            popover = DeckPopover.None
-                            onOpenApps()
+                        onApps = onOpenApps?.let { open ->
+                            {
+                                popover = DeckPopover.None
+                                open()
+                            }
                         },
                         hub = hub,
                         active = active,
@@ -1233,6 +1293,15 @@ fun AgentDeckView(
                             popover = DeckPopover.None
                         },
                         onOpenTerminal = openTerminal,
+                        assistantActions = windowActions?.let { window ->
+                            {
+                                window.menu(active, { popover = DeckPopover.None }) {
+                                    popover = DeckPopover.None
+                                    runtime.syncAssistantSources()
+                                    tasksSheetOpen = true
+                                }
+                            }
+                        },
                     )
                 }
 
@@ -1310,8 +1379,9 @@ fun AgentDeckView(
                     val text = selectedMsg.text.trim()
                     val spokenSource = remember(text) { stripOpenUiBlocks(text) }
                     val openUiSource = remember(text) { extractOpenUiSources(text).joinToString("\n\n").takeIf { it.isNotBlank() } }
-                    val homeVoice = dev.omalauncher.voice.AssistantVoice.options(androidx.compose.ui.platform.LocalContext.current).home
-                    val overrideVoice = EdgeNative.available || homeVoice.output != dev.omalauncher.voice.OutputEngine.Auto || homeVoice.language.isNotEmpty()
+                    val voices = dev.omalauncher.voice.AssistantVoice.options(androidx.compose.ui.platform.LocalContext.current)
+                    val homeVoice = if (windowActions == null) voices.home else voices.assistant
+                    val overrideVoice = windowActions != null || EdgeNative.available || homeVoice.output != dev.omalauncher.voice.OutputEngine.Auto || homeVoice.language.isNotEmpty()
                     val readingHere = runtime.speaker.speaking && runtime.speaker.deckId == selectedMsg.id
                     val isSpeaking = readingHere || speech.isSpeaking(selectedMsg.id)
                     TelegramMessageMenu(
@@ -1341,13 +1411,8 @@ fun AgentDeckView(
                             contextMessage = null
                         },
                         onRetry = {
-                            if (selectedMsg.role == Role.USER) {
-                                if (text.isNotEmpty()) hub.sendPrompt(text, speakReplies = false, bin = active.bin)
-                            } else {
-                                active.chat.lastUserPrompt()?.let { prompt ->
-                                    hub.sendPrompt(prompt, speakReplies = false, bin = active.bin)
-                                }
-                            }
+                            val prompt = if (selectedMsg.role == Role.USER) text else active.chat.lastUserPrompt()
+                            if (!prompt.isNullOrBlank()) sendDeckAction(hub, active, windowActions, prompt)
                             contextMessage = null
                         },
                     )
@@ -1911,6 +1976,7 @@ private fun FloatingDeckOverlay(
     onToggleSmartspace: () -> Unit,
     onOpenTasks: () -> Unit,
     onToggleFull: () -> Unit,
+    onSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -1929,11 +1995,17 @@ private fun FloatingDeckOverlay(
         label = "gooseHeaderCutout",
     )
 
-    Box(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val actionsWidth = (maxWidth - cutoutWidth) / 2 - 8.dp
+        val compact = onSettings != null && actionsWidth < 128.dp * LocalDensity.current.fontScale
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = DECK_CARD_TOP_OVERHANG + 8.dp, start = 8.dp, end = 8.dp),
+                .padding(
+                    top = if (onSettings == null) DECK_CARD_TOP_OVERHANG + 8.dp else DECK_CARD_TOP_OVERHANG - 2.dp,
+                    start = if (compact) 4.dp else 8.dp,
+                    end = if (compact) 4.dp else 8.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
@@ -1949,9 +2021,9 @@ private fun FloatingDeckOverlay(
                         .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
                         .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
                         .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = if (compact) 5.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp),
                 ) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
                     BasicText(
@@ -1962,6 +2034,7 @@ private fun FloatingDeckOverlay(
                                 color = if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFg else scheme.onSurface,
                                 fontSize = 11.sp,
                             ),
+                        autoSize = if (compact) TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 11.sp) else null,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1998,7 +2071,7 @@ private fun FloatingDeckOverlay(
                         activeColor = ringColor,
                         trackColor = scheme.outlineVariant,
                     )
-                    if (badgeText != null) {
+                    if (badgeText != null && !compact) {
                         BasicText(
                             badgeText,
                             style =
@@ -2021,17 +2094,23 @@ private fun FloatingDeckOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
             ) {
-                CompactGlanceChip(
-                    glance = glance,
-                    expanded = smartspaceOpen,
-                    onOpenSmartspace = onToggleSmartspace,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                DeckReadyHelpSlot(
-                    runtime = runtime,
-                    onOpen = onOpenTasks,
-                )
-                Box(
+                if (onSettings == null || actionsWidth >= 160.dp) {
+                    CompactGlanceChip(
+                        glance = glance,
+                        expanded = smartspaceOpen,
+                        onOpenSmartspace = onToggleSmartspace,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+                if (onSettings == null || actionsWidth >= 144.dp) {
+                    DeckReadyHelpSlot(
+                        runtime = runtime,
+                        onOpen = onOpenTasks,
+                    )
+                }
+                if (onSettings != null) {
+                    DeckWindowControls(runtime, onSettings, onToggleFull)
+                } else Box(
                     Modifier
                         .size(28.dp)
                         .clip(CircleShape)
@@ -3146,6 +3225,22 @@ private fun NothingDottedRule(color: Color) {
     }
 }
 
+internal fun sendDeckAction(
+    hub: AgentHub,
+    tab: AgentTab,
+    window: DeckWindowActions?,
+    text: String,
+    displayText: String? = null,
+    onUnavailable: () -> Unit = {},
+) {
+    if (hub.activeTab !== tab) return
+    if (window != null) {
+        if (window.canAct(tab)) window.submit(tab, text, displayText)
+    } else if (!hub.sendPrompt(text, speakReplies = false, bin = tab.bin, displayText = displayText)) {
+        onUnavailable()
+    }
+}
+
 @Composable
 internal fun AgentTabFeed(
     tab: AgentTab,
@@ -3159,6 +3254,7 @@ internal fun AgentTabFeed(
     onCopyText: (String) -> Unit,
     onMessageLongPress: (Message) -> Unit,
     onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
+    windowActions: DeckWindowActions? = null,
     imeOverlapPx: () -> Int = { 0 },
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -3219,28 +3315,28 @@ internal fun AgentTabFeed(
     val chronologyForMsg = remember(tab.chat) { { id: String -> tab.chat.messageChronology[id] } }
     val isSystemNoteMsg = remember(tab.chat) { { id: String -> tab.chat.systemNoteMessageIds[id] == true } }
     val handleRegenerate =
-        remember(tab, hub) {
+        remember(tab, hub, windowActions) {
             {
                 if (hub.activeTab === tab && !tab.busy && tab.approvals.isEmpty() && tab.chat.state.error != null) {
                     tab.chat.lastUserPrompt()?.let { prompt ->
-                        hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
+                        sendDeckAction(hub, tab, windowActions, prompt)
                     }
                 }
                 Unit
             }
         }
     val handleDismissError = remember(tab.chat) { { tab.chat.onDismissError() } }
-    val pending = remember(hub, tab) {
-        { id: String -> tab.approvals.firstOrNull { it.id == id }?.takeIf { hub.activeTab === tab } }
+    val pending = remember(hub, tab, windowActions) {
+        { id: String -> tab.approvals.firstOrNull { it.id == id }?.takeIf { hub.activeTab === tab && windowActions?.canAct?.invoke(tab) != false } }
     }
-    val handleToolDecision = remember(hub, tab) {
+    val handleToolDecision = remember(hub, tab, pending) {
         { request: VoiceSession.Approval, allow: Boolean, always: Boolean, reason: String? ->
             if (pending(request.id) === request && request.choices == null) {
                 hub.approve(request.id, allow, always && !request.guarded, reason, tab.bin)
             }
         }
     }
-    val handleInputResponse = remember(hub, tab) {
+    val handleInputResponse = remember(hub, tab, pending) {
         { request: VoiceSession.Approval, response: String? ->
             if (pending(request.id) === request && request.choices != null) {
                 hub.answerQuestion(request.id, response, tab.bin)
@@ -3248,15 +3344,9 @@ internal fun AgentTabFeed(
         }
     }
     val handleOpenUiContinue =
-        remember(hub, tab, onOpenAgents) {
+        remember(hub, tab, onOpenAgents, windowActions) {
             { submission: OpenUiContinueSubmission ->
-                val sent = hub.activeTab === tab && hub.sendPrompt(
-                    text = submission.agentPrompt,
-                    speakReplies = false,
-                    bin = tab.bin,
-                    displayText = submission.displayText.ifBlank { null },
-                )
-                if (!sent && hub.activeTab === tab) onOpenAgents()
+                sendDeckAction(hub, tab, windowActions, submission.agentPrompt, submission.displayText.ifBlank { null }, onOpenAgents)
             }
         }
     val feedActions =
@@ -3308,6 +3398,7 @@ internal fun AgentTabFeed(
             }
         } else {
             CleanConversation(
+                windowActions = windowActions,
                 tabBin = tab.bin,
                 onArrival = { tab.arrival++ },
                 activeModel = tab.model,
@@ -3337,7 +3428,7 @@ internal fun AgentTabFeed(
                 ) {
                     CleanEmptyStage(
                         onQuickSend = { prompt ->
-                            hub.sendPrompt(prompt, speakReplies = false, bin = tab.bin)
+                            sendDeckAction(hub, tab, windowActions, prompt)
                         },
                     )
                 }
@@ -3418,6 +3509,7 @@ private fun Modifier.revealStep(reveal: HistoryReveal): Modifier =
 
 @Composable
 private fun CleanConversation(
+    windowActions: DeckWindowActions?,
     tabBin: String,
     onArrival: () -> Unit,
     activeModel: String?,
@@ -3529,6 +3621,18 @@ private fun CleanConversation(
     }
     val feedLastIndex = feedItems.lastIndex
     val reverseLayout = scrollController.reverseLayout
+    LaunchedEffect(scrollController, windowActions) {
+        val (key, top) = windowActions?.takePosition() ?: return@LaunchedEffect
+        val index = feedItems.indexOfFirst { it.key == key }
+        if (index < 0) return@LaunchedEffect
+        val slot = if (reverseLayout) feedItems.size - index else index
+        scrollController.browseResult()
+        listState.scrollToItem(slot)
+        val info = listState.layoutInfo
+        val row = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return@LaunchedEffect
+        val offset = if (reverseLayout) info.viewportEndOffset - row.size - top else top
+        listState.scrollToItem(slot, -offset)
+    }
     val historyAnchor = remember(tabBin, chatProjection, chatProjection.epoch) { arrayOfNulls<Pair<Any, Int>>(1) }
     fun holdHistoryPosition(messageId: String) {
         if (scrollController.isFollowing || listState.isScrollInProgress) return

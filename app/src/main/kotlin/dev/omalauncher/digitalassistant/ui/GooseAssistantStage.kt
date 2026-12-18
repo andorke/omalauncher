@@ -157,6 +157,7 @@ internal class AssistantStageState {
     var activation = 0L
     var pocketSize = IntSize.Zero
     var bottomHeight = 0
+    var origin = DeckOrigin()
     var composerHeight = 0
     private var current: AssistantHistory? = null
 
@@ -296,8 +297,6 @@ internal fun GooseAssistantStage(
     activeTab: AgentTab? = runtime.agentHub.activeTab,
     stageState: AssistantStageState = remember { AssistantStageState() },
     onOpenDeck: () -> Unit,
-    deckWindow: Boolean = false,
-    editorReady: Boolean = true,
 ) {
     val signal = controller.state.collectAsState()
     val overlay by remember(controller) {
@@ -314,29 +313,8 @@ internal fun GooseAssistantStage(
     val reduceMotion = LocalReduceMotion.current || remember(view, state.activationSeq) {
         dev.omalauncher.ui.isAnimatorScaleZero(view.context)
     }
-    val otherHome = otherHomeActive(state.visible, state.activationSeq, confirmed = deckWindow)
-    val inDeck = state.deck != DeckStage.Compact
-    val inMotion = state.deck == DeckStage.Opening || state.deck == DeckStage.Closing
-    val expansion = remember { Animatable(if (state.deck == DeckStage.Full) 1f else 0f) }
-    fun deckProgress() = if (inDeck) expansion.value.coerceIn(0f, 1f) else 0f
-    LaunchedEffect(otherHome, screenViewer, state.deck, reduceMotion) {
-        val phase = state.deck
-        if ((!otherHome || screenViewer) && (phase == DeckStage.Opening || phase == DeckStage.Full)) {
-            controller.collapseDeck()
-        } else if (phase == DeckStage.Compact) {
-            expansion.snapTo(0f)
-        } else if (inMotion) {
-            val opening = phase == DeckStage.Opening
-            val goal = if (opening) 1f else 0f
-            if (reduceMotion || screenViewer) expansion.snapTo(goal)
-            else expansion.animateTo(goal, spring(dampingRatio = 1f, stiffness = if (opening) 360f else 620f))
-            controller.finishDeckTransition(phase, opening && view.context.hasOtherHome())
-        }
-    }
+    val otherHome = otherHomeActive(state.visible, state.activationSeq)
     val history = remember(stageState, activeTab, activeTab?.chat?.epoch) { stageState.history(activeTab) }
-    LaunchedEffect(state.deck, screenViewer, history.gallery) {
-        if (state.deck != DeckStage.Full || screenViewer || history.gallery != null) history.menu = null
-    }
     val latestHistory by rememberUpdatedState(history)
     val selected = history.gallery
     val gallery = selected?.takeIf { state.visible && !state.dismissRequested && !state.sideMinimized && !screenViewer }
@@ -501,17 +479,13 @@ internal fun GooseAssistantStage(
         }
     }
 
-    BackHandler(enabled = !viewerVisible && (inDeck || coils || state.inputRequested || state.mode == PresentationMode.Dialog)) {
+    BackHandler(enabled = !viewerVisible && (coils || state.inputRequested || state.mode == PresentationMode.Dialog)) {
         if (coils && previewId != null) {
             previewId = null
         } else if (coils) {
             closeCoils()
         } else if (state.inputRequested) {
             controller.requestTextInput(false)
-        } else if (inDeck && state.mode == PresentationMode.Listening) {
-            onSaveListening()
-        } else if (inDeck) {
-            controller.collapseDeck()
         } else {
             controller.onOutsideTouch()
         }
@@ -519,18 +493,17 @@ internal fun GooseAssistantStage(
 
     val keyboardConnected = VisKeyboardConnection(
         requested = state.inputRequested,
-        connect = { onConnectKeyboard(it || controller.state.value.deck != DeckStage.Compact) },
+        connect = onConnectKeyboard,
         hide = onHideKeyboard,
         hidden = { imeHidden(ime, imeTarget, density) },
     )
 
     val latestKeyboardConnected by rememberUpdatedState(keyboardConnected)
-    val openingEditor = !editorReady || deckWindow && state.deck == DeckStage.Opening
-    LaunchedEffect(state.inputRequested, keyboardConnected, openingEditor) {
-        if (state.inputRequested && !openingEditor) {
-            snapshotFlow { imeBottomPx > 0 && (!deckWindow || imeTarget.getBottom(density) > 0) }.first { it }
+    LaunchedEffect(state.inputRequested, keyboardConnected) {
+        if (state.inputRequested) {
+            snapshotFlow { imeBottomPx > 0 }.first { it }
             snapshotFlow { imeHidden(ime, imeTarget, density) }.first { it }
-            if (deckWindow || controller.state.value.deck == DeckStage.Compact) controller.requestTextInput(false)
+            if (controller.state.value.deck == DeckStage.Compact) controller.requestTextInput(false)
         } else if (!keyboardConnected) {
             snapshotFlow { imeBottomPx > 0 && imeTarget.getBottom(density) > 0 }
                 .collect { controller.onHostImeChanged(it) }
@@ -575,7 +548,7 @@ internal fun GooseAssistantStage(
     }
 
     val stage = if (state.dock == DockEdge.Bottom) {
-        Modifier.offset { IntOffset(0, (liveKeyboard.value.offsetPx * (1f - deckProgress())).roundToInt()) }
+        Modifier.offset { IntOffset(0, liveKeyboard.value.offsetPx) }
     } else {
         Modifier
     }
@@ -586,39 +559,12 @@ internal fun GooseAssistantStage(
                 frameTick
                 GooseMotionController.dismissOpacity(phys.dismissProgress)
             }
-            deckWindow && state.deck == DeckStage.Closing -> (deckProgress() * 2.5f).coerceIn(0f, 1f)
             else -> 1f
         }
     }.then(if (viewerVisible) Modifier.clearAndSetSemantics {} else Modifier)) {
-        val progress = deckProgress()
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val d = density.density.coerceAtLeast(1f)
-        val deckTop = statusBarTopPx + 4f * d
-        val deckBottom = max(navBarBottomPx, imeBottomPx.toFloat()) + 8f * d
-        val space = (heightPx - deckTop - deckBottom).coerceAtLeast(1f)
-        val idle = history.entries.isEmpty() && !state.showsThinking && state.content.approval == null &&
-            state.content.body.isBlank() && state.content.activeToolStep == null && !state.inputRequested &&
-            state.content.queuedPrompts.isEmpty() && state.mode != PresentationMode.Listening
-        val large by animateFloatAsState(
-            if (idle && space > 440f * d) 1f else 0f,
-            animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 1f, stiffness = 300f),
-            label = "deckPortrait",
-        )
-        val small = if (widthPx < 340f * d || space < 400f * d) 44f else 68f
-        val portraitSize = lerp(small, 112f, large)
-        val portraitY = lerp((small / 2f + 5f) * d, space * .36f, large)
-        val header = (portraitY + (portraitSize / 2 + 16f) * d).coerceAtMost(max(54f * d, space - 160f * d))
-        val deckBodyHeight = (space - header).coerceAtLeast(1f)
-        val deckDock = state.dock
-        val expand = {
-            val cur = controller.state.value
-            if (otherHome && cur.dock == deckDock && !phys.dragging && !phys.flyingToDock && !phys.dismissing) {
-                if (cur.canExpandWhileTyping(latestKeyboardConnected) && view.context.hasOtherHome()) {
-                    onOpenDeck()
-                }
-            }
-        }
         val perimLen = PerimeterTrack.length(widthPx, heightPx)
         val cutout = if (draggingUi || flyingUi) view.rootWindowInsets?.displayCutout else null
         val camera = remember(cutout, widthPx, d, reduceMotion) {
@@ -638,7 +584,7 @@ internal fun GooseAssistantStage(
         }
         val keyboardVisible by remember(ime, density) { derivedStateOf { imeBottomPx > 0 } }
         val keyboardLayoutKey = if (reduceMotion) imeBottomPx else if (keyboardVisible) 1 else 0
-        val atRest = !inDeck && state.visible && initializedUi && !reduceMotion && !draggingUi && !flyingUi &&
+        val atRest = state.visible && initializedUi && !reduceMotion && !draggingUi && !flyingUi &&
             !dismissingUi && !state.inputRequested && !keyboardVisible && !viewerVisible && !rail &&
             !state.agentThinking && state.content.approval == null && state.content.agentError == null &&
             state.content.deviceControlBanner?.active != true &&
@@ -803,6 +749,19 @@ internal fun GooseAssistantStage(
         val motion by rememberUpdatedState(pocketMotion(target, reduceMotion))
         val pocketHeight by rememberUpdatedState(min(motion.height, safeHeight))
         val pocketWidth by rememberUpdatedState(min(motion.width, maxPocketWidth))
+        val deckDock = state.dock
+        val expand = {
+            val cur = controller.state.value
+            if (otherHome && cur.dock == deckDock && !phys.dragging && !phys.flyingToDock && !phys.dismissing) {
+                if (cur.canExpandWhileTyping(latestKeyboardConnected) && view.context.hasOtherHome()) {
+                    stageState.origin = DeckOrigin(
+                        panelY / heightPx, pocketWidth / widthPx, pocketHeight / heightPx, barHeight / heightPx,
+                        imeBottom = imeBottomPx,
+                    )
+                    onOpenDeck()
+                }
+            }
+        }
         val cardHeight by rememberUpdatedState(min(motion.cardHeight, pocketHeight))
         val cardOffset by rememberUpdatedState(motion.cardOffset)
         val railTop by rememberUpdatedState(
@@ -890,7 +849,6 @@ internal fun GooseAssistantStage(
                 phys.voiceEnv = 0f
                 return@LaunchedEffect
             }
-            if (inDeck) touchRegion.expandFullScreen(widthPx.roundToInt(), heightPx.roundToInt(), focusable = true)
             while (true) {
                 val lastNanos = phys.lastFrameNanos
                 val now = withFrameNanos { it }
@@ -1275,7 +1233,7 @@ internal fun GooseAssistantStage(
                     phys.fixedWidth == pocketWidth && phys.fixedHeight == pocketHeight &&
                     phys.fixedCardOffset == cardOffset && phys.fixedCardHeight == cardHeight && phys.fixedCardOverhang == motion.cardOverhang &&
                     phys.fixedViewport == widthPx && phys.fixedDensity == d
-                if (cur.deck != DeckStage.Full && !cached && !neckInFlight) {
+                if (!cached && !neckInFlight) {
                     phys.lastMainOps = computeMainContourOps(phys, cur, widthPx, heightPx, d, desiredDockY, pocketWidth, pocketHeight, cardHeight, cardOffset, motion.cardOverhang)
                     phys.fixedSide = if (fixed) cur.dock else null
                     phys.fixedRail = latestRail
@@ -1290,9 +1248,9 @@ internal fun GooseAssistantStage(
                     GooseFacePainter.fillPath(phys.lastMainOps, phys.clip)
                 }
                 val ops = phys.lastMainOps
-                if (!inDeck && phys.flyingToDock) {
+                if (phys.flyingToDock) {
                     touchRegion.followHead(phys.hx, phys.hy, 48f * d)
-                } else if (!inDeck && !neckInFlight) {
+                } else if (!neckInFlight) {
                     touchRegion.updateFromOps(
                         ops = ops,
                         trackShape = latestCoils || motion.coils > 0f,
@@ -1336,7 +1294,7 @@ internal fun GooseAssistantStage(
 
                     if (settledNow) {
                         frameTick++
-                        if (inDeck || cur.isSideDocked) {
+                        if (cur.isSideDocked) {
                             phys.lastFrameNanos = 0L
                             break
                         }
@@ -1350,7 +1308,6 @@ internal fun GooseAssistantStage(
 
         LaunchedEffect(
             initializedUi,
-            inDeck,
             viewerVisible,
             state.dock,
             state.mode,
@@ -1365,7 +1322,7 @@ internal fun GooseAssistantStage(
             navBarBottomPx,
             keyboardLayoutKey,
         ) {
-            if (viewerVisible || inDeck) {
+            if (viewerVisible) {
                 onUpdateSideExclusion(null)
                 return@LaunchedEffect
             }
@@ -1387,7 +1344,6 @@ internal fun GooseAssistantStage(
 
         val inputState = state.copy(
             inputText = activeTab?.assistantDraft ?: state.inputText,
-            inputRequested = editorReady && state.inputRequested,
         )
         val changeInput: (String) -> Unit = { text ->
             if (activeTab != null) activeTab.assistantDraft = text else controller.updateInputText(text)
@@ -1451,11 +1407,13 @@ internal fun GooseAssistantStage(
             else -> motion.chat
         }
 
+        val showExpand = !leaving && deckAvailable &&
+            (showChat && sidePocketReveal > .95f || showBottomContent && contentReveal > .95f && waveArrow > 0f)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(widthPx, heightPx, inDeck, state.dismissRequested) {
-                    if (inDeck || state.dismissRequested) return@pointerInput
+                .pointerInput(widthPx, heightPx, state.dismissRequested) {
+                    if (state.dismissRequested) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (!phys.flyingToDock && latestRail && down.position.y >= phys.hy - pocketHeight * .5f + CoilLayout.head * d) return@awaitEachGesture
@@ -1686,7 +1644,7 @@ internal fun GooseAssistantStage(
 
                 val morphPath = ledScratch.liquid.wave
                 morphPath.reset()
-                if (progress < 1f && !latestReduceMotion && (phys.smoothInten > 0.01f || phys.ripple.active)) {
+                if (!latestReduceMotion && (phys.smoothInten > 0.01f || phys.ripple.active)) {
                     val corners = cornerRadiiProvider()
                     val focusU = phys.sRoot / perimLen
                     val morphOps = GooseLiquidGeometry.buildLocalLiquidAnchorPerimeter(
@@ -1707,7 +1665,7 @@ internal fun GooseAssistantStage(
                     }
                 }
 
-                if (!neckInFlight && progress < 1f) {
+                if (!neckInFlight) {
                     val shift = panelShift()
                     if (shift == Offset.Zero) {
                         drawLiquidPanel(ledScratch, colors.deckFill, body = phys.clip, contour = phys.lastMainOps)
@@ -1716,11 +1674,6 @@ internal fun GooseAssistantStage(
                         ledScratch.casingPath.addPath(phys.clip, shift)
                         drawLiquidPanel(ledScratch, colors.deckFill)
                     }
-                }
-
-                if (inDeck) {
-                    drawDeckReveal(progress, cur.dock, phys.hy, pocketWidth, pocketHeight, phys.botBarSp.value, d, colors.deckFill)
-                    if (progress >= .86f) return@Canvas
                 }
 
                 val speed = hypot(phys.vx.toDouble(), phys.vy.toDouble()).toFloat()
@@ -1779,7 +1732,7 @@ internal fun GooseAssistantStage(
                         compact = false,
                         voiceLevel = voice,
                         beakOpenAmount = beakOpen,
-                        wave = if (voiceOwner != null && !inDeck && !viewerVisible) phys.beakWave else null,
+                        wave = if (voiceOwner != null && !viewerVisible) phys.beakWave else null,
                         crownYOffsetPx = phys.crownYSp.value * lerp(.25f, .18f, arrival),
                         crownRotRad = phys.crownRotSp.value,
                         gazeX = gaze.x / d,
@@ -1806,10 +1759,10 @@ internal fun GooseAssistantStage(
                         wall = PerimeterWall.Bottom,
                     )
                     drawLedWhiteNeckPetr(
-                        root = root.copy(x = lerp(root.x, widthPx / 2f, progress), y = lerp(root.y, deckTop + portraitY + 19f * d, progress)),
-                        headX = lerp(phys.hx + shakeX - nod * 4f + keyboard.progress * 10f * d * speechClearance, widthPx / 2f, progress),
-                        headY = lerp(headY + ((phys.hy - phys.ty) * 0.35f).coerceIn(-3f * d, 12f * d) - nod * 5.5f, deckTop + portraitY, progress),
-                        cell = lerp(cell, 1.7f * d, progress),
+                        root = root,
+                        headX = phys.hx + shakeX - nod * 4f + keyboard.progress * 10f * d * speechClearance,
+                        headY = headY + ((phys.hy - phys.ty) * 0.35f).coerceIn(-3f * d, 12f * d) - nod * 5.5f,
+                        cell = cell,
                         dir = -1f,
                         timeSec = t,
                         emotion = emotion,
@@ -1819,7 +1772,7 @@ internal fun GooseAssistantStage(
                         compact = keyboard.progress > 0.8f,
                         voiceLevel = voice,
                         beakOpenAmount = beakOpen,
-                        wave = if (voiceOwner != null && !inDeck && !viewerVisible) phys.beakWave else null,
+                        wave = if (voiceOwner != null && !viewerVisible) phys.beakWave else null,
                         crownYOffsetPx = phys.crownYSp.value * 0.22f,
                         crownRotRad = phys.crownRotSp.value,
                         gazeX = -1.45f * look,
@@ -1847,11 +1800,10 @@ internal fun GooseAssistantStage(
                         )
                         val cell = (GooseLiquidGeometry.SIDE_IDLE_CELL_DP + 0.25f * opened) * d
                         drawLedWhiteNeckPetr(
-                            root = root.copy(x = lerp(root.x, widthPx / 2f, progress), y = lerp(root.y, deckTop + portraitY + 19f * d, progress),
-                                nx = dir * (1f - progress), ny = -progress),
-                            headX = lerp(phys.hx + shakeX + (opened * 3f * d + nod * 3.5f) * dir, widthPx / 2f, progress),
-                            headY = lerp(phys.hy - sideHeadLift() - nod * 2.8f, deckTop + portraitY, progress),
-                            cell = lerp(cell, 1.7f * d, progress),
+                            root = root,
+                            headX = phys.hx + shakeX + (opened * 3f * d + nod * 3.5f) * dir,
+                            headY = phys.hy - sideHeadLift() - nod * 2.8f,
+                            cell = cell,
                             dir = dir,
                             timeSec = t,
                             emotion = emotion,
@@ -1861,7 +1813,7 @@ internal fun GooseAssistantStage(
                             compact = true,
                             voiceLevel = voice,
                             beakOpenAmount = beakOpen,
-                            wave = if (voiceOwner != null && !inDeck && !viewerVisible) phys.beakWave else null,
+                            wave = if (voiceOwner != null && !viewerVisible) phys.beakWave else null,
                             crownYOffsetPx = phys.crownYSp.value * 0.18f,
                             crownRotRad = phys.crownRotSp.value,
                             gazeX = lerp(1.3f * look, .3f, motion.coils) * dir,
@@ -1890,15 +1842,7 @@ internal fun GooseAssistantStage(
                 }
             }
 
-            if (inDeck && progress > .78f) {
-                DeckSurface(
-                    progress, portraitY,
-                    Modifier.fillMaxSize().padding(horizontal = 5.dp)
-                        .padding(top = (deckTop / d).dp, bottom = (deckBottom / d + 59f).dp),
-                )
-            }
-
-            if (!inDeck && state.isSideDocked && !draggingUi && !dismissingUi) {
+            if (state.isSideDocked && !draggingUi && !dismissingUi) {
                 val exclH = VisTouchPolicy.MAX_SIDE_EXCLUSION_HEIGHT_DP
                 val exclW = VisTouchPolicy.SIDE_EXCLUSION_WIDTH_DP
                 Box(
@@ -1919,9 +1863,7 @@ internal fun GooseAssistantStage(
                     .fillMaxSize()
                     .drawWithContent {
                         val ops = phys.lastMainOps
-                        if (inDeck) {
-                            drawContent()
-                        } else if (ops.isNotEmpty() && !draggingUi && !flyingUi) {
+                        if (ops.isNotEmpty() && !draggingUi && !flyingUi) {
                             val insideWave = state.dock == DockEdge.Bottom && !dismissingUi &&
                                 imeBottomPx == 0 && bottomContentHeightPx > 0 &&
                                 barHeight >= navBarBottomPx + max(132f * d, bottomContentHeightPx + 20f * d) &&
@@ -2017,7 +1959,7 @@ internal fun GooseAssistantStage(
                             .offset {
                                 val bodyHeight = pocketSize.height.toFloat()
                                 val top = panelY + min(pocketHeight, bodyHeight) * 0.5f - bodyHeight
-                                IntOffset(0, lerp(top, deckTop + header, progress).roundToInt())
+                                IntOffset(0, top.roundToInt())
                             }
                             .graphicsLayer {
                                 val reveal = min(sidePocketReveal, panelOpen)
@@ -2025,31 +1967,22 @@ internal fun GooseAssistantStage(
                                 translationY = (1f - bodyReveal.value) * 6f * d
                                 translationX = (if (state.dock == DockEdge.Right) 1f else -1f) * (1f - reveal) * 24f * d
                             }
-                            .then(
-                                if (inDeck) Modifier
-                                    .width((lerp(pocketSize.width.toFloat(), widthPx, progress) / d).dp)
-                                    .height((lerp(pocketSize.height.toFloat(), deckBodyHeight, progress) / d).dp)
-                                else Modifier.widthIn(max = (maxPocketWidth / d).dp)
-                                    .heightIn(max = (maxPocketHeight / d).dp)
-                            )
-                            .pocketActions(showChat && !inMotion)
-                            .onSizeChanged { if (!inDeck) pocketSize = it }
+                            .widthIn(max = (maxPocketWidth / d).dp)
+                            .heightIn(max = (maxPocketHeight / d).dp)
+                            .pocketActions(showChat)
+                            .onSizeChanged { pocketSize = it }
                             .absolutePadding(
-                                left = lerp(if (state.dock == DockEdge.Left) 70f else inset.value, 10f, progress).dp,
-                                right = lerp(if (state.dock == DockEdge.Right) 70f else inset.value, 10f, progress).dp,
-                                top = (14f * (1f - progress)).dp,
-                                bottom = (10f * (1f - progress)).dp,
+                                left = if (state.dock == DockEdge.Left) 70.dp else inset,
+                                right = if (state.dock == DockEdge.Right) 70.dp else inset,
+                                top = 14.dp,
+                                bottom = 10.dp,
                             )
                             .clipToBounds()
-                            .then(if (inDeck) Modifier else replySpace),
+                            .then(replySpace),
                         contentAlignment = if (state.dock == DockEdge.Right) Alignment.CenterEnd else Alignment.CenterStart,
                     ) {
                         androidx.compose.runtime.CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                             SidePocketContent(
-                                progress = progress,
-                                onSendQueuedNow = onSendQueuedNow,
-                                onRemoveQueued = onRemoveQueued,
-                                onResumeQueue = onResumeQueue,
                                 onShowScreens = openCoils,
                                 maxWidth = (maxPocketWidth / d - 92f).dp,
                                 onOpenSettings = onOpenSettings,
@@ -2082,10 +2015,10 @@ internal fun GooseAssistantStage(
                                 }
                                 .absolutePadding(left = 4.dp, right = 4.dp)
                                 .widthIn(max = 62.dp)
-                                .graphicsLayer { alpha = sidePocketReveal * bodyReveal.value * (1f - progress) },
+                                .graphicsLayer { alpha = sidePocketReveal * bodyReveal.value },
                         )
                     }
-                    if (showChat && !voicePanel && !inDeck) {
+                    if (showChat && !voicePanel) {
                         val actionSlot = Modifier
                             .align(align)
                             .offset {
@@ -2124,14 +2057,14 @@ internal fun GooseAssistantStage(
                             }
                             .width(PrilivMotion.BOTTOM_RAIL_DP.dp)
                             .padding(horizontal = 5.dp)
-                            .graphicsLayer { alpha = if (voicePanel) 0f else contentReveal * bodyReveal.value * (1f - progress) },
+                            .graphicsLayer { alpha = if (voicePanel) 0f else contentReveal * bodyReveal.value },
                         contentAlignment = Alignment.Center,
                     ) {
                         PetrBadge(Modifier)
                     }
                     val maxOverlayContentDp = PrilivMotion.bottomContentLimitDp(heightPx / d, navBarBottomPx / d).dp
 
-                    if (!voicePanel && !inDeck) {
+                    if (!voicePanel) {
                         val actionSlot = Modifier
                             .align(AbsoluteAlignment.BottomRight)
                             .absolutePadding(right = PrilivMotion.BOTTOM_RAIL_DP.dp - 48.dp, bottom = navBottomDp + 11.dp)
@@ -2146,26 +2079,22 @@ internal fun GooseAssistantStage(
                                 translationY = (1f - alpha) * 12f * d
                             }
                             .absolutePadding(
-                                left = lerp(if (voicePanel) 0f else 12f, 10f, progress).dp,
-                                right = lerp(if (voicePanel) 0f else PrilivMotion.BOTTOM_RAIL_DP, 10f, progress).dp,
-                                bottom = lerp(navBottomDp.value + 10f, deckBottom / d, progress).dp,
+                                left = if (voicePanel) 0.dp else 12.dp,
+                                right = if (voicePanel) 0.dp else PrilivMotion.BOTTOM_RAIL_DP.dp,
+                                bottom = navBottomDp + 10.dp,
                             )
-                            .then(
-                                if (inDeck) Modifier.height((lerp(bottomContentHeightPx.toFloat(), deckBodyHeight, progress) / d).dp)
-                                else Modifier.heightIn(max = maxOverlayContentDp)
-                            )
+                            .heightIn(max = maxOverlayContentDp)
                             .clipToBounds()
                             .onSizeChanged { measured ->
-                                if (!inDeck && measured.height > 0 && measured.height != bottomContentHeightPx) {
+                                if (measured.height > 0 && measured.height != bottomContentHeightPx) {
                                     bottomContentHeightPx = measured.height
                                 }
                             }
-                            .padding(top = (36f * waveArrow * (1f - progress)).dp)
-                            .then(if (inDeck) Modifier else replySpace),
+                            .padding(top = (36f * waveArrow).dp)
+                            .then(replySpace),
                     ) {
                         androidx.compose.runtime.CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
                             BottomBlackSpaceContent(
-                                progress = progress,
                                 history = history,
                                 onShowScreens = openCoils,
                                 runtime = runtime,
@@ -2204,48 +2133,22 @@ internal fun GooseAssistantStage(
                     }
                 }
             }
-            if (inDeck || !leaving && deckAvailable && (showChat && sidePocketReveal > .95f || showBottomContent && contentReveal > .95f && waveArrow > 0f)) {
+            if (showExpand) {
                 val side = state.isSideDocked
                 val sideSpeech = side && readingAloud
                 val room = hasDeckArrowRoom(side, sideSpeech, pocketHeight / d)
-                if (inDeck || room) {
+                if (room) {
                     val startX = if (state.dock == DockEdge.Right) widthPx - 57f * d else 9f * d
                     val startY = if (side) panelY + sideActionTop() - if (sideSpeech) 50f * d else 0f
                         else heightPx - barHeight + 13f * d
-                    val endX = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 9f * d else widthPx - 57f * d
-                    val arrow = Modifier.align(AbsoluteAlignment.TopLeft).absoluteOffset {
-                        IntOffset(lerp(startX, endX, progress).roundToInt(), lerp(startY, deckTop, progress).roundToInt())
-                    }
-                    if (inDeck && progress > .5f) {
-                        if (progress >= .86f) {
-                            DeckPortrait(
-                                runtime, history, portraitSize.dp, deckTop + portraitY, progress,
-                                Modifier.align(Alignment.TopCenter),
-                            )
-                        }
-                        AssistantDeckHeader(
-                            runtime, history, progress, ((small + 8f) * (1f - large)).dp,
-                            readingAloud, stopReading, onOpenSettings, onDismissOverlay,
-                            modifier = Modifier.fillMaxSize().absolutePadding(top = (deckTop / d).dp, bottom = (deckBottom / d).dp),
+                    androidx.compose.runtime.key(state.dock, sideSpeech) {
+                        SideExpandButton(
+                            modifier = Modifier.align(AbsoluteAlignment.TopLeft)
+                                .absoluteOffset { IntOffset(startX.roundToInt(), startY.roundToInt()) }
+                                .graphicsLayer { alpha = if (side) 1f else waveArrow },
+                            expanded = false,
+                            onExpand = expand,
                         )
-                    }
-                    if (!inMotion) {
-                        androidx.compose.runtime.key(inDeck, state.dock, sideSpeech) {
-                            SideExpandButton(
-                                modifier = arrow.graphicsLayer {
-                                    alpha = if (side || inDeck) 1f else waveArrow
-                                },
-                                expanded = inDeck,
-                                onExpand = if (inDeck) controller::collapseDeck else expand,
-                            )
-                        }
-                    } else {
-                        Box(Modifier.fillMaxSize().pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) awaitPointerEvent().changes.forEach { it.consume() }
-                            }
-                        })
-                        DeckArrows(arrow.graphicsLayer { alpha = if (allowExpansion) 1f else progress }, progress)
                     }
                 }
             }

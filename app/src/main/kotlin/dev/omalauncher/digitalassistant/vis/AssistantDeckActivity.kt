@@ -7,13 +7,13 @@ import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.DockEdge
@@ -46,7 +46,6 @@ internal class DeckLaunch {
 
 internal class AssistantDeckActivity : ComponentActivity() {
     private var owner: OmalauncherVoiceInteractionSession? = null
-    internal val region = VisTouchRegion { _, _ -> }
     private var panelClosed = false
     internal var editorReady by mutableStateOf(false)
         private set
@@ -78,6 +77,12 @@ internal class AssistantDeckActivity : ComponentActivity() {
                 session.DeckContent(this)
             }
         }
+    }
+
+    internal fun keepKeyboardOpen() {
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE,
+        )
     }
 
     internal fun onPanelClosed() {
@@ -127,10 +132,6 @@ internal class AssistantDeckActivity : ComponentActivity() {
     internal fun closeWindow() {
         if (isFinishing) return
         if (isTaskRoot) finishAndRemoveTask() else finish()
-    }
-
-    internal fun hideInput() {
-        WindowCompat.getInsetsController(window, window.decorView).hide(WindowInsetsCompat.Type.ime())
     }
 
     companion object {

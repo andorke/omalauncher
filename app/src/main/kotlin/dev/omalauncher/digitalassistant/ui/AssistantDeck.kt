@@ -1,86 +1,76 @@
 package dev.omalauncher.digitalassistant.ui
 
-import dev.omalauncher.ui.LocalNothingSurfaceColors
 import androidx.activity.compose.BackHandler
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
+import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.PointMode
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import dev.omalauncher.ui.home.GooseKingMatrix
-import dev.omalauncher.ui.home.MascotActivityClassifier
-import dev.omalauncher.ui.home.MascotNameBadge
-import dev.omalauncher.ui.home.awakeForTransition
-import kotlin.math.roundToInt
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.activity.compose.LocalActivity
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.ai.elements.ui.voice.rememberSpeechOutputState
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
+import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
+import dev.omalauncher.digitalassistant.state.AssistantController
+import dev.omalauncher.digitalassistant.state.AssistantOverlayState
+import dev.omalauncher.digitalassistant.state.DeckStage
 import dev.omalauncher.digitalassistant.state.DockEdge
-import dev.omalauncher.linux.shellQuote
-import dev.omalauncher.ui.SpeechActionSlot
-import dev.omalauncher.ui.home.AgentPickerPopover
-import dev.omalauncher.ui.home.AssistantTaskSheet
-import dev.omalauncher.ui.home.JumpToBottomButton
+import dev.omalauncher.digitalassistant.vis.VisKeyboardPolicy
+import dev.omalauncher.digitalassistant.vis.hasOtherHome
+import dev.omalauncher.digitalassistant.vis.otherHomeActive
+import dev.omalauncher.ui.EdgeGap
+import dev.omalauncher.ui.LauncherStyle
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.Palette
+import dev.omalauncher.ui.home.AgentDeckMode
+import dev.omalauncher.ui.home.AgentDeckView
+import dev.omalauncher.ui.home.DeckWindowActions
+import dev.omalauncher.ui.home.LocalDeckSpeech
+import dev.omalauncher.ui.home.LocalPromptMotion
+import dev.omalauncher.ui.home.PromptAttachSheet
+import dev.omalauncher.ui.home.PromptBar
+import dev.omalauncher.ui.home.PromptFlightOverlay
+import dev.omalauncher.ui.home.PromptMotion
+import dev.omalauncher.ui.home.pasteFromClipboard
 import dev.omalauncher.ui.settings.SettingsPage
-import dev.omalauncher.ui.home.SessionInspectPopover
-import dev.omalauncher.voice.AgentUsageTracker
-
-internal fun DrawScope.drawDeckReveal(
-    progress: Float,
-    edge: DockEdge,
-    centerY: Float,
-    pocketWidth: Float,
-    pocketHeight: Float,
-    bar: Float,
-    density: Float,
-    fill: Color,
-) {
-    val bounds = deckRevealBounds(size, progress, edge, centerY, pocketWidth, pocketHeight, bar, density)
-    val pad = (if (edge == DockEdge.Bottom) 18f else 32f) * density * (1f - progress)
-    drawRoundRect(fill, bounds.topLeft, bounds.size, CornerRadius(pad))
-}
+import dev.omalauncher.ui.settings.SettingsPages
+import dev.omalauncher.voice.AgentTab
+import dev.omalauncher.voice.VoiceSession
+import dev.omalauncher.voice.voiceUnlocked
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun deckRevealBounds(
     size: Size,
@@ -109,225 +99,367 @@ internal fun deckRevealBounds(
 internal fun hasDeckArrowRoom(side: Boolean, speaking: Boolean, heightDp: Float): Boolean =
     !side || heightDp >= if (speaking) 216f else 128f
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DeckSurface(progress: Float, focusY: Float, modifier: Modifier) {
-    val colors = LocalNothingSurfaceColors.current
-    val frame = RoundedCornerShape(24.dp)
-    Box(
-        modifier.graphicsLayer {
-            alpha = ((progress - .78f) / .22f).coerceIn(0f, 1f)
-            scaleX = .94f + alpha * .06f
-            scaleY = scaleX
-        }.border(1.dp, colors.border, frame).clip(frame).drawWithCache {
-            val pitch = 16.dp.toPx()
-            val area = size
-            val dots = buildList {
-                var y = pitch / 2
-                while (y < area.height) {
-                    var x = area.width / 2 % pitch
-                    while (x < area.width) {
-                        add(Offset(x, y))
-                        x += pitch
+internal fun AssistantDeckScreen(
+    runtime: Runtime,
+    controller: AssistantController,
+    stage: AssistantStageState,
+    bridge: AssistantAgentBridge,
+    editorReady: Boolean,
+) {
+    val context = LocalContext.current
+    val state by controller.state.collectAsState()
+    val otherHome = otherHomeActive(state.visible, state.activationSeq, confirmed = true)
+    val viewer by runtime.deviceControl.viewerVisible.collectAsState()
+    val reduced = LocalReduceMotion.current || dev.omalauncher.ui.isAnimatorScaleZero(context)
+    val progress = remember { Animatable(if (state.deck == DeckStage.Full) 1f else 0f) }
+    val settings = remember { mutableStateListOf<SettingsPage>() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val speech = rememberSpeechOutputState()
+    val motion = remember { PromptMotion() }
+    val active = runtime.agentHub.activeTab
+    val history = remember(active, active?.chat?.epoch) { stage.history(active) }
+    val openingHistory = remember { history }
+    val full = state.deck == DeckStage.Full
+    val canFocus = otherHome && settings.isEmpty() && !viewer && state.deck != DeckStage.Closing
+    val inputAllowed = full && editorReady && canFocus
+    val allowed by rememberUpdatedState(inputAllowed)
+    val screen = remember(state.dock) { stage.origin }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val heldIme = remember { Animatable(if (state.inputRequested) screen.imeBottom.toFloat() else 0f) }
+    LaunchedEffect(editorReady, state.inputRequested, full) {
+        if (!state.inputRequested) heldIme.snapTo(0f)
+        if (heldIme.value == 0f || !editorReady || !full) return@LaunchedEffect
+        val bottom = withTimeoutOrNull(VisKeyboardPolicy.HIDE_TIMEOUT_MILLIS) {
+            snapshotFlow { ime.getBottom(density) }.first { it > 0 }
+        } ?: 0
+        if (!reduced && bottom < heldIme.value) {
+            heldIme.animateTo(bottom.toFloat(), spring(dampingRatio = 1f, stiffness = 620f))
+        }
+        heldIme.snapTo(0f)
+    }
+    if (settings.lastOrNull() == SettingsPage.Settings && WindowInsets.isImeVisible) {
+        LaunchedEffect(Unit) { keyboard?.hide() }
+    }
+    val initialPosition = remember {
+        val scroll = history.scroll
+        if (history.replyAnchor == null && scroll.canScrollForward) {
+            scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.let { it.key to it.offset }
+        } else null
+    }
+    fun releaseInput() {
+        focus.clearFocus(force = true)
+        keyboard?.hide()
+        controller.requestTextInput(false)
+        if (bridge.isListening) bridge.saveListening()
+    }
+    fun open(page: SettingsPage) {
+        if (!allowed || settings.isNotEmpty() || !bridge.acceptsContext) return
+        releaseInput()
+        speech.stop()
+        settings.add(page)
+    }
+    fun close() {
+        releaseInput()
+        speech.stop()
+        controller.collapseDeck()
+    }
+    BackHandler {
+        if (bridge.isListening || state.inputRequested) releaseInput() else close()
+    }
+    LaunchedEffect(state.deck, otherHome, viewer, reduced) {
+        val phase = state.deck
+        if (!otherHome || viewer) {
+            if (phase != DeckStage.Closing) {
+                close()
+                return@LaunchedEffect
+            }
+        }
+        if (phase != DeckStage.Opening && phase != DeckStage.Closing) return@LaunchedEffect
+        val opening = phase == DeckStage.Opening
+        val goal = if (opening) 1f else 0f
+        if (reduced || viewer || !otherHome) progress.snapTo(goal)
+        else progress.animateTo(goal, spring(dampingRatio = 1f, stiffness = if (opening) 360f else 620f))
+        controller.finishDeckTransition(phase, opening && context.hasOtherHome())
+    }
+    LaunchedEffect(runtime.speaker.speaking) { if (runtime.speaker.speaking) speech.stop() }
+    val actions = remember(history, bridge) {
+        val epoch = active?.chat?.epoch
+        DeckWindowActions(
+            settings = { open(SettingsPage.Settings) },
+            canAct = { tab ->
+                allowed && settings.isEmpty() && tab === active && tab === runtime.agentHub.activeTab &&
+                    tab.chat.epoch == epoch && bridge.acceptsContext
+            },
+            submit = bridge::submitDeckAction,
+            menu = { tab, dismiss, tasks ->
+                AssistantMenuItems(runtime, tab, dismiss, { open(SettingsPage.Linux) }, tasks)
+            },
+            initialPosition = initialPosition.takeIf { history === openingHistory },
+        )
+    }
+    CompositionLocalProvider(
+        LocalReduceMotion provides reduced,
+        LocalDeckSpeech provides speech,
+        LocalPromptMotion provides motion,
+    ) {
+        val colors = LocalNothingSurfaceColors.current
+        val background = if (LauncherStyle.isNothing) colors.backdrop else Palette.background
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            val p = progress.value.coerceIn(0f, 1f)
+            if (p < 1f) {
+                val bounds = deckRevealBounds(
+                    size, p, state.dock, size.height * screen.centerY, size.width * screen.width,
+                    size.height * screen.height, size.height * screen.bar, this.density,
+                )
+                clip = true
+                shape = RevealShape(bounds, (1f - p) * 28.dp.toPx())
+                alpha = if (state.deck == DeckStage.Closing) (p * 1.8f).coerceIn(0f, 1f) else 1f
+            } else {
+                clip = false
+                alpha = 1f
+            }
+        }.drawBehind {
+            drawRect(lerp(colors.deckFill, background.copy(alpha = 1f), progress.value.coerceIn(0f, 1f)))
+        }) {
+            val covered = !full || settings.isNotEmpty()
+            val keyboardInsets = if (heldIme.value > 0f) {
+                ime.union(WindowInsets.imeAnimationTarget).union(WindowInsets(bottom = heldIme.value.toInt()))
+            } else ime
+            val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(keyboardInsets)
+            Column(
+                Modifier.fillMaxSize().windowInsetsPadding(insets)
+                    .graphicsLayer {
+                        val rest = 1f - progress.value.coerceIn(0f, 1f)
+                        if (rest > 0f && state.dock != DockEdge.Bottom) {
+                            val right = state.dock == DockEdge.Right
+                            transformOrigin = TransformOrigin(if (right) 1f else 0f, 1f)
+                            val scale = 1f - (1f - screen.width.coerceIn(0f, 1f)) * rest
+                            scaleX = scale
+                            scaleY = scale
+                            val bottom = size.height + insets.getTop(this)
+                            val originBottom = (screen.centerY + screen.height * .5f) * (bottom + insets.getBottom(this))
+                            translationY = (originBottom - bottom) * rest
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationY = 0f
+                        }
                     }
-                    y += pitch
+                    .then(if (covered) Modifier.clearAndSetSemantics {} else Modifier),
+            ) {
+                AgentDeckView(
+                    runtime = runtime,
+                    hub = runtime.agentHub,
+                    glance = runtime.glance,
+                    mode = AgentDeckMode.Full,
+                    onModeChange = { close() },
+                    onOpenApps = null,
+                    onOpenAgents = { open(if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux) },
+                    windowActions = actions,
+                    modifier = Modifier.weight(1f).padding(horizontal = EdgeGap).padding(top = EdgeGap),
+                )
+                key(history) {
+                    AssistantPromptBar(runtime, bridge, controller, state, history, canFocus, inputAllowed, actions) {
+                        open(if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux)
+                    }
                 }
             }
-            val glow = Brush.radialGradient(
-                listOf(colors.signal.copy(alpha = .07f), Color.Transparent),
-                center = Offset(size.width / 2, focusY),
-                radius = size.width.coerceAtLeast(1f) * .75f,
-            )
-            onDrawBehind {
-                drawRect(colors.deckFill)
-                drawRect(glow)
-                drawPoints(dots, PointMode.Points, colors.dotTint.copy(alpha = .12f), 1.25.dp.toPx(), StrokeCap.Round)
+            PromptFlightOverlay(motion)
+            if (covered) {
+                Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                })
             }
-        },
+            if (settings.isNotEmpty()) SettingsPages(runtime, settings, 1) { settings.clear() }
+        }
+    }
+}
+
+internal data class DeckOrigin(
+    val centerY: Float = .5f,
+    val width: Float = .9f,
+    val height: Float = .3f,
+    val bar: Float = .25f,
+    val imeBottom: Int = 0,
+)
+
+private class RevealShape(private val bounds: Rect, private val radius: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ) = androidx.compose.ui.graphics.Outline.Rounded(
+        androidx.compose.ui.geometry.RoundRect(bounds, androidx.compose.ui.geometry.CornerRadius(radius)),
     )
 }
 
 @Composable
-internal fun DeckPortrait(
+private fun AssistantPromptBar(
     runtime: Runtime,
+    bridge: AssistantAgentBridge,
+    controller: AssistantController,
+    state: AssistantOverlayState,
     history: AssistantHistory,
-    size: Dp,
-    centerY: Float,
-    progress: Float,
-    modifier: Modifier,
+    canFocus: Boolean,
+    ready: Boolean,
+    actions: DeckWindowActions,
+    setup: () -> Unit,
 ) {
+    val speech = bridge.speech ?: return
+    val activity = LocalActivity.current
+    val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val requester = remember { FocusRequester() }
+    val motion = LocalPromptMotion.current
+    val scope = rememberCoroutineScope()
     val tab = history.tab
-    val pose = runtime.voice.gooseState.awakeForTransition()
-    val entrance = ((progress - .86f) / .14f).coerceIn(0f, 1f)
-    Box(
-        modifier.offset { IntOffset(0, (centerY - size.toPx() / 2).roundToInt()) }
-            .size(size).graphicsLayer {
-                scaleX = .5f + .5f * entrance
-                scaleY = scaleX
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        GooseKingMatrix(
-            state = pose,
-            size = size,
-            activity = tab?.let { MascotActivityClassifier.classify(pose, it.lastAct) },
-            actions = tab?.gooseActions,
-        )
-        if (size > 56.dp) {
-            MascotNameBadge(
-                stringResource(R.string.digital_assistant_petr_name),
-                Modifier.align(Alignment.BottomCenter).offset(y = 7.dp).graphicsLayer {
-                    alpha = ((size.value - 56f) / 10f).coerceIn(0f, 1f) * entrance
-                },
-                compact = true,
-            )
+    val store = remember(tab) { if (tab == null) runtime.deckAttachments(null) else runtime.assistantAttachments(tab) }
+    var attach by remember { mutableStateOf(false) }
+    val listening = bridge.isListening
+    val text = tab?.assistantDraft ?: state.inputText
+    val shown = if (listening) {
+        val heard = state.content.liveTranscript
+        TextFieldValue(heard, TextRange(heard.length))
+    } else history.editor.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length))
+    val target = remember(tab, tab?.approvals?.firstOrNull()) { tab?.let { VoiceSession.AssistantTarget(it) } }
+    fun current() = tab != null && target?.isCurrent(runtime.agentHub) == true && actions.canAct(tab)
+    fun update(value: TextFieldValue) {
+        if (!canFocus || (tab != null && !current())) return
+        history.editor = value
+        if (tab != null) tab.assistantDraft = value.text else controller.updateInputText(value.text)
+        speech.error = null
+    }
+    fun submit() {
+        if (!ready || listening && !bridge.isListening) return
+        if (listening) {
+            bridge.finishListening()
+            return
         }
+        if (tab == null || !runtime.bootstrap.rootfsReady || runtime.voice.voiceAgents.none { it.bin == tab.bin }) {
+            setup()
+            return
+        }
+        if (!current() || text != tab.assistantDraft || store.loadingCount > 0) return
+        val before = tab.chat.state.messages.lastOrNull()?.id
+        val queued = tab.busy || tab.queue.isNotEmpty() || tab.approvals.isNotEmpty()
+        bridge.submitEditor(text) {
+            if (!current() || queued) return@submitEditor
+            val last = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }
+            if (last != null && last.id != before && text.isNotBlank()) motion?.accepted(tab.chat, last.id, text)
+            keyboard?.hide()
+            focus.clearFocus()
+        }
+    }
+    LaunchedEffect(canFocus, state.inputRequested) {
+        if (!canFocus) return@LaunchedEffect
+        if (state.inputRequested) {
+            requester.requestFocus()
+            keyboard?.show()
+        } else focus.clearFocus()
+    }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    LaunchedEffect(ready, ime, density) {
+        if (ready) {
+            var visible = false
+            snapshotFlow { ime.getBottom(density) > 0 }.collect {
+                if (visible && !it) focus.clearFocus()
+                visible = it
+            }
+        }
+    }
+    PromptBar(
+        runtime = runtime,
+        modifier = Modifier,
+        focus = requester,
+        onFocus = { if (ready && state.inputRequested != it) controller.requestTextInput(it) },
+        shown = shown,
+        onEdit = ::update,
+        onClear = { update(TextFieldValue()) },
+        onSubmit = ::submit,
+        onStop = { if (current()) bridge.stopActiveTurn() },
+        hint = when {
+            listening -> stringResource(R.string.prompt_listening)
+            tab != null -> stringResource(R.string.digital_assistant_ask_hint)
+            else -> stringResource(R.string.deck_install_agents)
+        },
+        speech = speech,
+        listening = listening,
+        onMic = {
+            if (current()) {
+                focus.clearFocus()
+                keyboard?.hide()
+                bridge.startVoiceCapture()
+                bridge.denial?.let { speech.error = it }
+            } else if (tab == null) setup()
+        },
+        onEnd = bridge::editListening,
+        onCancel = { bridge.stopListening() },
+        attachStore = store,
+        canAttach = tab != null && runtime.bootstrap.rootfsReady,
+        inputEnabled = canFocus,
+        canEditQueue = ::current,
+        attachSheetOpen = attach,
+        onAttach = { if (current() && runtime.bootstrap.rootfsReady) attach = true else setup() },
+    )
+    if (attach && ready && tab != null && activity != null) {
+        fun pick(source: AssistantAttachmentSource) {
+            attach = false
+            if (current()) AssistantPickActivity.open(activity, runtime, tab, source)
+        }
+        PromptAttachSheet(
+            store = store,
+            prootHome = runtime.proot.home,
+            initialCaption = text,
+            onCaptionChange = { update(TextFieldValue(it, TextRange(it.length))) },
+            onPickGallery = { pick(AssistantAttachmentSource.Gallery) },
+            onTakePhoto = { pick(AssistantAttachmentSource.Camera) },
+            onPickFiles = { pick(AssistantAttachmentSource.Files) },
+            onCaptureScreen = null,
+            onPasteClipboard = { if (current()) pasteFromClipboard(context, runtime, store, scope) },
+            onSendNow = {
+                attach = false
+                submit()
+            },
+            onDismiss = { attach = false },
+        )
     }
 }
 
-internal enum class AssistantMenu { Agent, Session, Attach, Tasks, Apps }
-
 @Composable
-internal fun AssistantDeckHeader(
+private fun AssistantMenuItems(
     runtime: Runtime,
-    history: AssistantHistory,
-    progress: Float,
-    portraitGap: Dp,
-    reading: Boolean,
-    stopReading: () -> Unit,
-    settings: () -> Unit,
+    tab: AgentTab,
     dismiss: () -> Unit,
-    modifier: Modifier,
+    linux: () -> Unit,
+    tasks: () -> Unit,
 ) {
-    val hub = runtime.agentHub
-    val active = history.tab
-    val clipboard = LocalClipboardManager.current
-    val activity = LocalActivity.current
-    val terminalTitle = stringResource(R.string.activity_terminal)
-    val menu = history.menu
-    val installed = active != null && runtime.voice.voiceAgents.any { it.bin == active.bin }
-    val scope = rememberCoroutineScope()
-    val close = { history.menu = null }
-    fun open(action: () -> Unit) {
-        close()
-        runCatching(action).onSuccess { dismiss() }
+    DeckPill(stringResource(R.string.assistant_tasks_title), Modifier.fillMaxWidth(), tasks)
+    DeckPill(stringResource(R.string.settings_linux), Modifier.fillMaxWidth()) {
+        dismiss()
+        linux()
     }
-    BackHandler(menu != null, close)
-    Box(modifier.graphicsLayer {
-        alpha = ((progress - .55f) / .45f).coerceIn(0f, 1f)
-        translationY = -30.dp.toPx() * (1f - progress)
-    }) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 13.dp).height(48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val badge = active?.takeIf { installed }?.let { AgentUsageTracker.formatCompactBadge(it.usageState) }
-            val label = active?.takeIf { installed }?.label?.uppercase() ?: stringResource(R.string.deck_install_agents)
-            DeckPillContent(
-                listOfNotNull(label, badge ?: active?.contextPercent?.let { "$it%" }).joinToString("  ·  "),
-                Modifier.weight(1f),
-                agent = true,
-            ) {
-                if (active == null) settings() else history.menu = AssistantMenu.Agent
-            }
-            Box(Modifier.width(portraitGap))
-            Box(Modifier.weight(1f).padding(end = 48.dp), contentAlignment = Alignment.CenterEnd) {
-                if (reading) SpeechActionSlot(true, stopReading)
-                else DeckPill(active?.sessionTitle?.takeIf { it.isNotBlank() } ?: stringResource(R.string.deck_session_title)) {
-                    if (!installed) settings() else history.menu = AssistantMenu.Session
-                }
-            }
+    if (runtime.linuxRunning) {
+        DeckPill(stringResource(R.string.deck_attach_files), Modifier.fillMaxWidth()) {
+            dismiss()
+            runtime.openFiles(tab.activeCwd)
         }
-        if (menu == null && history.scroll.canScrollForward) {
-            JumpToBottomButton(
-                hasActivity = active?.busy == true,
-                onClick = {
-                    history.stopFollowing()
-                    scope.launch {
-                        val last = history.scroll.layoutInfo.totalItemsCount - 1
-                        if (last >= 0) history.scroll.animateScrollToItem(last, history.scroll.layoutInfo.viewportSize.height)
-                    }
-                },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 78.dp).size(48.dp),
-            )
-        }
-        if (menu != null && active != null) {
-            Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = close))
-            Box(Modifier.padding(horizontal = 10.dp, vertical = 50.dp)
-                .align(when (menu) {
-                    AssistantMenu.Agent, AssistantMenu.Apps -> Alignment.TopStart
-                    AssistantMenu.Session -> Alignment.TopEnd
-                    AssistantMenu.Attach -> Alignment.BottomStart
-                    AssistantMenu.Tasks -> Alignment.Center
-                })) {
-                when (menu) {
-                    AssistantMenu.Tasks -> AssistantTaskSheet(
-                        coordinator = runtime.assistantTasks,
-                        linuxAvailable = runtime.linuxRunning,
-                        onContinueTask = { id -> runtime.continueAssistantTask(id) },
-                        onEnableBackgroundAndCheck = { runtime.enableAssistantBackgroundAndCheck() },
-                        onDismiss = close,
-                    )
-                    AssistantMenu.Apps -> Column(
-                        Modifier.width(256.dp).clip(RoundedCornerShape(22.dp))
-                            .background(LocalNothingSurfaceColors.current.headerPillFill)
-                            .verticalScroll(rememberScrollState()).padding(8.dp),
-                    ) {
-                        for (app in runtime.linuxApps.apps) {
-                            DeckPill(app.name, Modifier.fillMaxWidth()) {
-                                if (runtime.linuxRunning && app in runtime.linuxApps.apps) open { runtime.launch(app) }
-                                else close()
-                            }
-                        }
-                    }
-                    AssistantMenu.Agent -> AgentPickerPopover(
-                        runtime, { close(); settings() }, null, hub, active, runtime.style, false,
-                        hub.approvalMode, hub::setApprovalMode, { hub.setEffort(it, active.bin) }, null,
-                        { hub.selectTab(it); close() },
-                        { hub.newSession(active.bin); close() },
-                        {
-                            if (runtime.linuxRunning) open {
-                                runtime.terminal("cd ${shellQuote(active.activeCwd)}; exec bash", terminalTitle)
-                            } else {
-                                close()
-                                settings()
-                            }
-                        },
-                        assistantActions = {
-                            DeckPill(stringResource(R.string.assistant_tasks_title), Modifier.fillMaxWidth()) {
-                                history.menu = AssistantMenu.Tasks
-                            }
-                            DeckPill(stringResource(R.string.settings_linux), Modifier.fillMaxWidth()) {
-                                open { runtime.openSettings(SettingsPage.Linux) }
-                            }
-                            if (runtime.linuxRunning) {
-                                DeckPill(stringResource(R.string.deck_attach_files), Modifier.fillMaxWidth()) {
-                                    open { runtime.openFiles(active.activeCwd) }
-                                }
-                                if (runtime.linuxApps.apps.isNotEmpty()) {
-                                    DeckPill(listOf(stringResource(R.string.onesearch_all_apps), stringResource(R.string.settings_linux)).joinToString(" · "), Modifier.fillMaxWidth()) {
-                                        history.menu = AssistantMenu.Apps
-                                    }
-                                }
-                            }
-                        },
-                    )
-                    AssistantMenu.Session -> SessionInspectPopover(
-                        active, hub.tabs, hub.approvalMode, hub::setApprovalMode,
-                        { hub.setEffort(it, active.bin) }, { clipboard.setText(AnnotatedString(it)) },
-                    )
-                    AssistantMenu.Attach -> Column(
-                        Modifier.width(220.dp).clip(RoundedCornerShape(22.dp))
-                            .background(LocalNothingSurfaceColors.current.headerPillFill)
-                            .verticalScroll(rememberScrollState()).padding(8.dp),
-                    ) {
-                        for (source in AssistantAttachmentSource.entries) {
-                            DeckPill(stringResource(source.label), Modifier.fillMaxWidth()) {
-                                close()
-                                if (!runtime.bootstrap.rootfsReady) settings()
-                                else if (activity != null) AssistantPickActivity.open(activity, runtime, active, source)
-                            }
-                        }
-                    }
+        var expanded by remember { mutableStateOf(false) }
+        if (runtime.linuxApps.apps.isNotEmpty()) {
+            DeckPill(listOf(stringResource(R.string.onesearch_all_apps), stringResource(R.string.settings_linux)).joinToString(" · "), Modifier.fillMaxWidth()) {
+                expanded = !expanded
+            }
+            if (expanded) for (app in runtime.linuxApps.apps) {
+                DeckPill(app.name, Modifier.fillMaxWidth()) {
+                    dismiss()
+                    if (runtime.linuxRunning && app in runtime.linuxApps.apps) runtime.launch(app)
                 }
             }
         }
@@ -336,20 +468,12 @@ internal fun AssistantDeckHeader(
 
 @Composable
 internal fun DeckPill(text: String, modifier: Modifier = Modifier, click: () -> Unit) {
-    DeckPillContent(text, modifier, false, click)
-}
-
-@Composable
-private fun DeckPillContent(text: String, modifier: Modifier, agent: Boolean, click: () -> Unit) {
     Box(modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = click), contentAlignment = Alignment.CenterStart) {
         Row(
             Modifier.clip(CircleShape).background(LocalNothingSurfaceColors.current.headerPillFill)
                 .border(1.dp, LocalNothingSurfaceColors.current.border, CircleShape).padding(horizontal = 9.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (agent) {
-                Box(Modifier.padding(end = 6.dp).size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-            }
             BasicText(
                 text, Modifier.weight(1f, fill = false),
                 style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp),
@@ -365,17 +489,5 @@ internal fun AssistantSetupAction(runtime: Runtime, settings: () -> Unit) {
     val stopped = runtime.linuxStopped
     DeckPill(stringResource(if (stopped) R.string.linux_start else R.string.settings_title)) {
         if (stopped) runtime.startLinux() else settings()
-    }
-}
-
-@Composable
-internal fun AssistantAttachButton(history: AssistantHistory, progress: Float) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    GooseButton(stringResource(R.string.deck_attach_title), { history.menu = AssistantMenu.Attach },
-        modifier = Modifier.width((48f * progress).dp).height(48.dp).graphicsLayer { alpha = progress }) {
-        androidx.compose.foundation.Canvas(Modifier.size(18.dp)) {
-            drawLine(ink, Offset(0f, center.y), Offset(size.width, center.y), 2.dp.toPx())
-            drawLine(ink, Offset(center.x, 0f), Offset(center.x, size.height), 2.dp.toPx())
-        }
     }
 }

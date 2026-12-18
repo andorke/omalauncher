@@ -93,12 +93,12 @@ class ChatCardsDeviceTest {
                                 )
                                 if (edge != DockEdge.Bottom) {
                                     SidePocketContent(
-                                        0f, {}, {}, {}, {}, 186.dp, history, runtime, {}, state, {}, {}, {}, {},
+                                        {}, 186.dp, history, runtime, {}, state, {}, {}, {}, {},
                                         {}, {}, {}, { stops++ }, { _, _ -> },
                                         modifier = Modifier.widthIn(max = if (edge == DockEdge.Left) 160.dp else 186.dp),
                                     )
                                 } else BottomBlackSpaceContent(
-                                    0f, history, {}, runtime, { _, _ -> }, state, { 0f }, {}, {}, {},
+                                    history, {}, runtime, { _, _ -> }, state, { 0f }, {}, {}, {},
                                     {}, {}, {}, {}, { stops++ }, { _, _ -> }, {}, {}, {}, {}, {},
                                     modifier = if (compact) Modifier.widthIn(max = 320.dp) else Modifier,
                                 )
@@ -223,12 +223,12 @@ class ChatCardsDeviceTest {
                                     val state = AssistantOverlayState(visible = true, dock = dock, mode = PresentationMode.Approval, content = content)
                                     if (dock == DockEdge.Bottom) {
                                         BottomBlackSpaceContent(
-                                            0f, history, {}, runtime, { _, _ -> }, state, { 0f }, {}, {}, {},
+                                            history, {}, runtime, { _, _ -> }, state, { 0f }, {}, {}, {},
                                             {}, {}, {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
                                         )
                                     } else {
                                         SidePocketContent(
-                                            0f, {}, {}, {}, {}, 238.dp, history, runtime, {}, state, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> },
+                                            {}, 238.dp, history, runtime, {}, state, {}, {}, {}, {}, {}, {}, {}, {}, { _, _ -> },
                                             Modifier.widthIn(max = 238.dp),
                                         )
                                     }
@@ -253,7 +253,7 @@ class ChatCardsDeviceTest {
                     val bounds = Rect().also(choice::getBoundsInScreen)
                     assertTrue("Choice is off screen in $appearance / $dock", choice.isVisibleToUser && !bounds.isEmpty)
                     assertNotNull(find(root, question.label))
-                    assertNull(find(root, context.getString(dev.omalauncher.R.string.mascot_act_thinking)))
+                    assertNull(find(root, activity.getString(dev.omalauncher.R.string.mascot_act_thinking)))
                 }
             }
             val choice = checkNotNull(find(automation.rootInActiveWindow, "Диско"))
@@ -282,7 +282,7 @@ class ChatCardsDeviceTest {
             val window = automation.rootInActiveWindow
             val field = checkNotNull(editable(window)) {
                 "Missing edit field: question visible=${find(window, free.label) != null}, " +
-                    "hint visible=${find(window, context.getString(dev.omalauncher.R.string.device_control_reply_hint)) != null}, " +
+                    "hint visible=${find(window, activity.getString(dev.omalauncher.R.string.device_control_reply_hint)) != null}, " +
                     "items=${controller.listState.layoutInfo.visibleItemsInfo.map { it.key }}"
             }
             assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -294,7 +294,7 @@ class ChatCardsDeviceTest {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "XL")
             }))
             automation.waitForIdle(200, 4000)
-            click(context.getString(dev.omalauncher.R.string.voice_send))
+            click(activity.getString(dev.omalauncher.R.string.voice_send))
             assertEquals(1, tab.transcript.count { it.who == "you" && it.text == "XL" })
 
             val permission = VoiceSession.Approval("ask", Act(Act.Verb.Tool), "Разрешить действие?", "", "", "test", guarded = true)
@@ -305,9 +305,9 @@ class ChatCardsDeviceTest {
                 tab.approvals.add(permission)
                 tab.chat.onAsk(permission)
             }
-            val deny = context.getString(dev.omalauncher.R.string.deck_deny)
+            val deny = activity.getString(dev.omalauncher.R.string.deck_deny)
             waitFor { find(automation.rootInActiveWindow, deny) != null }
-            assertNull(find(automation.rootInActiveWindow, context.getString(dev.omalauncher.R.string.deck_always)))
+            assertNull(find(automation.rootInActiveWindow, activity.getString(dev.omalauncher.R.string.deck_always)))
             instrumentation.runOnMainSync { hub.selectTab("other") }
             waitFor { find(automation.rootInActiveWindow, deny) == null }
             assertSame(permission, tab.approvals.single())
@@ -323,15 +323,15 @@ class ChatCardsDeviceTest {
                 tab.chat.onUserPrompt("Открой файл", attachments = listOf(missing))
             }
             click(missing.displayName)
-            val unavailable = context.getString(dev.omalauncher.R.string.deck_file_unavailable)
+            val unavailable = activity.getString(dev.omalauncher.R.string.deck_file_unavailable)
             waitFor { find(automation.rootInActiveWindow, unavailable) != null }
             instrumentation.runOnMainSync {
                 tab.chat.onText("Успел проверить размер.")
                 tab.chat.onFailed("Нет связи")
             }
-            val retry = context.getString(dev.omalauncher.R.string.deck_action_retry)
+            val retry = activity.getString(dev.omalauncher.R.string.deck_action_retry)
             waitFor { find(automation.rootInActiveWindow, retry) != null }
-            click(context.getString(dev.omalauncher.R.string.deck_error_dismiss))
+            click(activity.getString(dev.omalauncher.R.string.deck_error_dismiss))
             assertNull(tab.chat.state.error)
             assertEquals("Успел проверить размер.", tab.chat.state.messages.last().text)
 
@@ -382,7 +382,7 @@ class ChatCardsDeviceTest {
         val tab = checkNotNull(hub.activeTab)
         val controller = DeckScrollController()
         val list = controller.listState
-        val label = context.getString(dev.omalauncher.R.string.deck_tools_steps, 3)
+        val label = activity.getString(dev.omalauncher.R.string.deck_tools_steps, 3)
         fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (node == null || node.text?.contains(label) == true) return node
             for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }

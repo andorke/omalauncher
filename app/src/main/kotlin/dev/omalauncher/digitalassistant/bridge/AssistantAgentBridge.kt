@@ -176,7 +176,8 @@ internal class AssistantAgentBridge(
 ) {
     private val strings get() = context.applicationContext.resources
     private var scope: CoroutineScope? = null
-    private var speech: Speech? = null
+    var speech: Speech? = null
+        private set
     private var voiceJob: Job? = null
     private var speechJob: Job? = null
     private var tasksJob: Job? = null
@@ -197,7 +198,15 @@ internal class AssistantAgentBridge(
     @Volatile private var generation = 0L
     private var wakeRequest by mutableStateOf<WakeHandoff?>(null)
     private var challenge by mutableStateOf("")
-    private var manualText: String? = null
+    private data class ManualRequest(
+        val text: String,
+        val target: VoiceSession.AssistantTarget?,
+        val fromEditor: Boolean,
+        val displayText: String? = null,
+        val accepted: (() -> Unit)? = null,
+    )
+
+    private var manualText: ManualRequest? = null
     private enum class DictationEnd { Send, Edit, Save }
     private var ending: DictationEnd? = null
     private var originalDraft = ""
@@ -583,14 +592,14 @@ internal class AssistantAgentBridge(
         if (reading == null) begin()
         val micGranted = context.hasPermission(Manifest.permission.RECORD_AUDIO)
         if (!micGranted) {
-            denial = context.getString(R.string.prompt_speech_mic_permission)
+            denial = strings.getString(R.string.prompt_speech_mic_permission)
             controller.updateContent { it.copy(micDenied = true) }
             controller.requestTextInput(true)
             return
         }
         val activeSpeech = speech ?: return
         if (!activeSpeech.available) {
-            denial = context.getString(R.string.edge_need_asr)
+            denial = strings.getString(R.string.edge_need_asr)
             controller.updateContent { it.copy(micDenied = true) }
             controller.requestTextInput(true)
             return
@@ -651,7 +660,7 @@ internal class AssistantAgentBridge(
                 when {
                     test.isEmpty() -> acceptDictation(trimmed, local, activeSpeech.startedWith)
                     manual == null -> controller.setMode(PresentationMode.Dialog)
-                    else -> submitPrompt(manual, false, true)
+                    else -> if (manual.target?.isCurrent(runtime.agentHub) == true) submitPrompt(manual.text, false, true, manual)
                 }
             } else {
                 denial = activeSpeech.error ?: context.getString(R.string.edge_owner_retry)
@@ -665,16 +674,30 @@ internal class AssistantAgentBridge(
         }
     }
 
-    fun submitPrompt(text: String) {
-        if (locked || preparing || isListening || text.isBlank() && runtime.agentHub.activeTab?.assistantStore?.items.isNullOrEmpty()) return
-        if (options.protected) {
-            revoke()
-            manualText = text
-            requestManual()
-        } else submitPrompt(text, false, false)
+    fun submitPrompt(text: String) = submitEditor(text, null)
+
+    fun submitEditor(text: String, accepted: (() -> Unit)?) {
+        val tab = runtime.agentHub.activeTab
+        if (text.isBlank() && tab?.assistantStore?.items.isNullOrEmpty()) return
+        sendManual(ManualRequest(text, tab?.let { VoiceSession.AssistantTarget(it) }, true, accepted = accepted))
     }
 
-    private fun submitPrompt(text: String, spoken: Boolean, guarded: Boolean) {
+    fun submitDeckAction(tab: AgentTab, text: String, displayText: String?) {
+        if (text.isBlank() || tab.approvals.isNotEmpty() || runtime.agentHub.activeTab !== tab) return
+        sendManual(ManualRequest(text, VoiceSession.AssistantTarget(tab), false, displayText))
+    }
+
+    private fun sendManual(request: ManualRequest) {
+        if (!acceptsContext || preparing || isListening || request.target?.isCurrent(runtime.agentHub) != true) return
+        if (options.protected) {
+            revoke()
+            manualText = request
+            requestManual()
+        } else submitPrompt(request.text, false, false, request)
+    }
+
+    private fun submitPrompt(text: String, spoken: Boolean, guarded: Boolean, request: ManualRequest? = null) {
+        val fromEditor = request?.fromEditor != false
         val trimmed = text.trim()
         val activeScope = scope ?: return
         if (preparing || locked || !context.voiceUnlocked()) return
@@ -692,7 +715,7 @@ internal class AssistantAgentBridge(
         } else null
         val draft = tab.assistantDraft
         val pending = tab.approvals.firstOrNull()
-        val store = tab.assistantStore
+        val store = tab.assistantStore.takeIf { fromEditor }
         val files = store?.items?.toList().orEmpty()
         if (store != null && (store.discarded || store.loadingCount > 0) ||
             trimmed.isEmpty() && files.isEmpty() || pending != null && files.isNotEmpty()
@@ -704,7 +727,7 @@ internal class AssistantAgentBridge(
             controller.setMode(PresentationMode.Dialog)
             return
         }
-        val capture = screenContext.current.takeIf { controller.state.value.prefs.attachScreenContext }
+        val capture = screenContext.current.takeIf { fromEditor && controller.state.value.prefs.attachScreenContext }
         screenContext.clear()
         rejected = null
         preparing = true
@@ -730,23 +753,25 @@ internal class AssistantAgentBridge(
                 if (at != generation || !acceptsContext || !runtime.linuxRunning || snapshot != options ||
                     !target.isCurrent(hub) || controller.state.value.sideMinimized || controller.state.value.dismissRequested
                 ) return@launch
-                if (tab.assistantDraft != draft || files != tab.assistantStore?.items.orEmpty() || store?.discarded == true) return@launch
-                sent = runtime.voice.tryAsk(trimmed, target, attachments, files, spoken, guarded, options = snapshot, admission = admission)
+                if (fromEditor && (tab.assistantDraft != draft || files != tab.assistantStore?.items.orEmpty() || store?.discarded == true)) return@launch
+                sent = runtime.voice.tryAsk(trimmed, target, attachments, files, spoken, guarded, options = snapshot,
+                    admission = admission, displayText = request?.displayText)
                 if (sent) {
                     store?.clear(deleteOwned = false)
                     controller.appendFeed(
                         role = AssistantFeedRole.User,
                         tag = strings.getString(R.string.digital_assistant_you),
-                        text = trimmed,
+                        text = request?.displayText ?: trimmed,
                     )
-                    tab.finishAssistantDraft(draft, trimmed, sent = true)
+                    if (fromEditor) tab.finishAssistantDraft(draft, trimmed, sent = true)
+                    request?.accepted?.invoke()
                 }
             } finally {
                 if (!sent) {
                     picture?.file?.delete()
                     if (isActive && target.isCurrent(hub) && snapshot == options && admission?.invoke() != false) {
                         rejected = tab
-                        tab.finishAssistantDraft(draft, trimmed, sent = false)
+                        if (fromEditor) tab.finishAssistantDraft(draft, trimmed, sent = false)
                         controller.setMode(PresentationMode.Dialog)
                     }
                 }

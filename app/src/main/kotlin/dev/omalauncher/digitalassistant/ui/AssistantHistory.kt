@@ -110,7 +110,6 @@ internal class AssistantHistory(tab: AgentTab?) {
     class Gallery(val session: DeckGallerySession, val cwd: String)
 
     var editor by mutableStateOf(TextFieldValue())
-    var menu by mutableStateOf<AssistantMenu?>(null)
 
     var gallery by mutableStateOf<Gallery?>(null)
         private set
@@ -172,7 +171,6 @@ internal fun AssistantHistoryList(
     modifier: Modifier = Modifier,
     pocket: Boolean = false,
     onSelection: () -> Unit = {},
-    full: Boolean = false,
     footerIsCard: Boolean = false,
     requestId: String? = null,
     footer: (@Composable (RoundedCornerShape) -> Unit)? = null,
@@ -216,7 +214,7 @@ internal fun AssistantHistoryList(
         val spacing = ChatStyle.gap
         val inset = 5.dp
         val question = history.turnStart
-        val compact = !full && question >= 0 && history.replyAnchor != null
+        val compact = question >= 0 && history.replyAnchor != null
         val heights = remember(history, entries.getOrNull(question)?.key) { mutableStateMapOf<String, Int>() }
         val listModifier = modifier.fillMaxWidth()
         val bounds = if (compact) {
@@ -239,9 +237,9 @@ internal fun AssistantHistoryList(
         LazyColumn(
             state = scroll,
             cacheWindow = remember { LazyLayoutCacheWindow(ahead = 240.dp, behind = 160.dp) },
-            modifier = if (full) bounds else bounds.verticalFadeMask(16f),
-            verticalArrangement = Arrangement.spacedBy(spacing, if (full && entries.isEmpty()) Alignment.Top else Alignment.Bottom),
-            contentPadding = if (full) PaddingValues(start = 4.dp, end = 4.dp, top = inset, bottom = 16.dp) else PaddingValues(vertical = inset),
+            modifier = bounds.verticalFadeMask(16f),
+            verticalArrangement = Arrangement.spacedBy(spacing, Alignment.Bottom),
+            contentPadding = PaddingValues(vertical = inset),
         ) {
             if (tab != null) {
                 itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry -> entry.contentType }) { index, entry ->

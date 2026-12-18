@@ -216,12 +216,6 @@ internal fun PromptBar(
             if (!saved) file?.delete()
             importMedia(emptyList(), file.takeIf { saved })
         }
-    LaunchedEffect(attachStore, attachStore.lastError) {
-        if (attachStore.lastError != null) {
-            delay(2_600L)
-            attachStore.lastError = null
-        }
-    }
     var focused by remember { mutableStateOf(false) }
     var drawerOwnsInput by remember { mutableStateOf(false) }
     fun promptText() = draftOwner?.draft ?: state.query
@@ -415,32 +409,6 @@ internal fun PromptBar(
             } else {
                 attachStore.lastError = AttachmentErrorKind.Failed
             }
-        }
-    }
-
-    fun pasteFromClipboard() {
-        val cm = context.getSystemService(ClipboardManager::class.java)
-        val clip = cm?.primaryClip
-        if (clip == null || clip.itemCount == 0) {
-            attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
-            return
-        }
-        val item = clip.getItemAt(0)
-        val uri = item.uri
-        if (uri != null) {
-            val tab = runtime.agentHub.activeTab
-            attachScope.launch {
-                if (attachStore.importUri(uri)) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
-            }
-            return
-        }
-        val pasted = item.coerceToText(context)?.toString()?.trim().orEmpty()
-        if (pasted.isNotEmpty()) {
-            if (attachStore.attachPastedText(pasted)) {
-                runtime.agentHub.activeTab?.gooseActions?.tryEmit(GooseAction.Attachment)
-            }
-        } else {
-            attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
         }
     }
 
@@ -652,6 +620,197 @@ internal fun PromptBar(
     }
     val listening = speech.listening && !turn.saving
     BackHandler(enabled = listening) { cancelRecording() }
+    val shown = if (listening) {
+        val result = spokenAt.insert(speech.text)
+        TextFieldValue(result.text, TextRange(result.cursor))
+    } else inputValue
+    fun changeEditor(value: TextFieldValue) {
+        if (listening) return
+        if (speech.listening && turn.saving && value.text != promptText()) speech.cancel()
+        editor = value
+        if (value.text != promptText()) {
+            pendingStart = null
+            updatePrompt(value.text)
+        }
+        speech.error = null
+    }
+    val hint =
+        when {
+            listening -> stringResource(R.string.prompt_listening)
+            deckDirect ->
+                runtime.agentHub.activeTab?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
+                    ?: stringResource(R.string.prompt_hint_apps)
+            !linux || agent == null -> stringResource(R.string.prompt_hint_apps)
+            else -> stringResource(R.string.prompt_hint_ask, agent.bin)
+        }
+
+    val canAttach = draftOwner != null && deckAgent != null && linux
+    PromptBar(
+        runtime = runtime,
+        modifier = modifier,
+        launcher = state,
+        deckDirect = deckDirect,
+        focus = focus,
+        onFocus = { focused = it },
+        shown = shown,
+        onEdit = ::changeEditor,
+        onClear = {
+            if (turn.saving) speech.cancel()
+            if (!speech.listening) {
+                pendingStart = null
+                updatePrompt("")
+            }
+        },
+        onSubmit = ::submitInput,
+        onStop = { runtime.agentHub.activeTab?.let { runtime.agentHub.cancel(it.bin) } },
+        enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask),
+        drawerKey = ::drawerKey,
+        hint = hint,
+        enabled = editName == null || editSpec != null,
+        speech = speech,
+        listening = listening,
+        finishing = turn.finishing,
+        sending = turn.sending,
+        onMic = { hold -> if (hold) talk(true) else tapMic() },
+        onEnd = { endRecording(false) },
+        onCancel = { cancelRecording() },
+        attachStore = attachStore,
+        canAttach = canAttach,
+        attachSheetOpen = attachSheetOpen,
+        onAttach = { attachSheetOpen = !attachSheetOpen },
+        note = {
+            if (editName != null) {
+                BasicText(
+                    stringResource(R.string.voice_note_edit, editSpec?.name ?: editName),
+                    Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.files_cancel)) {
+                        if (speech.listening) cancelRecording()
+                        state.editWidgetName = null
+                    }.padding(horizontal = 10.dp, vertical = 6.dp),
+                    style = Mono.copy(color = if (editSpec == null) Palette.red else Palette.accent, fontSize = TextSize.Small),
+                )
+            }
+        },
+    )
+    if (attachSheetOpen && canAttach && !listening) {
+        PromptAttachSheet(
+            store = attachStore,
+            prootHome = runtime.proot.home,
+            initialCaption = promptText(),
+            onCaptionChange = { updatePrompt(it) },
+            onPickGallery = {
+                attachSheetOpen = false
+                runCatching {
+                    beginImport()
+                    galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }.onFailure {
+                    pendingImport = null
+                    pendingStore = null
+                    attachStore.lastError = AttachmentErrorKind.Failed
+                }
+            },
+            onTakePhoto = {
+                attachSheetOpen = false
+                launchCamera()
+            },
+            onPickFiles = {
+                attachSheetOpen = false
+                runCatching {
+                    beginImport()
+                    filePicker.launch(arrayOf("*/*"))
+                }.onFailure {
+                    pendingImport = null
+                    pendingStore = null
+                    attachStore.lastError = AttachmentErrorKind.Failed
+                }
+            },
+            onCaptureScreen = ::captureCurrentScreen,
+            onPasteClipboard = { pasteFromClipboard(context, runtime, attachStore, attachScope) },
+            onSendNow = {
+                attachSheetOpen = false
+                send(promptText(), preferDeck = true)
+            },
+            onDismiss = { attachSheetOpen = false },
+        )
+    }
+}
+
+internal fun pasteFromClipboard(
+    context: android.content.Context,
+    runtime: Runtime,
+    attachStore: dev.omalauncher.voice.DeckAttachmentStore,
+    attachScope: kotlinx.coroutines.CoroutineScope,
+) {
+    val cm = context.getSystemService(ClipboardManager::class.java)
+    val clip = cm?.primaryClip
+    if (clip == null || clip.itemCount == 0) {
+        attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
+        return
+    }
+    val item = clip.getItemAt(0)
+    val uri = item.uri
+    if (uri != null) {
+        val tab = runtime.agentHub.activeTab
+        attachScope.launch {
+            if (attachStore.importUri(uri)) tab?.gooseActions?.tryEmit(GooseAction.Attachment)
+        }
+        return
+    }
+    val pasted = item.coerceToText(context)?.toString()?.trim().orEmpty()
+    if (pasted.isNotEmpty()) {
+        if (attachStore.attachPastedText(pasted)) {
+            runtime.agentHub.activeTab?.gooseActions?.tryEmit(GooseAction.Attachment)
+        }
+    } else {
+        attachStore.lastError = AttachmentErrorKind.ClipboardEmpty
+    }
+}
+
+@Composable
+internal fun PromptBar(
+    runtime: Runtime,
+    modifier: Modifier,
+    focus: FocusRequester,
+    onFocus: (Boolean) -> Unit,
+    shown: TextFieldValue,
+    onEdit: (TextFieldValue) -> Unit,
+    onClear: () -> Unit,
+    onSubmit: () -> Unit,
+    onStop: () -> Unit,
+    hint: String,
+    speech: Speech,
+    listening: Boolean,
+    onMic: (Boolean) -> Unit,
+    onEnd: () -> Unit,
+    onCancel: () -> Unit,
+    attachStore: dev.omalauncher.voice.DeckAttachmentStore,
+    canAttach: Boolean,
+    attachSheetOpen: Boolean,
+    onAttach: () -> Unit,
+    enabled: Boolean = true,
+    finishing: Boolean = false,
+    sending: Boolean = false,
+    launcher: LauncherState? = null,
+    deckDirect: Boolean = true,
+    canEditQueue: () -> Boolean = { true },
+    inputEnabled: Boolean = true,
+    enter: String = stringResource(R.string.prompt_enter_ask),
+    drawerKey: (String) -> Boolean = { false },
+    note: @Composable () -> Unit = {},
+) {
+    val text = shown.text
+    val panelShown = launcher?.drawerBarActive == true
+    val motion = LocalPromptMotion.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(attachStore, attachStore.lastError) {
+        if (attachStore.lastError != null) {
+            delay(2_600L)
+            attachStore.lastError = null
+        }
+    }
     val gap = with(LocalDensity.current) { HomeGap.roundToPx() }
     val edge = with(LocalDensity.current) { EdgeGap.roundToPx() }
     val deckSpeech = LocalDeckSpeech.current
@@ -659,7 +818,7 @@ internal fun PromptBar(
         modifier
             .fillMaxWidth()
             // Compose's focus search passes over home's tiles from the bar: the pages span the whole screen, under the bar too.
-            .focusProperties { if (!panelShown && !(LauncherStyle.recentApps && recentApps(runtime, 1).isNotEmpty())) up = state.homeEntry }
+            .focusProperties { if (launcher != null && !panelShown && !(LauncherStyle.recentApps && recentApps(runtime, 1).isNotEmpty())) up = launcher.homeEntry }
             .pointerInput(Unit) {
                 detectTapGestures {
                     focus.requestFocus()
@@ -667,27 +826,19 @@ internal fun PromptBar(
                 }
             }.padding(start = EdgeGap, top = HomeGap, end = EdgeGap, bottom = EdgeGap),
     ) {
-        if (editName != null) {
-            BasicText(
-                stringResource(R.string.voice_note_edit, editSpec?.name ?: editName),
-                Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.files_cancel)) {
-                    if (speech.listening) cancelRecording()
-                    state.editWidgetName = null
-                }.padding(horizontal = 10.dp, vertical = 6.dp),
-                style = Mono.copy(color = if (editSpec == null) Palette.red else Palette.accent, fontSize = TextSize.Small),
-            )
-        }
+        note()
         speech.error?.takeIf { !listening }?.let {
             BasicText(
                 it,
                 Modifier
                     .layout { measurable, constraints ->
                         val p = measurable.measure(constraints)
-                        layout(p.width, 0) { p.placeRelative(0, -p.height) }
-                    }.background(Palette.background)
+                        val height = if (launcher == null) p.height else 0
+                        layout(p.width, height) { p.placeRelative(0, height - p.height) }
+                    }.then(if (launcher == null) Modifier else Modifier.background(Palette.background))
                     .clickable { speech.error = null }
                     .padding(horizontal = 10.dp, vertical = 4.dp),
-                style = Mono.copy(color = Palette.red, fontSize = TextSize.Small),
+                style = Mono.copy(color = if (launcher == null) MaterialTheme.colorScheme.error else Palette.red, fontSize = TextSize.Small),
             )
         }
         val reading = deckSpeech?.speakingId != null || runtime.speaker.speaking
@@ -697,11 +848,9 @@ internal fun PromptBar(
         }
         val nothing = LauncherStyle.isNothing
         val activeAccent = if (nothing) LocalNothingSurfaceColors.current.signal else Palette.accent
-        val showDictation = listening && !turn.finishing
-        val enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask)
+        val showDictation = listening && !finishing
         val attachCount = if (deckDirect) attachStore.items.size else 0
         val hasSend = resolvePromptCanSend(text, attachCount, listening, enter)
-        val canAttach = draftOwner != null && deckAgent != null && linux
         val activeDeckTab = runtime.agentHub.activeTab.takeIf { deckDirect }
         val deckBusy = activeDeckTab?.let { it.busy && it.approvals.isEmpty() } == true
         val deckQueues = activeDeckTab?.let { it.busy || it.approvals.isNotEmpty() || (it.queue.isNotEmpty() && !it.queuePaused) } == true
@@ -713,9 +862,9 @@ internal fun PromptBar(
             orbMode == ComposerOrbMode.Send || text.isNotBlank() || attachCount > 0 -> InputAction.Send
             else -> InputAction.Mic
         }
-        val canSubmit = (hasSend || (listening && !turn.finishing && speech.text.any(Char::isLetterOrDigit))) &&
-            attachStore.loadingCount == 0 && (editName == null || editSpec != null)
-        val latestSubmit by rememberUpdatedState { submitInput() }
+        val canSubmit = (hasSend || (listening && !finishing && speech.text.any(Char::isLetterOrDigit))) &&
+            attachStore.loadingCount == 0 && enabled
+        val latestSubmit by rememberUpdatedState(onSubmit)
         @Composable
         fun PrimaryAction(action: InputAction) {
             InputControl(
@@ -725,48 +874,44 @@ internal fun PromptBar(
                 enabled = action != InputAction.Send && action != InputAction.Queue || canSubmit,
                 onTap = {
                     when (action) {
-                        InputAction.Mic -> tapMic()
+                        InputAction.Mic -> onMic(false)
                         InputAction.Send, InputAction.Queue -> latestSubmit()
-                        InputAction.StopJob -> activeDeckTab?.let { runtime.agentHub.cancel(it.bin) }
+                        InputAction.StopJob -> onStop()
                     }
                 },
-                onHold = { talk(true) },
-                onRelease = { endRecording(false) },
-                onCancel = { cancelRecording() },
+                onHold = { onMic(true) },
+                onRelease = { onEnd() },
+                onCancel = { onCancel() },
             )
         }
         @Composable
         fun LeadingAction() {
             ComposerLeadingButton(
                 icon = when {
-                    canAttach -> ComposerIcon.Media
+                    canAttach || launcher == null -> ComposerIcon.Media
                     panelShown -> ComposerIcon.Search
                     else -> ComposerIcon.Apps
                 },
                 recording = listening,
-                revoking = turn.sending,
+                revoking = sending,
                 open = attachSheetOpen,
                 attached = attachCount > 0,
                 accent = activeAccent,
-                onStop = { endRecording(false) },
-                onCancel = { cancelRecording() },
+                onStop = { onEnd() },
+                onCancel = { onCancel() },
             ) {
                 if (canAttach) {
                     keyboard?.hide()
                     if (ime.getBottom(density) <= 0) focusManager.clearFocus()
-                    attachSheetOpen = !attachSheetOpen
-                } else if (panelShown) focus.requestFocus() else state.open()
+                    onAttach()
+                } else if (panelShown) focus.requestFocus() else launcher?.open() ?: onAttach()
             }
             if (deckDirect) SpeechActionSlot(reading, stopReading) { Spacer(Modifier.width(0.dp)) }
         }
         @Composable
         fun ClearAction() {
             ComposerClearButton(text.isNotEmpty() && !listening, activeAccent) {
-                if (turn.saving) speech.cancel()
-                if (!speech.listening) {
-                    pendingStart = null
-                    updatePrompt("")
-                }
+                onClear()
             }
         }
         val queueTab = if (deckDirect) runtime.agentHub.activeTab else null
@@ -774,17 +919,17 @@ internal fun PromptBar(
             PromptQueueStrip(
                 items = queueTab.queue.toList(),
                 paused = queueTab.queuePaused,
-                onRemove = { runtime.agentHub.removeQueued(it, queueTab.bin) },
+                onRemove = { if (canEditQueue()) runtime.agentHub.removeQueued(it, queueTab.bin) },
                 onEdit = { id ->
-                    runtime.agentHub.takeQueuedForEdit(id, queueTab.bin)?.let { item ->
-                        updatePrompt(item.text)
+                    if (canEditQueue()) runtime.agentHub.takeQueuedForEdit(id, queueTab.bin)?.let { item ->
+                        onEdit(TextFieldValue(item.text, TextRange(item.text.length)))
                         attachStore.items.addAll(item.attachments)
                         focus.requestFocus()
                         keyboard?.show()
                     }
                 },
-                onSendNow = { runtime.agentHub.sendQueuedNow(it, queueTab.bin) },
-                onResume = { runtime.agentHub.resumeQueue(queueTab.bin) },
+                onSendNow = { if (canEditQueue()) runtime.agentHub.sendQueuedNow(it, queueTab.bin) },
+                onResume = { if (canEditQueue()) runtime.agentHub.resumeQueue(queueTab.bin) },
             )
         }
         if (deckDirect) {
@@ -796,29 +941,6 @@ internal fun PromptBar(
                 onRemove = { attachStore.remove(it) },
             )
         }
-        val shown = if (listening) {
-            val result = spokenAt.insert(speech.text)
-            TextFieldValue(result.text, TextRange(result.cursor))
-        } else inputValue
-        fun changeEditor(value: TextFieldValue) {
-            if (listening) return
-            if (speech.listening && turn.saving && value.text != promptText()) speech.cancel()
-            editor = value
-            if (value.text != promptText()) {
-                pendingStart = null
-                updatePrompt(value.text)
-            }
-            speech.error = null
-        }
-        val hint =
-            when {
-                listening -> stringResource(R.string.prompt_listening)
-                deckDirect ->
-                    runtime.agentHub.activeTab?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
-                        ?: stringResource(R.string.prompt_hint_apps)
-                !linux || agent == null -> stringResource(R.string.prompt_hint_apps)
-                else -> stringResource(R.string.prompt_hint_ask, agent.bin)
-            }
         val fieldModifier =
             Modifier
                 .weight(1f)
@@ -834,13 +956,15 @@ internal fun PromptBar(
                                 val delta = p.position - down.position
                                 if (delta.x < -48.dp.toPx() && kotlin.math.abs(delta.y) < 30.dp.toPx()) {
                                     p.consume()
-                                    cancelRecording()
+                                    onCancel()
                                     break
                                 }
-                                if (kotlin.math.abs(delta.y) > viewConfiguration.touchSlop) break
+                                if (kotlin.math.abs(delta.y) > viewConfiguration.touchSlop) {
+                                    break
+                                }
                                 if (!p.pressed) {
                                     if (delta.getDistance() <= viewConfiguration.touchSlop) {
-                                        endRecording(false)
+                                        onEnd()
                                         focus.requestFocus()
                                         keyboard?.show()
                                     }
@@ -852,15 +976,16 @@ internal fun PromptBar(
                 }
                 .onFocusChanged {
                     focused = it.isFocused
-                    state.promptFocused = it.isFocused
-                    if (it.isFocused && !panelShown && !state.agentDeckActive) state.open()
+                    onFocus(it.isFocused)
+                    launcher?.promptFocused = it.isFocused
+                    if (it.isFocused && !panelShown && launcher != null && !launcher.agentDeckActive) launcher.open()
                 }
                 // The soft keyboard would otherwise keep Esc to itself.
                 .onInterceptKeyBeforeSoftKeyboard { e ->
                     if (e.key != Key.Escape || !panelShown) return@onInterceptKeyBeforeSoftKeyboard false
                     if (e.type == KeyEventType.KeyUp) {
                         focusManager.clearFocus()
-                        state.close()
+                        launcher.close()
                     }
                     true
                 }
@@ -881,7 +1006,7 @@ internal fun PromptBar(
                 }
 
         Box(Modifier.onSizeChanged { size ->
-            if (!panelShown && size.height > 0) state.barHeight = size.height + gap + edge
+            if (!panelShown && size.height > 0) launcher?.barHeight = size.height + gap + edge
         }) {
             if (nothing) {
                 val scheme = MaterialTheme.colorScheme
@@ -899,7 +1024,7 @@ internal fun PromptBar(
                     Modifier
                         .fillMaxWidth()
                         .graphicsLayer {
-                            val p = state.drawerProgress.coerceIn(0f, 1f)
+                            val p = launcher?.drawerProgress?.coerceIn(0f, 1f) ?: 0f
                             val lift = if (reduceMotion) 1f else 1f - 0.012f * kotlin.math.sin(p * kotlin.math.PI).toFloat()
                             scaleX = lift
                             scaleY = lift
@@ -933,7 +1058,8 @@ internal fun PromptBar(
                         LeadingAction()
                         BasicTextField(
                             value = shown,
-                            onValueChange = ::changeEditor,
+                            enabled = inputEnabled,
+                            onValueChange = onEdit,
                             readOnly = listening,
                             maxLines = 4,
                             textStyle = Mono.copy(fontSize = 16.sp, lineHeight = 22.sp, color = scheme.onSurface),
@@ -973,7 +1099,8 @@ internal fun PromptBar(
                         LeadingAction()
                         BasicTextField(
                             value = shown,
-                            onValueChange = ::changeEditor,
+                            enabled = inputEnabled,
+                            onValueChange = onEdit,
                             readOnly = listening,
                             maxLines = 4,
                             textStyle = Mono.copy(fontSize = TextSize.Item, color = Palette.foreground),
@@ -997,47 +1124,7 @@ internal fun PromptBar(
                     PrimaryAction(primary)
                 }
             }
-            if (attachSheetOpen && canAttach && !listening) {
-                PromptAttachSheet(
-                    store = attachStore,
-                    prootHome = runtime.proot.home,
-                    initialCaption = promptText(),
-                    onCaptionChange = { updatePrompt(it) },
-                    onPickGallery = {
-                        attachSheetOpen = false
-                        runCatching {
-                            beginImport()
-                            galleryPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }.onFailure {
-                            pendingImport = null
-                            pendingStore = null
-                            attachStore.lastError = AttachmentErrorKind.Failed
-                        }
-                    },
-                    onTakePhoto = {
-                        attachSheetOpen = false
-                        launchCamera()
-                    },
-                    onPickFiles = {
-                        attachSheetOpen = false
-                        runCatching {
-                            beginImport()
-                            filePicker.launch(arrayOf("*/*"))
-                        }.onFailure {
-                            pendingImport = null
-                            pendingStore = null
-                            attachStore.lastError = AttachmentErrorKind.Failed
-                        }
-                    },
-                    onCaptureScreen = ::captureCurrentScreen,
-                    onPasteClipboard = ::pasteFromClipboard,
-                    onSendNow = {
-                        attachSheetOpen = false
-                        send(promptText(), preferDeck = true)
-                    },
-                    onDismiss = { attachSheetOpen = false },
-                )
-            }
+
         }
     }
 }

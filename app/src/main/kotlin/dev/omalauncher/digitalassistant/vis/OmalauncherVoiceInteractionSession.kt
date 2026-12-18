@@ -1,6 +1,5 @@
 package dev.omalauncher.digitalassistant.vis
 
-import androidx.compose.material3.MaterialTheme
 import android.Manifest
 import android.app.assist.AssistStructure
 import android.content.BroadcastReceiver
@@ -32,6 +31,7 @@ import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
 import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.state.ActivationTrigger
 import dev.omalauncher.digitalassistant.ui.GooseAssistantStage
+import dev.omalauncher.digitalassistant.ui.AssistantDeckScreen
 import dev.omalauncher.system.hasPermission
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.LocalNothingSurfaceColors
+import androidx.compose.material3.MaterialTheme
 import dev.omalauncher.voice.WakeHandoff
 import dev.omalauncher.voice.WakeListening
 import dev.omalauncher.voice.voiceUnlocked
@@ -131,39 +132,7 @@ internal class OmalauncherVoiceInteractionSession(
                 return@createView
             }
             if (activeBridge.locked && !state.sideMinimized) {
-                Box(Modifier.fillMaxSize().onSizeChanged { touchRegion.expandFullScreen(it.width, it.height, false) }
-                    .clickable { hide() }, contentAlignment = Alignment.BottomCenter) {
-                    Column(Modifier.fillMaxWidth().background(LocalNothingSurfaceColors.current.deckFill).navigationBarsPadding().padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        val hint = when {
-                            activeBridge.prompt.isNotEmpty() -> stringResource(R.string.edge_prompt) + " · " + activeBridge.prompt
-                            activeBridge.isListening -> stringResource(R.string.edge_live)
-                            else -> activeBridge.denial ?: stringResource(R.string.edge_owner)
-                        }
-                        BasicText(hint, style = Mono.copy(color = MaterialTheme.colorScheme.onSurface))
-                        if (activeBridge.isListening) {
-                            if (activeBridge.prompt.isEmpty()) {
-                                BasicText(
-                                    stringResource(R.string.voice_send),
-                                    Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.finishListening() }
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    style = Mono.copy(color = LocalNothingSurfaceColors.current.signal),
-                                )
-                            }
-                            BasicText(
-                                stringResource(R.string.voice_stop),
-                                Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.stopListening() }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                style = Mono.copy(color = LocalNothingSurfaceColors.current.signal),
-                            )
-                        } else {
-                            BasicText(stringResource(R.string.edge_wake_start), Modifier.clickable { activeBridge.startVoiceCapture() }.padding(10.dp),
-                                style = Mono.copy(color = LocalNothingSurfaceColors.current.signal))
-                            BasicText(stringResource(R.string.edge_access), Modifier.clickable { activeBridge.requestManual() }.padding(10.dp),
-                                style = Mono.copy(color = LocalNothingSurfaceColors.current.signal))
-                        }
-                    }
-                }
+                UnlockContent(activeBridge, Modifier.onSizeChanged { touchRegion.expandFullScreen(it.width, it.height, false) }) { hide() }
             } else {
                 androidx.compose.runtime.LaunchedEffect(state.sideMinimized, state.dismissRequested) {
                     if (state.sideMinimized || state.dismissRequested) {
@@ -171,7 +140,43 @@ internal class OmalauncherVoiceInteractionSession(
                         activeBridge.revoke()
                     }
                 }
-                androidx.compose.runtime.key(stageState) { AssistantContent(activeBridge, null) }
+                androidx.compose.runtime.key(stageState) { AssistantContent(activeBridge) }
+            }
+        }
+    }
+
+    @Composable
+    private fun UnlockContent(activeBridge: AssistantAgentBridge, modifier: Modifier, dismiss: () -> Unit) {
+        Box(modifier.fillMaxSize().clickable { dismiss() }, contentAlignment = Alignment.BottomCenter) {
+            Column(Modifier.fillMaxWidth().background(LocalNothingSurfaceColors.current.deckFill).navigationBarsPadding().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                val hint = when {
+                    activeBridge.prompt.isNotEmpty() -> stringResource(R.string.edge_prompt) + " · " + activeBridge.prompt
+                    activeBridge.isListening -> stringResource(R.string.edge_live)
+                    else -> activeBridge.denial ?: stringResource(R.string.edge_owner)
+                }
+                BasicText(hint, style = Mono.copy(color = MaterialTheme.colorScheme.onSurface))
+                if (activeBridge.isListening) {
+                    if (activeBridge.prompt.isEmpty()) {
+                        BasicText(
+                            stringResource(R.string.voice_send),
+                            Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.finishListening() }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            style = Mono.copy(color = LocalNothingSurfaceColors.current.signal),
+                        )
+                    }
+                    BasicText(
+                        stringResource(R.string.voice_stop),
+                        Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button) { activeBridge.stopListening() }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        style = Mono.copy(color = LocalNothingSurfaceColors.current.signal),
+                    )
+                } else {
+                    BasicText(stringResource(R.string.edge_wake_start), Modifier.clickable { activeBridge.startVoiceCapture() }.padding(10.dp),
+                        style = Mono.copy(color = LocalNothingSurfaceColors.current.signal))
+                    BasicText(stringResource(R.string.edge_access), Modifier.clickable { activeBridge.requestManual() }.padding(10.dp),
+                        style = Mono.copy(color = LocalNothingSurfaceColors.current.signal))
+                }
             }
         }
     }
@@ -210,6 +215,7 @@ internal class OmalauncherVoiceInteractionSession(
         stopWatchingActivities?.invoke()
         stopWatchingActivities = null
         deckActivity = activity
+        if (controller.state.value.inputRequested) activity.keepKeyboardOpen()
         touchRegion.clear()
         updateSideGestureExclusion(null)
         activity.onFirstFrame(hostWindow()?.decorView) {
@@ -234,26 +240,27 @@ internal class OmalauncherVoiceInteractionSession(
         val state = controller.state.collectAsState().value
         if (deckActivity !== activity) return
         val activeBridge = bridge
-        if (!state.visible || state.dismissRequested || activeBridge == null || activeBridge.locked ||
+        if (!state.visible || state.dismissRequested || activeBridge == null || !context.voiceUnlocked() ||
             state.deck == DeckStage.Compact
         ) {
             LaunchedEffect(activity) { closeDeck(activity) }
+        } else if (activeBridge.locked) {
+            UnlockContent(activeBridge, Modifier.background(LocalNothingSurfaceColors.current.backdrop.copy(alpha = 1f))) { closeDeck(activity) }
         } else {
-            AssistantContent(activeBridge, activity)
+            AssistantDeckScreen(runtime, controller, stageState, activeBridge, activity.editorReady)
         }
     }
 
     @Composable
-    private fun AssistantContent(activeBridge: AssistantAgentBridge, activity: AssistantDeckActivity?) {
-        val dismiss = { if (activity != null) closeDeck(activity) else hide() }
+    private fun AssistantContent(activeBridge: AssistantAgentBridge) {
         GooseAssistantStage(
             controller = controller,
             runtime = runtime,
-            touchRegion = activity?.region ?: touchRegion,
+            touchRegion = touchRegion,
             cornerRadiiProvider = ::currentCornerRadii,
-            onConnectKeyboard = { if (activity == null && deckActivity == null) setKeyboardFocus(it) },
-            onHideKeyboard = { if (activity == null) hideKeyboard() else activity.hideInput() },
-            onUpdateSideExclusion = { if (activity == null) updateSideGestureExclusion(it) },
+            onConnectKeyboard = { if (deckActivity == null) setKeyboardFocus(it) },
+            onHideKeyboard = ::hideKeyboard,
+            onUpdateSideExclusion = ::updateSideGestureExclusion,
             onAskPrompt = activeBridge::submitPrompt,
             onStartListening = activeBridge::startVoiceCapture,
             onStopAction = activeBridge::stopActiveTurn,
@@ -266,17 +273,15 @@ internal class OmalauncherVoiceInteractionSession(
             onSendQueuedNow = activeBridge::sendQueuedNow,
             onRemoveQueued = activeBridge::removeQueued,
             onResumeQueue = activeBridge::resumeQueue,
-            onOpenSettings = { if (activeBridge.openAssistantOrAgentSettings()) dismiss() },
+            onOpenSettings = { if (activeBridge.openAssistantOrAgentSettings()) hide() },
             onDismissOverlay = {
                 if (controller.state.value.dismissal?.byGesture != false && runtime.deviceControl.sessionsState.value.hasActiveSession) {
                     controller.screenGooseDismissed.value = true
                 }
-                dismiss()
+                hide()
             },
             stageState = stageState,
             onOpenDeck = ::openDeck,
-            deckWindow = activity != null,
-            editorReady = activity == null || activity.editorReady,
         )
     }
 

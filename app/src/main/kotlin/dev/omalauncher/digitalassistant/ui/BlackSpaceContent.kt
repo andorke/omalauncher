@@ -184,10 +184,6 @@ internal fun AssistantTheme(content: @Composable () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SidePocketContent(
-    progress: Float,
-    onSendQueuedNow: (String) -> Unit,
-    onRemoveQueued: (String) -> Unit,
-    onResumeQueue: () -> Unit,
     onShowScreens: () -> Unit,
     maxWidth: androidx.compose.ui.unit.Dp,
     history: AssistantHistory,
@@ -208,12 +204,12 @@ internal fun SidePocketContent(
 ) {
     val isRight = state.dock == DockEdge.Right
     val align = if (isRight) Alignment.End else Alignment.Start
-    if (state.mode == PresentationMode.Listening && progress == 0f) {
+    if (state.mode == PresentationMode.Listening) {
         VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier.width(186.dp), voiceLane)
         return
     }
     val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
-    val reading = history.showSideHistory(state) || progress > 0f
+    val reading = history.showSideHistory(state)
     val summary = when {
         reading -> ""
         state.content.approval != null -> state.content.approval.title
@@ -224,9 +220,8 @@ internal fun SidePocketContent(
     }
     Column(
         modifier = modifier
-            .then(if (progress > 0f) Modifier.fillMaxSize() else Modifier)
             .then(
-                if (reading && progress == 0f) Modifier.scrollable(history.scroll, Orientation.Vertical, reverseDirection = true)
+                if (reading) Modifier.scrollable(history.scroll, Orientation.Vertical, reverseDirection = true)
                 else Modifier,
             )
             .padding(vertical = 3.dp),
@@ -236,8 +231,8 @@ internal fun SidePocketContent(
         if (reading) {
             AssistantConversation(
                 history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
-                modifier = Modifier.weight(1f, fill = progress > 0f),
-                pocket = progress == 0f,
+                modifier = Modifier.weight(1f, fill = false),
+                pocket = true,
                 controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens, tabWidth = maxWidth) },
             )
         } else if (state.content.deviceControlBanner?.active == true) {
@@ -255,13 +250,9 @@ internal fun SidePocketContent(
             VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
             return@Column
         }
-        if (progress > 0f && state.content.queuedPrompts.isNotEmpty()) {
-            AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
-        }
         CompactPromptComposerRow(
             runtime = runtime,
             history = history,
-            progress = progress,
             host = runtime.deviceControl,
             state = state,
             fillPocket = reading,
@@ -472,14 +463,6 @@ internal fun SideExpandButton(modifier: Modifier, expanded: Boolean? = null, onE
 }
 
 @Composable
-internal fun DeckArrows(modifier: Modifier, progress: Float) {
-    Box(modifier.size(48.dp).padding(5.dp).background(LocalNothingSurfaceColors.current.headerPillFill, CircleShape),
-        contentAlignment = Alignment.Center) {
-        ArrowGlyph(progress)
-    }
-}
-
-@Composable
 private fun ArrowGlyph(progress: Float) {
     val ink = MaterialTheme.colorScheme.onSurface
     Canvas(Modifier.size(17.dp)) {
@@ -500,7 +483,6 @@ private fun ArrowGlyph(progress: Float) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BottomBlackSpaceContent(
-    progress: Float,
     history: AssistantHistory,
     onShowScreens: () -> Unit,
     runtime: Runtime,
@@ -524,7 +506,7 @@ internal fun BottomBlackSpaceContent(
     modifier: Modifier = Modifier,
     voiceLane: Modifier = Modifier,
 ) {
-    if (state.mode == PresentationMode.Listening && progress == 0f) {
+    if (state.mode == PresentationMode.Listening) {
         VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier, voiceLane)
         return
     }
@@ -544,11 +526,11 @@ internal fun BottomBlackSpaceContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = progress > 0f)
+                .weight(1f, fill = false)
                 .layout { measurable, constraints ->
                     val body = measurable.measure(constraints)
                     layout(body.width, body.height) {
-                        val alpha = (1f - keyboardProgress() * 1.5f * (1f - progress)).coerceIn(0f, 1f)
+                        val alpha = (1f - keyboardProgress() * 1.5f).coerceIn(0f, 1f)
                         if (alpha > 0f) body.placeRelativeWithLayer(0, 0) { this.alpha = alpha }
                     }
                 }
@@ -564,7 +546,7 @@ internal fun BottomBlackSpaceContent(
             } else {
                 AssistantConversation(
                     history, runtime, state, onOpenSettings, onChoiceSelected, onApprove,
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = progress > 0f).heightIn(min = 24.dp),
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(min = 24.dp),
                     onSelection = { onImpulse(resultKey, true) },
                     controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens) },
                 )
@@ -582,7 +564,6 @@ internal fun BottomBlackSpaceContent(
             CompactPromptComposerRow(
                 runtime = runtime,
                 history = history,
-                progress = progress,
                 host = runtime.deviceControl,
                 state = state,
                 onInputChanged = onInputChanged,
@@ -680,7 +661,6 @@ private fun AssistantConversation(
     var expanded by remember(history, history.entries.lastOrNull()?.key, step?.summary) { mutableStateOf(false) }
     AssistantHistoryList(
         history, runtime, onOpenSettings, modifier, pocket, onSelection,
-        full = state.deck != dev.omalauncher.digitalassistant.state.DeckStage.Compact,
         footerIsCard = hasCard,
         requestId = approval?.id,
         footer = if (!hasCard && !hasControls) null else ({ shape ->
@@ -866,7 +846,6 @@ private fun AssistantQueue(
 private fun CompactPromptComposerRow(
     runtime: Runtime,
     history: AssistantHistory,
-    progress: Float,
     host: DeviceControlHost,
     state: AssistantOverlayState,
     onInputChanged: (String) -> Unit,
@@ -881,7 +860,7 @@ private fun CompactPromptComposerRow(
     val listening = state.mode == PresentationMode.Listening
     val busy = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
     val voiceAmplitude = state.voiceAmplitude
-    val pocket = state.isSideDocked && progress == 0f
+    val pocket = state.isSideDocked
     val tab = history.tab
     val store = tab?.assistantStore
     val hasFiles = store?.items?.isNotEmpty() == true && state.content.approval == null
@@ -968,21 +947,15 @@ private fun CompactPromptComposerRow(
     Row(
         modifier = (if (pocket && !fillPocket) Modifier.width(186.dp) else Modifier.fillMaxWidth())
             .drawWithCache {
-                val width = (size.width - 56.dp.toPx() * progress).coerceAtLeast(1f)
-                val frame = Size(width, size.height)
-                val origin = Offset(if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - width else 0f, 0f)
                 val radius = CornerRadius(25.dp.toPx())
                 onDrawBehind {
-                    drawRoundRect(colors.promptBarFill, origin, frame, radius)
-                    drawRoundRect(pillBorder, origin, frame, radius, style = Stroke(1.dp.toPx()))
+                    drawRoundRect(colors.promptBarFill, cornerRadius = radius)
+                    drawRoundRect(pillBorder, cornerRadius = radius, style = Stroke(1.dp.toPx()))
                 }
             }
-            .padding(start = (16f - 15f * progress).dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
+            .padding(start = 16.dp, end = 1.dp, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
-        if (progress > 0f && tab != null && state.content.approval == null) {
-            AssistantAttachButton(history, progress)
-        }
         BasicTextField(
             value = history.editor.takeIf { it.text == inputText } ?: TextFieldValue(inputText, TextRange(inputText.length)),
             onValueChange = {
@@ -997,7 +970,6 @@ private fun CompactPromptComposerRow(
             onTextLayout = { focusSync.onTextLaidOut(inputText) },
             modifier = Modifier
                 .weight(1f)
-                .padding(end = (progress * 16f).dp)
                 .composerHeight(reduced)
                 .focusRequester(focusRequester)
                 .pointerInput(tapGate) {
@@ -1046,7 +1018,7 @@ private fun CompactPromptComposerRow(
                         else -> onStartListening()
                     }
                 }
-                .padding((5f * (1f - progress)).dp)
+                .padding(5.dp)
                 .graphicsLayer {
                     val scale = (1f + smoothVoiceFrac * 0.12f) * pressScale
                     scaleX = scale
@@ -1054,7 +1026,7 @@ private fun CompactPromptComposerRow(
                 }
                 .background(
                     orbBg,
-                    RoundedCornerShape(orbCorner - (4f * progress).dp),
+                    RoundedCornerShape(orbCorner),
                 ),
             contentAlignment = Alignment.Center,
         ) {

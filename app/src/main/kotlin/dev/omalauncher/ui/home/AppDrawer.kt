@@ -40,6 +40,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
@@ -406,29 +408,38 @@ internal fun SearchField(
 @Composable
 internal fun SettingsButton(
     runtime: Runtime,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val nothing = LauncherStyle.isNothing
     val scheme = MaterialTheme.colorScheme
     val shape = if (nothing) CircleShape else LauncherStyle.shape(24.dp)
+    val size = if (compact) 28.dp else 50.dp
+    val label = stringResource(R.string.home_settings)
     Box(
-        Modifier
-            .size(50.dp)
-            .clip(shape)
-            .background(if (nothing) scheme.surfaceContainerHigh else Palette.surface)
-            .then(if (nothing) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier)
-            .clickable(onClick = onClick),
+        Modifier.size(if (compact) 48.dp else size).clip(shape)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        Image(Icons.Gear, stringResource(R.string.home_settings), Modifier.size(22.dp), colorFilter = ColorFilter.tint(if (nothing) scheme.primary else Palette.accent))
-        if ((runtime.updates.pending?.count ?: 0) > 0) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(9.dp)
-                    .size(8.dp)
-                    .background(if (nothing) scheme.error else Palette.red, CircleShape),
-            )
+        Box(
+            Modifier
+                .size(size)
+                .clip(shape)
+                .background(if (nothing) scheme.surfaceContainerHigh else Palette.surface)
+                .then(if (nothing) Modifier.border(1.dp, scheme.outlineVariant, shape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(Icons.Gear, null, Modifier.size(if (compact) 16.dp else 22.dp), colorFilter = ColorFilter.tint(if (nothing) scheme.primary else Palette.accent))
+            if ((runtime.updates.pending?.count ?: 0) > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(if (compact) 2.dp else 9.dp)
+                        .size(8.dp)
+                        .background(if (nothing) scheme.error else Palette.red, CircleShape),
+                )
+            }
         }
     }
 }

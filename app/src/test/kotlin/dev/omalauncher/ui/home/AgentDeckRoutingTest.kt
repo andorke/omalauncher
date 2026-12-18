@@ -31,6 +31,34 @@ import java.util.Locale
 import kotlin.random.Random
 
 class AgentDeckRoutingTest {
+    @Test fun assistantDeckDispatchesOnlyToTheCurrentAuthorizedTabAndPreservesBothDrafts() {
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "agy", "ACP", "/root"), AgentTabSpec("claude", "claude", "STREAM", "/root")),
+            launcher = { _, _, _ -> error("Window actions must use the assistant bridge") },
+        )
+        val tab = checkNotNull(hub.activeTab)
+        tab.draft = "home"
+        tab.assistantDraft = "draft"
+        var allowed = false
+        val sent = mutableListOf<Pair<String, String?>>()
+        val window = DeckWindowActions(
+            settings = {},
+            canAct = { allowed && it === tab },
+            submit = { _, prompt, display -> sent += prompt to display },
+            menu = { _, _, _ -> },
+            initialPosition = null,
+        )
+        sendDeckAction(hub, tab, window, "blocked")
+        allowed = true
+        sendDeckAction(hub, tab, window, "retry")
+        sendDeckAction(hub, tab, window, "form", "display")
+        hub.selectTab(hub.tabs.first { it !== tab }.bin)
+        sendDeckAction(hub, tab, window, "stale")
+        assertEquals(listOf("retry" to null, "form" to "display"), sent)
+        assertEquals("home", tab.draft)
+        assertEquals("draft", tab.assistantDraft)
+    }
+
     @Test fun liveReplyRevealsWordsAndFinishesTheEntireBacklog() {
         val typing = ReplyTyping()
         val first = typing.advance("", "Пётр выбрал пиджак", true)

@@ -7,8 +7,13 @@ import android.os.SystemClock
 import android.os.Trace
 import android.service.voice.VoiceInteractionSession
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
+import dev.omalauncher.digitalassistant.vis.ScreenContextCapture
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
 import dev.omalauncher.MainActivity
@@ -169,16 +174,25 @@ class SidePocketDeviceTest {
         val runtime = (context.applicationContext as App).runtime
         val prefs = File(context.cacheDir, "pocket-test-" + SystemClock.uptimeMillis())
         val controller = AssistantController(AssistantPrefsStore(prefs))
+        val bridge = AssistantAgentBridge(context, runtime, controller, ScreenContextCapture()) { false }
         try {
             instrumentation.runOnMainSync {
                 controller.onDockChanged(DockEdge.Bottom)
                 controller.onSystemActivate(ActivationTrigger.VoiceWake)
                 activity.setContent {
                     OmalauncherExpressiveTheme {
-                        GooseAssistantStage(
+                        val stage = remember { AssistantStageState() }
+                        if (controller.state.collectAsState().value.deck != DeckStage.Compact) {
+                            AssistantDeckScreen(runtime, controller, stage, bridge, editorReady = true)
+                        } else GooseAssistantStage(
                             controller, runtime, region, { ScreenCornerRadii.uniform(0f) },
                             onConnectKeyboard = {}, onHideKeyboard = {}, onUpdateSideExclusion = {},
-                            onOpenDeck = { controller.expandDeck(true) },
+                            stageState = stage,
+                            onOpenDeck = {
+                                region.clear()
+                                bridge.attach()
+                                controller.expandDeck(true)
+                            },
                             onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
@@ -190,28 +204,33 @@ class SidePocketDeviceTest {
             }
             check(controller, runtime.speaker)
         } finally {
-            instrumentation.runOnMainSync { activity.finish() }
+            instrumentation.runOnMainSync {
+                bridge.detach()
+                activity.finish()
+            }
             prefs.delete()
         }
     }
 
     @Test fun expandAndCollapseKeepTheChatAtItsOriginalEdge() {
         val inst = InstrumentationRegistry.getInstrumentation()
-        val context = inst.targetContext
+        val context = inst.targetContext.applicationContext
         val automation = inst.uiAutomation
         var focused = false
         val region = VisTouchRegion { _, focusable -> focused = focusable }
         val insets = VoiceInteractionSession.Insets()
-        val tab = AgentTab("agy", "agy", "ACP", "/root")
+        lateinit var tab: AgentTab
+        inst.runOnMainSync { tab = checkNotNull((context as App).runtime.agentHub.activeTab) }
         val external = context.hasOtherHome()
-        fun button(label: Int): AccessibilityNodeInfo? {
+        fun findNode(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
             fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-                if (node == null || node.contentDescription?.toString() == context.getString(label)) return node
+                if (node == null || matches(node)) return node
                 for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }
                 return null
             }
             return find(automation.rootInActiveWindow)
         }
+        fun button(label: Int) = findNode { it.contentDescription?.toString() == context.getString(label) }
         fun tap(label: Int) {
             val end = SystemClock.uptimeMillis() + 5000
             do {
@@ -219,7 +238,12 @@ class SidePocketDeviceTest {
                 if (node != null) {
                     val bounds = Rect().also(node::getBoundsInScreen)
                     val screen = Rect().also { automation.rootInActiveWindow?.getBoundsInScreen(it) }
-                    if (!bounds.isEmpty && screen.contains(bounds) && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+                    if (!bounds.isEmpty && screen.contains(bounds)) {
+                        if (label == R.string.deck_expand && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+                        val tap = automation.executeShellCommand("input tap ${bounds.centerX()} ${bounds.centerY()}")
+                        android.os.ParcelFileDescriptor.AutoCloseInputStream(tap).use { it.readBytes() }
+                        return
+                    }
                 }
                 SystemClock.sleep(80)
             } while (SystemClock.uptimeMillis() < end)
@@ -229,15 +253,17 @@ class SidePocketDeviceTest {
         tab.chat.onText("Старые видео занимают 7 ГБ. Удалить их?")
         tab.chat.onDone(null, false)
         tab.assistantDraft = "draft"
+        tab.draft = "home"
+        tab.sessionTitle = "Сравнение цен"
         withAssistantStage(tab, region) { controller, _ ->
             fun awaitStage(stage: DeckStage, expectFocus: Boolean? = null) {
                 val end = SystemClock.uptimeMillis() + 5000
                 do {
                     var reached = false
                     inst.runOnMainSync {
-                        reached = controller.state.value.deck == stage && region.applyTo(insets) &&
-                            (expectFocus == null || focused == expectFocus) &&
-                            insets.touchableRegion.contains(1, 1) == (stage == DeckStage.Full)
+                        reached = controller.state.value.deck == stage &&
+                            (stage == DeckStage.Full || region.applyTo(insets) && !insets.touchableRegion.contains(1, 1)) &&
+                            (expectFocus == null || focused == expectFocus)
                     }
                     if (reached) return
                     SystemClock.sleep(32)
@@ -263,6 +289,18 @@ class SidePocketDeviceTest {
                         if (edge == DockEdge.Bottom) controller.requestTextInput(true)
                         else assertTrue("$edge lost input on expand", controller.state.value.inputRequested)
                     }
+                    inst.waitForIdleSync()
+                    assertTrue(findNode { it.text?.toString() == "Сравнение цен" } == null)
+                    if (edge == DockEdge.Bottom) {
+                        tap(R.string.home_settings)
+                        val end = SystemClock.uptimeMillis() + 5000
+                        while (findNode { it.text?.toString() == context.getString(R.string.settings_title) } == null) {
+                            check(SystemClock.uptimeMillis() < end) { "Settings did not open" }
+                            SystemClock.sleep(80)
+                        }
+                        automation.waitForIdle(400, 3500)
+                        inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    }
                     tap(R.string.deck_collapse)
                 } else if (edge == DockEdge.Bottom) {
                     assertTrue(button(R.string.deck_expand) == null)
@@ -270,14 +308,12 @@ class SidePocketDeviceTest {
                     tap(R.string.digital_assistant_open_chat)
                 }
                 awaitStage(DeckStage.Compact)
-                if (external && edge == DockEdge.Bottom) {
-                    assertTrue("No expand after collapse into input", button(R.string.deck_expand) == null)
-                }
                 inst.runOnMainSync {
-                    if (external) assertTrue("$edge lost input on collapse", controller.state.value.inputRequested)
+                    if (external) assertTrue("$edge retained keyboard after close", !controller.state.value.inputRequested)
                     controller.requestTextInput(false)
                     assertTrue(controller.state.value.dock == if (external) edge else DockEdge.Bottom)
                     assertTrue(tab.assistantDraft == "draft")
+                    assertTrue(tab.draft == "home")
                 }
                 awaitStage(DeckStage.Compact, expectFocus = false)
             }
@@ -286,7 +322,7 @@ class SidePocketDeviceTest {
 
     @Test fun galleryOpensOverEachDockAndReturnsToTheSameDraft() {
         val inst = InstrumentationRegistry.getInstrumentation()
-        val context = inst.targetContext
+        val context = inst.targetContext.applicationContext
         val automation = inst.uiAutomation
         val close = context.getString(R.string.deck_image_close)
         val region = VisTouchRegion { _, _ -> }
@@ -352,8 +388,17 @@ class SidePocketDeviceTest {
                     val y = screen.centerY()
                     when (edge) {
                         DockEdge.Left -> {
-                            tap(screen)
-                            tap(screen)
+                            automation.waitForIdle(300, 3500)
+                            repeat(2) {
+                                val now = SystemClock.uptimeMillis()
+                                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                                    val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, x.toFloat(), y.toFloat(), 0)
+                                    event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                                    check(automation.injectInputEvent(event, false))
+                                    event.recycle()
+                                }
+                                SystemClock.sleep(80)
+                            }
                             input("swipe $x ${y / 2} $x ${y * 3 / 2} 250")
                             bounds(close)
                             inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
