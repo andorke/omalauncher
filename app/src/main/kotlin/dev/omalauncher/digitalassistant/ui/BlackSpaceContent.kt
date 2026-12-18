@@ -46,6 +46,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -72,6 +75,7 @@ import dev.omalauncher.ServiceStatus
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.runtime.LaunchedEffect
@@ -134,8 +138,11 @@ import androidx.compose.foundation.layout.Spacer
 import dev.omalauncher.ui.composerHeight
 import dev.omalauncher.ui.home.DeckFeedItem
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filter
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.flow.first
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -143,32 +150,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
-
-class TextInputFocusSync {
-    private val laidOutText = MutableStateFlow<String?>(null)
-
-    fun onTextLaidOut(text: String) {
-        laidOutText.value = text
-    }
-
-    suspend fun awaitLayoutFor(text: String) {
-        if (laidOutText.value == text) return
-        laidOutText.filter { it == text }.first()
-    }
-}
-
-class DictationFieldTapGate {
-    var activeTurn: Boolean = false
-    var dictationActive: Boolean = false
-
-    fun onFieldDown(onTakeFromDictation: () -> Unit): Boolean {
-        if (activeTurn) return true
-        if (dictationActive) {
-            onTakeFromDictation()
-        }
-        return false
-    }
-}
 
 @Composable
 internal fun AssistantTheme(content: @Composable () -> Unit) {
@@ -837,6 +818,7 @@ private fun AssistantQueue(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompactPromptComposerRow(
     runtime: Runtime,
@@ -866,15 +848,21 @@ private fun CompactPromptComposerRow(
     }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    val focusSync = remember { TextInputFocusSync() }
-    val tapGate = remember { DictationFieldTapGate() }
-    tapGate.activeTurn = busy
-    tapGate.dictationActive = listening
-    LaunchedEffect(inputRequested) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val window = LocalWindowInfo.current
+    val ime = WindowInsets.ime
+    val target = WindowInsets.imeAnimationTarget
+    val density = LocalDensity.current
+    var fieldFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(inputRequested, state.inputRequestSeq, window, density) {
         if (inputRequested) {
-            focusSync.awaitLayoutFor(inputText)
-            focusRequester.requestFocus()
-        } else {
+            if (ime.getBottom(density) > 0) withFrameNanos { }
+            snapshotFlow {
+                window.isWindowFocused && (ime.getBottom(density) == 0 || target.getBottom(density) > 0)
+            }.first { it }
+            if (!fieldFocused) focusRequester.requestFocus()
+            if (target.getBottom(density) == 0) keyboard?.show()
+        } else if (fieldFocused) {
             focusManager.clearFocus()
         }
     }
@@ -889,7 +877,6 @@ private fun CompactPromptComposerRow(
     val reduced = LocalReduceMotion.current
     val fieldStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = if (pocket) 14.sp else 16.sp, lineHeight = 21.sp)
     val currentRequest by rememberUpdatedState(onRequestInput)
-    val currentStop by rememberUpdatedState(onStop)
     val requested by rememberUpdatedState(inputRequested)
     val pillBorder by animateColorAsState(
         targetValue = if (listening || inputRequested) accent else colors.border,
@@ -962,23 +949,18 @@ private fun CompactPromptComposerRow(
             cursorBrush = SolidColor(accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (hasText && !listening) onSubmit() }),
-            onTextLayout = { focusSync.onTextLaidOut(inputText) },
             modifier = Modifier
                 .weight(1f)
                 .composerHeight(reduced)
                 .focusRequester(focusRequester)
-                .pointerInput(tapGate) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.changes.any { it.pressed && !it.previousPressed }) {
-                                if (tapGate.onFieldDown { currentStop() }) {
-                                    event.changes.forEach { it.consume() }
-                                } else if (!requested) {
-                                    currentRequest(true)
-                                }
-                            }
-                        }
+                .onFocusChanged {
+                    fieldFocused = it.isFocused
+                    if (it.isFocused && !requested) currentRequest(true)
+                }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        currentRequest(true)
                     }
                 },
             decorationBox = { innerField ->

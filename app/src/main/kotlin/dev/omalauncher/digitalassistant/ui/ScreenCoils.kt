@@ -572,7 +572,6 @@ internal fun CoilPanel(
     cardHeight: Float,
     onSelect: (String) -> Unit,
     onHint: (String?) -> Unit,
-    onChat: () -> Unit,
     modifier: Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -630,7 +629,7 @@ internal fun CoilPanel(
                         } else if (subject.mode == DisplayMode.Main) {
                             PhoneControls(host, subject)
                         } else {
-                            VirtualPreview(host, subject, screens.size, onChat)
+                            VirtualPreview(host, subject, screens.size)
                         }
                     }
                 }

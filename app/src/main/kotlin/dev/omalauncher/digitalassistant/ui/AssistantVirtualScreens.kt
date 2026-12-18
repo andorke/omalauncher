@@ -169,16 +169,19 @@ internal fun VirtualPreview(
     host: DeviceControlHost,
     screen: DeviceSessionUiState,
     count: Int,
-    onChat: (() -> Unit)? = null,
     frameHeight: Dp = 132.dp,
 ) {
     val id = screen.sessionId
     val inViewer by host.viewerVisible.collectAsState()
-    val open = stringResource(if (screen.heldForChat && onChat != null) R.string.device_control_notif_open_chat else R.string.device_control_chip_open)
+    val open = stringResource(R.string.device_control_chip_open)
     var confirmation by remember(id, count) { mutableStateOf<Set<String>?>(null) }
     Box(
         Modifier.fillMaxWidth().height(frameHeight).clip(RoundedCornerShape(14.dp)).background(LocalNothingSurfaceColors.current.deckFill)
-            .clickable(role = Role.Button, onClickLabel = open) { if (screen.heldForChat && onChat != null) onChat() else host.openViewer(id) },
+            .clickable(enabled = !inViewer, role = Role.Button, onClickLabel = open) {
+                if (!host.viewerVisible.value && host.sessionsState.value.actionTarget(id)?.mode == DisplayMode.Virtual) {
+                    host.openViewer(id)
+                }
+            },
         contentAlignment = Alignment.Center,
     ) {
         if (!inViewer) PreviewFrame(host, screen)

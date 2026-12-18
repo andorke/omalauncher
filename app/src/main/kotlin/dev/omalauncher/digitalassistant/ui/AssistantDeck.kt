@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.ai.elements.ui.voice.rememberSpeechOutputState
@@ -58,7 +59,9 @@ import dev.omalauncher.ui.home.PromptAttachSheet
 import dev.omalauncher.ui.home.PromptBar
 import dev.omalauncher.ui.home.PromptFlightOverlay
 import dev.omalauncher.ui.home.PromptMotion
+import dev.omalauncher.ui.home.deckMeasuredImeBottom
 import dev.omalauncher.ui.home.pasteFromClipboard
+import dev.omalauncher.ui.home.shouldClearPromptFocusImmediately
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.settings.SettingsPages
 import dev.omalauncher.voice.AgentTab
@@ -219,10 +222,23 @@ internal fun AssistantDeckScreen(
             }
         }.background(colors.backdrop)) {
             val covered = !full || settings.isNotEmpty()
-            val keyboardInsets = if (heldIme.value > 0f) {
-                ime.union(WindowInsets.imeAnimationTarget).union(WindowInsets(bottom = heldIme.value.toInt()))
-            } else ime
-            val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(keyboardInsets)
+            val source = WindowInsets.imeAnimationSource
+            val target = WindowInsets.imeAnimationTarget
+            val measuredBottom by remember(ime, source, target, density) {
+                derivedStateOf {
+                    deckMeasuredImeBottom(ime.getBottom(density), source.getBottom(density), target.getBottom(density))
+                }
+            }
+            val insets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                .union(WindowInsets(bottom = measuredBottom))
+            val overlap = remember(ime, target, insets, density) {
+                {
+                    val held = heldIme.value.toInt()
+                    val visible = if (held > 0) maxOf(held, ime.getBottom(density), target.getBottom(density))
+                        else ime.getBottom(density)
+                    (visible - insets.getBottom(density)).coerceAtLeast(0)
+                }
+            }
             Column(
                 Modifier.fillMaxSize().windowInsetsPadding(insets)
                     .graphicsLayer {
@@ -253,10 +269,14 @@ internal fun AssistantDeckScreen(
                     onOpenApps = null,
                     onOpenAgents = { open(if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux) },
                     windowActions = actions,
+                    imeOverlapPx = overlap,
                     modifier = Modifier.weight(1f).padding(horizontal = EdgeGap).padding(top = EdgeGap),
                 )
                 key(history) {
-                    AssistantPromptBar(runtime, bridge, controller, state, history, canFocus, inputAllowed, actions) {
+                    AssistantPromptBar(
+                        runtime, bridge, controller, state, history, canFocus, inputAllowed, actions,
+                        modifier = Modifier.offset { IntOffset(0, -overlap()) },
+                    ) {
                         open(if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux)
                     }
                 }
@@ -302,6 +322,7 @@ private fun AssistantPromptBar(
     canFocus: Boolean,
     ready: Boolean,
     actions: DeckWindowActions,
+    modifier: Modifier,
     setup: () -> Unit,
 ) {
     val speech = bridge.speech ?: return
@@ -329,6 +350,8 @@ private fun AssistantPromptBar(
         if (tab != null) tab.assistantDraft = value.text else controller.updateInputText(value.text)
         speech.error = null
     }
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
     fun submit() {
         if (!ready || listening && !bridge.isListening) return
         if (listening) {
@@ -347,7 +370,7 @@ private fun AssistantPromptBar(
             val last = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }
             if (last != null && last.id != before && text.isNotBlank()) motion?.accepted(tab.chat, last.id, text)
             keyboard?.hide()
-            focus.clearFocus()
+            if (shouldClearPromptFocusImmediately(true, ime.getBottom(density))) focus.clearFocus()
         }
     }
     LaunchedEffect(canFocus, state.inputRequested) {
@@ -357,8 +380,6 @@ private fun AssistantPromptBar(
             keyboard?.show()
         } else focus.clearFocus()
     }
-    val ime = WindowInsets.ime
-    val density = LocalDensity.current
     LaunchedEffect(ready, ime, density) {
         if (ready) {
             var visible = false
@@ -370,7 +391,7 @@ private fun AssistantPromptBar(
     }
     PromptBar(
         runtime = runtime,
-        modifier = Modifier,
+        modifier = modifier,
         focus = requester,
         onFocus = { if (ready && state.inputRequested != it) controller.requestTextInput(it) },
         shown = shown,

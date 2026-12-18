@@ -167,6 +167,7 @@ data class AssistantOverlayState(
     val screenCoilsOpen: Boolean = false,
     val dismissal: AssistantDismissal? = null,
     val inputRequested: Boolean = false,
+    val inputRequestSeq: Long = 0L,
     val inputText: String = "",
     val voiceAmplitude: Float = 0f,
     val voiceSequence: Long = 0L,

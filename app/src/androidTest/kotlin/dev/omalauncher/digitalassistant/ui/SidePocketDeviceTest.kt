@@ -23,6 +23,7 @@ import dev.omalauncher.digitalassistant.state.ActivationTrigger
 import dev.omalauncher.digitalassistant.state.AssistantController
 import dev.omalauncher.digitalassistant.state.AssistantPrefsStore
 import dev.omalauncher.digitalassistant.state.DeckStage
+import dev.omalauncher.digitalassistant.state.DeviceControlBanner
 import dev.omalauncher.digitalassistant.vis.hasOtherHome
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.state.PresentationMode
@@ -54,9 +55,11 @@ class SidePocketDeviceTest {
         val controller = AssistantController(AssistantPrefsStore(prefs))
         fun tasks(count: Int) = DeviceControlUiState((1..count).map {
             DeviceSessionUiState("task$it", active = true, mode = DisplayMode.Virtual,
-                phase = OverlayPhase.Processing, currentAppLabel = "Task $it")
+                phase = OverlayPhase.Processing, currentAppLabel = "Task $it", heldForChat = it == 1)
         })
+        var opened: String? = null
         val host = object : DeviceControlHost by runtime.deviceControl {
+            override fun openViewer(sessionId: String?) { opened = sessionId }
             override val sessionsState = MutableStateFlow(tasks(3))
             override fun focusSession(sessionId: String) = Unit
         }
@@ -98,7 +101,7 @@ class SidePocketDeviceTest {
                             controller, runtime, region, { ScreenCornerRadii.uniform(0f) },
                             onConnectKeyboard = {}, onHideKeyboard = {}, onUpdateSideExclusion = {},
                             onOpenDeck = { controller.expandDeck(true) },
-                            onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
+                            onAskPrompt = { _, _ -> }, onStartListening = {}, onStopAction = {}, onStopListening = {},
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
                             onResumeQueue = {}, onOpenSettings = {}, onDismissOverlay = {},
@@ -110,16 +113,21 @@ class SidePocketDeviceTest {
             awaitHeight { it > 390 }
             val automation = instrumentation.uiAutomation
             automation.waitForIdle(320, 4000)
-            fun findScreen(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-                if (node == null || node.contentDescription?.contains("Task 1") == true) return node
-                for (i in 0 until node.childCount) findScreen(node.getChild(i))?.let { return it }
-                return null
-            }
-            val screen = checkNotNull(findScreen(automation.rootInActiveWindow))
+            val screen = awaitNode("Task 1") { it.contentDescription?.contains("Task 1") == true }
             val button = generateSequence(screen) { it.parent }.first { it.isClickable }
             assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             awaitHeight { widths.last() > 270 }
-            SystemClock.sleep(370)
+            automation.waitForIdle(320, 4000)
+            val waiting = context.getString(R.string.device_control_waiting_frame)
+            val preview = awaitNode("held screen preview") { it.text?.toString() == waiting }
+            val frame = generateSequence(preview) { it.parent }.first { it.isClickable }
+            assertTrue(frame.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            instrumentation.runOnMainSync {
+                assertTrue("Opened $opened", opened == "task1")
+                assertTrue(controller.state.value.screenCoilsOpen)
+                assertTrue(host.sessionsState.value.actionTarget("task1")?.heldForChat == true)
+            }
+            automation.waitForIdle(400, 4000)
             Trace.beginSection("petrCollapse")
             try {
                 instrumentation.runOnMainSync {
@@ -164,6 +172,7 @@ class SidePocketDeviceTest {
     private fun withAssistantStage(
         tab: AgentTab? = null,
         region: VisTouchRegion = VisTouchRegion { _, _ -> },
+        submit: (String, () -> Unit) -> Unit = { _, _ -> },
         check: (AssistantController, Speaker) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -186,14 +195,19 @@ class SidePocketDeviceTest {
                             AssistantDeckScreen(runtime, controller, stage, bridge, editorReady = true)
                         } else GooseAssistantStage(
                             controller, runtime, region, { ScreenCornerRadii.uniform(0f) },
-                            onConnectKeyboard = {}, onHideKeyboard = {}, onUpdateSideExclusion = {},
+                            onConnectKeyboard = {},
+                            onHideKeyboard = {
+                                androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                                    .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+                            },
+                            onUpdateSideExclusion = {},
                             stageState = stage,
                             onOpenDeck = {
                                 region.clear()
                                 bridge.attach()
                                 controller.expandDeck(true)
                             },
-                            onAskPrompt = {}, onStartListening = {}, onStopAction = {}, onStopListening = {},
+                            onAskPrompt = submit, onStartListening = {}, onStopAction = {}, onStopListening = {},
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
                             onResumeQueue = {}, onOpenSettings = {}, onDismissOverlay = {},
@@ -209,6 +223,95 @@ class SidePocketDeviceTest {
                 activity.finish()
             }
             prefs.delete()
+        }
+    }
+
+    private fun awaitNode(name: String, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun find(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null || match(node)) return node
+            for (i in 0 until node.childCount) find(node.getChild(i))?.let { return it }
+            return null
+        }
+        val end = SystemClock.uptimeMillis() + 5000
+        do {
+            find(automation.rootInActiveWindow)?.let { return it }
+            SystemClock.sleep(80)
+        } while (SystemClock.uptimeMillis() < end)
+        error("Missing $name")
+    }
+
+    @Test fun activeScreensAllowTypingAndOnlyTheCurrentAcceptedSendClosesTheKeyboard() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val automation = inst.uiAutomation
+        val send = context.getString(R.string.voice_send)
+        lateinit var tab: AgentTab
+        inst.runOnMainSync { tab = checkNotNull((context.applicationContext as App).runtime.agentHub.activeTab) }
+        val original = tab.assistantDraft
+        var accepted: (() -> Unit)? = null
+        fun tap(name: String, match: (AccessibilityNodeInfo) -> Boolean) {
+            var rect = Rect()
+            awaitNode(name) {
+                if (!it.isVisibleToUser || !match(it)) return@awaitNode false
+                val next = Rect().also(it::getBoundsInScreen)
+                val stable = rect == next && !next.isEmpty
+                rect = next
+                stable
+            }
+            val press = automation.executeShellCommand("input tap ${rect.centerX()} ${rect.centerY()}")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(press).use { it.readBytes() }
+        }
+        try {
+            withAssistantStage(tab, submit = { text, done -> if (text == tab.assistantDraft) accepted = done }) { controller, _ ->
+                for (edge in listOf(DockEdge.Right, DockEdge.Left, DockEdge.Bottom)) {
+                    inst.runOnMainSync {
+                        controller.onDockChanged(edge, .38f)
+                        controller.setMode(PresentationMode.Working)
+                        controller.updateDeviceControlBanner(DeviceControlBanner("step", true, 3))
+                        tab.assistantDraft = "draft"
+                        accepted = null
+                    }
+                    automation.waitForIdle(400, 4000)
+                    tap("input on $edge") {
+                        val rect = Rect().also(it::getBoundsInScreen)
+                        val bottom = rect.centerY() > context.resources.displayMetrics.heightPixels * .8f
+                        it.isEditable && !it.isFocused && bottom == (edge == DockEdge.Bottom)
+                    }
+                    awaitNode("focus on $edge") { it.isEditable && it.isFocused }
+                    assertTrue("No keyboard request on $edge", controller.state.value.inputRequested)
+                    automation.waitForIdle(350, 4000)
+                    inst.sendKeyDownUpSync(KeyEvent.KEYCODE_X)
+                    inst.runOnMainSync {
+                        assertTrue("Lost first key on $edge", tab.assistantDraft.contains("x", ignoreCase = true))
+                    }
+                    awaitNode("typed draft on $edge") { it.isEditable && it.isFocused && it.text?.length == 6 }
+                    automation.waitForIdle(300, 4000)
+                    tap("send on $edge") { it.contentDescription?.toString() == send }
+                    automation.waitForIdle(280, 3000)
+                    inst.runOnMainSync {
+                        val stale = checkNotNull(accepted) { "First send missing on $edge" }
+                        assertTrue(controller.state.value.inputRequested && tab.assistantDraft.length == 6)
+                        controller.requestTextInput(false)
+                        controller.requestTextInput(true)
+                        stale()
+                        assertTrue(controller.state.value.inputRequested)
+                        accepted = null
+                    }
+                    awaitNode("typed draft on $edge") { it.isEditable && it.isFocused && it.text?.length == 6 }
+                    automation.waitForIdle(300, 4000)
+                    tap("send on $edge") { it.contentDescription?.toString() == send }
+                    automation.waitForIdle(280, 3000)
+                    inst.runOnMainSync {
+                        checkNotNull(accepted) { "Second send missing on $edge" }.invoke()
+                        assertTrue(!controller.state.value.inputRequested)
+                    }
+                    awaitNode("blur on $edge") { it.isEditable && !it.isFocused }
+                    automation.waitForIdle(300, 4000)
+                }
+            }
+        } finally {
+            inst.runOnMainSync { tab.assistantDraft = original }
         }
     }
 
@@ -411,8 +514,14 @@ class SidePocketDeviceTest {
                         }
                     }
                     bounds("draft")
+                    val end = SystemClock.uptimeMillis() + 5000
+                    var restored = false
+                    do {
+                        inst.runOnMainSync { restored = region.applyTo(insets) && !insets.touchableRegion.contains(1, 1) }
+                        if (!restored) SystemClock.sleep(32)
+                    } while (!restored && SystemClock.uptimeMillis() < end)
                     inst.runOnMainSync {
-                        assertTrue("$edge closed", region.applyTo(insets) && !insets.touchableRegion.contains(1, 1))
+                        assertTrue("$edge closed", restored)
                         assertTrue(controller.state.value.visible && controller.state.value.dock == edge)
                         assertTrue(tab.assistantDraft == "draft")
                     }

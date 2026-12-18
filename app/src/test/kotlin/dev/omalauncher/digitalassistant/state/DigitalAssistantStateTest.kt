@@ -367,6 +367,56 @@ class DigitalAssistantStateTest {
     }
 
     @Test
+    fun editorDoesNotReplaceWorkAndCanReopenOnEveryEdge() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "editing.json")))
+        controller.onSystemActivate()
+        controller.updateDeviceControlBanner(DeviceControlBanner("step", true, 3))
+        for (edge in listOf(DockEdge.Bottom, DockEdge.Left, DockEdge.Right)) {
+            controller.onDockChanged(edge)
+            for (mode in listOf(PresentationMode.Working, PresentationMode.Approval, PresentationMode.Speaking)) {
+                controller.setMode(mode)
+                repeat(2) {
+                    controller.requestTextInput(true)
+                    assertTrue(controller.state.value.inputRequested)
+                    assertEquals(mode, controller.state.value.mode)
+                    controller.updateInputText("draft")
+                    controller.onScreensStarted()
+                    assertFalse(controller.state.value.screenCoilsOpen)
+                    controller.requestTextInput(false)
+                    assertEquals("draft", controller.state.value.inputText)
+                    assertEquals(mode, controller.state.value.mode)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun anExplicitScreenChoiceSurvivesPendingApprovalUntilTheUserReturns() {
+        val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "inspect.json")))
+        controller.onSystemActivate(ActivationTrigger.LauncherScreens)
+        controller.closeScreenCoils()
+        controller.setMode(PresentationMode.Approval)
+        controller.requestTextInput(true)
+        controller.updateInputText("draft")
+        controller.onScreensStarted()
+        assertFalse(controller.state.value.screenCoilsOpen)
+        controller.openScreenCoils()
+        controller.setMode(PresentationMode.Approval)
+        with(controller.state.value) {
+            assertTrue(screenCoilsOpen)
+            assertFalse(inputRequested)
+            assertEquals(PresentationMode.Approval, mode)
+            assertEquals("draft", inputText)
+        }
+        controller.onScreensFinished()
+        assertFalse(controller.state.value.dismissRequested)
+        assertFalse(controller.state.value.screenCoilsOpen)
+        controller.setMode(PresentationMode.Listening)
+        controller.openScreenCoils()
+        assertFalse(controller.state.value.screenCoilsOpen)
+    }
+
+    @Test
     fun parallelScreensDoNotStealInputOrReactivateTheAssistant() {
         val controller = AssistantController(AssistantPrefsStore(File(tmp.root, "screens.json")))
         controller.onSystemActivate()

@@ -261,7 +261,7 @@ internal class OmalauncherVoiceInteractionSession(
             onConnectKeyboard = { if (deckActivity == null) setKeyboardFocus(it) },
             onHideKeyboard = ::hideKeyboard,
             onUpdateSideExclusion = ::updateSideGestureExclusion,
-            onAskPrompt = activeBridge::submitPrompt,
+            onAskPrompt = activeBridge::submitEditor,
             onStartListening = activeBridge::startVoiceCapture,
             onStopAction = activeBridge::stopActiveTurn,
             onStopListening = { activeBridge.stopListening() },

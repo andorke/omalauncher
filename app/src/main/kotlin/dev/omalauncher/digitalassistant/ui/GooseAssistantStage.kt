@@ -279,7 +279,7 @@ internal fun GooseAssistantStage(
     onConnectKeyboard: (Boolean) -> Unit,
     onHideKeyboard: () -> Unit,
     onUpdateSideExclusion: (IntRectBounds?) -> Unit,
-    onAskPrompt: (String) -> Unit,
+    onAskPrompt: (String, () -> Unit) -> Unit,
     onStartListening: () -> Unit,
     onStopAction: () -> Unit,
     onStopListening: () -> Unit,
@@ -321,10 +321,10 @@ internal fun GooseAssistantStage(
     val viewerVisible = screenViewer || gallery != null
     LaunchedEffect(screenViewer, selected, gallery, history) {
         view.requestLayout()
+        if (viewerVisible && state.inputRequested) controller.requestTextInput(false)
         if (selected != null && gallery == null) {
             history.closeGallery()
         } else if (gallery != null) {
-            if (state.inputRequested) controller.requestTextInput(false)
             if (state.mode == PresentationMode.Listening) onSaveListening()
         }
     }
@@ -379,10 +379,7 @@ internal fun GooseAssistantStage(
     val rail = compact || coils
     val latestRail by rememberUpdatedState(rail)
     val latestCoils by rememberUpdatedState(coils)
-    val openCoils: () -> Unit = {
-        controller.requestTextInput(false)
-        controller.onScreensStarted()
-    }
+    val openCoils: () -> Unit = controller::openScreenCoils
     val closeCoils: () -> Unit = {
         hintId = null
         previewId = null
@@ -499,11 +496,15 @@ internal fun GooseAssistantStage(
     )
 
     val latestKeyboardConnected by rememberUpdatedState(keyboardConnected)
-    LaunchedEffect(state.inputRequested, keyboardConnected) {
+    LaunchedEffect(state.inputRequested, state.inputRequestSeq, keyboardConnected, density) {
         if (state.inputRequested) {
-            snapshotFlow { imeBottomPx > 0 }.first { it }
+            if (imeBottomPx > 0) withFrameNanos { }
+            snapshotFlow { imeBottomPx > 0 && imeTarget.getBottom(density) > 0 }.first { it }
             snapshotFlow { imeHidden(ime, imeTarget, density) }.first { it }
-            if (controller.state.value.deck == DeckStage.Compact) controller.requestTextInput(false)
+            val current = controller.state.value
+            if (current.deck == DeckStage.Compact && current.inputRequestSeq == state.inputRequestSeq) {
+                controller.requestTextInput(false)
+            }
         } else if (!keyboardConnected) {
             snapshotFlow { imeBottomPx > 0 && imeTarget.getBottom(density) > 0 }
                 .collect { controller.onHostImeChanged(it) }
@@ -1349,8 +1350,13 @@ internal fun GooseAssistantStage(
             if (activeTab != null) activeTab.assistantDraft = text else controller.updateInputText(text)
         }
         val submitInput: (String) -> Unit = { text ->
-            controller.requestTextInput(false)
-            onAskPrompt(text)
+            onAskPrompt(text) {
+                val current = controller.state.value
+                if (latestHistory === history && current.inputRequested && current.deck == DeckStage.Compact &&
+                    current.inputRequestSeq == state.inputRequestSeq && current.activationSeq == state.activationSeq &&
+                    current.visible && !current.dismissRequested
+                ) controller.requestTextInput(false)
+            }
         }
         val bodyReveal = remember { Animatable(1f) }
         val stopReading = { runtime.voice.stopReading() }
@@ -1918,7 +1924,6 @@ internal fun GooseAssistantStage(
                                 }
                             },
                             onHint = { hintId = it },
-                            onChat = closeCoils,
                             modifier = panel.pocketActions(coils).graphicsLayer {
                                 alpha = ((motion.coils - .25f) / .75f).coerceIn(0f, 1f)
                                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(

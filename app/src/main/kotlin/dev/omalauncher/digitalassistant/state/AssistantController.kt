@@ -93,10 +93,18 @@ class AssistantController(
         }
     }
 
-    internal fun onScreensStarted() {
+    internal fun onScreensStarted() = showScreenCoils(explicit = false)
+
+    internal fun openScreenCoils() = showScreenCoils(explicit = true)
+
+    private fun showScreenCoils(explicit: Boolean) {
         _state.update { cur ->
-            if (!cur.visible || !cur.canMoveForScreens) return@update cur
+            if (!cur.visible || cur.dismissRequested || cur.deck != DeckStage.Compact ||
+                cur.mode == PresentationMode.Listening || !explicit && !cur.canMoveForScreens
+            ) return@update cur
             cur.copy(
+                inputRequested = false,
+                savedDockBeforeIme = null,
                 dock = if (cur.isSideDocked) cur.dock else cur.lastSideEdge,
                 sideMinimized = false,
                 screenCoilsOpen = true,
@@ -271,7 +279,7 @@ class AssistantController(
             cur.copy(
                 voiceAmplitude = if (mode == PresentationMode.Listening && cur.mode == mode) cur.voiceAmplitude else 0f,
                 mode = if ((cur.screenCoilsOpen || cur.deck != DeckStage.Compact) && mode == PresentationMode.Idle) PresentationMode.Dialog else mode,
-                screenCoilsOpen = cur.screenCoilsOpen && mode != PresentationMode.Listening && mode != PresentationMode.Approval,
+                screenCoilsOpen = cur.screenCoilsOpen && mode != PresentationMode.Listening,
                 agentThinking = cur.agentThinking && (mode == PresentationMode.Working || mode == PresentationMode.Listening),
                 inputRequested = if (mode == PresentationMode.Idle || mode == PresentationMode.Stealth) false else cur.inputRequested,
             )
@@ -324,13 +332,16 @@ class AssistantController(
     fun requestTextInput(open: Boolean) {
         _state.update { cur ->
             val nextMode = when {
-                open -> PresentationMode.Dialog
+                open && (cur.mode == PresentationMode.Idle || cur.mode == PresentationMode.Stealth ||
+                    cur.mode == PresentationMode.Listening) -> PresentationMode.Dialog
+                open -> cur.mode
                 cur.dock == DockEdge.Bottom && cur.mode == PresentationMode.Dialog && cur.content.body.isBlank() && cur.content.approval == null ->
                     PresentationMode.Idle
                 else -> cur.mode
             }
             cur.copy(
                 inputRequested = open,
+                inputRequestSeq = if (open) cur.inputRequestSeq + 1 else cur.inputRequestSeq,
                 sideMinimized = cur.sideMinimized && !open,
                 screenCoilsOpen = cur.screenCoilsOpen && !open,
                 mode = nextMode,
