@@ -2,6 +2,7 @@ package dev.omalauncher.digitalassistant.physics
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -697,6 +698,8 @@ object GooseLiquidGeometry {
         return PointF2(bx + nx * inset, by + ny * inset)
     }
 
+    internal fun waveSteps(powerSaver: Boolean) = if (powerSaver) 112 else 168
+
     fun computeLocalAnchorInsets(
         width: Float,
         height: Float,
@@ -707,7 +710,7 @@ object GooseLiquidGeometry {
         wavePhase: Float,
         density: Float,
         ripple: ActivationRipple? = null,
-        steps: Int = 168,
+        steps: Int = waveSteps(false),
         drag: Float = 0f,
     ): FloatArray {
         val raw = FloatArray(steps)
@@ -756,8 +759,10 @@ object GooseLiquidGeometry {
         }
 
         var cur = raw
-        repeat(3) {
-            val nxt = FloatArray(steps)
+        var nxt = FloatArray(steps)
+        val resolution = steps.toFloat() / waveSteps(false)
+        val passes = (3f * resolution * resolution).roundToInt().coerceIn(1, 3)
+        repeat(passes) {
             for (i in 0 until steps) {
                 val m2 = cur[(i - 2 + steps) % steps]
                 val m1 = cur[(i - 1 + steps) % steps]
@@ -766,7 +771,9 @@ object GooseLiquidGeometry {
                 val p2 = cur[(i + 2) % steps]
                 nxt[i] = (m2 + 2f * m1 + 4f * c0 + 2f * p1 + p2) * 0.1f
             }
+            val previous = cur
             cur = nxt
+            nxt = previous
         }
         return cur
     }
@@ -781,7 +788,7 @@ object GooseLiquidGeometry {
         wavePhase: Float,
         density: Float,
         ripple: ActivationRipple? = null,
-        steps: Int = 168,
+        steps: Int = waveSteps(false),
         drag: Float = 0f,
     ): List<ContourOp> {
         val rippleActive = ripple?.active == true
@@ -1018,16 +1025,16 @@ object GooseLiquidGeometry {
         val spacing = max(1.4f, cell * 0.96f)
         val span = totalLen - startS
         if (span < 0f) return emptyList()
-        val intervals = (span / spacing).roundToInt().coerceIn(1, 512)
+        val intervals = ceil(span / spacing).toInt().coerceIn(1, 512)
+        val pitch = max(spacing, span / intervals)
+        val baseRows = min(10, intervals)
+        val basePitch = (span - (intervals - baseRows) * pitch) / baseRows
         val out = ArrayList<NeckSample>(intervals + 1)
+        var lo = rawN - 1
         for (row in 0..intervals) {
-            val sCur = span * (intervals - row) / intervals
-            var lo = 0
-            var hi = rawN - 1
-            while (lo < hi) {
-                val mid = (lo + hi) ushr 1
-                if (rs[mid + 1] < sCur) lo = mid + 1 else hi = mid
-            }
+            val remaining = intervals - row
+            val sCur = if (remaining < baseRows) remaining * basePitch else span - row * pitch
+            while (lo > 0 && rs[lo] >= sCur) lo--
             val seg = (rs[lo + 1] - rs[lo]).coerceAtLeast(1e-4f)
             val f = ((sCur - rs[lo]) / seg).coerceIn(0f, 1f)
             val x = rx[lo] + (rx[lo + 1] - rx[lo]) * f

@@ -1,10 +1,16 @@
 package dev.omalauncher.digitalassistant.ui
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.RectF
 import android.os.Build
+import android.os.PowerManager
 import android.view.DisplayCutout
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -35,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -124,6 +131,26 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+@Composable
+private fun rememberPowerSaver(context: Context): Boolean {
+    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var saving by remember(power) { mutableStateOf(power?.isPowerSaveMode == true) }
+    DisposableEffect(context, power) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                saving = power?.isPowerSaveMode == true
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        saving = power?.isPowerSaveMode == true
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+    return saving
+}
 
 internal class AssistantStageState {
     val physics = GooseStagePhysics()
@@ -282,6 +309,7 @@ internal fun GooseAssistantStage(
     val state = overlay.presentation()
     val density = LocalDensity.current
     val view = LocalView.current
+    val powerSaver = rememberPowerSaver(view.context)
     val screenViewer by deviceControl.viewerVisible.collectAsState()
     val reduceMotion = LocalReduceMotion.current || remember(view, state.activationSeq) {
         dev.omalauncher.ui.isAnimatorScaleZero(view.context)
@@ -672,6 +700,7 @@ internal fun GooseAssistantStage(
 
         LaunchedEffect(state.activationSeq, initializedUi) {
             if (state.activationSeq > stageState.activation && phys.initialized) {
+                phys.lastFrameNanos = 0L
                 stageState.activation = state.activationSeq
                 phys.sideIdleElapsedSec = 0f
                 phys.wakeElapsedSec = if (reduceMotion) WAKE_BURST_SEC else 0f
@@ -866,10 +895,10 @@ internal fun GooseAssistantStage(
                 val lastNanos = phys.lastFrameNanos
                 val now = withFrameNanos { it }
                 if (phys.dismissing) break
-                val frameSeconds = if (lastNanos == 0L || now - lastNanos > 100_000_000L) 1f / 60f else ((now - lastNanos) * 1e-9f).coerceIn(0.001f, 0.05f)
-                val dt = frameSeconds.coerceAtMost(0.033f)
+                val frameSeconds = GooseMotionController.travelSeconds(lastNanos, now)
+                val dt = frameSeconds.coerceAtMost(.033f)
                 phys.lastFrameNanos = now
-                phys.timeSec += dt
+                phys.timeSec += frameSeconds
 
                 val cur = latestState
                 if (phys.flyingToDock && cur.dock != controller.state.value.dock) continue
@@ -880,7 +909,7 @@ internal fun GooseAssistantStage(
                 val desiredDockY = sideCenter()
 
                 var neckInFlight = phys.dragging || phys.flyingToDock
-                phys.neckMotion.step(dt, enabled = !latestRail && !curReduce && !neckInFlight,
+                phys.neckMotion.step(frameSeconds, enabled = !latestRail && !curReduce && !neckInFlight,
                     allowIdle = latestRest, sleeping = phys.sleepMorph > .5f)
                 val sideIdle = !latestRail && !neckInFlight && cur.isSideDocked && cur.mode == PresentationMode.Idle
                 phys.sideIdleElapsedSec = if (sideIdle) phys.sideIdleElapsedSec + dt else 0f
@@ -1009,7 +1038,7 @@ internal fun GooseAssistantStage(
                         )
                     }
                     if (curReduce) phys.glide.begin(goalS) else {
-                        phys.glide.advance(goalS, perimLen, d, dt, latestCamera)
+                        phys.glide.advance(goalS, perimLen, d, frameSeconds, latestCamera)
                     }
                     phys.sRoot = phys.glide.tip
                     val tip = PerimeterTrack.samplePerimeter(phys.glide.tip, widthPx, heightPx)
@@ -1022,24 +1051,24 @@ internal fun GooseAssistantStage(
 
                 if (phys.dragging) {
                     phys.arrival = if (curReduce || phys.anchorWall != cur.dock.toPerimeterWall()) 0f
-                        else GooseMotionController.approachValue(phys.arrival, 0f, dt, durationSec = .10f)
-                    val follow = if (curReduce) 1f else 1f - exp(-dt / 0.026f)
+                        else GooseMotionController.approachValue(phys.arrival, 0f, frameSeconds, durationSec = .10f)
+                    val follow = if (curReduce) 1f else 1f - exp(-frameSeconds / 0.026f)
                     val dx = (phys.tx - phys.hx) * follow
-                    phys.vx = (latestCamera?.headStep(dx, phys.ty, d, dt) ?: dx) / dt
+                    phys.vx = (latestCamera?.headStep(dx, phys.ty, d, frameSeconds) ?: dx) / frameSeconds
                     val speedLimit = if (curReduce) Float.MAX_VALUE else 2150f * d
                     phys.vx = phys.vx.coerceIn(-speedLimit, speedLimit)
-                    phys.vy = ((phys.ty - phys.hy) * follow / dt).coerceIn(-speedLimit, speedLimit)
-                    phys.hx += phys.vx * dt
-                    phys.hy += phys.vy * dt
+                    phys.vy = ((phys.ty - phys.hy) * follow / frameSeconds).coerceIn(-speedLimit, speedLimit)
+                    phys.hx += phys.vx * frameSeconds
+                    phys.hy += phys.vy * frameSeconds
                 } else if (phys.flyingToDock) {
                     val held = phys.upperThrow?.head(
                         PerimeterTrack.edgePoint(phys.glide.tip, widthPx, heightPx, cornerRadiiProvider()),
-                        latestCamera?.jump, widthPx, heightPx, d, phys.flightAge + dt,
+                        latestCamera?.jump, widthPx, heightPx, d, phys.flightAge + frameSeconds,
                         wall, phys.glide.arrived(goalS, perimLen, d),
                     )
                     if (held != null) {
-                        phys.vx = (held.x - phys.hx) / dt
-                        phys.vy = (held.y - phys.hy) / dt
+                        phys.vx = (held.x - phys.hx) / frameSeconds
+                        phys.vy = (held.y - phys.hy) / frameSeconds
                         phys.hx = held.x
                         phys.hy = held.y
                     } else {
@@ -1055,16 +1084,16 @@ internal fun GooseAssistantStage(
                         val clearTop = if (lens != null && !lens.wide) lens.cy + lens.radius + 68f * d else latestStatusTop + 38f * d
                         val pathX = (tip.x + tip.nx * 38f * d).coerceIn(32f * d, widthPx - 32f * d)
                         val pathY = (tip.y + tip.ny * 38f * d).coerceIn(clearTop, heightPx - 40f * d)
-                        val rate = 1f - exp(-dt * 22f)
+                        val rate = 1f - exp(-frameSeconds * 22f)
                         val dx = (phys.tx + (pathX - phys.tx) * follow - phys.hx) * rate
                         val dy = (goalY + (pathY - goalY) * follow - phys.hy) * rate
-                        val limit = 1850f * d * dt
-                        phys.vx = dx.coerceIn(-limit, limit) / dt
-                        phys.vy = dy.coerceIn(-limit, limit) / dt
-                        phys.hx += phys.vx * dt
-                        phys.hy += phys.vy * dt
+                        val limit = 1850f * d * frameSeconds
+                        phys.vx = dx.coerceIn(-limit, limit) / frameSeconds
+                        phys.vy = dy.coerceIn(-limit, limit) / frameSeconds
+                        phys.hx += phys.vx * frameSeconds
+                        phys.hy += phys.vy * frameSeconds
                     }
-                    phys.flightAge += dt
+                    phys.flightAge += frameSeconds
                 } else {
                     val pStiff = if (curReduce) 420f else 165f
                     val pDamp = if (curReduce) 42f else 14.5f
@@ -1085,7 +1114,7 @@ internal fun GooseAssistantStage(
                     val remaining = abs(PerimeterTrack.shortestPerimDelta(phys.glide.tip, goalS, perimLen))
                     val gap = max(distToTarget, remaining) / d
                     val approaching = side && phys.anchorWall == wall && phys.upperThrow == null && gap < 80f
-                    phys.arrivalAge = if (approaching) phys.arrivalAge + dt else 0f
+                    phys.arrivalAge = if (approaching) phys.arrivalAge + frameSeconds else 0f
                     phys.arrival = GooseMotionController.sideArrival(phys.arrivalAge, gap)
                     val reached = if (side) {
                         phys.arrival >= .999f && gap <= .25f
@@ -1307,7 +1336,10 @@ internal fun GooseAssistantStage(
 
                     if (settledNow) {
                         frameTick++
-                        if (inDeck || cur.isSideDocked) break
+                        if (inDeck || cur.isSideDocked) {
+                            phys.lastFrameNanos = 0L
+                            break
+                        }
                         delay(20L)
                         continue
                     }
@@ -1491,6 +1523,7 @@ internal fun GooseAssistantStage(
                                         phys.hy -= sideHeadLift()
                                     }
                                     if (!phys.flyingToDock) {
+                                        phys.lastFrameNanos = 0L
                                         phys.glide.begin(phys.sRoot)
                                         latestCamera?.reset()
                                     }
@@ -1530,7 +1563,6 @@ internal fun GooseAssistantStage(
                                 phys.fingerY = ny
                                 phys.tx = target.x
                                 phys.ty = target.y
-                                frameTick++
                             }
                             lastX = nx
                             lastY = ny
@@ -1668,6 +1700,7 @@ internal fun GooseAssistantStage(
                         density = d,
                         ripple = if (phys.ripple.active) phys.ripple else null,
                         drag = phys.dragWave * waveStrength,
+                        steps = GooseLiquidGeometry.waveSteps(powerSaver),
                     )
                     if (morphOps.isNotEmpty()) {
                         GooseFacePainter.fillPath(morphOps, morphPath, evenOdd = true)

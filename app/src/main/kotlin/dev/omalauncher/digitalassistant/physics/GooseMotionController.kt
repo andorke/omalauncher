@@ -16,6 +16,9 @@ object GooseMotionController {
     const val SIDE_IDLE_SLEEP_DELAY_SEC = 1.5f
     const val MAX_DRAG_ROT_RAD = 0.68f
 
+    internal fun travelSeconds(lastNanos: Long, now: Long): Float =
+        if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) * 1e-9f).coerceIn(.001f, 1f / 15f)
+
     fun dragHeadTarget(
         fingerX: Float,
         fingerY: Float,

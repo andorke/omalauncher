@@ -271,6 +271,40 @@ class DigitalAssistantPhysicsTest {
     }
 
     @Test
+    fun rowsStayWithTheHeadAsTheNeckGainsOrLosesALine() {
+        val cell = 8f
+        for (start in listOf(0f, .85f * cell, 2f * cell)) {
+            fun dots(extra: Float): List<NeckSample> {
+                val length = start + 40.5f * cell * .96f + extra
+                return GooseLiquidGeometry.sampleCubicNeckFromHead(
+                    PointF2(0f, length), PointF2(0f, length * 2f / 3f),
+                    PointF2(0f, length / 3f), PointF2(0f, 0f), cell, start,
+                )
+            }
+            val startRows = dots(0f)
+            for (frame in 1..80) {
+                val rows = dots(frame * .25f)
+                for (i in 0..28) assertEquals("row $i", startRows[i].y, rows[i].y, .01f)
+                assertTrue(rows.zipWithNext().all { (a, b) -> b.y - a.y in .85f * cell..1.05f * cell })
+            }
+            assertTrue(dots(20f).size > startRows.size)
+        }
+    }
+
+    @Test
+    fun missedFramesDoNotSlowTheMovingAnchorToASingleRefresh() {
+        fun seconds(ms: Long) = GooseMotionController.travelSeconds(1L, 1L + ms * 1_000_000L)
+        val one = PerimeterGlide()
+        val three = PerimeterGlide()
+        one.advance(1000f, 3000f, 1f, seconds(50), null)
+        repeat(3) { three.advance(1000f, 3000f, 1f, 1f / 60f, null) }
+        assertEquals(three.tip, one.tip, .01f)
+        assertTrue(seconds(101) >= seconds(100))
+        assertTrue(seconds(2000) in 0.05f..0.067f)
+        assertEquals(1f / 60f, GooseMotionController.travelSeconds(0L, 2_000_000_000L), .0001f)
+    }
+
+    @Test
     fun stretchedNeckReachesPastEveryEdgeWithoutSkippingRows() {
         for ((w, h) in listOf(1080f to 2400f, 2400f to 1080f)) {
             for (s in listOf(w / 2f, w + h / 2f, w * 1.5f + h, w * 2f + h * 1.5f)) {
@@ -1111,6 +1145,21 @@ class DigitalAssistantPhysicsTest {
         for (i in 1 until samples.size) {
             val dist = hypot((samples[i].x - samples[i - 1].x).toDouble(), (samples[i].y - samples[i - 1].y).toDouble()).toFloat()
             assertTrue(dist in (cell * 0.7f)..(cell * 1.25f))
+        }
+    }
+
+    @Test
+    fun powerSaverKeepsTheWaveInPhaseAtLowerResolution() {
+        fun wave(saving: Boolean) = GooseLiquidGeometry.computeLocalAnchorInsets(
+            width = 360f, height = 760f, corners = ScreenCornerRadii.uniform(36f), focusU = .25f,
+            intensity = .85f, pullEnergy = 1f, wavePhase = 1.7f, density = 1f, drag = 1f,
+            steps = GooseLiquidGeometry.waveSteps(saving),
+        )
+        val normal = wave(false)
+        val saving = wave(true)
+        assertTrue(saving.size < normal.size)
+        for (i in saving.indices step 2) {
+            assertEquals(normal[i * normal.size / saving.size], saving[i], 2f)
         }
     }
 
