@@ -75,7 +75,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected as optionSelected
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openui.annotations.OpenUIComponent
@@ -96,16 +95,9 @@ fun ActionRow(
     modifier: Modifier = Modifier,
 ) {
     if (children.isEmpty()) return
-    val visible = children.take(3)
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        visible.forEach { child ->
-            Box(Modifier.weight(1f)) {
-                child.Content(Modifier.fillMaxWidth())
-            }
+    OpenUiGrid(3, modifier) {
+        children.forEach { child ->
+            Box { child.Content(Modifier.fillMaxWidth()) }
         }
     }
 }
@@ -168,7 +160,7 @@ fun ChipGroup(
             Row(
                 modifier =
                     Modifier
-                        .heightIn(min = 36.dp)
+                        .heightIn(min = 44.dp)
                         .openUiPressable(interaction, enabled = !streaming)
                         .clip(shape)
                         .background(bg)
@@ -200,8 +192,6 @@ fun ChipGroup(
                 BasicText(
                     text = opt,
                     style = Mono.copy(color = fg, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -268,8 +258,6 @@ fun TextInput(
             BasicText(
                 text = label,
                 style = Mono.copy(color = if (hasError) scheme.error else scheme.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         Row(
@@ -296,8 +284,6 @@ fun TextInput(
                     BasicText(
                         text = placeholder,
                         style = MonoCode.copy(color = scheme.onSurfaceVariant.copy(alpha = 0.65f), fontSize = 12.sp),
-                        maxLines = if (multiline) 3 else 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 BasicTextField(
@@ -336,8 +322,6 @@ fun TextInput(
             BasicText(
                 text = error.orEmpty(),
                 style = Mono.copy(color = scheme.error, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -384,15 +368,11 @@ fun Callout(
             BasicText(
                 text = title,
                 style = Mono.copy(color = scheme.onSurface, fontSize = 12.2.sp, fontWeight = FontWeight.Bold),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             if (!body.isNullOrBlank()) {
                 BasicText(
                     text = body,
                     style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.3.sp, lineHeight = 15.5.sp),
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -451,39 +431,31 @@ fun Sparkline(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        OpenUiPair {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (!label.isNullOrBlank()) {
                     BasicText(
                         text = label,
                         style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 BasicText(
                     text = shownValue,
                     style = MonoCode.copy(color = scheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Bold),
-                    maxLines = 1,
                 )
             }
             if (!delta.isNullOrBlank()) {
                 Box(
                     modifier =
                         Modifier
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(deltaColor.copy(alpha = 0.14f))
-                            .border(1.dp, deltaColor.copy(alpha = 0.34f), CircleShape)
+                            .border(1.dp, deltaColor.copy(alpha = 0.34f), RoundedCornerShape(10.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
                     BasicText(
                         text = delta,
                         style = MonoCode.copy(color = deltaColor, fontSize = 11.sp, fontWeight = FontWeight.Bold),
-                        maxLines = 1,
                     )
                 }
             }
@@ -573,19 +545,14 @@ fun Sparkline(
                     },
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        OpenUiPair {
             BasicText(
                 text = formatOpenUiNumber(minV),
                 style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
-                maxLines = 1,
             )
             BasicText(
                 text = formatOpenUiNumber(maxV),
                 style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
-                maxLines = 1,
             )
         }
     }
@@ -647,15 +614,11 @@ fun Accordion(
                 BasicText(
                     text = title,
                     style = Mono.copy(color = scheme.onSurface, fontSize = 12.2.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     BasicText(
                         text = subtitle,
                         style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -798,7 +761,7 @@ fun OptionCard(
             spec = DeckOpenUiMotion.spatialSnappy(false),
         )
 
-    Row(
+    OpenUiPair(
         modifier =
             modifier
                 .fillMaxWidth()
@@ -820,11 +783,8 @@ fun OptionCard(
                     }
                 }
                 .padding(horizontal = 11.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
-            modifier = Modifier.weight(1f).padding(end = if (badge != null) 8.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -860,15 +820,11 @@ fun OptionCard(
                 BasicText(
                     text = title,
                     style = Mono.copy(color = scheme.onSurface, fontSize = 12.4.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!subtitle.isNullOrBlank()) {
                     BasicText(
                         text = subtitle,
                         style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -877,7 +833,6 @@ fun OptionCard(
             BasicText(
                 text = badge,
                 style = MonoCode.copy(color = if (isSelected) scheme.primary else scheme.onSurface, fontSize = 11.8.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
             )
         }
     }
@@ -977,8 +932,6 @@ fun ProgressStepper(
                             fontSize = 12.sp,
                             fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
                         ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

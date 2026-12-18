@@ -394,7 +394,9 @@ internal fun DeckOpenUiBubble(
                 border = BorderStroke(1.dp, borderColor),
             ) {
                 Column(
-                    modifier = glow.padding(ChatStyle.padding),
+                    modifier = glow
+                        .animateContentSize(DeckOpenUiMotion.sizeExpressive(reducedMotion || isStreaming))
+                        .padding(ChatStyle.padding),
                     verticalArrangement = Arrangement.spacedBy(9.dp),
                 ) {
                     if (showFallback) {

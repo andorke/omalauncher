@@ -21,11 +21,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -75,7 +73,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -346,14 +343,14 @@ internal fun OpenUiOdometerText(
         androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     ) {
         if (settled != text) SideEffect { settled = text }
-        BasicText(text, modifier, style = tabular, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BasicText(text, modifier, style = tabular)
         return
     }
     val state = remember { MutableTransitionState(settled) }
     state.targetState = text
     val transition = rememberTransition(state, label = "priceDigits")
     if (state.isIdle && state.currentState == text) SideEffect { settled = text }
-    Row(modifier.clearAndSetSemantics { contentDescription = text }) {
+    FlowRow(modifier.clearAndSetSemantics { contentDescription = text }) {
         text.forEachIndexed { index, symbol ->
             if (!symbol.isDigit()) {
                 BasicText(symbol.toString(), style = tabular, maxLines = 1)
@@ -406,35 +403,18 @@ internal fun OpenUiSlidingTabBar(
             spec = DeckOpenUiMotion.spatialStandard(false),
         )
 
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .clip(SlidingBarOuterShape)
-                .background(surfaceSub)
-                .border(1.dp, hairline, SlidingBarOuterShape)
-                .padding(3.dp)
-                .drawBehind {
-                    val gapPx = 3.dp.toPx()
-                    val slotW = ((size.width - gapPx * (count - 1)) / count).coerceAtLeast(0f)
-                    if (slotW > 0f) {
-                        val radius = CornerRadius(9.dp.toPx(), 9.dp.toPx())
-                        val position = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
-                        count - 1f - pillIndexState.value
-                    } else pillIndexState.value
-                    val topLeft = Offset(position * (slotW + gapPx), 0f)
-                        val sz = Size(slotW, size.height)
-                        drawRoundRect(color = pillFill, topLeft = topLeft, size = sz, cornerRadius = radius)
-                        drawRoundRect(
-                            color = pillBorder,
-                            topLeft = topLeft,
-                            size = sz,
-                            cornerRadius = radius,
-                            style = Stroke(width = 1.dp.toPx()),
-                        )
-                    }
-                },
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    OpenUiGrid(
+        columns = count,
+        modifier = modifier
+            .clip(SlidingBarOuterShape)
+            .background(surfaceSub)
+            .border(1.dp, hairline, SlidingBarOuterShape)
+            .padding(3.dp),
+        gap = 3.dp,
+        indicatorPosition = { pillIndexState.value },
+        indicator = {
+            Box(Modifier.background(pillFill, SlidingBarInnerShape).border(1.dp, pillBorder, SlidingBarInnerShape))
+        },
     ) {
         options.forEachIndexed { idx, opt ->
             val isSelected = idx == activeIdx
@@ -448,8 +428,7 @@ internal fun OpenUiSlidingTabBar(
             Box(
                 modifier =
                     Modifier
-                        .weight(1f)
-                        .heightIn(min = 36.dp)
+                        .heightIn(min = 44.dp)
                         .openUiPressable(interaction, enabled = enabled)
                         .clip(SlidingBarInnerShape)
                         .semantics { selected = isSelected }
@@ -469,8 +448,6 @@ internal fun OpenUiSlidingTabBar(
                 BasicText(
                     text = opt,
                     style = Mono.copy(color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

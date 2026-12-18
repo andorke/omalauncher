@@ -14,21 +14,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -58,7 +59,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected as optionSelected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openui.annotations.OpenUIComponent
@@ -146,27 +146,18 @@ fun ListRow(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    OpenUiPair(modifier.padding(vertical = 2.dp)) {
         Column(
-            modifier = Modifier.weight(1f).padding(end = if (value != null) 8.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             BasicText(
                 title,
                 style = Mono.copy(color = scheme.onSurface, fontSize = 12.6.sp, fontWeight = FontWeight.Medium),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 BasicText(
                     subtitle,
                     style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -174,7 +165,6 @@ fun ListRow(
             BasicText(
                 value,
                 style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
             )
         }
     }
@@ -189,22 +179,14 @@ fun KeyVal(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    OpenUiPair(modifier) {
         BasicText(
             label,
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
             style = Mono.copy(color = scheme.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         BasicText(
             value,
             style = MonoCode.copy(color = openUiToneColor(tone), fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
-            maxLines = 1,
         )
     }
 }
@@ -237,8 +219,6 @@ fun MetricTile(
         BasicText(
             label.uppercase(Locale.ROOT),
             style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -263,29 +243,9 @@ fun MetricGrid(
     columns: Int = 2,
     modifier: Modifier = Modifier,
 ) {
-    val cols = columns.coerceIn(1, 3)
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        var i = 0
-        while (i < children.size) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (c in 0 until cols) {
-                    val idx = i + c
-                    if (idx < children.size) {
-                        Box(Modifier.weight(1f)) {
-                            children[idx].Content(Modifier.fillMaxWidth())
-                        }
-                    } else {
-                        Spacer(Modifier.weight(1f))
-                    }
-                }
-            }
-            i += cols
+    OpenUiGrid(columns.coerceIn(1, 3), modifier) {
+        children.forEach { child ->
+            Box { child.Content(Modifier.fillMaxWidth()) }
         }
     }
 }
@@ -317,26 +277,18 @@ fun StepperRow(
             else -> null
         }
 
-    Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 44.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    OpenUiPair(modifier.heightIn(min = 44.dp)) {
         Column(
-            modifier = Modifier.weight(1f).padding(end = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             BasicText(
                 title,
                 style = Mono.copy(color = scheme.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             if (subText != null) {
                 BasicText(
                     subText,
                     style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
-                    maxLines = 1,
                 )
             }
         }
@@ -375,7 +327,7 @@ fun StepperRow(
             OpenUiOdometerText(
                 text = qty.toString(),
                 direction = direction,
-                modifier = Modifier.widthIn(min = 24.dp),
+                modifier = Modifier.weight(1f, fill = false).widthIn(min = 24.dp),
                 style = MonoCode.copy(color = scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
             )
             Box(
@@ -495,8 +447,6 @@ fun SwitchRow(
             label,
             modifier = Modifier.weight(1f).padding(end = 10.dp),
             style = Mono.copy(color = scheme.onSurface, fontSize = 12.sp),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
         Box(
             modifier =
@@ -609,8 +559,6 @@ fun CheckRow(
             label,
             modifier = Modifier.weight(1f),
             style = MonoCode.copy(color = scheme.onSurface, fontSize = 11.5.sp),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -647,21 +595,14 @@ fun SliderRow(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        OpenUiPair {
             BasicText(
                 label,
                 style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.6.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             BasicText(
                 "${formatOpenUiNumber(shown.toDouble())}${suffix.orEmpty()}",
                 style = MonoCode.copy(color = scheme.primary, fontSize = 11.8.sp, fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
             )
         }
         Slider(
@@ -743,10 +684,10 @@ fun BarChart(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(84.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.Bottom,
+        OpenUiGrid(
+            columns = bars.size,
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            gap = 6.dp,
         ) {
             val totalBars = bars.size.coerceAtLeast(1)
             bars.forEachIndexed { idx, point ->
@@ -767,7 +708,6 @@ fun BarChart(
                 Column(
                     modifier =
                         Modifier
-                            .weight(1f)
                             .clip(RoundedCornerShape(7.dp))
                             .semantics { optionSelected = isSelected }
                             .clickable(enabled = !streaming) {
@@ -816,9 +756,9 @@ fun BarChart(
                             MonoCode.copy(
                                 color = if (isSelected) scheme.onSurface else scheme.onSurfaceVariant,
                                 fontSize = 10.5.sp,
+                                textAlign = TextAlign.Center,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             ),
-                        maxLines = 1,
                     )
                 }
             }
@@ -829,7 +769,7 @@ fun BarChart(
             val current = bars[idx.coerceIn(0, bars.lastIndex)]
             val captionLeft =
                 if (!current.detail.isNullOrBlank()) "${current.label} · ${current.detail}" else current.label
-            Row(
+            OpenUiPair(
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -841,20 +781,14 @@ fun BarChart(
                         }
                         .heightIn(min = 44.dp)
                         .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 BasicText(
                     captionLeft,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.5.sp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 BasicText(
                     "${formatOpenUiNumber(current.value)}${suffix.orEmpty()}",
                     style = MonoCode.copy(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
-                    maxLines = 1,
                 )
             }
         }
@@ -904,22 +838,14 @@ fun ShareBar(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        OpenUiPair {
             BasicText(
                 label,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
                 style = Mono.copy(color = scheme.onSurface, fontSize = 11.5.sp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             BasicText(
                 valueLabel,
                 style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 11.2.sp),
-                maxLines = 1,
             )
         }
         Box(
@@ -972,23 +898,21 @@ fun TimerRow(
         }
     }
 
-    Row(
+    OpenUiPair(
         modifier =
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 44.dp)
                 .padding(top = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             BasicText(
                 formatOpenUiTimer(left),
                 style = MonoCode.copy(color = scheme.onSurface, fontSize = 16.5.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
             )
             Row(
                 modifier =
@@ -1043,7 +967,7 @@ fun TimerRow(
         Box(
             modifier =
                 Modifier
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 44.dp)
                     .openUiPressable(ctaInteraction, enabled = !streaming)
                     .clip(btnShape)
                     .background(if (tonal) scheme.primary.copy(alpha = 0.16f) else scheme.primary)
@@ -1061,8 +985,7 @@ fun TimerRow(
         ) {
             BasicText(
                 stringResource(if (isRunning) R.string.deck_openui_pause else R.string.deck_openui_start),
-                style = Mono.copy(color = if (tonal) scheme.primary else scheme.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
+                style = Mono.copy(color = if (tonal) scheme.primary else scheme.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
             )
         }
     }
@@ -1111,7 +1034,7 @@ fun ActionButton(
         modifier =
             modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp)
+                .heightIn(min = 44.dp)
                 .openUiPressable(interaction, enabled = enabled)
                 .alpha(if (busy) 0.72f else 1f)
                 .clip(shape)
@@ -1130,9 +1053,7 @@ fun ActionButton(
     ) {
         BasicText(
             label,
-            style = Mono.copy(color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            style = Mono.copy(color = fg, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
         )
     }
 }
@@ -1168,20 +1089,14 @@ fun ActionFooter(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+        OpenUiPair {
             Column(
-                modifier = Modifier.weight(1f).padding(end = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 if (label.isNotBlank()) {
                     BasicText(
                         label,
                         style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp),
-                        maxLines = 1,
                     )
                 }
                 OpenUiOdometerText(
@@ -1193,7 +1108,7 @@ fun ActionFooter(
             Box(
                 modifier =
                     Modifier
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = 44.dp)
                         .openUiPressable(interaction, enabled = enabled)
                         .alpha(if (busy) 0.72f else 1f)
                         .clip(btnShape)
@@ -1211,8 +1126,7 @@ fun ActionFooter(
             ) {
                 BasicText(
                     buttonLabel,
-                    style = Mono.copy(color = scheme.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                    maxLines = 1,
+                    style = Mono.copy(color = scheme.onPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
                 )
             }
         }
