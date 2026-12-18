@@ -2,6 +2,7 @@ package dev.omalauncher.ui.home
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Density
 import dev.ai.elements.core.model.FilePart
 import dev.ai.elements.core.model.Message
@@ -31,6 +32,23 @@ import java.util.Locale
 import kotlin.random.Random
 
 class AgentDeckRoutingTest {
+    @Test fun outgoingBubbleUsesTheFieldAndLandsOnTheMovingRow() {
+        val field = Rect(42f, 600f, 310f, 654f)
+        val bubble = Rect(214f, 500f, 376f, 544f)
+        val viewport = Size(400f, 860f)
+        fun position(t: Float, target: Rect = bubble, rtl: Boolean = false) =
+            promptFlightPosition(field, target, viewport, rtl, t)
+        assertEquals(Offset(42f, 605f), position(0f))
+        assertEquals(Offset(148f, 605f), position(0f, rtl = true))
+        assertEquals(Offset(171f, 552.5f), position(.5f))
+        val moved = bubble.translate(Offset(0f, 158f))
+        assertEquals(moved.top, position(.5f, moved).y)
+        assertEquals(moved.topLeft, position(1f, moved))
+        assertEquals(moved.topLeft, position(1f, moved, rtl = true))
+        assertEquals(Offset(20f, 454f), position(0f, Rect(0f, 32f, 380f, 232f)))
+        assertEquals(Offset.Zero, position(0f, Rect(0f, 0f, 400f, 800f)))
+    }
+
     @Test fun messageReadoutSkipsUiSourceAndDistinguishesChatOwners() {
         val card = "```openui\nroot = Card()\n```"
         assertEquals("", messageReadText(card))

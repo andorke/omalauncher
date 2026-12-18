@@ -286,7 +286,7 @@ internal fun PromptBar(
             }
             if (!willQueue && !reduced && p.isNotBlank()) {
                 val last = activeTab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }
-                if (last != null && last.id != previous) motion?.accepted(activeTab.chat, last.id, p)
+                if (last != null && last.id != previous) motion?.accepted(activeTab.chat, last.id)
             }
             if (promptText().trim() == p.trim()) updatePrompt("")
             if (state.editWidgetName == widget?.file?.name) state.editWidgetName = null
@@ -462,7 +462,7 @@ internal fun PromptBar(
         }
         onPauseOrDispose {
             pendingStart = null
-            motion?.flight = null
+            motion?.finish()
             if (speech.listening && !speech.awaitingSystemInput) cancelRecording(save = owner?.chat?.epoch == epoch)
         }
     }
@@ -1065,7 +1065,7 @@ internal fun PromptBar(
                                 Column(Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 6.dp)) {
                                     Box {
                                         if (shown.text.isEmpty()) {
-                                            BasicText(hint, style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 16.sp, lineHeight = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            BasicText(hint, Modifier.promptHint(motion), style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 16.sp, lineHeight = 22.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         inner()
                                     }
@@ -1106,7 +1106,7 @@ internal fun PromptBar(
                                 Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                                     Box {
                                         if (shown.text.isEmpty()) {
-                                            BasicText(hint, style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            BasicText(hint, Modifier.promptHint(motion), style = Mono.copy(color = Palette.muted, fontSize = TextSize.Item), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                         inner()
                                     }

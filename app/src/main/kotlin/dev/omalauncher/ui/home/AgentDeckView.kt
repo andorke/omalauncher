@@ -3558,15 +3558,13 @@ private fun CleanConversation(
     }
     val lastUserMsgId = state.messages.lastOrNull { it.role == Role.USER }?.id
     val motion = LocalPromptMotion.current
-    val submission = motion?.flight?.takeIf { it.chat === chatProjection && it.id == lastUserMsgId }
-    val flight = submission?.takeIf { scrollController.isFollowing && !reduced }
     var seenUserMsgId by remember(tabBin) { mutableStateOf(lastUserMsgId) }
     LaunchedEffect(lastUserMsgId) {
         if (lastUserMsgId == null) {
             seenUserMsgId = null
         } else if (lastUserMsgId != seenUserMsgId) {
             seenUserMsgId = lastUserMsgId
-            if (submission != null && !scrollController.isFollowing) return@LaunchedEffect
+            if (!scrollController.isFollowing && motion?.flight?.matches(chatProjection, lastUserMsgId) == true) return@LaunchedEffect
             scrollController.onUserSubmittedPrompt()
             scrollController.pinToBottomIfFollowing()
         }
@@ -3738,7 +3736,11 @@ private fun CleanConversation(
                         scrollController.imeShiftRevision
                         scrollController.mode
                         val overlap = imeOverlapPx().coerceAtLeast(0).toFloat()
-                        translationY = -scrollController.computeImeShiftForDraw(overlap)
+                        val arrival = motion?.flight?.takeIf {
+                            !reduced && scrollController.isFollowing && it.matches(chatProjection, lastUserMsgId)
+                        }
+                        val push = arrival?.feedOffset(ChatStyle.gap.toPx(), DECK_FEED_TOP_PADDING.toPx()) ?: 0f
+                        translationY = push - scrollController.computeImeShiftForDraw(overlap)
                     }
                     .nestedScroll(scrollController.nestedScrollConnection),
             contentPadding = contentPadding,
@@ -3772,7 +3774,9 @@ private fun CleanConversation(
                         fadeOutSpec = tween(155),
                     )
                 }
-                val arrival = if (item is DeckFeedItem.UserTurn) flight?.takeIf { it.id == item.message.id } else null
+                val arrival = if (!reduced && item is DeckFeedItem.UserTurn && item.message.id == lastUserMsgId &&
+                    scrollController.isFollowing && item.trimmedText.isNotEmpty()
+                ) motion?.flight?.takeIf { it.matches(chatProjection, item.message.id) } else null
                 Column(movement.fillMaxWidth().padding(top = gap + if (position == 0) 0.dp else 3.dp).chatArrival(
                     item.key, isNew && arrival == null && history == null && !streaming && !reduced && !hasIme,
                 )) {

@@ -324,6 +324,7 @@ private fun AssistantPromptBar(
     val focus = LocalFocusManager.current
     val requester = remember { FocusRequester() }
     val motion = LocalPromptMotion.current
+    val reduced = LocalReduceMotion.current
     val scope = rememberCoroutineScope()
     val tab = history.tab
     val store = remember(tab) { if (tab == null) runtime.deckAttachments(null) else runtime.assistantAttachments(tab) }
@@ -355,12 +356,12 @@ private fun AssistantPromptBar(
             return
         }
         if (!current() || text != tab.assistantDraft || store.loadingCount > 0) return
-        val before = tab.chat.state.messages.lastOrNull()?.id
+        val before = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }?.id
         val queued = tab.busy || tab.queue.isNotEmpty() || tab.approvals.isNotEmpty()
         bridge.submitEditor(text) {
             if (!current() || queued) return@submitEditor
             val last = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }
-            if (last != null && last.id != before && text.isNotBlank()) motion?.accepted(tab.chat, last.id, text)
+            if (!reduced && last != null && last.id != before && text.isNotBlank()) motion?.accepted(tab.chat, last.id)
             keyboard?.hide()
             if (shouldClearPromptFocusImmediately(true, ime.getBottom(density))) focus.clearFocus()
         }

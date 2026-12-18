@@ -7,7 +7,10 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Density
@@ -148,6 +153,135 @@ class ChatCardsDeviceTest {
             assertEquals(1, stops)
         } finally {
             inst.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test fun outgoingBubbleFollowsTheKeyboardAndKeepsItsMeasuredShape() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val runtime = (context.applicationContext as App).runtime
+        val automation = inst.uiAutomation
+        val tab = checkNotNull(runtime.agentHub.activeTab)
+        val original = tab.draft
+        val state = LauncherState().apply { agentDeckActive = true }
+        val hub = AgentHub(listOf(AgentTabSpec("flight", "Flight", "test", "/root")), launcher = { _, _, _ -> null })
+        val chatTab = checkNotNull(hub.activeTab)
+        val chat = chatTab.chat
+        val controller = DeckScrollController()
+        val motion = PromptMotion()
+        val view = activity.window.decorView
+        val ime = androidx.core.view.WindowInsetsCompat.Type.ime()
+        var reduced by mutableStateOf(false)
+        fun waitFor(label: String, condition: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 5000
+            do {
+                var ready = false
+                inst.runOnMainSync { ready = condition() }
+                if (ready) return
+                SystemClock.sleep(16)
+            } while (SystemClock.uptimeMillis() < end)
+            error("Missing $label")
+        }
+        fun editor(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null || node.isEditable) return node
+            for (i in 0 until node.childCount) editor(node.getChild(i))?.let { return it }
+            return null
+        }
+        fun accept(text: String, keyboard: Boolean = false, file: Boolean = false): PromptFlight {
+            lateinit var sent: PromptFlight
+            inst.runOnMainSync {
+                val files = if (file) listOf(DeckAttachment.FileItem(
+                    "note", context.cacheDir.resolve("note.pdf"), "/note.pdf", "note.pdf", "application/pdf", 4,
+                )) else emptyList()
+                chat.onUserPrompt(text, attachments = files)
+                motion.accepted(chat, chat.state.messages.last { it.role == dev.ai.elements.core.model.Role.USER }.id)
+                sent = checkNotNull(motion.flight)
+                tab.draft = ""
+                if (keyboard) androidx.core.view.WindowCompat.getInsetsController(activity.window, view).hide(ime)
+            }
+            return sent
+        }
+        fun submit(text: String, keyboard: Boolean = false, file: Boolean = false): PromptFlight {
+            inst.runOnMainSync { tab.draft = text }
+            automation.waitForIdle(240, 3000)
+            if (keyboard) assertTrue(checkNotNull(editor(automation.rootInActiveWindow)).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            waitFor("IME visible=$keyboard") {
+                val insets = androidx.core.view.ViewCompat.getRootWindowInsets(view) ?: return@waitFor false
+                val field = motion.field?.takeIf { it.isAttached } ?: return@waitFor false
+                val height = insets.getInsets(ime).bottom
+                insets.isVisible(ime) == keyboard && if (keyboard) height > 0 && field.boundsInRoot().bottom <= view.height - height else height == 0
+            }
+            automation.waitForIdle(240, 3000)
+            return accept(text, keyboard, file)
+        }
+        fun checkFlight(sent: PromptFlight) {
+            waitFor("measured bubble") {
+                val layer = sent.layer ?: return@waitFor false
+                !layer.isReleased && layer.size == sent.target?.size && layer.size.height > 0
+            }
+            waitFor("landing") { motion.flight == null }
+            waitFor("detached layer") { sent.layer == null }
+        }
+        try {
+            inst.runOnMainSync {
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        CompositionLocalProvider(LocalPromptMotion provides motion, LocalReduceMotion provides reduced) {
+                            Box(Modifier.fillMaxSize()) {
+                                val density = LocalDensity.current
+                                val keyboard = WindowInsets.ime
+                                val overlap = { keyboard.getBottom(density) }
+                                Column(Modifier.fillMaxSize().padding(top = 52.dp, bottom = 36.dp)) {
+                                    Box(Modifier.weight(1f)) {
+                                        AgentTabFeed(
+                                            chatTab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false },
+                                            imeOverlapPx = overlap,
+                                        )
+                                    }
+                                    Column(Modifier.graphicsLayer { translationY = -overlap().toFloat() }) {
+                                        PromptBar(runtime, state)
+                                    }
+                                }
+                                PromptFlightOverlay(motion)
+                            }
+                        }
+                    }
+                }
+            }
+            waitFor("input") { motion.field?.isAttached == true }
+            checkFlight(submit("Петь, ты тут? 🪿"))
+            checkFlight(submit("Собери мне лук на корпоратив\nУ меня три тысячи, дресс-код диско.", keyboard = true))
+            checkFlight(submit("Проверь, что в файле", file = true))
+            checkFlight(submit("Сделай ещё один вариант. ".repeat(11)))
+            val first = submit("Ещё один")
+            waitFor("first flight") { first.layer != null }
+            val second = accept("И последний")
+            checkFlight(second)
+            assertNull(first.layer)
+            val clipped = submit("Очень длинное сообщение\n".repeat(90))
+            waitFor("clipped bubble") { motion.flight == null }
+            assertEquals(0f, clipped.progress.value)
+            inst.runOnMainSync { controller.browseResult() }
+            val browsing = submit("Пока читаю историю")
+            waitFor("browsing history") { motion.flight == null }
+            assertFalse(controller.isFollowing)
+            assertEquals(0f, browsing.progress.value)
+            inst.runOnMainSync {
+                controller.onUserSubmittedPrompt()
+                reduced = true
+            }
+            val instant = submit("Без анимации")
+            waitFor("reduced motion") { motion.flight == null }
+            assertEquals(0f, instant.progress.value)
+            assertEquals(9, chat.state.messages.count { it.role == dev.ai.elements.core.model.Role.USER })
+        } finally {
+            inst.runOnMainSync {
+                tab.draft = original
+                activity.finish()
+            }
         }
     }
 
