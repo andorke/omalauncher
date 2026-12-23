@@ -3,6 +3,7 @@ package dev.omalauncher.ui.home
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,26 +49,30 @@ internal fun NativeWidgetTile(item: NativeWidgetItem, runtime: Runtime, state: L
         }
         return
     }
-    BoxWithConstraints(modifier) {
-        val touchView = remember(item.key) { arrayOfNulls<NativeWidgetView>(1) }
-        val width = maxWidth.value.toInt().coerceAtLeast(1)
-        val height = maxHeight.value.toInt().coerceAtLeast(1)
-        AndroidView(
-            factory = { context ->
-                host.view(context, item.record, info).also { touchView[0] = it }
-            },
-            modifier = Modifier.fillMaxSize().motionEventSpy { touchView[0]?.observeTouch(it) },
-            update = { view ->
-                view.editing = selected
-                view.onEdit = { state.editing = item.key }
-                if (view.reportedSize != width to height) {
-                    view.reportedSize = width to height
-                    if (Build.VERSION.SDK_INT >= 31) view.updateAppWidgetSize(Bundle(), listOf(SizeF(width.toFloat(), height.toFloat())))
-                    else view.updateAppWidgetSize(Bundle(), width, height, width, height)
-                }
-                view.contentDescription = label
-            },
-            onRelease = { view -> if (view.parent == null) view.onEdit = null },
-        )
+    val display = host.listening.display ?: return
+    if (display.owner !== LocalActivity.current) return
+    key(display, item.record.id) {
+        BoxWithConstraints(modifier) {
+            val touchView = remember(item.key) { arrayOfNulls<NativeWidgetView>(1) }
+            val width = maxWidth.value.toInt().coerceAtLeast(1)
+            val height = maxHeight.value.toInt().coerceAtLeast(1)
+            AndroidView(
+                factory = { context ->
+                    host.view(context, item.record, info).also { touchView[0] = it }
+                },
+                modifier = Modifier.fillMaxSize().motionEventSpy { touchView[0]?.observeTouch(it) },
+                update = { view ->
+                    view.editing = selected
+                    view.onEdit = { state.editing = item.key }
+                    if (view.reportedSize != width to height) {
+                        view.reportedSize = width to height
+                        if (Build.VERSION.SDK_INT >= 31) view.updateAppWidgetSize(Bundle(), listOf(SizeF(width.toFloat(), height.toFloat())))
+                        else view.updateAppWidgetSize(Bundle(), width, height, width, height)
+                    }
+                    view.contentDescription = label
+                },
+                onRelease = { view -> if (view.parent == null) view.onEdit = null },
+            )
+        }
     }
 }

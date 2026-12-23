@@ -28,6 +28,7 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
     private val manager = context.getSystemService(AppWidgetManager::class.java)
     private val users = context.getSystemService(UserManager::class.java)
     private val host = object : AppWidgetHost(context, 0x4f4d41) {
+        fun clearBindings() = clearViews()
         override fun onCreateView(context: Context, appWidgetId: Int, appWidget: AppWidgetProviderInfo) = NativeWidgetView(context)
     }
     private val views = HashMap<Int, NativeWidgetView>()
@@ -103,11 +104,15 @@ class NativeWidgetHost(private val context: Context, private val engine: () -> W
         }
     }
 
-    fun started() {
-        runCatching { host.startListening() }.onFailure { flow.error = NativeWidgetError.Unavailable }
-    }
-
-    fun stopped() { host.stopListening() }
+    internal val listening = NativeWidgetListening<Activity>(
+        start = host::startListening,
+        stop = host::stopListening,
+        clearViews = {
+            host.clearBindings()
+            views.clear()
+        },
+        unavailable = { flow.error = NativeWidgetError.Unavailable },
+    )
 
     fun recover(restoreResult: Boolean) {
         flow.recover(restoreResult, readyToPlace = false)

@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.MotionEvent.ACTION_CANCEL
@@ -13,7 +14,9 @@ import android.view.MotionEvent.ACTION_MOVE
 import android.view.MotionEvent.ACTION_UP
 import android.view.View
 import android.view.ViewConfiguration
+import android.widget.ListView
 import android.widget.RemoteViews
+import androidx.test.filters.SdkSuppress
 import androidx.core.content.ContextCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.MainActivity
@@ -97,7 +100,86 @@ class NativeWidgetTouchDeviceTest {
         assertEquals(listOf(ACTION_DOWN, ACTION_MOVE, ACTION_MOVE, ACTION_UP), actions)
     }
 
-    @Test fun remoteViewsActionSurvivesCancellationAndFiresOnceOnFirstTap() {
+    @Test fun remoteViewsActionSurvivesCancellationAndFiresOnceOnFirstTap() = withActions { host, action, calls ->
+        val context = instrumentation.targetContext
+        val pending = PendingIntent.getBroadcast(
+            context, 0, action.putExtra("row", 42),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        try {
+            instrumentation.runOnMainSync {
+                host.updateAppWidget(RemoteViews(context.packageName, android.R.layout.simple_list_item_1).apply {
+                    setOnClickPendingIntent(android.R.id.text1, pending)
+                })
+            }
+            deliver(host, android.R.id.text1, cancel = true)
+            deliver(host, android.R.id.text1)
+            assertEquals(42, calls.poll(3, TimeUnit.SECONDS))
+        } finally {
+            pending.cancel()
+        }
+    }
+
+    @SdkSuppress(minSdkVersion = 31)
+    @Test fun collectionRoutesRowAndButtonOnceAndRecoversFromCancelledTemplate() = withActions { host, action, calls ->
+        val context = instrumentation.targetContext
+        fun template() = PendingIntent.getBroadcast(
+            context, 1, action, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        fun render(pending: PendingIntent, vararg ids: Int) = instrumentation.runOnMainSync {
+            val rows = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true)
+            for (id in ids) {
+                rows.addItem(id.toLong(), RemoteViews(context.packageName, android.R.layout.activity_list_item).apply {
+                    setTextViewText(android.R.id.text1, id.toString())
+                    setOnClickFillInIntent(android.R.id.text1, Intent().putExtra("row", id))
+                    setOnClickFillInIntent(android.R.id.icon, Intent().putExtra("row", -id))
+                })
+            }
+            host.updateAppWidget(RemoteViews(context.packageName, android.R.layout.list_content).apply {
+                setPendingIntentTemplate(android.R.id.list, pending)
+                setRemoteAdapter(android.R.id.list, rows.build())
+            })
+        }
+        var pending = template()
+        try {
+            render(pending, 17, 29)
+            deliver(host, android.R.id.text1, index = 1)
+            assertEquals(29, calls.poll(3, TimeUnit.SECONDS))
+            deliver(host, android.R.id.icon, index = 0)
+            assertEquals(-17, calls.poll(3, TimeUnit.SECONDS))
+            pending.cancel()
+            deliver(host, android.R.id.text1, index = 0)
+            pending = template()
+            render(pending, 29, 45)
+            deliver(host, android.R.id.text1, index = 0)
+            assertEquals(29, calls.poll(3, TimeUnit.SECONDS))
+        } finally {
+            pending.cancel()
+        }
+    }
+
+    private fun deliver(host: NativeWidgetView, id: Int, index: Int? = null, cancel: Boolean = false) {
+        instrumentation.waitForIdleSync()
+        instrumentation.runOnMainSync {
+            val row = if (index == null) host else checkNotNull(host.findViewById<ListView>(android.R.id.list).getChildAt(index))
+            val child = checkNotNull(row.findViewById<View>(id))
+            val rect = Rect()
+            child.getDrawingRect(rect)
+            host.offsetDescendantRectToMyCoords(child, rect)
+            val start = SystemClock.uptimeMillis()
+            for (eventType in intArrayOf(ACTION_DOWN, if (cancel) ACTION_CANCEL else ACTION_UP)) {
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), eventType, rect.exactCenterX(), rect.exactCenterY(), 0)
+                try {
+                    host.dispatchTouchEvent(event)
+                } finally {
+                    event.recycle()
+                }
+            }
+        }
+        instrumentation.waitForIdleSync()
+    }
+
+    private fun withActions(block: (NativeWidgetView, Intent, LinkedBlockingQueue<Int>) -> Unit) {
         val context = instrumentation.targetContext
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -110,43 +192,16 @@ class NativeWidgetTouchDeviceTest {
             }
         }
         ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
-        val pending = PendingIntent.getBroadcast(
-            context, 0, Intent(action).setPackage(context.packageName).putExtra("row", 42),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
         try {
             lateinit var host: NativeWidgetView
             instrumentation.runOnMainSync {
                 host = NativeWidgetView(activity)
-                host.updateAppWidget(RemoteViews(context.packageName, android.R.layout.simple_list_item_1).apply {
-                    setOnClickPendingIntent(android.R.id.text1, pending)
-                })
                 activity.setContentView(host)
             }
-            instrumentation.waitForIdleSync()
-            fun deliver(vararg actions: Int) = instrumentation.runOnMainSync {
-                val row = checkNotNull(host.findViewById<View>(android.R.id.text1))
-                val x = row.x + row.width / 2f
-                val y = row.y + row.height / 2f
-                val start = SystemClock.uptimeMillis()
-                for (eventType in actions) {
-                    val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), eventType, x, y, 0)
-                    try {
-                        host.dispatchTouchEvent(event)
-                    } finally {
-                        event.recycle()
-                    }
-                }
-            }
-            deliver(ACTION_DOWN, ACTION_CANCEL)
-            instrumentation.waitForIdleSync()
-            assertEquals(0, calls.size)
-            deliver(ACTION_DOWN, ACTION_UP)
-            assertEquals(42, calls.poll(3, TimeUnit.SECONDS))
+            block(host, Intent(action).setPackage(context.packageName), calls)
             instrumentation.waitForIdleSync()
             assertEquals(0, calls.size)
         } finally {
-            pending.cancel()
             context.unregisterReceiver(receiver)
             instrumentation.runOnMainSync { activity.finish() }
         }

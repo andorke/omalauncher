@@ -272,7 +272,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         overlayClient?.onStart()
-        runtime.nativeWidgets.started()
+        runtime.nativeWidgets.listening.started(this)
         lifecycleScope.launch { runtime.nativeWidgets.catalog.refresh() }
         runtime.widgets.homeStarted()
         runtime.screenStarted()
@@ -292,7 +292,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         overlayClient?.onStop()
-        runtime.nativeWidgets.stopped()
+        runtime.nativeWidgets.listening.stopped(this)
         away = true
         state.closeNow()
         runtime.usage.settle()
@@ -302,6 +302,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (application is App) runtime.nativeWidgets.listening.destroyed(this)
         overlayClient?.onDestroy()
         overlayClient = null
         super.onDestroy()
