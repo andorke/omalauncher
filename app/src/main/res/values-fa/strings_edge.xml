@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">ویرایش گفتار · Giga600M</string>
     <string name="edge_commands">فرمان‌های آفلاین (RU)</string>
     <string name="edge_barge">قطع پخش صدا</string>
     <string name="edge_manual">تأیید دستی عملیات</string>

@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">تحرير الإملاء · Giga600M</string>
     <string name="edge_commands">أوامر بلا إنترنت (RU)</string>
     <string name="edge_barge">مقاطعة الصوت</string>
     <string name="edge_manual">تأكيد الإجراءات يدويًا</string>

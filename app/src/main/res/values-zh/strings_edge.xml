@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">润色语音输入 · Giga600M</string>
     <string name="edge_commands">离线指令 (RU)</string>
     <string name="edge_barge">打断语音回复</string>
     <string name="edge_manual">手动确认操作</string>

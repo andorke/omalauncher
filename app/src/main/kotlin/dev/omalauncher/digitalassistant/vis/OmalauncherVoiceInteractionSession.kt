@@ -106,6 +106,7 @@ internal class OmalauncherVoiceInteractionSession(
             runtime = runtime,
             controller = controller,
             screenContext = screenContext,
+            dictationFor = { stageState.history(it).dictation },
             onRequestRecapture = { deckActivity == null && OmalauncherVoiceInteractionService.current()?.requestRecaptureScreenContext() == true },
         )
     }
@@ -119,6 +120,7 @@ internal class OmalauncherVoiceInteractionSession(
             runtime = runtime,
             controller = controller,
             screenContext = screenContext,
+            dictationFor = { stageState.history(it).dictation },
             onRequestRecapture = { deckActivity == null && OmalauncherVoiceInteractionService.current()?.requestRecaptureScreenContext() == true },
         ).also { bridge = it }
 

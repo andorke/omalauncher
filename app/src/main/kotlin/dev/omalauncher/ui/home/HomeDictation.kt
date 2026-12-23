@@ -4,21 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
-internal data class DictationDraft(val text: String, val start: Int, val end: Int) {
-    data class Result(val text: String, val cursor: Int)
-
-    fun insert(words: String): Result {
-        val addition = words.trim()
-        if (addition.isEmpty()) return Result(text, end)
-        val before = text.take(minOf(start, end).coerceIn(0, text.length))
-        val after = text.drop(maxOf(start, end).coerceIn(0, text.length))
-        val left = if (before.lastOrNull()?.isLetterOrDigit() == true && addition.first().isLetterOrDigit()) " " else ""
-        val right = if (after.firstOrNull()?.isLetterOrDigit() == true && addition.last().isLetterOrDigit()) " " else ""
-        val prefix = before + left + addition
-        return Result(prefix + right + after, prefix.length)
-    }
-}
-
 internal class DictationTurn {
     private enum class End { Save, Send, Closed }
 

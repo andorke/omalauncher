@@ -88,7 +88,9 @@ internal fun EdgeSettings(speaker: Speaker, source: VoiceSource = VoiceSource.Ho
         if (source != VoiceSource.Assistant) OwnerControls(speaker, false)
         SectionLabel(stringResource(R.string.edge_title))
         for (pack in EdgePack.entries) {
+            if (pack == EdgePack.Editor && !dev.omalauncher.BuildConfig.GIGA_EDITOR) continue
             val name = stringResource(when (pack) {
+                EdgePack.Editor -> R.string.edge_editor
                 EdgePack.Asr -> R.string.edge_asr
                 EdgePack.Male -> R.string.edge_male
                 EdgePack.Third -> R.string.edge_third
@@ -140,6 +142,9 @@ internal fun EdgeSettings(speaker: Speaker, source: VoiceSource = VoiceSource.Ho
         if (busy) BasicText(stringResource(R.string.voice_listening_preparing), style = Mono.copy(color = Palette.muted))
         failure?.let { BasicText(it, style = Mono.copy(color = Palette.red)) }
         if (EdgePack.Asr.directory(context) != null) {
+            if (dev.omalauncher.BuildConfig.GIGA_EDITOR && EdgePack.Editor.directory(context) != null) {
+                EdgeToggle(EdgePack.Editor.key, R.string.edge_editor)
+            }
             EdgeToggle("enhance", R.string.edge_filter)
             EdgeToggle("commands", R.string.edge_commands)
             EdgeToggle("barge", R.string.edge_barge)

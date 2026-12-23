@@ -51,7 +51,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.input.TextFieldValue
 import dev.omalauncher.Runtime
 import dev.omalauncher.digitalassistant.state.AssistantOverlayState
 import dev.omalauncher.digitalassistant.state.PresentationMode
@@ -112,7 +111,7 @@ internal class AssistantHistory(tab: AgentTab?) {
     val tab = tab
     class Gallery(val session: DeckGallerySession, val cwd: String)
 
-    var editor by mutableStateOf(TextFieldValue())
+    val dictation = dev.omalauncher.voice.DictationEdit()
 
     var gallery by mutableStateOf<Gallery?>(null)
         private set

@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Редактура диктовки · Giga600M</string>
     <string name="edge_commands">Быстрые команды без сети</string>
     <string name="edge_barge">Перебивать озвучку голосом</string>
     <string name="edge_manual">Подтверждать действия вручную</string>

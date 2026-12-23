@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Edit dictation · Giga600M</string>
     <string name="edge_commands">Offline commands (RU)</string>
     <string name="edge_barge">Interrupt speech by talking</string>
     <string name="edge_manual">Confirm actions by hand</string>

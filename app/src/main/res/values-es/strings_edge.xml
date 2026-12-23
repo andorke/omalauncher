@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Editar dictado · Giga600M</string>
     <string name="edge_commands">Comandos sin conexión (RU)</string>
     <string name="edge_barge">Interrumpir la voz</string>
     <string name="edge_manual">Confirmar acciones a mano</string>

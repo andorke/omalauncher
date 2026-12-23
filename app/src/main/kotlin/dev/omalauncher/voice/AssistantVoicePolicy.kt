@@ -102,6 +102,7 @@ internal object AssistantVoice {
                     return
                 }
                 screenEpoch++
+                if (dev.omalauncher.BuildConfig.GIGA_EDITOR) DictationModel.clear()
                 AssistantAsr.clear()
                 Speech.releaseForLock()
                 if (options(context).protected) speaker.get()?.stop()

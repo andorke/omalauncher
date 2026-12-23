@@ -30,7 +30,7 @@ internal interface EdgeFilter : AutoCloseable {
 }
 
 internal enum class EdgePack(val key: String) {
-    Asr("asr"), Male("voice_2"), Third("voice_3");
+    Asr("asr"), Male("voice_2"), Third("voice_3"), Editor("editor");
 
     private fun root(context: Context) = File(context.noBackupFilesDir, "edge/$key")
     private fun manifest(context: Context) = context.assets.open("edge-$key.json").bufferedReader().use { it.readText() }
@@ -41,6 +41,7 @@ internal enum class EdgePack(val key: String) {
     val archive get() = "edge-$key.zip"
 
     fun download(context: Context): ModelFiles? {
+        if (this == Editor) return null
         network?.let { return it }
         val index = context.assets.open("edge-archives.json").bufferedReader().use { JSONObject(it.readText()) }
         val base = index.getString("base")
@@ -96,7 +97,11 @@ internal enum class EdgePack(val key: String) {
                 }
             }
             check(pending.isEmpty())
-            if (this == Asr) EdgeNative.decoder(stage) { _, _, _ -> }.close() else EdgeNative.synth(stage).close()
+            when (this) {
+                Asr -> EdgeNative.decoder(stage) { _, _, _ -> }.close()
+                Male, Third -> EdgeNative.synth(stage).close()
+                Editor -> DictationModel.validate(stage)
+            }
             val active = File(root, version)
             val backup = File(root, "backup")
             backup.deleteRecursively()
@@ -114,6 +119,7 @@ internal enum class EdgePack(val key: String) {
             }
             backup.deleteRecursively()
             root.listFiles()?.filter { it.isDirectory && it != active }?.forEach { it.deleteRecursively() }
+            if (this == Editor) DictationModel.clear()
             if (this == Asr) AssistantAsr.clear()
             revision++
         } finally {
@@ -124,6 +130,7 @@ internal enum class EdgePack(val key: String) {
     @Synchronized
     fun delete(context: Context) {
         check(root(context).deleteRecursively())
+        if (this == Editor) EdgePrefs.set(context, key, false)
         if (this == Asr) AssistantAsr.clear()
         revision++
     }
@@ -160,6 +167,7 @@ internal object EdgePrefs {
         if (on && key == "voice_2") next.put("voice_3", false)
         if (on && key == "voice_3") next.put("voice_2", false)
         store(context).edit { putString("settings", Versioned.write(1, next)) }
+        if (dev.omalauncher.BuildConfig.GIGA_EDITOR && (key == "asr" || key == EdgePack.Editor.key)) DictationModel.clear()
         if (key == "asr") AssistantAsr.clear()
         revision++
     }

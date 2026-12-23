@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Correggi dettatura · Giga600M</string>
     <string name="edge_commands">Comandi offline (RU)</string>
     <string name="edge_barge">Interrompi la voce</string>
     <string name="edge_manual">Conferma azioni a mano</string>

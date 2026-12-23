@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Revisar ditado · Giga600M</string>
     <string name="edge_commands">Comandos offline (RU)</string>
     <string name="edge_barge">Interromper a fala</string>
     <string name="edge_manual">Confirmar ações manualmente</string>

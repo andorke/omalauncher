@@ -18,6 +18,15 @@ val prootNdk = rootProject.file("scripts/fetch-proot.sh").readLines().first { it
 val sherpaAar = file("libs/sherpa-onnx.aar")
 val localEdge = providers.gradleProperty("localEdge").orNull == "true"
 val edgeDir = file("libs/edge")
+val editorLibrary = edgeDir.resolve("native/arm64-v8a/liboma_editor.so")
+val localEditor = localEdge && editorLibrary.isFile
+if (localEditor) {
+    val digest = MessageDigest.getInstance("SHA-256").digest(editorLibrary.readBytes()).joinToString("") { "%02x".format(it) }
+    val checksum = File(editorLibrary.path + ".sha256")
+    check(checksum.isFile && checksum.readText().trim() == digest && edgeDir.resolve("assets/edge-editor.json").isFile) {
+        "Run scripts/fetch-giga-editor.sh to prepare Giga600M"
+    }
+}
 val edgeAars = listOf("giga-edge", "gigaedge-enhance-sdk", "gigaedge-enhance-model-quality48").map { edgeDir.resolve("$it-release.aar") }
 if (localEdge) {
     for (key in listOf("asr", "voice_2", "voice_3", "archives")) {
@@ -37,6 +46,7 @@ android {
     namespace = "dev.omalauncher"
     sourceSets.getByName("main") {
         kotlin.srcDir(if (localEdge) "src/withEdge/kotlin" else "src/withoutEdge/kotlin")
+        if (localEditor) jniLibs.srcDir(edgeDir.resolve("native"))
         if (localEdge) assets.srcDir(edgeDir.resolve("assets"))
     }
     compileSdk {
@@ -47,6 +57,7 @@ android {
     ndkVersion = prootNdk
 
     defaultConfig {
+        buildConfigField("boolean", "GIGA_EDITOR", localEditor.toString())
         applicationId = "dev.omalauncher"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 29

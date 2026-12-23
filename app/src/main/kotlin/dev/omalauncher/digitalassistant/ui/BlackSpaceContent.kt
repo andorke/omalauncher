@@ -63,6 +63,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import dev.omalauncher.ui.home.dictationProgress
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -109,8 +110,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -810,6 +809,7 @@ private fun AssistantQueue(
         onEdit = if (tab == null || tab.assistantDraft.isNotBlank() || tab.assistantStore?.items?.isNotEmpty() == true) null else { id ->
             if (runtime.agentHub.activeTab === tab) {
                 runtime.agentHub.takeQueuedForEdit(id, tab.bin)?.let { item ->
+                    history.dictation.cancel()
                     tab.assistantDraft = item.displayText ?: item.text
                     runtime.assistantAttachments(tab).items.addAll(item.attachments)
                 }
@@ -941,9 +941,9 @@ private fun CompactPromptComposerRow(
         verticalAlignment = Alignment.Bottom,
     ) {
         BasicTextField(
-            value = history.editor.takeIf { it.text == inputText } ?: TextFieldValue(inputText, TextRange(inputText.length)),
+            value = history.dictation.value(inputText),
             onValueChange = {
-                history.editor = it
+                history.dictation.input(it)
                 if (it.text != inputText) onInputChanged(it.text)
             },
             maxLines = if (pocket) 5 else 3,
@@ -953,6 +953,7 @@ private fun CompactPromptComposerRow(
             keyboardActions = KeyboardActions(onSend = { if (hasText && !listening) onSubmit() }),
             modifier = Modifier
                 .weight(1f)
+                .dictationProgress(history.dictation, accent)
                 .composerHeight(reduced)
                 .focusRequester(focusRequester)
                 .onFocusChanged {
@@ -982,6 +983,9 @@ private fun CompactPromptComposerRow(
                 }
             },
         )
+        if (history.dictation.canUndo && inputText.isNotEmpty() && !listening) {
+            dev.omalauncher.ui.home.DictationUndo(history.dictation, accent)
+        }
         SpeechActionSlot(runtime)
         Box(
             modifier = Modifier

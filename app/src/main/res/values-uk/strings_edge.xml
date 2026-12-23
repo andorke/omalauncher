@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Редагування диктування · Giga600M</string>
     <string name="edge_commands">Команди офлайн (RU)</string>
     <string name="edge_barge">Переривати озвучення голосом</string>
     <string name="edge_manual">Підтверджувати дії вручну</string>

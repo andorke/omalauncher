@@ -133,6 +133,7 @@ class Speech(
         interrupt: (() -> Unit)? = null,
         compare: Boolean = false,
         command: Boolean = true,
+        editDraft: Boolean = false,
         onDone: (String) -> Unit,
     ) {
         val speaker = if (interrupt != null) (context.applicationContext as dev.omalauncher.App).runtime.speaker else null
@@ -190,6 +191,7 @@ class Speech(
         when {
             model != null -> {
                 preparing = true
+                var warm = editDraft && dev.omalauncher.BuildConfig.GIGA_EDITOR && DictationModel.enabled(context)
                 lateinit var capture: EdgeCapture
                 capture = EdgeCapture(
                     context.applicationContext, model, hold && !dialogue, EdgePrefs.enabled(context, "enhance"),
@@ -214,7 +216,15 @@ class Speech(
                             pausing = pause
                         }
                     },
-                    onText = { if (edge === capture && !requireOwner) text = it },
+                    onText = { words ->
+                        if (edge === capture && !requireOwner) {
+                            text = words
+                            if (warm && words.isNotBlank()) {
+                                warm = false
+                                DictationModel.warm(context)
+                            }
+                        }
+                    },
                     onEnd = { final, failure, score ->
                         if (edge === capture && monitoring) {
                             cancel()

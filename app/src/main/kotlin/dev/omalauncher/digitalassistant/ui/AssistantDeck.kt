@@ -334,12 +334,12 @@ private fun AssistantPromptBar(
     val shown = if (listening) {
         val heard = state.content.liveTranscript
         TextFieldValue(heard, TextRange(heard.length))
-    } else history.editor.takeIf { it.text == text } ?: TextFieldValue(text, TextRange(text.length))
+    } else history.dictation.value(text)
     val target = remember(tab, tab?.approvals?.firstOrNull()) { tab?.let { VoiceSession.AssistantTarget(it) } }
     fun current() = tab != null && target?.isCurrent(runtime.agentHub) == true && actions.canAct(tab)
     fun update(value: TextFieldValue) {
         if (!canFocus || (tab != null && !current())) return
-        history.editor = value
+        history.dictation.input(value)
         if (tab != null) tab.assistantDraft = value.text else controller.updateInputText(value.text)
         speech.error = null
     }
@@ -388,6 +388,7 @@ private fun AssistantPromptBar(
         focus = requester,
         onFocus = { if (ready && state.inputRequested != it) controller.requestTextInput(it) },
         shown = shown,
+        dictation = history.dictation,
         onEdit = { update(it) },
         onClear = { update(TextFieldValue()) },
         onSubmit = { submit() },

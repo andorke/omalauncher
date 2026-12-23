@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.remember
 import dev.omalauncher.digitalassistant.bridge.AssistantAgentBridge
 import dev.omalauncher.digitalassistant.vis.ScreenContextCapture
 import androidx.test.platform.app.InstrumentationRegistry
@@ -48,6 +47,7 @@ import dev.omalauncher.voice.OutputEngine
 import dev.omalauncher.voice.Speaker
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -181,6 +181,7 @@ class SidePocketDeviceTest {
         tab: AgentTab? = null,
         region: VisTouchRegion = VisTouchRegion { _, _ -> },
         submit: (String, () -> Unit) -> Unit = { _, _ -> },
+        stage: AssistantStageState = AssistantStageState(),
         check: (AssistantController, Speaker) -> Unit,
     ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -198,7 +199,6 @@ class SidePocketDeviceTest {
                 controller.onSystemActivate(ActivationTrigger.VoiceWake)
                 activity.setContent {
                     OmalauncherExpressiveTheme {
-                        val stage = remember { AssistantStageState() }
                         if (controller.state.collectAsState().value.deck != DeckStage.Compact) {
                             AssistantDeckScreen(runtime, controller, stage, bridge, editorReady = true)
                         } else GooseAssistantStage(
@@ -247,6 +247,62 @@ class SidePocketDeviceTest {
             SystemClock.sleep(80)
         } while (SystemClock.uptimeMillis() < end)
         error("Missing $name")
+    }
+
+    @Test fun oneDictationSurvivesMovingBetweenTheSideAndBottomAndCanBeUndone() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        lateinit var tab: AgentTab
+        inst.runOnMainSync { tab = checkNotNull((inst.targetContext.applicationContext as App).runtime.agentHub.activeTab) }
+        val original = tab.assistantDraft
+        val home = tab.draft
+        val stage = AssistantStageState()
+        val undo = inst.targetContext.getString(R.string.editor_key_undo)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var calls = 0
+        try {
+            withAssistantStage(tab, stage = stage) { controller, _ ->
+                inst.runOnMainSync {
+                    controller.onDockChanged(DockEdge.Right, .4f)
+                    controller.setMode(PresentationMode.Dialog)
+                    tab.assistantDraft = "слово эээ привет"
+                    stage.history(tab).dictation.start(scope, dev.omalauncher.voice.DictationDraft("слово", 5, 5),
+                        "эээ привет", { it == tab.assistantDraft }, { tab.assistantDraft = it }) {
+                        calls++
+                        gate.await()
+                        "привет"
+                    }
+                }
+                awaitNode("original at side") { it.isEditable && it.text?.toString() == "слово эээ привет" }
+                inst.runOnMainSync {
+                    controller.onDockChanged(DockEdge.Bottom)
+                    gate.complete(Unit)
+                }
+                awaitNode("corrected at bottom") { it.isEditable && it.text?.toString() == "слово привет" }
+                awaitNode("undo at bottom") { it.contentDescription?.toString() == undo }
+                inst.runOnMainSync { controller.onDockChanged(DockEdge.Left, .55f) }
+                awaitNode("corrected at side") { it.isEditable && it.text?.toString() == "слово привет" }
+                inst.runOnMainSync { assertTrue(stage.history(tab).dictation.canUndo) }
+                var rect = Rect()
+                awaitNode("undo at side") {
+                    if (it.contentDescription?.toString() != undo || !it.isVisibleToUser) return@awaitNode false
+                    val next = Rect().also(it::getBoundsInScreen)
+                    val stable = rect == next && !next.isEmpty
+                    rect = next
+                    stable
+                }
+                val tap = inst.uiAutomation.executeShellCommand("input tap ${rect.centerX()} ${rect.centerY()}")
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(tap).use { it.readBytes() }
+                awaitNode("raw dictation restored") { it.isEditable && it.text?.toString() == "слово эээ привет" }
+                assertEquals(1, calls)
+                assertEquals(home, tab.draft)
+            }
+        } finally {
+            inst.runOnMainSync {
+                stage.history(tab).dictation.cancel()
+                tab.assistantDraft = original
+            }
+        }
     }
 
     @Test fun activeScreensAllowTypingAndOnlyTheCurrentAcceptedSendClosesTheKeyboard() {

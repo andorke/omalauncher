@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Chỉnh sửa văn bản đọc · Giga600M</string>
     <string name="edge_commands">Lệnh ngoại tuyến (RU)</string>
     <string name="edge_barge">Ngắt lời trong Voice</string>
     <string name="edge_manual">Xác nhận thao tác thủ công</string>

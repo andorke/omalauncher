@@ -19,6 +19,11 @@ class App : Application() {
         Palette.refreshSystemConfig(baseContext)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (BuildConfig.GIGA_EDITOR) dev.omalauncher.voice.DictationModel.clear()
+    }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         AppLanguage.load(this, base)

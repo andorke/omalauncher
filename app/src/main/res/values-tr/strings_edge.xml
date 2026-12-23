@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Dikteyi düzenle · Giga600M</string>
     <string name="edge_commands">Çevrimdışı komutlar (RU)</string>
     <string name="edge_barge">Sesi kes</string>
     <string name="edge_manual">İşlemleri elle onayla</string>

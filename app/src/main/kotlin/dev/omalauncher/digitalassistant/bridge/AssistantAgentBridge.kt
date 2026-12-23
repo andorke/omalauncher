@@ -47,6 +47,11 @@ import dev.omalauncher.voice.QueuedPrompt
 import dev.omalauncher.voice.Speech
 import dev.omalauncher.voice.Readout
 import dev.omalauncher.voice.stopReadingOnly
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import dev.omalauncher.voice.DictationDraft
+import dev.omalauncher.voice.DictationEdit
+import dev.omalauncher.voice.DictationModel
 import dev.omalauncher.voice.EdgePrefs
 import dev.omalauncher.voice.routeVoice
 import dev.omalauncher.voice.VoiceSession
@@ -172,6 +177,7 @@ internal class AssistantAgentBridge(
     private val runtime: Runtime,
     private val controller: AssistantController,
     private val screenContext: ScreenContextCapture,
+    private val dictationFor: (AgentTab?) -> DictationEdit? = { null },
     private val onRequestRecapture: () -> Boolean,
 ) {
     private val strings get() = context.applicationContext.resources
@@ -210,6 +216,12 @@ internal class AssistantAgentBridge(
     private enum class DictationEnd { Send, Edit, Save }
     private var ending: DictationEnd? = null
     private var originalDraft = ""
+    private var editor: DictationEdit? = null
+
+    private fun cancelEdit() {
+        editor?.cancel()
+        editor = null
+    }
 
     var denial by mutableStateOf<String?>(null)
         private set
@@ -295,6 +307,7 @@ internal class AssistantAgentBridge(
                 )
             }.collectLatest { snap ->
                 if (rejected !== snap.tab || snap.planRunning) rejected = null
+                if (shownApproval !== snap.approval) cancelEdit()
                 shownApproval = snap.approval
                 val cur = controller.state.value
                 val listening = isListening
@@ -465,6 +478,7 @@ internal class AssistantAgentBridge(
     }
 
     fun revoke() {
+        cancelEdit()
         pendingSend?.cancel()
         generation++
         ending = null
@@ -482,6 +496,7 @@ internal class AssistantAgentBridge(
     }
 
     private fun begin() {
+        cancelEdit()
         generation++
         ending = null
         authorized = null
@@ -540,7 +555,7 @@ internal class AssistantAgentBridge(
         }
     }
 
-    private fun acceptDictation(text: String, local: Boolean, snapshot: VoiceOptions) {
+    private fun acceptDictation(text: String, local: Boolean, snapshot: VoiceOptions, insertion: DictationDraft? = null) {
         val tab = runtime.agentHub.activeTab
         val draft = tab?.assistantDraft ?: controller.state.value.inputText
         val action = ending
@@ -552,7 +567,32 @@ internal class AssistantAgentBridge(
             if (draft.isNotBlank()) tab?.assistantDraft = combined
             dispatch(combined, local && draft.isBlank(), snapshot)
         } else {
-            if (tab != null) tab.assistantDraft = combined else controller.updateInputText(combined)
+            val field = editor
+            val activeScope = scope
+            fun write(value: String) {
+                if (tab != null) tab.assistantDraft = value else controller.updateInputText(value)
+            }
+            if (insertion != null && field != null && activeScope != null && draft == originalDraft &&
+                (action == DictationEnd.Edit || action == DictationEnd.Save)
+            ) {
+                val at = generation
+                val activation = controller.state.value.activationSeq
+                val target = tab?.let { VoiceSession.AssistantTarget(it) }
+                val files = tab?.assistantStore?.items.orEmpty().toList()
+                val original = insertion.insert(text)
+                field.input(TextFieldValue(original.text, TextRange(original.cursor)))
+                write(original.text)
+                field.edit(context, activeScope, insertion, text, valid = { expected ->
+                    val state = controller.state.value
+                    at == generation && state.visible && state.activationSeq == activation && !state.dismissRequested &&
+                        !locked && context.voiceUnlocked() &&
+                        context.hasPermission(Manifest.permission.RECORD_AUDIO) && options == snapshot &&
+                        tab === runtime.agentHub.activeTab && target?.isCurrent(runtime.agentHub) != false &&
+                        tab?.approvals?.firstOrNull() === shownApproval && field === dictationFor(tab) &&
+                        (tab?.assistantDraft ?: state.inputText) == expected && files == tab?.assistantStore?.items.orEmpty() &&
+                        tab?.assistantStore?.discarded != true && (tab?.assistantStore?.loadingCount ?: 0) == 0
+                }, write = ::write)
+            } else write(combined)
             dev.omalauncher.voice.asrTiming("draft")
             controller.setMode(PresentationMode.Dialog)
             controller.requestTextInput(action == DictationEnd.Edit)
@@ -633,7 +673,13 @@ internal class AssistantAgentBridge(
             }
         })
         originalDraft = tab?.assistantDraft ?: controller.state.value.inputText
-        activeSpeech.start(hold = challenge.isEmpty(), interrupt = interrupt, compare = compare) { spoken ->
+        val editable = reading == null && challenge.isEmpty() && !compare && activeSpeech.edgeAvailable &&
+            DictationModel.enabled(context)
+        val field = if (editable) dictationFor(tab) else null
+        val selection = field?.value(originalDraft)?.takeIf { it.composition == null }?.selection
+        val insertion = selection?.let { DictationDraft(originalDraft, it.start, it.end) }
+        if (editable) editor = field
+        activeSpeech.start(hold = challenge.isEmpty(), interrupt = interrupt, compare = compare, editDraft = insertion != null) { spoken ->
             if (at != generation || !controller.state.value.visible) return@start
             controller.endVoiceInput()
             if (tab !== runtime.agentHub.activeTab || target?.isCurrent(runtime.agentHub) == false) {
@@ -658,7 +704,9 @@ internal class AssistantAgentBridge(
             challenge = ""
             if (trimmed.isNotEmpty() && (test.isEmpty() || dev.omalauncher.voice.matchesChallenge(test, trimmed)) && admit(activeSpeech.startedWith)) {
                 when {
-                    test.isEmpty() -> acceptDictation(trimmed, local, activeSpeech.startedWith)
+                    test.isEmpty() -> acceptDictation(trimmed, local, activeSpeech.startedWith,
+                        insertion?.takeIf { activeSpeech.error == null && !activeSpeech.needsReview &&
+                            field === dictationFor(tab) && field?.value(originalDraft)?.selection == selection })
                     manual == null -> controller.setMode(PresentationMode.Dialog)
                     else -> if (manual.target?.isCurrent(runtime.agentHub) == true) submitPrompt(manual.text, false, true, manual)
                 }
@@ -677,6 +725,7 @@ internal class AssistantAgentBridge(
     fun submitPrompt(text: String) = submitEditor(text, null)
 
     fun submitEditor(text: String, accepted: (() -> Unit)?) {
+        cancelEdit()
         val tab = runtime.agentHub.activeTab
         if (text.isBlank() && tab?.assistantStore?.items.isNullOrEmpty()) return
         sendManual(ManualRequest(text, tab?.let { VoiceSession.AssistantTarget(it) }, true, accepted = accepted))
@@ -885,6 +934,7 @@ internal class AssistantAgentBridge(
     }
 
     fun detach() {
+        cancelEdit()
         if (!sessionAttached) return
         sessionAttached = false
         if (wakeRequest != null) revoke()

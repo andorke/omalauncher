@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">音声入力の校正 · Giga600M</string>
     <string name="edge_commands">オフラインコマンド (RU)</string>
     <string name="edge_barge">音声に割り込む</string>
     <string name="edge_manual">操作を手動で確認</string>

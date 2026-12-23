@@ -23,6 +23,7 @@ import dev.omalauncher.ui.settings.EdgeArchivePicker
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -47,6 +48,57 @@ class EdgeDeviceTest {
         assertTrue(runCatching { pack.install(context, "broken".byteInputStream()) }.isFailure)
         assertEquals(dir, pack.directory(context))
         return dir
+    }
+
+    @Test fun finalDictationUsesOneOptionalTextModel() = kotlinx.coroutines.runBlocking {
+        assumeTrue(dev.omalauncher.BuildConfig.GIGA_EDITOR)
+        val pack = EdgePack.Editor
+        val previous = EdgePrefs.enabled(context, pack.key)
+        val installed = pack.directory(context) != null
+        try {
+            val dir = load(pack)
+            assertTrue(File(dir, "weights.gguf").isFile)
+            assertNull(pack.download(context))
+            EdgePrefs.set(context, pack.key, false)
+            assertNull(DictationModel.edit(context, "Привет"))
+            EdgePrefs.set(context, pack.key, true)
+            val text = "Эээ, ну, ааа, открой вторую задачу."
+            val before = android.os.Debug.getPss()
+            repeat(31) { turn ->
+                val start = SystemClock.elapsedRealtime()
+                val output = DictationModel.edit(context, text)
+                Log.i("EdgeDevice", "editor turn=$turn ms=${SystemClock.elapsedRealtime()-start} complete=${output != null}")
+                if (turn == 0 && output == null) {
+                    DictationModel.warm(context)
+                    kotlinx.coroutines.delay(2500)
+                }
+                if (turn > 0 || output != null) assertEquals("Открой вторую задачу.", output)
+            }
+            assertEquals("Напомни мне в 16:30 позвонить Ване.", DictationModel.edit(context,
+                "Напомни мне в пятнадцать, нет, в шестнадцать тридцать позвонить Ване."))
+            Log.i("EdgeDevice", "editor pssDeltaKiB=${android.os.Debug.getPss() - before}")
+            for (unchanged in listOf(
+                "Сделай pull request в main и не трогай API.",
+                "Пётр, не отправляй сообщение, просто открой чат.",
+                "Мне нужны батарейки ААА.",
+                "Сохрани дословно фразу «эээ, ааа», это пример для теста.",
+            )) assertEquals(unchanged, DictationModel.edit(context, unchanged))
+            val active = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                DictationModel.edit(context, text)
+            }
+            assertNull(DictationModel.edit(context, "Второй запрос"))
+            EdgePrefs.set(context, pack.key, false)
+            assertNull(active.await())
+            EdgePrefs.set(context, pack.key, true)
+            assertNull(DictationModel.edit(context, "Повтори. ".repeat(1000)))
+            if (!installed) {
+                pack.delete(context)
+                assertFalse(DictationModel.enabled(context))
+                assertNull(pack.directory(context))
+            }
+        } finally {
+            EdgePrefs.set(context, pack.key, previous)
+        }
     }
 
     @Test fun windowAndCommandCanArriveInEitherOrder() {
@@ -493,7 +545,21 @@ class EdgeDeviceTest {
         assertEquals(0 to "", capture(Readout(true).apply { append(phrase); append(reference) }))
     }
 
-    @Test fun repeatedDictationPublishesWordsBeforeStop() {
+    @Test fun repeatedDictationPublishesWordsBeforeStop() = streamingDictation(false)
+
+    @Test fun editorWarmsAfterTheFirstPartialAndPreservesStreaming() {
+        assumeTrue(dev.omalauncher.BuildConfig.GIGA_EDITOR)
+        load(EdgePack.Editor)
+        val previous = EdgePrefs.enabled(context, EdgePack.Editor.key)
+        try {
+            EdgePrefs.set(context, EdgePack.Editor.key, true)
+            streamingDictation(true)
+        } finally {
+            EdgePrefs.set(context, EdgePack.Editor.key, previous)
+        }
+    }
+
+    private fun streamingDictation(edit: Boolean) {
         assumeTrue(EdgeNative.available)
         val dir = load(EdgePack.Asr)
         val pcm = mutableListOf<Float>()
@@ -502,6 +568,7 @@ class EdgeDeviceTest {
         }
         val stream = FloatArray(pcm.size * 2 / 3) { pcm[it * 3 / 2] } + FloatArray(8000)
         AssistantAsr.clear()
+        if (edit) AssistantAsr.load(context, dir, true) { _, _, _ -> }.get(30, TimeUnit.SECONDS).close()
         repeat(3) { turn ->
             val start = SystemClock.elapsedRealtime()
             val done = CountDownLatch(1)
@@ -512,7 +579,12 @@ class EdgeDeviceTest {
             val capture = EdgeCapture(context, dir, collect = true, enhance = false, readout = null, onInterrupt = null,
                 assistant = turn == 0, reuseDecoder = true,
                 compare = false, onLevel = { _, _ -> },
-                onText = { if (first < 0 && it.isNotBlank()) first = SystemClock.elapsedRealtime() },
+                onText = {
+                    if (first < 0 && it.isNotBlank()) {
+                        first = SystemClock.elapsedRealtime()
+                        if (edit) DictationModel.warm(context)
+                    }
+                },
                 onEnd = { text, _, _ -> result = text; done.countDown() },
                 record = { _, _, accept ->
                     for (i in 0..stream.size - 512 step 512) {
@@ -532,6 +604,17 @@ class EdgeDeviceTest {
             assertTrue(result.trimStart().startsWith("сделай", ignoreCase = true))
             assertTrue(result.contains("музык", ignoreCase = true))
             assertTrue(result.contains("процент", ignoreCase = true) || result.contains("%"))
+            if (edit) {
+                assertFalse(capture.needsReview)
+                val output = kotlinx.coroutines.runBlocking { DictationModel.edit(context, result) }
+                Log.i("EdgeDevice", "fromV4 turn=$turn editMs=${SystemClock.elapsedRealtime() - end} complete=${output != null}")
+                if (turn > 0) assertNotNull(output)
+                if (output != null) {
+                    assertTrue(output.contains("музык", ignoreCase = true))
+                    assertTrue(output.contains("тише", ignoreCase = true))
+                    assertTrue(output.contains("20") || output.contains("двадцать", ignoreCase = true))
+                }
+            }
         }
     }
 

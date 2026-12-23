@@ -119,6 +119,8 @@ import dev.omalauncher.ui.TextSize
 import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.tile
 import dev.omalauncher.voice.Speech
+import dev.omalauncher.voice.DictationDraft
+import dev.omalauncher.voice.DictationEdit
 import dev.omalauncher.voice.EdgePrefs
 import dev.omalauncher.voice.voiceUnlocked
 import dev.omalauncher.voice.routeVoice
@@ -223,8 +225,11 @@ internal fun PromptBar(
         if (draftOwner == null) state.query = value else draftOwner.draft = value
     }
     val text = promptText()
-    var editor by remember(draftOwner, draftOwner?.chat?.epoch) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
-    val inputValue = if (editor.text == text) editor else TextFieldValue(text, TextRange(text.length))
+    val editor = remember(draftOwner, draftOwner?.chat?.epoch) { DictationEdit() }
+    val inputValue = editor.value(text)
+    DisposableEffect(editor, attachStore.items.toList(), attachStore.loadingCount, state.editWidgetName) {
+        onDispose { editor.cancel() }
+    }
     val editName = state.editWidgetName
     val editSpec = editName?.let { file -> runtime.widgets.specs.firstOrNull { it.file.name == file } }
     val motion = LocalPromptMotion.current
@@ -415,6 +420,7 @@ internal fun PromptBar(
     fun drawer() = if (state.drawerShown) runtime.widgets.drawerPanel()?.let { runtime.widgets.panelInstance(it)?.second } else null
 
     fun submit() {
+        editor.cancel()
         val current = promptText()
         if (state.editWidgetName != null) return send(current)
         val useOneSearch = panelShown && LauncherStyle.isNothing && LauncherStyle.style[Style.SWIPE_UP] == WidgetEngine.DRAWER
@@ -446,6 +452,7 @@ internal fun PromptBar(
     fun resumed() = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
 
     fun cancelRecording(save: Boolean = false) {
+        editor.cancel()
         turn.revoke()
         if (save && speech.listening && speech.text.isNotBlank() && promptText() == spokenAt.text &&
             context.hasPermission(Manifest.permission.RECORD_AUDIO) &&
@@ -461,6 +468,7 @@ internal fun PromptBar(
             dev.omalauncher.voice.AssistantAsr.prepare(context, dev.omalauncher.voice.VoiceSource.Home)
         }
         onPauseOrDispose {
+            editor.cancel()
             pendingStart = null
             motion?.finish()
             if (speech.listening && !speech.awaitingSystemInput) cancelRecording(save = owner?.chat?.epoch == epoch)
@@ -486,7 +494,7 @@ internal fun PromptBar(
                 context.voiceUnlocked() && context.hasPermission(Manifest.permission.RECORD_AUDIO)
             ) {
                 val result = spokenAt.insert(partial)
-                editor = TextFieldValue(result.text, TextRange(result.cursor))
+                editor.input(TextFieldValue(result.text, TextRange(result.cursor)))
                 updatePrompt(result.text)
             }
             turn.savePreview(promptText())
@@ -497,6 +505,7 @@ internal fun PromptBar(
     fun listen(hold: Boolean) {
         if (speech.listening || !resumed() || !context.voiceUnlocked()) return
         pendingStart = null
+        editor.cancel()
         val original = inputValue
         val insertion = DictationDraft(original.text, original.selection.start, original.selection.end)
         val attempt = DictationTurn()
@@ -513,7 +522,9 @@ internal fun PromptBar(
         keyboard?.hide()
         attachSheetOpen = false
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        speech.start(hold = true, command = hold || guarded) { heard ->
+        val editDraft = edge && deckDirect && widgetName == null && original.composition == null &&
+            dev.omalauncher.voice.DictationModel.enabled(context)
+        speech.start(hold = true, command = hold || guarded, editDraft = editDraft) { heard ->
             if (turn !== attempt || !context.voiceUnlocked()) return@start
             val current = speech.startedWith
             val allowed = {
@@ -523,9 +534,20 @@ internal fun PromptBar(
             if (!allowed() || promptText() != (attempt.preview ?: original.text) || widgetName != state.editWidgetName) return@start
             if (heard.isBlank() && attempt.preview != null) return@start
             val result = insertion.insert(heard)
-            editor = TextFieldValue(result.text, if (heard.isBlank()) original.selection else TextRange(result.cursor))
+            editor.input(TextFieldValue(result.text, if (heard.isBlank()) original.selection else TextRange(result.cursor)))
             updatePrompt(result.text)
-            if (!resumed() || !attempt.takeSend(heard, speech.error != null || speech.needsReview)) return@start
+            val review = speech.error != null || speech.needsReview
+            val save = attempt.saving
+            val sendNow = attempt.takeSend(heard, review)
+            if (!resumed()) return@start
+            if (save && editDraft && !review) {
+                editor.edit(context, attachScope, insertion, heard, valid = { expected ->
+                    turn === attempt && resumed() && allowed() && promptText() == expected && state.editWidgetName == null &&
+                        state.agentDeckActive && !state.drawerBarActive && originalAttachments == attachStore.items &&
+                        !attachStore.discarded && attachStore.loadingCount == 0
+                }, write = ::updatePrompt)
+            }
+            if (!sendNow) return@start
             if (originalAttachments != attachStore.items || attachStore.discarded || attachStore.loadingCount > 0) return@start
             if (edge && standalone && runtime.routeVoice(context, attachScope, heard, allowed)) {
                 if (promptText() == result.text) updatePrompt("")
@@ -626,8 +648,8 @@ internal fun PromptBar(
     } else inputValue
     fun changeEditor(value: TextFieldValue) {
         if (listening) return
-        if (speech.listening && turn.saving && value.text != promptText()) speech.cancel()
-        editor = value
+        if (speech.listening && turn.saving && value != inputValue) speech.cancel()
+        editor.input(value)
         if (value.text != promptText()) {
             pendingStart = null
             updatePrompt(value.text)
@@ -654,7 +676,9 @@ internal fun PromptBar(
         onFocus = { focused = it },
         shown = shown,
         onEdit = { changeEditor(it) },
+        dictation = editor,
         onClear = {
+            editor.cancel()
             if (turn.saving) speech.cancel()
             if (!speech.listening) {
                 pendingStart = null
@@ -793,6 +817,7 @@ internal fun PromptBar(
     deckDirect: Boolean = true,
     canEditQueue: () -> Boolean = { true },
     inputEnabled: Boolean = true,
+    dictation: DictationEdit? = null,
     enter: String = stringResource(R.string.prompt_enter_ask),
     drawerKey: (String) -> Boolean = { false },
     note: @Composable () -> Unit = {},
@@ -904,8 +929,10 @@ internal fun PromptBar(
         }
         @Composable
         fun ClearAction() {
-            ComposerClearButton(text.isNotEmpty() && !listening, activeAccent) {
-                onClear()
+            if (dictation != null && !listening && text.isNotEmpty() && dictation.canUndo) {
+                DictationUndo(dictation, activeAccent)
+            } else {
+                ComposerClearButton(text.isNotEmpty() && !listening, activeAccent, onClick = onClear)
             }
         }
         val queueTab = if (deckDirect) runtime.agentHub.activeTab else null
@@ -939,6 +966,7 @@ internal fun PromptBar(
             Modifier
                 .weight(1f)
                 .onGloballyPositioned { motion?.field = it }
+                .dictationProgress(dictation, activeAccent)
                 .composerHeight(LocalReduceMotion.current)
                 .focusRequester(focus)
                 .pointerInput(listening) {

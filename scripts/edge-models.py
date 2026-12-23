@@ -51,6 +51,20 @@ def pack(key, folder):
     (assets / ("edge-" + key + ".json")).write_text(json.dumps(files, sort_keys=True))
 
 
+if sys.argv[2:] == ["--editor"]:
+    folder = out / "editor-package"
+    folder.mkdir(exist_ok=True)
+    config = (src / "products/gigatype/mobile.4.2.0/core/config.yaml").read_text()
+    prompt = json.loads(next(line.split("system_prompt: ", 1)[1] for line in config.splitlines() if "system_prompt: " in line))
+    (folder / "meta.json").write_text(json.dumps({"prompt": prompt}))
+    weights = src / "parts/llm/giga600m_v1.020_qat/model/weights.gguf"
+    with weights.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != "82ba8c96a6f8928ce1fdbd460b75a080120c01889f2eb1515809e091567d7272":
+            sys.exit("Fetch Giga600M v1.020 QAT from the pinned models checkout")
+    shutil.copyfile(weights, folder / "weights.gguf")
+    pack("editor", folder)
+    sys.exit(0)
+
 pack("asr", bundle("recognition"))
 voice = bundle("synthesis")
 pack("voice_3", voice)

@@ -1,3 +1,4 @@
 -keep class ai.gigaedge.** { *; }
 -keep class com.gigaedge.enhance.** { *; }
 -keep class dev.omalauncher.voice.EdgeNative { *; }
+-keep class dev.omalauncher.voice.EditorNative { *; }

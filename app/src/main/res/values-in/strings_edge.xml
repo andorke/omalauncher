@@ -1,4 +1,5 @@
 <resources>
+    <string name="edge_editor">Sunting dikte · Giga600M</string>
     <string name="edge_commands">Perintah offline (RU)</string>
     <string name="edge_barge">Sela suara</string>
     <string name="edge_manual">Konfirmasi tindakan secara manual</string>

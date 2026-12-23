@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -182,6 +183,32 @@ internal fun ComposerClearButton(visible: Boolean, accent: Color, onClick: () ->
                 Modifier.matchParentSize().semantics { contentDescription = label }
                     .clickable(source, indication = null, role = Role.Button, onClick = onClick),
             )
+        }
+    }
+}
+
+@Composable
+internal fun DictationUndo(edit: dev.omalauncher.voice.DictationEdit, accent: Color) {
+    val label = stringResource(R.string.editor_key_undo)
+    Box(
+        Modifier.size(48.dp).semantics { contentDescription = label }.clickable(role = Role.Button, onClick = edit::undo),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Image(
+            dev.omalauncher.ui.Icons.Undo, null, Modifier.size(21.dp),
+            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(accent),
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.dictationProgress(edit: dev.omalauncher.voice.DictationEdit?, accent: Color): Modifier {
+    if (edit == null) return this
+    val alpha = animateFloatAsState(if (edit.pending) .7f else 0f, tween(if (LocalReduceMotion.current) 0 else 120), label = "dictation")
+    return drawBehind {
+        if (alpha.value > 0f) {
+            val y = size.height - 2.dp.toPx()
+            drawLine(accent, Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx(), StrokeCap.Round, alpha = alpha.value)
         }
     }
 }
