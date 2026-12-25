@@ -6,6 +6,8 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.widget.AbsListView
 
 class NativeWidgetView(val hostContext: Context) : AppWidgetHostView(NativeWidgetContext(hostContext)) {
     var onEdit: (() -> Unit)? = null
@@ -19,6 +21,7 @@ class NativeWidgetView(val hostContext: Context) : AppWidgetHostView(NativeWidge
     private var downTime = 0L
     private var downX = 0f
     private var downY = 0f
+    private var refreshRowsOnShow = false
     init {
         (context as NativeWidgetContext).visible = { isShown && windowVisibility == VISIBLE }
         isFocusable = true
@@ -89,7 +92,33 @@ class NativeWidgetView(val hostContext: Context) : AppWidgetHostView(NativeWidge
         cancel.recycle()
     }
 
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (!isVisible) {
+            refreshRowsOnShow = true
+            cancelGesture()
+        } else if (refreshRowsOnShow) {
+            refreshRowsOnShow = false
+            rebindRows()
+        }
+    }
+
+    private fun ViewGroup.rebindRows() {
+        for (index in 0 until childCount) {
+            when (val child = getChildAt(index)) {
+                is AbsListView -> if (child.childCount > 0) child.invalidateViews()
+                is ViewGroup -> child.rebindRows()
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) cancelGesture()
+    }
+
     override fun onDetachedFromWindow() {
+        refreshRowsOnShow = true
         cancelGesture()
         super.onDetachedFromWindow()
     }

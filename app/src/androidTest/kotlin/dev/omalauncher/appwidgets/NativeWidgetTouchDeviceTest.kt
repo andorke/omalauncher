@@ -14,6 +14,7 @@ import android.view.MotionEvent.ACTION_MOVE
 import android.view.MotionEvent.ACTION_UP
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.ListView
 import android.widget.RemoteViews
 import androidx.test.filters.SdkSuppress
@@ -156,6 +157,81 @@ class NativeWidgetTouchDeviceTest {
         } finally {
             pending.cancel()
         }
+    }
+
+    @SdkSuppress(minSdkVersion = 31)
+    @Test fun firstTapAfterShowingOrReattachingRebindsTheVisibleRowWithoutScrolling() = withActions { host, action, calls ->
+        val context = instrumentation.targetContext
+        val pending = PendingIntent.getBroadcast(
+            context, 2, action, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        try {
+            val layout = android.R.layout.simple_list_item_1
+            val title = android.R.id.text1
+            val rows = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true)
+            repeat(80) { id ->
+                rows.addItem(id.toLong(), RemoteViews(context.packageName, layout).apply {
+                    setTextViewText(title, id.toString())
+                    setOnClickFillInIntent(title, Intent().putExtra("row", id))
+                })
+            }
+            lateinit var list: ListView
+            instrumentation.runOnMainSync {
+                host.updateAppWidget(RemoteViews(context.packageName, android.R.layout.list_content).apply {
+                    setPendingIntentTemplate(android.R.id.list, pending)
+                    setRemoteAdapter(android.R.id.list, rows.build())
+                })
+                list = host.findViewById(android.R.id.list)
+                list.setSelectionFromTop(17, -7)
+            }
+            instrumentation.waitForIdleSync()
+            val offset = list.getChildAt(0).top
+            assertEquals(17, list.firstVisiblePosition)
+            deliver(host, title, index = 1)
+            assertEquals(18, calls.poll(3, TimeUnit.SECONDS))
+
+            for (detach in listOf(false, true)) {
+                instrumentation.runOnMainSync {
+                    val parent = host.parent as ViewGroup
+                    if (detach) parent.removeView(host) else host.visibility = View.INVISIBLE
+                    val text = list.getChildAt(1).findViewById<View>(title)
+                    RemoteViews(context.packageName, layout).apply {
+                        setOnClickPendingIntent(title, null)
+                    }.reapply(context, text)
+                    text.isClickable = false
+                    if (detach) parent.addView(host) else host.visibility = View.VISIBLE
+                }
+                instrumentation.waitForIdleSync()
+                assertEquals(17, list.firstVisiblePosition)
+                assertEquals(offset, list.getChildAt(0).top)
+                deliver(host, title, index = 1)
+                assertEquals("detach=$detach", 18, calls.poll(3, TimeUnit.SECONDS))
+            }
+        } finally {
+            pending.cancel()
+        }
+    }
+
+    @Test fun hidingWhilePressedCancelsTheGestureBeforeReturning() = withActions { host, _, _ ->
+        val events = mutableListOf<Int>()
+        instrumentation.runOnMainSync {
+            host.addView(View(host.context).apply {
+                setOnTouchListener { _, event -> events.add(event.actionMasked) }
+            })
+        }
+        instrumentation.waitForIdleSync()
+        instrumentation.runOnMainSync {
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, ACTION_DOWN, 30f, 30f, 0)
+            try {
+                host.dispatchTouchEvent(down)
+                host.visibility = View.INVISIBLE
+                host.visibility = View.VISIBLE
+            } finally {
+                down.recycle()
+            }
+        }
+        assertEquals(listOf(ACTION_DOWN, ACTION_CANCEL), events)
     }
 
     private fun deliver(host: NativeWidgetView, id: Int, index: Int? = null, cancel: Boolean = false) {
