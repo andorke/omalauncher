@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -51,6 +52,7 @@ import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.AgentDeckMode
 import dev.omalauncher.ui.home.AgentDeckView
+import dev.omalauncher.ui.home.DECK_HEADER_HEIGHT
 import dev.omalauncher.ui.home.DeckWindowActions
 import dev.omalauncher.ui.home.LocalPromptMotion
 import dev.omalauncher.ui.home.PromptAttachSheet
@@ -64,7 +66,6 @@ import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.ui.settings.SettingsPages
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.VoiceSession
-import dev.omalauncher.voice.voiceUnlocked
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -103,10 +104,12 @@ internal fun AssistantDeckScreen(
     stage: AssistantStageState,
     bridge: AssistantAgentBridge,
     editorReady: Boolean,
+    direct: Boolean = false,
+    live: dev.omalauncher.voice.live.PetrCall? = null,
 ) {
     val context = LocalContext.current
     val state by controller.state.collectAsState()
-    val otherHome = otherHomeActive(state.visible, state.activationSeq, confirmed = true)
+    val otherHome = direct || otherHomeActive(state.visible, state.activationSeq, confirmed = true)
     val viewer by runtime.deviceControl.viewerVisible.collectAsState()
     val reduced = LocalReduceMotion.current || dev.omalauncher.ui.isAnimatorScaleZero(context)
     val progress = remember { Animatable(if (state.deck == DeckStage.Full) 1f else 0f) }
@@ -176,7 +179,7 @@ internal fun AssistantDeckScreen(
         val goal = if (opening) 1f else 0f
         if (reduced || viewer || !otherHome) progress.snapTo(goal)
         else progress.animateTo(goal, spring(dampingRatio = 1f, stiffness = if (opening) 360f else 620f))
-        controller.finishDeckTransition(phase, opening && context.hasOtherHome())
+        controller.finishDeckTransition(phase, opening && (direct || context.hasOtherHome()))
     }
     val actions = remember(history, bridge) {
         val epoch = active?.chat?.epoch
@@ -187,8 +190,8 @@ internal fun AssistantDeckScreen(
                     tab.chat.epoch == epoch && bridge.acceptsContext
             },
             submit = bridge::submitDeckAction,
-            menu = { tab, dismiss, tasks ->
-                AssistantMenuItems(runtime, tab, dismiss, { open(SettingsPage.Linux) }, tasks)
+            menu = { tab, dismiss ->
+                AssistantMenuItems(runtime, tab, dismiss) { open(SettingsPage.Linux) }
             },
             initialPosition = initialPosition.takeIf { history === openingHistory },
         )
@@ -262,7 +265,13 @@ internal fun AssistantDeckScreen(
                     onOpenAgents = { open(if (runtime.bootstrap.rootfsReady) SettingsPage.Agents else SettingsPage.Linux) },
                     windowActions = actions,
                     imeOverlapPx = overlap,
-                    modifier = Modifier.weight(1f).padding(horizontal = EdgeGap).padding(top = EdgeGap),
+                    modifier = Modifier.weight(1f).padding(horizontal = EdgeGap).padding(top = EdgeGap)
+                        .layout { measurable, constraints ->
+                            val deck = measurable.measure(constraints)
+                            layout(deck.width, deck.height) {
+                                if (deck.height - overlap() >= DECK_HEADER_HEIGHT.roundToPx()) deck.place(0, 0)
+                            }
+                        },
                 )
                 key(history) {
                     AssistantPromptBar(
@@ -447,9 +456,7 @@ private fun AssistantMenuItems(
     tab: AgentTab,
     dismiss: () -> Unit,
     linux: () -> Unit,
-    tasks: () -> Unit,
 ) {
-    DeckPill(stringResource(R.string.assistant_tasks_title), Modifier.fillMaxWidth(), tasks)
     DeckPill(stringResource(R.string.settings_linux), Modifier.fillMaxWidth()) {
         dismiss()
         linux()

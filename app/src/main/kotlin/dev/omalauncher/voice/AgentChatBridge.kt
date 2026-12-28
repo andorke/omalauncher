@@ -70,7 +70,7 @@ class AgentChatProjection(
     val messageChronology = mutableStateMapOf<String, List<DeckTurnLogEntry>>()
     val systemNoteMessageIds = mutableStateMapOf<String, Boolean>()
     val openUiCollapsed = mutableStateMapOf<OpenUiBlockKey, String>()
-    private val interactions = HashMap<OpenUiBlockKey, CardInteraction>()
+    private val interactions = mutableStateMapOf<OpenUiBlockKey, CardInteraction>()
     internal var pinnedCard by mutableStateOf<OpenUiBlockKey?>(null)
     internal var handoff by mutableStateOf<DeckTarget?>(null)
     internal var epoch by mutableStateOf(0L)
@@ -228,7 +228,7 @@ class AgentChatProjection(
                     } else if (trimmed.isNotEmpty()) {
                         flushPendingUser()
                         flushPendingAssistant()
-                        val noteId = nextId("sys")
+                        val noteId = e.call?.let { "petr-call-${it.id}" } ?: nextId("sys")
                         built += Message(noteId, Role.ASSISTANT, listOf(TextPart(nextId("p"), trimmed)), createdAt = t)
                         hydratedSystemNotes[noteId] = true
                     }
@@ -615,6 +615,22 @@ class AgentChatProjection(
         state = state.copy(messages = state.messages + Message(nextId("u"), Role.USER, listOf(TextPart(nextId("p"), text)), createdAt = now))
     }
 
+    internal fun recordCall(callId: String, text: String, update: Boolean): Boolean {
+        val id = "petr-call-$callId"
+        val index = state.messages.indexOfFirst { it.id == id }
+        if (update != (index >= 0)) return false
+        val parts = listOf(TextPart("$id-body", text))
+        val messages = state.messages.toMutableList()
+        if (update) {
+            messages[index] = messages[index].copy(parts = parts)
+        } else {
+            systemNoteMessageIds[id] = true
+            messages += Message(id, Role.ASSISTANT, parts, createdAt = clock())
+        }
+        state = state.copy(messages = messages)
+        return true
+    }
+
     fun onNote(
         text: String,
         now: Long = clock(),
@@ -662,6 +678,8 @@ class AgentChatProjection(
         resetCards()
         state = ChatState()
     }
+
+    internal fun cardStateForCall(key: OpenUiBlockKey): String? = interactions[key]?.snapshot
 
     fun openUiState(key: OpenUiBlockKey): String? = interaction(key).snapshot
 

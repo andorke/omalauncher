@@ -479,6 +479,13 @@ class VdViewerMappingTest {
             )
         val multiUi = DeviceControlUiState(sessions = listOf(s1, s2), focusedSessionId = "s-1")
 
+        val voice = multiUi.copy(sessions = listOf(s1.copy(taskId = "work")))
+        assertTrue(VdNotificationPlanner.plan(voice).quietProgress)
+        assertFalse(VdNotificationPlanner.plan(voice, screenLocked = true).quietProgress)
+        assertFalse(VdNotificationPlanner.plan(voice.copy(sessions = listOf(s1))).quietProgress)
+        val question = VdNotificationPlanner.plan(multiUi.copy(sessions = listOf(s1, s2.copy(taskId = "question"))))
+        assertTrue(question.quietProgress)
+        assertTrue(VdNotificationSync().onPlan(question).notifyAlert)
         val quiet = VdNotificationPlanner.plan(multiUi, sideGooseVisible = true)
         val promoted = VdNotificationPlanner.plan(multiUi)
         assertTrue(quiet.quietProgress)

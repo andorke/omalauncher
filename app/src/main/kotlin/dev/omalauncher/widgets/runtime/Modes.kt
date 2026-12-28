@@ -30,6 +30,9 @@ import dev.omalauncher.widgets.lang.num
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -73,7 +76,8 @@ class Modes(
     private val dimmable get() = Build.VERSION.SDK_INT >= 33 && torchSteps > 1
 
     /** Android reports the torch's state as soon as a callback is registered. */
-    @Volatile private var torchOn = false
+    private val torchMode = MutableStateFlow<Boolean?>(null)
+    private val torchOn get() = torchMode.value == true
 
     @Volatile private var torchStrength = 0
 
@@ -86,8 +90,14 @@ class Modes(
                 enabled: Boolean,
             ) {
                 if (cameraId != flash) return
-                torchOn = enabled
+                torchMode.value = enabled
                 if (enabled && dimmable) torchStrength = runCatching { cameras.getTorchStrengthLevel(cameraId) }.getOrDefault(0)
+                synchronized(torchListeners) { torchListeners.toList() }.forEach { it() }
+            }
+
+            override fun onTorchModeUnavailable(cameraId: String) {
+                if (cameraId != flash) return
+                torchMode.value = null
                 synchronized(torchListeners) { torchListeners.toList() }.forEach { it() }
             }
 
@@ -105,8 +115,8 @@ class Modes(
 
     @Synchronized private fun watchTorch() {
         if (torchWatched || flash == null) return
-        torchWatched = true
         cameras.registerTorchCallback(torchCallback, main)
+        torchWatched = true
     }
 
     private fun dndOn() = dndAllows() != "all"
@@ -237,6 +247,18 @@ class Modes(
 
     private fun torchPicked(): Int = prefs.getInt("torch", 0).takeIf { it in 1..torchSteps } ?: torchDefault
 
+    private fun setTorch(id: String, on: Boolean) {
+        if (on && dimmable) cameras.turnOnTorchWithStrengthLevel(id, torchPicked()) else cameras.setTorchMode(id, on)
+    }
+
+    internal suspend fun setTorchAndWait(on: Boolean): Boolean {
+        val id = flash ?: return false
+        watchTorch()
+        if (torchMode.value == on) return true
+        setTorch(id, on)
+        return withTimeoutOrNull(1500L) { torchMode.first { it == on } } == on
+    }
+
     fun torch(arg: Value) {
         val id = flash ?: return
         watchTorch()
@@ -257,7 +279,7 @@ class Modes(
                 }
             // The camera app holding the camera refuses the torch.
             runCatching {
-                if (on && dimmable) cameras.turnOnTorchWithStrengthLevel(id, torchPicked()) else cameras.setTorchMode(id, on)
+                setTorch(id, on)
             }.onFailure { Log.w("widgets", "torch: ${it.message}") }
         }
     }

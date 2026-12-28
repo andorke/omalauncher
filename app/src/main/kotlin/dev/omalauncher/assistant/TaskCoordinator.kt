@@ -108,6 +108,7 @@ class TaskCoordinator(
     private val sandboxBaseDir: File,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
+    private val onCallStopped: (String) -> Unit = {},
 ) {
     private val runMutex = Mutex()
     private val cancelledRuns = ConcurrentHashMap<String, String>()
@@ -173,6 +174,10 @@ class TaskCoordinator(
                             run
                         } else {
                             val task = tasks[run.taskId]
+                            if (run.isCallTask && task != null && !task.isTerminal) {
+                                tasks = tasks + (task.taskId to task.copy(status = TaskStatus.Blocked,
+                                    blockReason = TaskBlockReason.EXECUTOR_UNVERIFIED, updatedAtMs = now))
+                            }
                             val foundArtifacts = artifactStore.scanRunArtifacts(run.taskId, run.runId)
                             if (task != null &&
                                 !task.isTerminal &&
@@ -215,6 +220,7 @@ class TaskCoordinator(
                                         run.copy(
                                             status = TaskRunStatus.INTERRUPTED,
                                             verificationDetail = "recovered_stale_run",
+                                            decisions = run.decisions.interrupted(),
                                             finishedAtMs = now,
                                         )
                                     recovered += interrupted
@@ -225,6 +231,7 @@ class TaskCoordinator(
                                     run.copy(
                                         status = TaskRunStatus.INTERRUPTED,
                                         verificationDetail = "recovered_without_artifact",
+                                        decisions = run.decisions.interrupted(),
                                         finishedAtMs = now,
                                     )
                                 recovered += interrupted
@@ -310,6 +317,95 @@ class TaskCoordinator(
             }
         syncUiState(res)
         return (res as? StoreUpdateResult.Applied)?.value == true
+    }
+
+    internal fun beginCallTask(id: String, goal: String, bin: String, budget: RunBudget): TaskRun? {
+        val now = clock()
+        val result = store.update { state ->
+            if (id in state.tasks || goal.isBlank() || bin !in setOf("agy", "codex")) return@update state to null
+            val task = AssistantTask(
+                taskId = id, origin = TaskLifecycleOrigin.EXPLICIT_REQUEST,
+                basisHash = AssistantHashing.basisHash("voice", id, goal), sourceRefs = emptyList(),
+                title = goal.take(64), goal = goal, criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
+                nextStep = goal, status = TaskStatus.Waiting, targetAgentBin = bin, createdAtMs = now, updatedAtMs = now,
+            )
+            val run = TaskRun("voice-$id", id, RunOrigin.USER_MANUAL, task.revision, task.conditionRevision,
+                task.permissionRevision, state.ownerGeneration, bin, TaskRunStatus.RUNNING, budget, startedAtMs = now)
+            state.copy(tasks = state.tasks + (id to task), runs = state.runs + run) to run
+        }
+        syncUiState(result)
+        return (result as? StoreUpdateResult.Applied)?.value
+    }
+
+    internal fun updateCallTask(
+        claimed: TaskRun,
+        goal: String,
+        status: TaskStatus,
+        operations: Int,
+        finding: String? = null,
+        outcome: TaskRunStatus? = null,
+        blocker: String? = null,
+        decisions: List<TaskDecision>? = null,
+    ): TaskRun? {
+        val now = clock()
+        val result = store.update { state ->
+            val task = state.tasks[claimed.taskId] ?: return@update state to null
+            val run = state.runs.find { it.runId == claimed.runId && it.isActive } ?: return@update state to null
+            if (!run.isCallTask || task.isTerminal || task.revision != claimed.taskRevision || run != claimed ||
+                state.ownerGeneration != claimed.ownerGeneration || task.permissionRevision != claimed.permissionRevision
+            ) return@update state to null
+            if (decisions != null) {
+                if (goal != task.goal || status != TaskStatus.Waiting || finding != null || outcome != null ||
+                    blocker != null) return@update state to null
+                val recorded = run.copy(decisions = decisions)
+                return@update state.copy(runs = state.runs.map { if (it.runId == run.runId) recorded else it }) to recorded
+            }
+            val runStatus = when (status) {
+                TaskStatus.Completed -> outcome ?: TaskRunStatus.SUCCEEDED
+                TaskStatus.Blocked -> outcome ?: TaskRunStatus.INTERRUPTED
+                TaskStatus.Cancelled -> TaskRunStatus.CANCELLED
+                else -> TaskRunStatus.RUNNING
+            }
+            if (outcome != null && outcome != runStatus) return@update state to null
+            if (status == TaskStatus.Blocked && runStatus !in setOf(TaskRunStatus.PARTIAL, TaskRunStatus.INTERRUPTED, TaskRunStatus.FAILED)) return@update state to null
+            if (status == TaskStatus.Completed && runStatus !in setOf(TaskRunStatus.SUCCEEDED, TaskRunStatus.PARTIAL)) return@update state to null
+            val hasResult = runStatus == TaskRunStatus.SUCCEEDED || runStatus == TaskRunStatus.PARTIAL
+            if (if (hasResult) finding.isNullOrBlank() else finding != null) return@update state to null
+            if (blocker != null && status != TaskStatus.Blocked) return@update state to null
+            val evidence = if (runStatus == TaskRunStatus.SUCCEEDED) {
+                val observation = finding ?: return@update state to null
+                val candidate = RunOutcomeCandidate(true, observation, observedFacts = listOf(observation))
+                CompletionVerifier.verify(task, candidate, now).evidence ?: return@update state to null
+            } else null
+            val changed = goal != task.goal
+            val done = status == TaskStatus.Blocked || status == TaskStatus.Cancelled || finding != null
+            val updated = task.copy(
+                title = goal.take(64), goal = goal, nextStep = finding ?: goal, status = status, updatedAtMs = now,
+                revision = task.revision + 1, conditionRevision = task.conditionRevision + if (changed) 1 else 0,
+                criterion = task.criterion.copy(description = goal),
+                blockReason = if (status == TaskStatus.Blocked) TaskBlockReason.EXECUTOR_UNVERIFIED else TaskBlockReason.NONE,
+                blockDetail = blocker,
+                result = finding?.let {
+                    TaskResult(1L, it, completionEvidence = evidence, producedAtMs = now, partial = runStatus == TaskRunStatus.PARTIAL)
+                },
+            )
+            val updatedRun = run.copy(
+                taskRevision = updated.revision, conditionRevision = updated.conditionRevision,
+                accounting = RunAccounting((now - run.startedAtMs).coerceAtLeast(0L), operations),
+                status = runStatus,
+                verificationPassed = evidence != null,
+                decisions = when {
+                    done -> run.decisions.interrupted(status == TaskStatus.Cancelled)
+                    else -> run.decisions
+                },
+                finishedAtMs = now.takeIf { done },
+            )
+            state.copy(tasks = state.tasks + (task.taskId to updated),
+                runs = state.runs.map { if (it.runId == run.runId) updatedRun else it },
+                presentations = updatePresentationForTask(state.presentations, updated, now)) to updatedRun
+        }
+        syncUiState(result)
+        return (result as? StoreUpdateResult.Applied)?.value
     }
 
     fun createManualTask(
@@ -490,18 +586,27 @@ class TaskCoordinator(
         return (res as? StoreUpdateResult.Applied)?.value
     }
 
-    fun cancelTask(taskId: String): AssistantTask? {
-        wakeScheduler?.cancelOneShot(taskId)
+    fun cancelTask(taskId: String): AssistantTask? = cancelTask(taskId, callOnly = false)
+
+    internal fun stopCallTask(taskId: String) {
+        cancelTask(taskId, callOnly = true)
+    }
+
+    private fun cancelTask(taskId: String, callOnly: Boolean): AssistantTask? {
+        if (!callOnly) wakeScheduler?.cancelOneShot(taskId)
         val now = clock()
         val res =
             store.update { state ->
                 val task = state.tasks[taskId] ?: return@update state to null
+                val call = state.runs.any { it.taskId == taskId && it.isActive && it.isCallTask }
+                if (callOnly && !call) return@update state to null
                 val cancelledTask = AssistantTaskLifecycle.cancel(task, now)
                 val nextRuns =
                     state.runs.map { run ->
                         if (run.taskId == taskId && run.isActive) {
-                            cancelledRuns[run.runId] = "task_cancelled"
-                            run.copy(status = TaskRunStatus.CANCELLED, verificationDetail = "task_cancelled", finishedAtMs = now)
+                            if (!run.isCallTask) cancelledRuns[run.runId] = "task_cancelled"
+                            run.copy(status = TaskRunStatus.CANCELLED, verificationDetail = "task_cancelled",
+                                decisions = run.decisions.interrupted(cancel = true), finishedAtMs = now)
                         } else {
                             run
                         }
@@ -509,10 +614,12 @@ class TaskCoordinator(
                 state.copy(
                     tasks = state.tasks + (taskId to cancelledTask),
                     runs = nextRuns,
-                ) to cancelledTask
+                ) to (cancelledTask to call)
             }
         syncUiState(res)
-        return (res as? StoreUpdateResult.Applied)?.value
+        val (task, call) = (res as? StoreUpdateResult.Applied)?.value ?: return null
+        if (call) onCallStopped(taskId)
+        return task
     }
 
     fun markAlreadyDone(taskId: String): AssistantTask? {

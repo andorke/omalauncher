@@ -19,6 +19,8 @@ import dev.omalauncher.ui.home.chatArrival
 import dev.omalauncher.ui.home.LocalCompactChat
 import dev.omalauncher.ui.home.DeckInlineImageCard
 import dev.omalauncher.ui.home.DeckSystemNoteRow
+import dev.omalauncher.ui.home.CallChat
+import dev.omalauncher.ui.home.callAction
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,6 +109,7 @@ internal fun DeckFeedProjector.assistantHistory(
     }
 
 internal class AssistantHistory(tab: AgentTab?) {
+    var callId by mutableStateOf<String?>(null)
     val epoch = tab?.chat?.epoch
     val tab = tab
     class Gallery(val session: DeckGallerySession, val cwd: String)
@@ -251,42 +254,47 @@ internal fun AssistantHistoryList(
         } else {
             listModifier
         }
-        LazyColumn(
-            state = scroll,
-            cacheWindow = remember { LazyLayoutCacheWindow(ahead = 240.dp, behind = 160.dp) },
-            modifier = bounds.verticalFadeMask(16f),
-            verticalArrangement = Arrangement.spacedBy(spacing, Alignment.Bottom),
-            contentPadding = PaddingValues(vertical = inset),
-        ) {
-            if (tab != null) {
-                itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry -> entry.contentType }) { index, entry ->
-                    val newGroup = entries.startsGroup(index)
-                    val arrived = seen.add(entry.key)
-                    val tail = continues && index == entries.lastIndex
-                    val measured = if (compact) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier
-                    Box(measured.padding(top = if (newGroup) ChatStyle.groupInset else 0.dp)
-                        .chatArrival(entry.key, arrived && entry !is DeckFeedItem.AssistantBubble)) {
-                        if (entry is DeckFeedItem.WorkflowPlan) {
-                            DeckWorkflowStepperCard(
-                                entry.steps, entry.running, entry.expanded, { history.togglePlan(entry) },
-                                shape = entries.agentShapeAt(index, tail),
-                                arrived = arrived && entry.messageId == tab.chat.state.messages.lastOrNull()?.id,
-                            )
-                        } else {
-                            AssistantHistoryEntry(entry, tab, runtime, history, history::openGallery, onOpenSettings, onSelection, fillWidth, tail) {
-                                selected = it
+        Box(bounds) {
+            LazyColumn(
+                state = scroll,
+                cacheWindow = remember { LazyLayoutCacheWindow(ahead = 240.dp, behind = 160.dp) },
+                modifier = Modifier.fillMaxWidth().verticalFadeMask(16f),
+                verticalArrangement = Arrangement.spacedBy(spacing, Alignment.Bottom),
+                contentPadding = PaddingValues(vertical = inset),
+            ) {
+                if (tab != null) {
+                    itemsIndexed(entries, key = { _, entry -> entry.key }, contentType = { _, entry -> entry.contentType }) { index, entry ->
+                        val newGroup = entries.startsGroup(index)
+                        val arrived = seen.add(entry.key)
+                        val tail = continues && index == entries.lastIndex
+                        val measured = if (compact) Modifier.onSizeChanged { heights[entry.key] = it.height } else Modifier
+                        Box(measured.padding(top = if (newGroup) ChatStyle.groupInset else 0.dp)
+                            .chatArrival(entry.key, arrived && entry !is DeckFeedItem.AssistantBubble)) {
+                            if (entry is DeckFeedItem.WorkflowPlan) {
+                                DeckWorkflowStepperCard(
+                                    entry.steps, entry.running, entry.expanded, { history.togglePlan(entry) },
+                                    shape = entries.agentShapeAt(index, tail),
+                                    arrived = arrived && entry.messageId == tab.chat.state.messages.lastOrNull()?.id,
+                                )
+                            } else {
+                                AssistantHistoryEntry(entry, tab, runtime, history, history::openGallery, onOpenSettings, onSelection, fillWidth, tail) {
+                                    selected = it
+                                }
                             }
                         }
                     }
                 }
-            }
-            if (footer != null) item(key = "assistant-status") {
-                val previous = entries.lastOrNull()
-                val gap = if (previous is DeckFeedItem.UserTurn || previous is DeckFeedItem.SystemNote) ChatStyle.groupInset else 0.dp
-                val measured = if (compact) Modifier.onSizeChanged { heights["assistant-status"] = it.height } else Modifier
-                Box(measured.padding(top = gap)) {
-                    footer(DeckBubbleShape.shape(false, footerIsCard && previous.isAgentCard(), false))
+                if (footer != null) item(key = "assistant-status") {
+                    val previous = entries.lastOrNull()
+                    val gap = if (previous is DeckFeedItem.UserTurn || previous is DeckFeedItem.SystemNote) ChatStyle.groupInset else 0.dp
+                    val measured = if (compact) Modifier.onSizeChanged { heights["assistant-status"] = it.height } else Modifier
+                    Box(measured.padding(top = gap)) {
+                        footer(DeckBubbleShape.shape(false, footerIsCard && previous.isAgentCard(), false))
+                    }
                 }
+            }
+            if (tab != null) {
+                CallChat(tab, history.callId, Modifier.fillMaxWidth(), expand = true) { history.callId = null }
             }
         }
     }
@@ -337,7 +345,7 @@ private fun AssistantHistoryEntry(
         is DeckFeedItem.InterimNote -> DeckInterimNoteCard(
             DeckBubbleShape.shape(false, false, false), entry.text, false, Modifier.fillMaxWidth(),
         )
-        is DeckFeedItem.SystemNote -> DeckSystemNoteRow(entry.text)
+        is DeckFeedItem.SystemNote -> DeckSystemNoteRow(entry.text, onOpen = entry.callAction { history.callId = it })
         is DeckFeedItem.UserTurn -> DeckUserBubble(
             item = entry,
             resolveImageFile = resolveFile,

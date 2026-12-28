@@ -74,6 +74,80 @@ internal enum class NeckTrick(val seconds: Float) {
     }
 }
 
+internal data class CallFlightPose(
+    val side: Float,
+    val drop: Float,
+    val neck: NeckPose,
+    val roll: Float,
+    val beat: Float,
+    val flap: Float,
+    val crownLift: Float,
+    val crownX: Float,
+    val crownSpin: Float,
+    val backwards: Boolean,
+)
+
+internal enum class CallTrick(val seconds: Float, private val motion: NeckTrick) {
+    Roll(1.83f, NeckTrick.Ripple),
+    Spring(1.86f, NeckTrick.Accordion),
+    Moonwalk(2.18f, NeckTrick.DoubleTake),
+    Eight(2.28f, NeckTrick.FigureEight),
+    Crown(2.07f, NeckTrick.Periscope);
+
+    fun pose(progress: Float): CallFlightPose {
+        val t = progress.coerceIn(0f, 1f)
+        fun smooth(from: Float, to: Float): Float {
+            val u = ((t - from) / (to - from)).coerceIn(0f, 1f)
+            return u * u * (3f - 2f * u)
+        }
+        val step = smooth(0f, 1f)
+        val arc = 4f * step * (1f - step)
+        val angle = 2f * PI.toFloat() * t
+        val wave = sin(2f * angle)
+        val stride = if (this == Moonwalk) angle * 5f else angle * 2f
+        val travel = 2f * step - 1f
+        var side = travel * (.3f + .7f * travel * travel)
+        var drop = 16f + 4f * arc
+        var roll = 0f
+        var lift = 1.4f * arc
+        var drift = 0f
+        var spin = 0f
+        when (this) {
+            Roll -> {
+                drop += 4f * arc
+                roll = 2f * PI.toFloat() * smooth(.22f, .78f)
+            }
+            Spring -> {
+                val bounce = cos(2f * angle)
+                drop += arc * (6f * bounce - 1f)
+                roll = .4f * wave * arc
+                lift = arc * (2f + 1.7f * bounce)
+            }
+            Moonwalk -> {
+                side += .17f * arc * sin(3f * angle)
+                drop += arc * (2.5f + 1.45f * cos(stride))
+                roll = arc * (.34f + .18f * sin(stride))
+            }
+            Eight -> {
+                val loop = smooth(.15f, .85f) * 2f * PI.toFloat()
+                side = smooth(0f, .19f) - 1f + smooth(.81f, 1f) - .36f * sin(loop)
+                drop += arc * 5.2f * sin(loop * 2f)
+                roll = arc * .64f * cos(loop)
+            }
+            Crown -> {
+                val toss = smooth(.11f, .89f)
+                lift = 8f * 4f * toss * (1f - toss)
+                drift = 8f * sin(2f * PI.toFloat() * toss) * arc
+                spin = 4f * PI.toFloat() * toss
+                drop += arc * 2.4f * cos(3f * angle)
+            }
+        }
+        val neck = motion.pose(t).copy(reach = 0f, drop = 0f)
+        return CallFlightPose(side, drop, neck, roll, stride, arc * (.55f - .45f * cos(3f * angle)),
+            lift, drift, spin, this == Moonwalk)
+    }
+}
+
 internal class GooseNeckMotion {
     private var idleIndex = 0
     private var idle = false

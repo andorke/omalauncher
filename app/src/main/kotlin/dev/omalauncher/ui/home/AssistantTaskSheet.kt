@@ -1,66 +1,82 @@
 package dev.omalauncher.ui.home
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.omalauncher.R
+import dev.omalauncher.assistant.AssistantState
 import dev.omalauncher.assistant.AssistantTask
 import dev.omalauncher.assistant.CardActionOutcome
 import dev.omalauncher.assistant.ReadyHelpSummary
 import dev.omalauncher.assistant.ScheduledTimeParser
-import dev.omalauncher.assistant.TaskBlockReason
 import dev.omalauncher.assistant.TaskCardAction
 import dev.omalauncher.assistant.TaskCoordinator
 import dev.omalauncher.assistant.TaskDelivery
 import dev.omalauncher.assistant.TaskStatus
-
-private val SheetCardShape = RoundedCornerShape(18.dp)
-private val SheetInnerShape = RoundedCornerShape(12.dp)
-private val TaskCardShape = RoundedCornerShape(14.dp)
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
+import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
+import dev.omalauncher.ui.LocalNothingSurfaceColors
+import dev.omalauncher.ui.LocalReduceMotion
 
 @Composable
 fun ReadyHelpIndicatorChip(
@@ -112,358 +128,441 @@ fun ReadyHelpIndicatorChip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+internal fun AssistantState.runningCalls(): Set<String> =
+    runs.asSequence().filter { it.isCallTask && it.isActive && it.taskId in tasks }.map { it.taskId }.toSet()
+
 @Composable
 fun AssistantTaskSheet(
     coordinator: TaskCoordinator,
+    device: DeviceControlHost,
     linuxAvailable: Boolean,
-    onContinueTask: (String) -> Unit,
+    onContinueTask: (String) -> Boolean,
+    manualTaskIds: Set<String>,
     onEnableBackgroundAndCheck: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    isQueued: (String) -> Boolean = { false },
+    callActivity: (String) -> Int = { 0 },
 ) {
     val state = coordinator.uiState
     val scheme = MaterialTheme.colorScheme
     val nowMs = remember(state) { System.currentTimeMillis() }
-    var openedResultText by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var noticeRes by remember { mutableStateOf<Int?>(null) }
-
+    val running = remember(state, manualTaskIds) {
+        state.runs.filter { it.isActive }.mapTo(mutableSetOf()) { it.taskId } +
+            manualTaskIds.filter { state.tasks[it]?.isTerminal == false }
+    }
+    val calls = remember(state) { state.runs.filter { it.isCallTask }.mapTo(hashSetOf()) { it.taskId } }
+    val sessions by device.sessionsState.collectAsState()
     val visibleTasks =
         remember(state, nowMs) {
             state.tasks.values
-                .filter { TaskDelivery.isCardVisible(it, state.presentations[it.taskId], nowMs) }
-                .sortedWith(compareBy<AssistantTask>({ it.isTerminal }, { it.status == TaskStatus.Paused }, { -it.updatedAtMs }))
+                .filter {
+                    it.taskId in running || TaskDelivery.isCardVisible(it, state.presentations[it.taskId], nowMs)
+                }
+                .sortedWith(compareBy<AssistantTask>(
+                    { it.taskId !in running }, { it.isTerminal }, { it.status == TaskStatus.Paused }, { -it.updatedAtMs },
+                ))
         }
-    val needsBackgroundOptIn =
-        remember(state) {
-            !state.settings.backgroundEnabled &&
-                state.tasks.values.any { !it.isTerminal && it.scope.allowBackground }
+    var page by remember { mutableStateOf<TaskPage?>(null) }
+    val scroll = rememberLazyListState()
+    fun back() {
+        if (page == null) onDismiss() else page = null
+    }
+    BackHandler { back() }
+    val selected = (page as? TaskPage.Detail)?.id
+    val current = selected?.let { id -> visibleTasks.firstOrNull { it.taskId == id } }
+    LaunchedEffect(selected, current == null) {
+        if (selected != null && current == null) page = null
+    }
+    val motion = if (LocalReduceMotion.current) 0 else 190
+    val heading = stringResource(R.string.assistant_tasks_title)
+    val settings = stringResource(R.string.assistant_tasks_settings_heading)
+    val backLabel = stringResource(R.string.device_control_back)
+    fun watch(id: String, screen: DeviceSessionUiState) {
+        val target = device.sessionsState.value.actionTarget(screen.sessionId)
+        if (target != null && target.taskId == id && id in coordinator.uiState.runningCalls()) {
+            device.openViewer(target.sessionId)
         }
-
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .heightIn(max = 500.dp),
-        shape = SheetCardShape,
-        color = scheme.surfaceContainerHigh,
-        tonalElevation = 4.dp,
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    text = stringResource(R.string.assistant_tasks_title),
-                    style = TextStyle(color = scheme.onSurface, fontSize = 16.sp, fontWeight = FontWeight.SemiBold),
-                )
-                val closeCd = stringResource(R.string.assistant_tasks_close_cd)
-                Box(
-                    modifier =
-                        Modifier
-                            .semantics { contentDescription = closeCd }
-                            .clip(CircleShape)
-                            .background(scheme.surfaceContainerHighest)
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    BasicText(
-                        text = stringResource(R.string.assistant_tasks_action_cancel),
-                        style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = needsBackgroundOptIn,
-                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 460f), expandFrom = Alignment.Top) + fadeIn(tween(150)),
-                exit = shrinkVertically(spring(dampingRatio = 0.90f, stiffness = 500f), shrinkTowards = Alignment.Top) + fadeOut(tween(110)),
-            ) {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(SheetInnerShape)
-                            .background(scheme.primaryContainer)
-                            .clickable(onClick = onEnableBackgroundAndCheck)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        BasicText(
-                            text = stringResource(R.string.assistant_tasks_enable_bg_cta),
-                            style = TextStyle(color = scheme.onPrimaryContainer, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                        )
-                        BasicText(
-                            text = stringResource(R.string.assistant_tasks_background_hint),
-                            style = TextStyle(color = scheme.onPrimaryContainer, fontSize = 11.sp),
-                        )
+    }
+    AnimatedContent(
+        targetState = page,
+        modifier = modifier.fillMaxSize().semantics { paneTitle = heading },
+        transitionSpec = {
+            val direction = if (targetState == null) -1 else 1
+            (fadeIn(tween(motion)) + slideInHorizontally(tween(motion)) { direction * it / 10 }) togetherWith
+                (fadeOut(tween(motion / 2)) + slideOutHorizontally(tween(motion)) { -direction * it / 10 })
+        },
+        label = "taskPage",
+    ) { target ->
+        Column(Modifier.fillMaxSize()) {
+            when (target) {
+                null -> {
+                    DeckDetailBar(heading, stringResource(R.string.assistant_tasks_close_cd), onDismiss) {
+                        IconButton(
+                            onClick = { page = TaskPage.Settings },
+                            modifier = Modifier.size(48.dp).semantics { contentDescription = settings },
+                        ) {
+                            DetailGlyph(DetailMark.Settings, scheme.onSurface, Modifier.size(20.dp))
+                        }
                     }
-                }
-            }
-
-            if (!linuxAvailable) {
-                BasicText(
-                    text = stringResource(R.string.assistant_tasks_linux_unavailable),
-                    style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = noticeRes != null,
-                enter = expandVertically(spring(dampingRatio = 0.88f, stiffness = 480f), expandFrom = Alignment.Top) + fadeIn(tween(140)),
-                exit = shrinkVertically(spring(dampingRatio = 0.90f, stiffness = 500f), shrinkTowards = Alignment.Top) + fadeOut(tween(100)),
-            ) {
-                noticeRes?.let { resId ->
-                    BasicText(
-                        text = stringResource(resId),
-                        style = TextStyle(color = scheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = openedResultText != null,
-                enter = expandVertically(spring(dampingRatio = 0.86f, stiffness = 460f), expandFrom = Alignment.Top) + fadeIn(tween(150)),
-                exit = shrinkVertically(spring(dampingRatio = 0.90f, stiffness = 500f), shrinkTowards = Alignment.Top) + fadeOut(tween(110)),
-            ) {
-                openedResultText?.let { (title, text) ->
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(SheetInnerShape)
-                                .background(scheme.surfaceContainer)
-                                .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        BasicText(
-                            text = title,
-                            style = TextStyle(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-                        )
-                        BasicText(
-                            text = text,
-                            style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 12.sp),
-                        )
-                    }
-                }
-            }
-
-            if (visibleTasks.isEmpty()) {
-                BasicText(
-                    text = stringResource(R.string.assistant_tasks_empty),
-                    style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 13.sp),
-                )
-            } else {
-                for (task in visibleTasks) {
-                    key(task.taskId) {
-                        TaskItemCard(
-                        task = task,
-                        linuxAvailable = linuxAvailable,
-                        onAccept = { coordinator.acceptCandidate(task.taskId, allowWebResearch = true, allowBackground = true) },
-                        onOpenResult = {
-                            when (val outcome = coordinator.handleCardAction(TaskCardAction.OpenResult(task.taskId, task.revision))) {
-                                is CardActionOutcome.ResultOpened -> {
-                                    noticeRes = null
-                                    val body =
-                                        if (outcome.artifactTexts.isNotEmpty()) {
-                                            outcome.artifactTexts.entries.joinToString("\n\n") { (path, content) -> "$path\n$content" }
-                                        } else {
-                                            outcome.task.result?.summary.orEmpty()
+                    if (visibleTasks.isEmpty()) {
+                        Box(Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+                            BasicText(stringResource(R.string.assistant_tasks_empty), style = TaskCaption)
+                        }
+                    } else {
+                        LazyColumn(
+                            state = scroll, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 10.dp),
+                        ) {
+                            itemsIndexed(visibleTasks, key = { _, task -> task.taskId }) { index, task ->
+                                val id = task.taskId
+                                val active = id in running
+                                val screen = if (active) sessions.virtualSessions.firstOrNull { it.taskId == id } else null
+                                val working = active && !isQueued(id) && task.status != TaskStatus.NeedsInput
+                                TaskRow(
+                                    task, working, if (working) callActivity(id) else 0, screen,
+                                    onOpen = {
+                                        val latest = coordinator.uiState
+                                        latest.tasks[id]?.let { selectedTask ->
+                                            val result = selectedTask.result
+                                            val seen = latest.presentations[id]
+                                            if (result != null && result.artifacts.isEmpty() &&
+                                                (seen == null || !seen.seen || seen.resultRevision < result.resultRevision)
+                                            ) {
+                                                coordinator.markSeen(id, result.resultRevision)
+                                            }
+                                            page = TaskPage.Detail(id)
                                         }
-                                    openedResultText = outcome.task.title to body
+                                    },
+                                    onWatch = { if (screen != null) watch(id, screen) },
+                                )
+                                if (index < visibleTasks.lastIndex) {
+                                    HorizontalDivider(
+                                        Modifier.padding(start = 58.dp, end = 16.dp), thickness = 0.5.dp,
+                                        color = LocalNothingSurfaceColors.current.border,
+                                    )
                                 }
-                                is CardActionOutcome.ArtifactMissing -> {
-                                    openedResultText = null
-                                    noticeRes = R.string.assistant_tasks_result_missing
-                                }
-                                else -> Unit
                             }
-                        },
-                        onCheckNow = {
-                            when (coordinator.handleCardAction(TaskCardAction.ContinueTask(task.taskId, task.revision))) {
-                                is CardActionOutcome.ReadyToContinue -> {
-                                    noticeRes = null
-                                    if (linuxAvailable) onContinueTask(task.taskId)
-                                }
-                                is CardActionOutcome.StaleTask -> {
-                                    noticeRes = R.string.assistant_tasks_stale_notice
-                                }
-                                else -> Unit
-                            }
-                        },
-                        onPause = { coordinator.pauseTask(task.taskId) },
-                        onResume = { coordinator.resumeTask(task.taskId) },
-                        onDone = { coordinator.markAlreadyDone(task.taskId) },
-                        onCancel = { coordinator.cancelTask(task.taskId) },
-                        onDelete = { coordinator.deleteTask(task.taskId) },
-                        onLater = { coordinator.snoozeCard(task.taskId) },
-                        onHideCard = { coordinator.hideCard(task.taskId) },
-                        )
+                        }
                     }
                 }
+                TaskPage.Settings -> {
+                    DeckDetailBar(settings, backLabel, ::back)
+                    Column(
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        SettingToggleRow(
+                            title = stringResource(R.string.assistant_tasks_background_toggle),
+                            hint = stringResource(R.string.assistant_tasks_background_hint),
+                            checked = state.settings.backgroundEnabled,
+                            onCheckedChange = { enabled ->
+                                if (enabled) onEnableBackgroundAndCheck() else coordinator.setBackgroundEnabled(false, linuxAvailable)
+                            },
+                        )
+                        SettingToggleRow(
+                            title = stringResource(R.string.assistant_tasks_notifications_toggle),
+                            hint = stringResource(R.string.assistant_tasks_notifications_hint),
+                            checked = state.settings.notificationsEnabled,
+                            onCheckedChange = { coordinator.setNotificationsEnabled(it) },
+                        )
+                        if (!linuxAvailable) {
+                            BasicText(stringResource(R.string.assistant_tasks_linux_unavailable), style = TaskCaption)
+                        }
+                    }
+                }
+                is TaskPage.Detail -> {
+                    val id = target.id
+                    val task = visibleTasks.firstOrNull { it.taskId == id } ?: return@Column
+                    val active = id in running
+                    val screen = if (active) sessions.virtualSessions.firstOrNull { it.taskId == id } else null
+                    val working = active && !isQueued(id) && task.status != TaskStatus.NeedsInput
+                    DeckDetailBar(heading, backLabel, ::back)
+                    TaskDetails(
+                        task, coordinator, active, working, id in calls, if (working) callActivity(id) else 0,
+                        screen, linuxAvailable, onContinueTask, onWatch = { if (screen != null) watch(id, screen) },
+                        onReturn = { page = null },
+                    )
+                }
             }
-
-            BasicText(
-                text = stringResource(R.string.assistant_tasks_settings_heading),
-                style = TextStyle(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
-            )
-            SettingToggleRow(
-                title = stringResource(R.string.assistant_tasks_background_toggle),
-                hint = stringResource(R.string.assistant_tasks_background_hint),
-                checked = state.settings.backgroundEnabled,
-                onCheckedChange = { enabled ->
-                    if (enabled) onEnableBackgroundAndCheck() else coordinator.setBackgroundEnabled(false, linuxAvailable)
-                },
-            )
-            SettingToggleRow(
-                title = stringResource(R.string.assistant_tasks_notifications_toggle),
-                hint = stringResource(R.string.assistant_tasks_notifications_hint),
-                checked = state.settings.notificationsEnabled,
-                onCheckedChange = { enabled -> coordinator.setNotificationsEnabled(enabled) },
-            )
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+private sealed interface TaskPage {
+    data object Settings : TaskPage
+    data class Detail(val id: String) : TaskPage
+}
+
+private val TaskCaption: TextStyle
+    @Composable get() = TextStyle(color = deckDetailSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+
+internal val AssistantTask.deckTitle: String
+    get() = if (title.isBlank() || goal.startsWith(title)) goal.ifBlank { title } else title
+
+internal fun AssistantTask.deckPreview(statusText: String, activity: String?, schedule: String?): String =
+    when (status) {
+        TaskStatus.NeedsInput -> questionForUser
+        TaskStatus.Blocked -> blockDetail ?: result?.summary
+        TaskStatus.Completed -> result?.summary
+        TaskStatus.Paused, TaskStatus.Cancelled -> null
+        else -> activity ?: schedule
+    }?.takeIf { it.isNotBlank() && it != deckTitle } ?: statusText
+
 @Composable
-private fun TaskItemCard(
+private fun TaskBadge(task: AssistantTask, working: Boolean) {
+    val light = LocalNothingSurfaceColors.current.isLight
+    val scheme = MaterialTheme.colorScheme
+    val (mark, tint) = when (if (working) TaskStatus.Waiting else task.status) {
+        TaskStatus.NeedsInput, TaskStatus.Blocked ->
+            DetailMark.Attention to if (light) Color(0xFF875100) else Color(0xFFFFC078)
+        TaskStatus.Completed -> if (task.result?.partial == true) {
+            DetailMark.Attention to scheme.primary
+        } else {
+            DetailMark.Done to if (light) Color(0xFF0F674F) else Color(0xFF8CDBBB)
+        }
+        TaskStatus.Paused -> DetailMark.Paused to scheme.onSurfaceVariant
+        TaskStatus.Cancelled -> DetailMark.Cancelled to scheme.onSurfaceVariant
+        else -> (if (working) DetailMark.Working else DetailMark.Waiting) to scheme.primary
+    }
+    Box(Modifier.size(32.dp).background(tint.copy(alpha = 0.11f), CircleShape), contentAlignment = Alignment.Center) {
+        DetailGlyph(mark, tint, Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun TaskRow(
     task: AssistantTask,
-    linuxAvailable: Boolean,
-    onAccept: () -> Unit,
-    onOpenResult: () -> Unit,
-    onCheckNow: () -> Unit,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onDone: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-    onLater: () -> Unit,
-    onHideCard: () -> Unit,
+    working: Boolean,
+    step: Int,
+    screen: DeviceSessionUiState?,
+    onOpen: () -> Unit,
+    onWatch: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(TaskCardShape)
-                .background(scheme.surfaceContainer)
-                .border(1.dp, scheme.outlineVariant, TaskCardShape)
-                .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f))
-                .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val label = stringResource(task.statusLabel(working))
+    val activity = if (step != 0 && step != R.string.petr_status_progress) stringResource(step) else null
+    val preview = if (working) activity ?: label else task.deckPreview(label, activity, scheduleLabel(task))
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).heightIn(min = 73.dp)
+            .padding(start = 15.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        TaskBadge(task, working)
+        Column(
+            Modifier.weight(1f).padding(start = 11.dp, end = 5.dp, top = 12.dp, bottom = 12.dp).semantics {
+                if (preview != label) stateDescription = label
+            },
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             BasicText(
-                text = task.title,
-                modifier = Modifier.weight(1f),
-                style = TextStyle(color = scheme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                task.deckTitle, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = TextStyle(color = scheme.onSurface, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
             )
-            BasicText(
-                text = stringResource(statusLabelRes(task.status)),
-                style = TextStyle(color = scheme.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-            )
+            BasicText(preview, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TaskCaption)
         }
-        task.scheduledAtMs?.let { triggerMs ->
-            val nowMs = remember(triggerMs) { System.currentTimeMillis() }
-            val formatted = remember(triggerMs, nowMs) { ScheduledTimeParser.formatLocalTime(triggerMs, nowMs) }
-            BasicText(
-                text =
-                    if (task.waitingForUnlock) {
-                        stringResource(R.string.device_control_sched_waiting_unlock)
-                    } else {
-                        stringResource(R.string.device_control_sched_badge, formatted)
-                    },
-                style = TextStyle(color = scheme.tertiary, fontSize = 11.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        task.result?.summary?.takeIf { it.isNotBlank() }?.let { summary ->
-            BasicText(
-                text = summary,
-                style = TextStyle(color = scheme.onSurface, fontSize = 12.sp),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (task.status == TaskStatus.Blocked && task.blockReason != TaskBlockReason.NONE) {
-            val detail = task.blockDetail?.takeIf { it.isNotBlank() } ?: task.blockReason.name
-            BasicText(
-                text = stringResource(R.string.assistant_tasks_blocked_reason, detail),
-                style = TextStyle(color = scheme.error, fontSize = 11.sp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (task.status == TaskStatus.Candidate) {
-                ActionPill(stringResource(R.string.assistant_tasks_action_accept), onAccept)
+        if (screen == null) {
+            DetailGlyph(DetailMark.Next, deckDetailSecondary.copy(alpha = .8f), Modifier.padding(horizontal = 10.dp).size(16.dp))
+        } else {
+            val labelWatch = watchLabel(screen)
+            IconButton(onWatch, Modifier.size(48.dp).semantics { contentDescription = labelWatch }) {
+                Box(Modifier.size(34.dp).background(scheme.primary.copy(alpha = .09f), CircleShape), contentAlignment = Alignment.Center) {
+                    DetailGlyph(DetailMark.Screen, scheme.primary, Modifier.size(18.dp))
+                }
             }
-            if (task.result != null) {
-                ActionPill(stringResource(R.string.assistant_tasks_action_open_result), onOpenResult)
-            }
-            if (task.isAccepted && task.status != TaskStatus.Paused && linuxAvailable) {
-                val runLabel =
-                    if (task.isScheduledDispatch) {
-                        stringResource(R.string.device_control_sched_run_now)
-                    } else {
-                        stringResource(R.string.assistant_tasks_action_check_now)
-                    }
-                ActionPill(runLabel, onCheckNow)
-            }
-            if (task.status == TaskStatus.Paused) {
-                ActionPill(stringResource(R.string.assistant_tasks_action_resume), onResume)
-            } else if (!task.isTerminal) {
-                ActionPill(stringResource(R.string.assistant_tasks_action_pause), onPause)
-            }
-            if (!task.isTerminal) {
-                ActionPill(stringResource(R.string.assistant_tasks_action_done), onDone)
-                ActionPill(stringResource(R.string.assistant_tasks_action_later), onLater)
-                ActionPill(stringResource(R.string.assistant_tasks_action_hide_card), onHideCard)
-                ActionPill(stringResource(R.string.assistant_tasks_action_cancel), onCancel)
-            }
-            ActionPill(stringResource(R.string.assistant_tasks_action_delete), onDelete)
         }
     }
 }
 
 @Composable
-private fun ActionPill(
-    label: String,
-    onClick: () -> Unit,
+private fun watchLabel(screen: DeviceSessionUiState): String {
+    val label = stringResource(R.string.device_control_notif_watch)
+    val app = screen.currentAppLabel.trim()
+    return if (app.isEmpty()) label else "$label · $app"
+}
+
+@Composable
+private fun scheduleLabel(task: AssistantTask): String? {
+    val trigger = task.scheduledAtMs ?: return null
+    if (task.waitingForUnlock) return stringResource(R.string.device_control_sched_waiting_unlock)
+    val formatted = remember(trigger) { ScheduledTimeParser.formatLocalTime(trigger, System.currentTimeMillis()) }
+    return stringResource(R.string.device_control_sched_badge, formatted)
+}
+
+@Composable
+private fun TaskDetails(
+    task: AssistantTask,
+    coordinator: TaskCoordinator,
+    active: Boolean,
+    working: Boolean,
+    fromCall: Boolean,
+    step: Int,
+    screen: DeviceSessionUiState?,
+    linuxAvailable: Boolean,
+    onContinueTask: (String) -> Boolean,
+    onWatch: () -> Unit,
+    onReturn: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+    val id = task.taskId
+    var notice by remember(id, task.revision) { mutableStateOf<Int?>(null) }
+    var opened by remember(id, task.result) { mutableStateOf<String?>(null) }
+    var delete by remember(id, task.revision) { mutableStateOf(false) }
+    var more by remember(id, task.status) { mutableStateOf(false) }
+    fun guarded(action: () -> Any?) {
+        if (coordinator.uiState.tasks[id]?.revision != task.revision) {
+            notice = R.string.assistant_tasks_stale_notice
+            return
+        }
+        val result = action()
+        if (result == null || result == false) notice = R.string.petr_call_failed
+    }
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TaskBadge(task, working)
+            val state = stringResource(task.statusLabel(working))
+            BasicText(
+                if (fromCall) state + " · " + stringResource(R.string.petr_call_mode) else state,
+                style = TaskCaption,
+            )
+        }
+        BasicText(task.deckTitle, style = TextStyle(
+            color = scheme.onSurface, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+        ))
+        if (task.goal.isNotBlank() && task.goal != task.deckTitle) BasicText(task.goal, style = TaskCaption)
+        if (step != 0 && step != R.string.petr_status_progress) BasicText(stringResource(step), style = TaskCaption)
+        scheduleLabel(task)?.let { BasicText(it, style = TaskCaption) }
+        if (task.status == TaskStatus.NeedsInput) task.questionForUser?.let { BasicText(it, style = ChatStyle.body) }
+        if (task.status == TaskStatus.Blocked) {
+            task.blockDetail?.takeIf { it.isNotBlank() }?.let { BasicText(it, style = TaskCaption) }
+        }
+        notice?.let { BasicText(stringResource(it), style = TaskCaption.copy(color = scheme.error)) }
+        if (active) {
+            if (screen != null) TaskButton(watchLabel(screen), onClick = onWatch)
+            TaskButton(stringResource(R.string.device_control_stop), stop = true) {
+                val current = coordinator.uiState
+                if (id in current.runningCalls()) coordinator.stopCallTask(id)
+                else if (current.tasks[id]?.revision == task.revision && !task.isTerminal) coordinator.cancelTask(id)
+                if (coordinator.uiState.tasks[id]?.status == TaskStatus.Cancelled) onReturn()
+                else notice = R.string.assistant_tasks_stale_notice
+            }
+        } else {
+            val result = task.result
+            if (result != null) {
+                BasicText(opened ?: result.summary, style = ChatStyle.body)
+                if (opened == null && result.artifacts.isNotEmpty()) {
+                    TaskButton(stringResource(R.string.assistant_tasks_action_open_result)) {
+                        when (val outcome = coordinator.handleCardAction(TaskCardAction.OpenResult(id, task.revision))) {
+                            is CardActionOutcome.ResultOpened -> {
+                                notice = null
+                                opened = outcome.artifactTexts.entries.joinToString("\n\n") { (path, content) -> "$path\n$content" }
+                                    .ifBlank { outcome.task.result?.summary.orEmpty() }
+                            }
+                            is CardActionOutcome.ArtifactMissing -> notice = R.string.assistant_tasks_result_missing
+                            else -> notice = R.string.assistant_tasks_stale_notice
+                        }
+                    }
+                }
+            }
+            if (task.status == TaskStatus.Candidate) {
+                TaskButton(stringResource(R.string.assistant_tasks_action_accept)) {
+                    guarded { coordinator.acceptCandidate(id, allowWebResearch = true, allowBackground = true) }
+                }
+            } else if (task.status == TaskStatus.Paused) {
+                TaskButton(stringResource(R.string.assistant_tasks_action_resume)) { guarded { coordinator.resumeTask(id) } }
+            } else if (task.isAccepted && linuxAvailable) {
+                val label = if (task.isScheduledDispatch) R.string.device_control_sched_run_now else R.string.assistant_tasks_action_check_now
+                TaskButton(stringResource(label)) {
+                    when (coordinator.handleCardAction(TaskCardAction.ContinueTask(id, task.revision))) {
+                        is CardActionOutcome.ReadyToContinue -> {
+                            if (onContinueTask(id)) onReturn() else notice = R.string.petr_call_failed
+                        }
+                        else -> notice = R.string.assistant_tasks_stale_notice
+                    }
+                }
+            } else if (task.isAccepted) {
+                BasicText(stringResource(R.string.assistant_tasks_linux_unavailable), style = TaskCaption)
+            }
+            if (task.isTerminal) {
+                TaskOption(R.string.assistant_tasks_action_delete, DetailMark.Trash, destructive = true) { delete = true }
+            } else {
+                if (task.status != TaskStatus.Paused) {
+                    TaskOption(R.string.assistant_tasks_action_pause, DetailMark.Paused) { guarded { coordinator.pauseTask(id) } }
+                }
+                TaskOption(R.string.assistant_tasks_action_done, DetailMark.Done) { guarded { coordinator.markAlreadyDone(id) } }
+                Box {
+                    TaskOption(R.string.files_more, DetailMark.Next) { more = true }
+                    DeckActionMenu(more, { more = false }) {
+                        DeckMenuRow(stringResource(R.string.assistant_tasks_action_later), DetailMark.Waiting) {
+                            more = false
+                            guarded { coordinator.snoozeCard(id) }
+                        }
+                        DeckMenuRow(stringResource(R.string.assistant_tasks_action_hide_card), DetailMark.Hide) {
+                            more = false
+                            guarded { coordinator.hideCard(id) }
+                        }
+                        DeckMenuDivider()
+                        DeckMenuRow(stringResource(R.string.assistant_tasks_action_cancel), DetailMark.Cancelled) {
+                            more = false
+                            guarded { coordinator.cancelTask(id) }
+                        }
+                        DeckMenuRow(stringResource(R.string.assistant_tasks_action_delete), DetailMark.Trash, warn = true) {
+                            more = false
+                            delete = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (delete && !active) {
+        AlertDialog(
+            onDismissRequest = { delete = false },
+            title = { Text(task.deckTitle, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+            text = { Text(stringResource(R.string.files_delete_message)) },
+            confirmButton = {
+                TextButton(onClick = { guarded { coordinator.deleteTask(id) } }) {
+                    Text(stringResource(R.string.assistant_tasks_action_delete), color = scheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { delete = false }) { Text(stringResource(R.string.files_cancel)) } },
+        )
+    }
+}
+
+@Composable
+private fun TaskButton(label: String, stop: Boolean = false, onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        modifier =
-            Modifier
-                .clip(CircleShape)
-                .background(scheme.surfaceContainerHighest)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 9.dp, vertical = 4.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (stop) scheme.errorContainer else scheme.primaryContainer)
+            .clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         BasicText(
-            text = label,
-            style = TextStyle(color = scheme.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium),
+            label,
+            style = TextStyle(
+                color = if (stop) scheme.onErrorContainer else scheme.onPrimaryContainer,
+                fontSize = 15.sp, fontWeight = FontWeight.Medium,
+            ),
         )
+    }
+}
+
+@Composable
+private fun TaskOption(label: Int, mark: DetailMark, destructive: Boolean = false, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val ink = if (destructive) scheme.error else scheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+            .background(ink.copy(alpha = .065f)).clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 50.dp).padding(horizontal = 15.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        DetailGlyph(mark, if (destructive) ink else deckDetailSecondary, Modifier.size(18.dp))
+        BasicText(stringResource(label), Modifier.weight(1f), style = TextStyle(color = ink, fontSize = 15.sp))
     }
 }
 
@@ -476,32 +575,35 @@ private fun SettingToggleRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp))
+            .background(scheme.onSurface.copy(alpha = .055f))
+            .toggleable(checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BasicText(
                 text = title,
-                style = TextStyle(color = scheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                style = TextStyle(color = scheme.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Medium),
             )
             BasicText(
                 text = hint,
-                style = TextStyle(color = scheme.onSurfaceVariant, fontSize = 11.sp),
+                style = TextStyle(color = deckDetailSecondary, fontSize = 13.sp, lineHeight = 18.sp),
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
-private fun statusLabelRes(status: TaskStatus): Int =
-    when (status) {
+internal fun AssistantTask.statusLabel(working: Boolean): Int =
+    if (working) R.string.deck_tool_running else when (status) {
         TaskStatus.Candidate -> R.string.assistant_tasks_status_candidate
         TaskStatus.Ready -> R.string.assistant_tasks_status_ready
         TaskStatus.Waiting -> R.string.assistant_tasks_status_waiting
         TaskStatus.NeedsInput -> R.string.assistant_tasks_status_needs_input
         TaskStatus.Blocked -> R.string.assistant_tasks_status_blocked
         TaskStatus.Paused -> R.string.assistant_tasks_status_paused
-        TaskStatus.Completed -> R.string.assistant_tasks_status_completed
+        TaskStatus.Completed -> if (result?.partial == true) R.string.petr_call_partial else R.string.assistant_tasks_status_completed
         TaskStatus.Cancelled -> R.string.assistant_tasks_status_cancelled
     }

@@ -1,5 +1,7 @@
 package dev.omalauncher.voice
 
+import dev.omalauncher.voice.live.persisted
+import dev.omalauncher.voice.live.readEntry
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
@@ -59,6 +61,7 @@ class VoiceSession(
         val who: String,
         val text: String,
         val model: String? = null,
+        val call: dev.omalauncher.voice.live.CallStamp? = null,
     )
 
     data class Approval(
@@ -1359,10 +1362,10 @@ class VoiceSession(
     private fun writeLines(
         file: File,
         lines: List<Entry>,
-    ) = writeFile(file, JSONArray(lines.takeLast(200).map { json("who" to it.who, "text" to it.text) }).toString())
+    ) = writeFile(file, JSONArray(lines.takeLast(200).map { it.persisted() }).toString())
 
     private fun readLines(file: File) =
-        runCatching { JSONArray(file.readText()).objects().map { Entry(it.optString("who"), it.optString("text")) } }.getOrNull().orEmpty()
+        runCatching { JSONArray(file.readText()).objects().map(::readEntry) }.getOrNull().orEmpty()
 
     companion object {
         private const val TAG = "voice"

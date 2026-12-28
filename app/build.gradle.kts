@@ -17,6 +17,7 @@ val prootNdk = rootProject.file("scripts/fetch-proot.sh").readLines().first { it
 
 val sherpaAar = file("libs/sherpa-onnx.aar")
 val localEdge = providers.gradleProperty("localEdge").orNull == "true"
+val petrDeckOptIn = providers.gradleProperty("petrDeckOptIn").orNull == "true"
 val edgeDir = file("libs/edge")
 val editorLibrary = edgeDir.resolve("native/arm64-v8a/liboma_editor.so")
 val localEditor = localEdge && editorLibrary.isFile
@@ -58,6 +59,7 @@ android {
 
     defaultConfig {
         buildConfigField("boolean", "GIGA_EDITOR", localEditor.toString())
+        buildConfigField("boolean", "PETR_DECK_OPT_IN", petrDeckOptIn.toString())
         applicationId = "dev.omalauncher"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 29
@@ -250,6 +252,7 @@ dependencies {
     implementation(libs.ai.elements.ui)
     implementation(libs.commons.compress)
     implementation(libs.androidsvg)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation(libs.zxing.core)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.androidx.work.runtime.ktx)

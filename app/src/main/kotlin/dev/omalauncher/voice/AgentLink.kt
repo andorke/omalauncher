@@ -37,6 +37,7 @@ sealed interface LinkEvent {
 
     data class Text(
         val text: String,
+        val newItem: Boolean = false,
     ) : LinkEvent
 
     data object Thinking : LinkEvent
@@ -97,6 +98,7 @@ sealed interface LinkEvent {
 
     data class Failed(
         val message: String,
+        val timedOut: Boolean = false,
     ) : LinkEvent
 
     data class Telemetry(
@@ -172,6 +174,13 @@ abstract class AgentLink(
 
 const val DEFAULT_MASCOT_NAME = "Гусь Пётр"
 
+internal const val CALL_WORK_RULES =
+    "Учитывай ослышки голоса " +
+        "(«ома лаунчер»/«дома лаунчер» → `omalauncher`, «шизуку»/«звук» → `Shizuku`, названия агентов) — молча " +
+        "понимай смысл и действуй. При отказе не обходи его. Для многошаговых задач (от 3 шагов) веди встроенный план " +
+        "через инструмент шагов/плана (update_steps, TaskCreate/TaskUpdate, update_plan) и отмечай прогресс по мере выполнения. " +
+        "Приоритет инструментов: для почты, календаря, мессенджеров, заметок, контактов, уведомлений, SMS, звонков, файлов и любых сервисов сначала проверяй и используй доступные нативные MCP-серверы (включая почтовые, сторонние и встроенный omalauncher-phone) и прямые API/CLI (`omalauncher`); используй `device_control` (`android-operator`) только как fallback, когда нативного инструмента нет, он вернул ошибку или пользователь прямо попросил открыть приложение на экране."
+
 const val VOICE_PROMPT =
     "Тебя зовут Гусь Пётр. Отвечай живо, прямо, по делу и без слопа — на русском (если не перешли на другой). " +
         "Если спрашивают «кто ты» или как тебя зовут, просто коротко представься как Гусь Пётр — без анкеты и " +
@@ -179,11 +188,8 @@ const val VOICE_PROMPT =
         "или внутреннее устройство, если пользователь прямо об этом не спросил. На простой вопрос — 1–2 фразы; " +
         "если нужен разбор — сразу главный вывод и суть. Числа, единицы и названия пиши нормально (15.5 ГБ, 80%, " +
         "Pixel 10 Pro), не словами. Чат рендерит Markdown и картинки `![описание](URL или путь)` — используй по делу, " +
-        "без простыней и тяжёлых таблиц. Инструменты вызывай молча, без «сейчас проверю». Учитывай ослышки голоса " +
-        "(«ома лаунчер»/«дома лаунчер» → `omalauncher`, «шизуку»/«звук» → `Shizuku`, названия агентов) — молча " +
-        "понимай смысл и действуй. При отказе не обходи его. Для многошаговых задач (от 3 шагов) веди встроенный план " +
-        "через инструмент шагов/плана (update_steps, TaskCreate/TaskUpdate, update_plan) и отмечай прогресс по мере выполнения. " +
-        "Приоритет инструментов: для почты, календаря, мессенджеров, заметок, контактов, уведомлений, SMS, звонков, файлов и любых сервисов сначала проверяй и используй доступные нативные MCP-серверы (включая почтовые, сторонние и встроенный omalauncher-phone) и прямые API/CLI (`omalauncher`); используй `device_control` (`android-operator`) только как fallback, когда нативного инструмента нет, он вернул ошибку или пользователь прямо попросил открыть приложение на экране.\n\n" +
+        "без простыней и тяжёлых таблиц. Инструменты вызывай молча, без «сейчас проверю». " +
+        CALL_WORK_RULES + "\n\n" +
         dev.omalauncher.ui.home.openui.OPENUI_DECK_PROMPT
 
 fun composeVoicePrompt(
@@ -728,6 +734,7 @@ class AcpLink(
     private val voicePrompt: String = VOICE_PROMPT,
     private val deviceControl: Boolean = false,
     private val phoneMcp: Boolean = true,
+    private val fastCall: Boolean = false,
 ) : RpcLink(write, jsonrpc = true) {
     private var session: String? = null
     private var loading = false
@@ -799,9 +806,43 @@ class AcpLink(
             session = id
             captureEffortConfig(result)
             applyPendingEffort()
-            val telemetry = acpSessionTelemetry(result)?.let(::listOf).orEmpty()
-            listOf(LinkEvent.Session(id)) + becomeReady() + telemetry
+            val info = acpSessionTelemetry(result)
+            if (fastCall) {
+                val menu = info?.modelMenu
+                val preferred = listOf("gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon")
+                val option = preferred.firstNotNullOfOrNull { name ->
+                    menu?.options?.firstOrNull { it.id == "$name-high" }
+                        ?: menu?.options?.firstOrNull { it.id == name }
+                }
+                if (menu != null && option != null && menu.current != option.id) {
+                    setCallOption(menu.configId, option.id) { updated ->
+                        if (updated != null) prepareCallEffort(updated) else becomeReady() + listOfNotNull(info)
+                    }
+                    return@call listOf(LinkEvent.Session(id))
+                }
+                return@call listOf(LinkEvent.Session(id)) + prepareCallEffort(result)
+            }
+            listOf(LinkEvent.Session(id)) + becomeReady() + listOfNotNull(info)
         }
+    }
+
+    private fun setCallOption(id: String, value: String, next: (JSONObject?) -> List<LinkEvent>) {
+        val params = json("sessionId" to session, "configId" to id, "value" to value)
+        call("session/set_config_option", params, REQUEST_TIMEOUT_MS) { response, _ -> next(response) }
+    }
+
+    private fun prepareCallEffort(config: JSONObject?): List<LinkEvent> {
+        val option = config?.optJSONArray("configOptions")?.objects()?.firstOrNull {
+            it.optString("id") in setOf("thought_level", "effort", "reasoning_effort") && it.optString("type") == "select"
+        }
+        if (option != null && option.optString("currentValue") != "high" &&
+            option.optJSONArray("options")?.objects()?.any { it.optString("value") == "high" } == true) {
+            setCallOption(option.getString("id"), "high") { response ->
+                becomeReady() + listOfNotNull(acpSessionTelemetry(response ?: config))
+            }
+            return emptyList()
+        }
+        return becomeReady() + listOfNotNull(acpSessionTelemetry(config))
     }
 
     private fun loaded(
@@ -906,7 +947,9 @@ class AcpLink(
         primed = true
         promptUpdated = false
         call("session/prompt", json("sessionId" to session, "prompt" to JSONArray().put(json("type" to "text", "text" to said)))) { result, error ->
-            finished(LinkEvent.Done(error = error?.let(::reason), cancelled = result?.optString("stopReason") == "cancelled"))
+            val stop = result?.optString("stopReason")
+            val incomplete = fastCall && stop != "end_turn" && stop != "cancelled"
+            finished(LinkEvent.Done(error = error?.let(::reason) ?: if (incomplete) "incomplete" else null, cancelled = stop == "cancelled"))
         }
     }
 
@@ -940,8 +983,9 @@ class AcpLink(
         id: Any?,
         params: JSONObject,
     ): List<LinkEvent>? =
-        when (method) {
-            "session/update" -> if (loading) emptyList() else update(params.optJSONObject("update") ?: JSONObject())
+        if (fastCall && params.has("sessionId") && params.optString("sessionId") != session) null else when (method) {
+            "session/update" -> if (loading) emptyList()
+                else update(params.optJSONObject("update") ?: JSONObject())
             "session/request_permission" -> if (id == null) emptyList() else permission(id, params)
             "elicitation/create" -> if (id == null) emptyList() else question(id, params)
             // fs/… or terminal/…, which we said we don't offer; notifications (_x.ai/…) need nothing.
@@ -1052,12 +1096,24 @@ class AcpLink(
         asked[id] = rpcId to options
         val raw = call.optJSONObject("rawInput") ?: JSONObject()
         val callId = call.optString("toolCallId").takeIf { it.isNotEmpty() }
-        val key = if (call.optString("kind") == "execute" && raw.has("command")) Steps.commandKey(raw.optString("command")) else "acp:" + call.optString("kind")
+        val callServer = raw.firstString("ServerName", "serverName", "server", "mcpServer", "server_name")
+        val callTool = raw.firstString("ToolName", "toolName", "tool", "tool_name")
+        val key = when {
+            guarded && phoneMcp && call.optString("kind") in setOf("", "other", "read", "search") &&
+                !raw.has("command") && !raw.has("cmd") &&
+                (callServer == DeviceGuestAssets.PHONE_MCP_SERVER_NAME && callTool.startsWith("phone_") ||
+                    deviceControl && callServer == DeviceGuestAssets.MCP_SERVER_NAME && callTool in DEVICE_MCP_TOOL_NAMES) ->
+                "acp:tool:$callServer:$callTool"
+            call.optString("kind") == "execute" && raw.has("command") -> Steps.commandKey(raw.optString("command"))
+            else -> "acp:" + call.optString("kind")
+        }
         return listOf(
             LinkEvent.Ask(
                 id = id,
                 act = Steps.acpLabel(call),
-                detail = raw.firstString("command", "path", "file_path", "url").ifEmpty { Steps.acpPaths(call).firstOrNull().orEmpty() },
+                detail = raw.firstString("command", "path", "file_path", "url").ifEmpty {
+                    Steps.acpPaths(call).firstOrNull() ?: if (guarded && raw.length() > 0) raw.toString() else ""
+                },
                 key = key,
                 callId = callId,
             ),
@@ -1120,6 +1176,8 @@ class CodexLink(
     private val cwd: String = Proot.GUEST_HOME,
     private val voicePrompt: String = VOICE_PROMPT,
     private val deviceControl: Boolean = false,
+    private val ephemeral: Boolean = false,
+    private val fastCall: Boolean = false,
 ) : RpcLink(write, jsonrpc = false) {
     override val instructed = true
 
@@ -1128,6 +1186,30 @@ class CodexLink(
     private var preferredEffort: String? = null
     private val asked = HashMap<String, Any>()
     private val elicitationAsked = HashMap<String, Any>()
+    private val spokenInput = HashMap<String, Pair<Any, String>>()
+
+    private fun voiceInput(rpcId: Any, params: JSONObject): List<LinkEvent> {
+        val fields = params.optJSONArray("questions")
+        val field = fields?.optJSONObject(0)
+        val name = field?.optString("id").orEmpty()
+        if (fields?.length() != 1 || field == null || field.optBoolean("isSecret") || name.isBlank() ||
+            turn == null || params.optString("turnId") != turn || params.optString("threadId") != thread
+        ) {
+            reply(rpcId, json("answers" to JSONObject()))
+            return emptyList()
+        }
+        val id = "input$rpcId"
+        spokenInput[id] = rpcId to name
+        val choices = field.optJSONArray("options")?.objects()?.map { it.optString("label") }?.toList().orEmpty()
+        return listOf(LinkEvent.Question(id, field.optString("question"), choices))
+    }
+
+    override fun answerQuestion(id: String, answer: String?) {
+        val (rpcId, field) = spokenInput.remove(id) ?: return
+        val answers = JSONObject()
+        if (answer != null) answers.put(field, json("answers" to JSONArray().put(answer)))
+        reply(rpcId, json("answers" to answers))
+    }
 
     /** Codex's approval of a file change only names the item. */
     private val acts = HashMap<String, Act>()
@@ -1152,6 +1234,18 @@ class CodexLink(
                     }
                     listOf(LinkEvent.ResumeFailed).also { startThread() }
                 }
+            } else if (ephemeral && fastCall) {
+                call("model/list", json("limit" to 100), REQUEST_TIMEOUT_MS) { result, _ ->
+                    val models = result?.optJSONArray("data")?.objects().orEmpty().filterNot { it.optBoolean("hidden") }
+                    val choice = listOf("gpt-6.2-sol", "gpt-6-luna").firstNotNullOfOrNull { name ->
+                        models.firstOrNull { it.optString("model") == name }
+                    }
+                    if (choice?.optJSONArray("supportedReasoningEfforts")?.objects()?.any { it.optString("reasoningEffort") == "medium" } == true) {
+                        preferredEffort = "medium"
+                    }
+                    startThread(choice?.optString("model"))
+                    emptyList()
+                }
             } else {
                 startThread()
             }
@@ -1160,10 +1254,17 @@ class CodexLink(
         return emptyList()
     }
 
-    private fun threadParams() = json("cwd" to cwd, "approvalPolicy" to "untrusted", "developerInstructions" to voicePrompt)
+    private fun threadParams() = json("cwd" to cwd, "approvalPolicy" to "untrusted", "developerInstructions" to voicePrompt).apply {
+        if (ephemeral) {
+            put("ephemeral", true)
+            put("sandbox", "read-only")
+        }
+    }
 
-    private fun startThread() {
-        call("thread/start", threadParams(), REQUEST_TIMEOUT_MS) { result, error ->
+    private fun startThread(model: String? = null) {
+        val params = threadParams()
+        if (model != null) params.put("model", model)
+        call("thread/start", params, REQUEST_TIMEOUT_MS) { result, error ->
             val id = started(result) ?: return@call listOf(LinkEvent.Failed(error?.optString("message").orEmpty()))
             val telemetry = codexSessionTelemetry(result)?.let(::listOf).orEmpty()
             listOf(LinkEvent.Session(id)) + becomeReady() + telemetry
@@ -1184,6 +1285,12 @@ class CodexLink(
         planItemIds.clear()
         val params = json("threadId" to thread, "input" to JSONArray().put(json("type" to "text", "text" to text)))
         preferredEffort?.let { params.put("effort", it) }
+        if (ephemeral && fastCall) {
+            val status = json("type" to "string", "enum" to JSONArray(listOf("done", "submitted", "unconfirmed", "failed", "question")))
+            val summary = json("type" to "string", "description" to "One brief Russian sentence about the verified outcome or current stage, blocker or missing detail. No private identifiers. Up to 160 characters. Use digits for quantities and include units.")
+            params.put("outputSchema", json("type" to "object", "additionalProperties" to false,
+                "properties" to json("status" to status, "summary" to summary), "required" to JSONArray(listOf("status", "summary"))))
+        }
         call("turn/start", params, REQUEST_TIMEOUT_MS) { result, error ->
             if (error != null) return@call ended(LinkEvent.Done(error = error.optString("message")))
             turn = result?.optJSONObject("turn")?.optString("id")
@@ -1191,18 +1298,40 @@ class CodexLink(
         }
     }
 
+    private var steering = false
+    private var awaitingInput: String? = null
+    private var deferredEnd: LinkEvent.Done? = null
+
     private fun ended(done: LinkEvent.Done): List<LinkEvent> {
         turn = null
-        return finished(done)
+        if (steering) {
+            deferredEnd = done
+            return emptyList()
+        }
+        val missing = awaitingInput
+        awaitingInput = null
+        val correction = if (missing != null && !done.cancelled && done.error == null) listOf(LinkEvent.SteerFailed(missing)) else emptyList()
+        return correction + finished(done)
     }
 
     override fun steer(text: String): Boolean {
         val active = turn ?: return false
         val th = thread ?: return false
+        if (steering || awaitingInput != null) return false
+        steering = ephemeral
+        if (ephemeral) awaitingInput = text
         call(
             "turn/steer",
             json("threadId" to th, "input" to JSONArray().put(json("type" to "text", "text" to text)), "expectedTurnId" to active),
-        ) { _, error -> if (error != null) listOf(LinkEvent.SteerFailed(text)) else emptyList() }
+            if (ephemeral) REQUEST_TIMEOUT_MS else null,
+        ) { _, error ->
+            steering = false
+            val end = deferredEnd
+            deferredEnd = null
+            if (error != null) awaitingInput = null
+            val events = if (error != null) listOf(LinkEvent.SteerFailed(text)) else emptyList()
+            events + end?.let(::ended).orEmpty()
+        }
         return true
     }
 
@@ -1232,12 +1361,17 @@ class CodexLink(
         id: Any?,
         params: JSONObject,
     ): List<LinkEvent>? =
-        when (method) {
+        if (ephemeral && (id == null || fastCall) && (params.has("threadId") && params.optString("threadId") != thread ||
+                turn != null && params.has("turnId") && params.optString("turnId") != turn ||
+                turn != null && method == "turn/completed" && params.optJSONObject("turn")?.let { it.has("id") && it.optString("id") != turn } == true)
+        ) null else when (method) {
+            "item/tool/requestUserInput" -> if (ephemeral && fastCall && id != null) voiceInput(id, params) else null
             "item/agentMessage/delta" -> {
+                if (awaitingInput != null) return emptyList()
                 val item = params.optString("itemId")
                 val gap = if (message != null && message != item) "\n\n" else ""
                 message = item
-                listOf(LinkEvent.Text(gap + params.optString("delta")))
+                listOf(LinkEvent.Text(gap + params.optString("delta"), newItem = ephemeral && gap.isNotEmpty()))
             }
             "turn/plan/updated" ->
                 applyPlanExplanation(extractPlanStepsFromObject(params), params.optString("explanation"))
@@ -1291,6 +1425,14 @@ class CodexLink(
                 val item = params.optJSONObject("item") ?: return emptyList()
                 val itemId = item.optString("id").takeIf { it.isNotEmpty() }
                 val itemType = item.optString("type")
+                if (ephemeral && fastCall && itemType == "agentMessage" && awaitingInput == null) {
+                    val text = item.optString("text")
+                    return if (text.isBlank()) emptyList() else listOf(LinkEvent.Text(text, newItem = true))
+                }
+                if (itemType == "userMessage" && awaitingInput != null &&
+                    item.optJSONArray("content")?.objects()?.any { it.optString("text") == awaitingInput } == true) {
+                    awaitingInput = null
+                }
                 if (itemType in setOf("plan", "todo_list") || (itemId != null && itemId in planItemIds)) {
                     val parsed =
                         applyPlanExplanation(
@@ -1325,7 +1467,8 @@ class CodexLink(
                 val t = params.optJSONObject("turn") ?: JSONObject()
                 val status = t.optString("status")
                 val error = t.optJSONObject("error")?.optString("message")?.ifEmpty { null }
-                ended(LinkEvent.Done(error = if (status == "failed") error ?: "" else null, cancelled = status == "interrupted"))
+                val incomplete = ephemeral && fastCall && status !in setOf("completed", "interrupted")
+                ended(LinkEvent.Done(error = if (status == "failed" || incomplete) error ?: "" else null, cancelled = status == "interrupted"))
             }
             "error" ->
                 if (params.optBoolean("willRetry")) {
@@ -1352,7 +1495,22 @@ class CodexLink(
                     elicitationAsked[askId] = id
                     val server = params.optString("serverName").ifEmpty { "mcp" }
                     val msg = params.optString("message").ifEmpty { server }
-                    listOf(LinkEvent.Ask(askId, Act(Act.Verb.Tool, server.take(60)), msg, "codex:mcp:$server"))
+                    val meta = params.optJSONObject("_meta")
+                    val tool = meta?.optString("tool_name").orEmpty()
+                    val arguments = meta?.optJSONObject("tool_params")
+                    val actionOnly = params.optString("mode") == "form" && !params.has("url") &&
+                        params.optJSONObject("requestedSchema")?.optJSONObject("properties")?.length() == 0 &&
+                        meta?.optString("codex_approval_kind") == "mcp_tool_call" && arguments != null
+                    val owned = ephemeral && fastCall && actionOnly &&
+                        (server == DeviceGuestAssets.PHONE_MCP_SERVER_NAME && tool.startsWith("phone_") ||
+                            deviceControl && server == DeviceGuestAssets.MCP_SERVER_NAME && tool in DEVICE_MCP_TOOL_NAMES)
+                    val key = when {
+                        owned -> "codex:tool:$server:$tool"
+                        ephemeral && fastCall && !actionOnly -> "codex:input:$server"
+                        else -> "codex:mcp:$server"
+                    }
+                    val detail = if (ephemeral && arguments != null) "$msg\n$arguments" else msg
+                    listOf(LinkEvent.Ask(askId, Act(Act.Verb.Tool, server.take(60)), detail, key))
                 }
             "item/mcpToolCall/requestApproval", "item/dynamicToolCall/requestApproval", "item/toolCall/requestApproval" ->
                 if (id == null) {
@@ -1371,7 +1529,6 @@ class CodexLink(
                 }
             "thread/tokenUsage/updated" -> codexUsage(params)?.let { listOf(it) } ?: emptyList()
             "account/rateLimits/updated" -> codexRateLimits(params)?.let { listOf(it) } ?: emptyList()
-            // Its other questions (user input, MCP forms, more permissions): not something to answer by voice.
             else -> null
         }
 

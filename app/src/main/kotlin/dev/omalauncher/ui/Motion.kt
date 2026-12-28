@@ -41,7 +41,7 @@ object MotionSpecs {
     const val HomeReturnStartScale = 0.965f
     const val HomeReturnStartAlpha = 0.92f
 
-    val DeckSheetSpring: SpringSpec<Float> = spring(dampingRatio = 0.90f, stiffness = 460f)
+    val DeckSheetSpring: SpringSpec<Float> = spring(dampingRatio = 1f, stiffness = 380f)
     val TabPillSpring: SpringSpec<Float> = spring(dampingRatio = 0.72f, stiffness = 520f)
     val HomeReturnSpring: SpringSpec<Float> = spring(dampingRatio = 0.86f, stiffness = 420f, visibilityThreshold = 0.001f)
     val HeaderChipSpring: SpringSpec<Float> = spring(dampingRatio = 0.84f, stiffness = 520f)

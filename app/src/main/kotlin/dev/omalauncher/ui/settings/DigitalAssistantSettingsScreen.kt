@@ -50,6 +50,7 @@ fun DigitalAssistantSettingsScreen(
     val context = LocalContext.current
     val state by runtime.digitalAssistant.state.collectAsState()
     val prefs = state.prefs
+    val hasKey by runtime.liveStore.configured.collectAsState()
     var roleHeld by remember { mutableStateOf(AssistantRoleHelper.isDefaultAssistant(context)) }
 
     LifecycleResumeEffect(Unit) {
@@ -89,6 +90,17 @@ fun DigitalAssistantSettingsScreen(
 
             SectionLabel(stringResource(R.string.digital_assistant_behavior_section))
             AssistantToggleRow(
+                title = stringResource(R.string.petr_call_mode),
+                description = stringResource(R.string.petr_call_details),
+                enabled = prefs.usesVoiceCall(hasKey),
+                available = hasKey,
+                onToggle = {
+                    runtime.digitalAssistant.updatePrefs { it.copy(voiceCall = !it.voiceCall) }
+                    if (prefs.voiceCall) dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService.current()?.openLocalDeck()
+                },
+            )
+            PetrCallSettings(runtime, hasKey)
+            AssistantToggleRow(
                 title = stringResource(R.string.digital_assistant_always_on),
                 description = stringResource(R.string.digital_assistant_always_on_desc),
                 enabled = prefs.alwaysOn,
@@ -121,13 +133,14 @@ private fun AssistantToggleRow(
     title: String,
     description: String,
     enabled: Boolean,
+    available: Boolean = true,
     onToggle: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .card()
-            .clickable(onClick = onToggle)
+            .clickable(enabled = available, onClick = onToggle)
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -138,7 +151,7 @@ private fun AssistantToggleRow(
         ) {
             BasicText(
                 text = title,
-                style = Mono.copy(fontSize = TextSize.Body, color = Palette.foreground),
+                style = Mono.copy(fontSize = TextSize.Body, color = if (available) Palette.foreground else Palette.muted),
             )
             BasicText(
                 text = description,

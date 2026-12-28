@@ -45,7 +45,9 @@ internal class DeckLaunch {
 }
 
 internal class AssistantDeckActivity : ComponentActivity() {
-    private var owner: OmalauncherVoiceInteractionSession? = null
+    @get:androidx.annotation.VisibleForTesting
+    internal var owner: OmalauncherVoiceInteractionSession? = null
+        private set
     private var panelClosed = false
     internal var editorReady by mutableStateOf(false)
         private set
@@ -97,7 +99,7 @@ internal class AssistantDeckActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (!voiceUnlocked() || !hasOtherHome()) owner?.closeDeck(this)
+        if (!voiceUnlocked() || !hasOtherHome() && owner?.directDeck != true) owner?.closeDeck(this)
     }
 
     override fun onStop() {

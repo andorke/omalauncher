@@ -145,7 +145,10 @@ data class AssistantPrefs(
     val attachScreenContext: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val activationRipple: Boolean = true,
-)
+    val voiceCall: Boolean = true,
+) {
+    internal fun usesVoiceCall(hasKey: Boolean) = voiceCall && hasKey
+}
 
 enum class DeckStage { Compact, Opening, Full, Closing }
 

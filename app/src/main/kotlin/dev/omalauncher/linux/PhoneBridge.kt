@@ -139,7 +139,17 @@ class PhoneBridge(
         if (observer != null) return
         inbox.mkdirs()
         inbox.listFiles()?.forEach { it.delete() }
-        observer =
+        observer = observe(inbox, null)
+    }
+
+    internal fun callInbox(inbox: File, tools: () -> dev.omalauncher.voice.live.CallInbox): FileObserver {
+        check(inbox.mkdirs() || inbox.isDirectory)
+        return observe(inbox, tools)
+    }
+
+    internal suspend fun callPhone(args: List<String>) = handlePhoneMcp(phoneMcp, args)
+
+    private fun observe(inbox: File, tools: (() -> dev.omalauncher.voice.live.CallInbox)?): FileObserver =
             object : FileObserver(inbox, CLOSE_WRITE or MOVED_TO) {
                 override fun onEvent(
                     event: Int,
@@ -148,25 +158,28 @@ class PhoneBridge(
                     if (path == null || !path.endsWith(".req") || '/' in path) return
                     val id = path.removeSuffix(".req")
                     runCatching { File(inbox, "$id.ack").createNewFile() }
-                    scope.launch { receive(id) }
+                    if (tools != null && !id.matches(Regex("[a-zA-Z0-9._-]{1,120}"))) return
+                    val target = tools?.invoke()
+                    scope.launch { receive(id, inbox, target) }
                 }
             }.also { it.startWatching() }
-    }
 
-    private suspend fun receive(id: String) {
+    private suspend fun receive(id: String, inbox: File, tools: dev.omalauncher.voice.live.CallInbox?) {
         val request = File(inbox, "$id.req")
         val args = withContext(Dispatchers.IO) { runCatching { request.readText() }.getOrNull().also { request.delete() } }?.removeSuffix("\u0000")?.split('\u0000') ?: return
         val reply =
             try {
-                when (args[0]) {
+                if (tools != null) tools.handle(args) else when (args[0]) {
                     "phone-mcp" -> withContext(Dispatchers.IO) { handlePhoneMcp(phoneMcp, args.drop(1)) }
                     "device-mcp" -> withContext(Dispatchers.IO) { handleDeviceMcp(deviceControl, args.drop(1)) }
                     "device-mcp-close" -> withContext(Dispatchers.IO) { handleDeviceMcpClose(deviceControl, args.drop(1)) }
                     else -> executeCommand(args)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "phone ${args[0]} failed", e)
-                Answer.Error("${args[0]} failed: ${e.message}")
+                if (tools != null) Answer.Error("voice task failed") else {
+                    Log.w(TAG, "phone ${args[0]} failed", e)
+                    Answer.Error("${args[0]} failed: ${e.message}")
+                }
             }
         val text = reply.text
         withContext(Dispatchers.IO) {

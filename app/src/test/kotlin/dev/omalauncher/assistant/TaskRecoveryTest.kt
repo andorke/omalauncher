@@ -1,8 +1,12 @@
 package dev.omalauncher.assistant
 
+import dev.omalauncher.voice.AgentTab
+import dev.omalauncher.voice.VoiceSession
+import dev.omalauncher.voice.live.*
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -27,6 +31,7 @@ class TaskRecoveryTest {
     }
 
     private fun newCoordinator(
+        onCallStop: (String) -> Unit = {},
         onTransport: () -> Unit = {},
     ): TaskCoordinator {
         val store = AssistantTaskStore(tempDir)
@@ -52,7 +57,132 @@ class TaskRecoveryTest {
             runner = runner,
             sandboxBaseDir = tempDir,
             clock = { nowMs },
+            onCallStopped = onCallStop,
         )
+    }
+
+    @Test fun interruptedDecisionsAreNeverReplayedOrReportedAsVerified() {
+        val owner = newCoordinator()
+        val job = owner.beginCallTask("batch", "compare", "agy", RunBudget())!!
+        val list = listOf(DecisionStage.Verified, DecisionStage.Checking, DecisionStage.Queued).mapIndexed { i, stage ->
+            TaskDecision("r$i", "Option $i", "keep", stage)
+        }
+        val claim = owner.updateCallTask(job, "compare", TaskStatus.Waiting, 1, decisions = list)!!
+        assertNull(owner.updateCallTask(job, "compare", TaskStatus.Waiting, 2, decisions = emptyList()))
+        val saved = AssistantTaskStore(tempDir).load().runs.single()
+        assertEquals(claim, saved)
+        assertEquals(job.taskRevision, saved.taskRevision)
+        val restored = newCoordinator()
+        val interrupted = restored.recoverAfterCrash().single()
+        assertEquals(listOf(DecisionStage.Verified, DecisionStage.Unconfirmed, DecisionStage.Unconfirmed),
+            interrupted.decisions.map { it.stage })
+        assertNull(restored.updateCallTask(saved, "compare", TaskStatus.Completed, 1, "late"))
+        val next = restored.beginCallTask("another", "review", "codex", RunBudget())!!
+        restored.updateCallTask(next, "review", TaskStatus.Waiting, 0, decisions = list)
+        restored.stopCallTask(next.taskId)
+        val stopped = AssistantTaskStore(tempDir).load().runs.single { it.taskId == next.taskId }
+        assertEquals(listOf(DecisionStage.Verified, DecisionStage.Unconfirmed, DecisionStage.Cancelled),
+            stopped.decisions.map { it.stage })
+    }
+
+    @Test fun ownerCanReadLiveAndCompletedVoiceTasksAfterRestart() {
+        val coordinator = newCoordinator()
+        val run = coordinator.beginCallTask("check", "Статус заявки", "agy", RunBudget())!!
+        fun listed(state: AssistantState) = org.json.JSONObject(
+            AssistantTasksBridge({ state }).handle(listOf("list")).text.substringAfter('\n')
+        ).getJSONArray("tasks")
+        assertEquals(1, listed(coordinator.uiState).length())
+        val observation = "Заявка на согласовании у охраны."
+        val end = coordinator.updateCallTask(run, "Статус заявки", TaskStatus.Completed, 1, observation)!!
+        assertTrue(end.verificationPassed)
+        val restored = newCoordinator()
+        val state = restored.uiState
+        assertTrue(listed(state).getJSONObject(0).getBoolean("hasResult"))
+        val show = AssistantTasksBridge({ state }).handle(listOf("show", "check"))
+        val result = org.json.JSONObject(show.text.substringAfter('\n')).getJSONObject("result")
+        assertEquals(observation, result.getString("summary"))
+        assertTrue(result.getBoolean("verified"))
+        assertEquals(1, restored.readyHelpSummary().readyCount)
+        val changedOwner = state.copy(ownerGeneration = state.ownerGeneration + 1)
+        assertEquals(0, listed(changedOwner).length())
+        val hidden = AssistantTasksBridge({ changedOwner }).handle(listOf("show", "check"))
+        assertFalse(observation in hidden.text)
+        assertEquals(0, listed(state.copy(runs = emptyList())).length())
+    }
+
+    @Test fun voiceHistoryFollowsOnlyTheReceiptsInThisConversationAndDoesNotRerunChecks() {
+        val coordinator = newCoordinator(onTransport = { error("status must not dispatch") })
+        val tab = AgentTab("agy", "AGY", "acp", "/root")
+        val run = coordinator.beginCallTask("old", "Сверить заявку", "agy", RunBudget())!!
+        fun history() = CallHistory(coordinator.uiState, tab) { null }
+        assertNull(history().status("old"))
+        val mark = CallStamp("previous", false, "", listOf(CallTaskRef("old", "submitted")))
+        tab.transcript.add(VoiceSession.Entry("note", "summary", call = mark))
+        assertEquals("running", history().status("old")!!.getString("status"))
+        coordinator.updateCallTask(run, "Сверить заявку", TaskStatus.Completed, 1, "Жду подтверждения.", TaskRunStatus.PARTIAL)
+        val state = newCoordinator().uiState
+        val restored = CallHistory(state, tab) { null }
+        val record = restored.page("заяв").getJSONArray("tasks").getJSONObject(0)
+        assertEquals("submitted", record.getString("status"))
+        assertEquals("Жду подтверждения.", record.getString("finding"))
+        assertEquals("empty", restored.page("нет").getString("status"))
+        assertNull(CallHistory(state.copy(ownerGeneration = state.ownerGeneration + 1), tab) { null }.status("old"))
+        tab.transcript.clear()
+        assertNull(history().status("old"))
+    }
+
+    @Test fun finishedCallTaskDoesNotStayInTheOwnersQuestions() {
+        val coordinator = newCoordinator()
+        val run = coordinator.beginCallTask("c", "read", "agy", RunBudget())!!
+        val question = coordinator.updateCallTask(run, "read", TaskStatus.NeedsInput, 1)!!
+        assertTrue(question.isActive)
+        val done = coordinator.updateCallTask(question, "read", TaskStatus.Completed, 2, "Заряд 83%.")!!
+        assertEquals(TaskRunStatus.SUCCEEDED, done.status)
+        val task = coordinator.uiState.tasks.getValue("c")
+        assertEquals(TaskStatus.Completed, task.status)
+        assertEquals(false, task.result?.partial)
+        coordinator.stopCallTask("c")
+        assertEquals(TaskStatus.Completed, coordinator.uiState.tasks["c"]?.status)
+        assertNull(coordinator.updateCallTask(done, "read", TaskStatus.Completed, 2, "повтор"))
+    }
+
+    @Test fun uncertainCallDoesNotRecordRejectionOrReplayOnRestart() {
+        val coordinator = newCoordinator()
+        for (state in listOf(TaskRunStatus.PARTIAL, TaskRunStatus.INTERRUPTED, TaskRunStatus.FAILED)) {
+            val run = coordinator.beginCallTask(state.name, "test", "agy", RunBudget())!!
+            val step = if (state == TaskRunStatus.PARTIAL) "Заявка принята." else null
+            val blocker = if (step == null) "Не удалось получить ответ." else null
+            val result = coordinator.updateCallTask(run, "test", TaskStatus.Blocked, 2, step, state, blocker)!!
+            assertEquals(blocker, coordinator.uiState.tasks.getValue(state.name).blockDetail)
+            assertEquals(state, result.status)
+            assertFalse(result.isActive)
+            assertFalse(result.verificationPassed)
+            assertFalse(coordinator.uiState.tasks.getValue(state.name).hasVerifiedResult)
+            if (step != null) assertEquals(true, coordinator.uiState.tasks.getValue(state.name).result?.partial)
+            assertNull(coordinator.updateCallTask(run, "test", TaskStatus.Completed, 3, "late"))
+        }
+        assertTrue(newCoordinator().recoverAfterCrash().isEmpty())
+    }
+
+    @Test fun liveTasksRejectLateResultsAfterRevisionCancelAndRestart() {
+        val stopped = mutableListOf<String>()
+        val coordinator = newCoordinator(onCallStop = { stopped += it })
+        val first = coordinator.beginCallTask("a", "initial", "agy", RunBudget())!!
+        assertNull(coordinator.beginCallTask("a", "duplicate", "agy", RunBudget()))
+        val changed = coordinator.updateCallTask(first, "updated", TaskStatus.Waiting, 1)!!
+        assertNull(coordinator.updateCallTask(first, "initial", TaskStatus.NeedsInput, 1, "late"))
+        val second = coordinator.beginCallTask("b", "parallel", "codex", RunBudget())!!
+        coordinator.stopCallTask("b")
+        coordinator.stopCallTask("b")
+        assertEquals(listOf("b"), stopped)
+        assertEquals(TaskStatus.Cancelled, coordinator.uiState.tasks["b"]?.status)
+        assertTrue(coordinator.uiState.runs.single { it.taskId == "a" }.isActive)
+        assertNull(coordinator.updateCallTask(second, "parallel", TaskStatus.NeedsInput, 1, "late"))
+        val restored = newCoordinator()
+        val interrupted = restored.recoverAfterCrash()
+        assertEquals(changed.runId, interrupted.single().runId)
+        assertEquals(TaskStatus.Blocked, restored.uiState.tasks["a"]?.status)
+        assertEquals(TaskStatus.Cancelled, restored.uiState.tasks["b"]?.status)
     }
 
     @Test

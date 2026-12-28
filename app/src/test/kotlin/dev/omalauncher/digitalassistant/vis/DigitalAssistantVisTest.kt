@@ -116,6 +116,18 @@ class DigitalAssistantVisTest {
     }
 
     @Test
+    fun liveDeckMeasuresOncePerKeyboardDestinationAndReleasesRoomAtRest() {
+        for (inset in listOf(0, 60, 170, 415, 420)) {
+            assertEquals(420, VisKeyboardPolicy.layoutInset(inset, 0, 420))
+            if (inset > 0) assertEquals(420, VisKeyboardPolicy.layoutInset(inset, 420, 0))
+        }
+        assertEquals(0, VisKeyboardPolicy.layoutInset(0, 420, 0))
+        assertEquals(280, VisKeyboardPolicy.layoutInset(280, 420, 280))
+        assertEquals(420, VisKeyboardPolicy.layoutInset(350, 280, 420))
+        assertEquals(300, VisKeyboardPolicy.layoutInset(300, 0, 0))
+    }
+
+    @Test
     fun keyboardPolicyReportsHiddenOnlyWhenCurrentAndTargetAreZero() {
         assertTrue(VisKeyboardPolicy.imeHidden(0, 0))
         assertFalse(VisKeyboardPolicy.imeHidden(420, 0))

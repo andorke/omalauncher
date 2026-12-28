@@ -162,7 +162,7 @@ class AgentHubChatProvider(
         val hub = hubProvider()
         val liveTab = hub?.tabs?.firstOrNull { it.bin == bin }
         if (liveTab != null && liveTab.transcript.isNotEmpty()) {
-            return liveTab.transcript.toList()
+            return liveTab.transcript.filter { it.call == null }
         }
         val file = voiceStorageDir?.let { File(it, "transcript-$bin.json") } ?: return liveTab?.transcript?.toList()
         if (!file.isFile) return liveTab?.transcript?.toList()
@@ -170,6 +170,7 @@ class AgentHubChatProvider(
             val arr = JSONArray(file.readText())
             (0 until arr.length()).mapNotNull { i ->
                 val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                if (obj.has("call")) return@mapNotNull null
                 VoiceSession.Entry(obj.optString("who"), obj.optString("text"))
             }
         }.getOrNull()

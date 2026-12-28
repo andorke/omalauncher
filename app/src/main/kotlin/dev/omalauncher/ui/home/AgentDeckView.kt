@@ -14,14 +14,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -33,6 +32,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,11 +64,13 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -97,6 +98,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -134,8 +136,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
@@ -158,6 +162,8 @@ import dev.omalauncher.ui.stopReadout
 import dev.ai.elements.ui.voice.speakableText
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
+import dev.omalauncher.assistant.ReadyHelpSummary
+import dev.omalauncher.assistant.TaskDelivery
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleStore
@@ -455,11 +461,17 @@ internal fun formatStatusLabel(
     }
 }
 
+internal val HOME_CARD_TOP = 6.dp
+internal val HOME_GOOSE_SIZE = 70.dp
+private val HOME_ACTION_TOP = (HOME_GOOSE_SIZE - 48.dp) / 2
+private val GOOSE_HEADER_EXTRA = 16.dp
+internal val HOME_FEED_TOP = HOME_GOOSE_SIZE + GOOSE_HEADER_EXTRA - HOME_CARD_TOP
 internal val DECK_CARD_TOP_OVERHANG = 20.dp
 internal val DECK_GOOSE_REST_SIZE = 84.dp
 internal val DECK_GOOSE_SHRUNK_SIZE = 62.dp
-internal val DECK_FEED_TOP_PADDING = 80.dp
-internal val DECK_TOP_FADE_HEIGHT = 90.dp
+internal val DECK_FEED_TOP_PADDING = DECK_GOOSE_REST_SIZE + GOOSE_HEADER_EXTRA - DECK_CARD_TOP_OVERHANG
+internal val DECK_TOP_FADE_HEIGHT = 120.dp
+internal val DECK_HEADER_HEIGHT = DECK_CARD_TOP_OVERHANG + DECK_FEED_TOP_PADDING
 
 internal fun computeDeckHeaderCutoutDp(scrolledUnder: Boolean): Float = if (scrolledUnder) 70f else 92f
 
@@ -467,7 +479,7 @@ internal class DeckWindowActions(
     val settings: () -> Unit,
     val canAct: (AgentTab) -> Boolean,
     val submit: (AgentTab, String, String?) -> Unit,
-    val menu: @Composable (AgentTab, () -> Unit, () -> Unit) -> Unit,
+    val menu: @Composable (AgentTab, () -> Unit) -> Unit,
     initialPosition: Pair<Any, Int>?,
 ) {
     private var position = initialPosition
@@ -477,24 +489,26 @@ internal class DeckWindowActions(
 
 @Composable
 private fun DeckWindowControls(runtime: Runtime, settings: () -> Unit, close: () -> Unit) {
-    val collapseLabel = stringResource(R.string.deck_collapse)
-    val surfaces = LocalNothingSurfaceColors.current
     Row {
-        SettingsButton(runtime, compact = true, onClick = settings)
+        dev.omalauncher.digitalassistant.ui.DeckCallButton(runtime) {
+            SettingsButton(runtime, compact = true, onClick = settings)
+        }
+        DeckSizeButton(full = true, onClick = close)
+    }
+}
+
+@Composable
+private fun DeckSizeButton(full: Boolean, onClick: () -> Unit) {
+    val surfaces = LocalNothingSurfaceColors.current
+    val label = stringResource(if (full) R.string.deck_collapse else R.string.deck_expand)
+    IconButton(onClick, Modifier.size(48.dp).semantics { contentDescription = label }) {
         Box(
-            Modifier.size(48.dp).clickable(
-                role = androidx.compose.ui.semantics.Role.Button,
-                onClick = close,
-            ).semantics { contentDescription = collapseLabel },
+            Modifier.size(28.dp).clip(CircleShape)
+                .background(if (full) surfaces.userBubbleFill else surfaces.headerPillFill)
+                .border(1.dp, if (full) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier.size(28.dp).clip(CircleShape).background(surfaces.userBubbleFill)
-                    .border(1.dp, surfaces.signal.copy(alpha = 0.55f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                ExpandGlyph(full = true, color = surfaces.userBubbleFg)
-            }
+            ExpandGlyph(full, if (full) surfaces.userBubbleFg else MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -512,21 +526,34 @@ internal fun AgentDeckView(
     windowActions: DeckWindowActions? = null,
     onSwipeDownShade: (() -> Unit)? = null,
     imeOverlapPx: () -> Int = { 0 },
+    resizePx: (() -> Int)? = null,
 ) {
+    val bottomClipPx = { imeOverlapPx() + (resizePx?.invoke() ?: 0) }
+    val home = windowActions == null
+    val cardTop = if (home) HOME_CARD_TOP else DECK_CARD_TOP_OVERHANG
+    val deckMenuTop = if (home) HOME_FEED_TOP + cardTop else cardTop + 42.dp
+    val restSize = if (home) HOME_GOOSE_SIZE else DECK_GOOSE_REST_SIZE
     val active = hub.activeTab
     val scheme = MaterialTheme.colorScheme
     val surfaces = LocalNothingSurfaceColors.current
     val deckFill = surfaces.deckFill
     var smartspaceOpen by remember { mutableStateOf(false) }
     var tasksSheetOpen by remember { mutableStateOf(false) }
+    var callId by remember(active, active?.chat?.epoch) { mutableStateOf<String?>(null) }
+    val callEntry = callId?.let { id -> active?.transcript?.firstOrNull { it.call?.id == id } }
+    LaunchedEffect(callId, callEntry == null) { if (callEntry == null) callId = null }
+    val detail = remember { MutableTransitionState(false) }
+    detail.targetState = tasksSheetOpen || callEntry != null
+    val behind = if (detail.currentState || detail.targetState) {
+        Modifier.clearAndSetSemantics {}.drawWithContent {
+            if (!detail.currentState || !detail.targetState) drawContent()
+        }
+    } else Modifier
 
-    androidx.activity.compose.BackHandler(windowActions != null && (smartspaceOpen || tasksSheetOpen)) {
-        smartspaceOpen = false
-        tasksSheetOpen = false
-    }
+    androidx.activity.compose.BackHandler(windowActions != null && smartspaceOpen) { smartspaceOpen = false }
     Box(modifier = modifier.fillMaxWidth()) {
         if (active == null) {
-            Box(Modifier.fillMaxSize()) {
+            Box(behind.fillMaxSize()) {
                 Surface(
                     modifier =
                         Modifier
@@ -536,7 +563,7 @@ internal fun AgentDeckView(
                                 val radius = CornerRadius(NothingTokens.CardRadius.toPx())
                                 val clip = Path()
                                 onDrawWithContent {
-                                    val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
+                                    val bottom = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(stroke)
                                     drawRoundRect(
                                         color = deckFill,
                                         topLeft = Offset.Zero,
@@ -569,16 +596,24 @@ internal fun AgentDeckView(
                                 },
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            DeckReadyHelpSlot(
-                                runtime = runtime,
-                                onOpen = {
-                                    smartspaceOpen = false
-                                    runtime.syncAssistantSources()
-                                    tasksSheetOpen = true
-                                },
-                            )
                             if (windowActions != null) {
                                 DeckWindowControls(runtime, windowActions.settings) { onModeChange(AgentDeckMode.Split) }
+                            } else {
+                                dev.omalauncher.digitalassistant.ui.DeckCallButton(runtime)
+                                DeckSizeButton(full = mode == AgentDeckMode.Full) {
+                                    smartspaceOpen = false
+                                    tasksSheetOpen = false
+                                    onModeChange(if (mode == AgentDeckMode.Full) AgentDeckMode.Split else AgentDeckMode.Full)
+                                }
+                                val tasks = rememberDeckTasks(runtime)
+                                DeckMoreMenu(tasks.attention) { dismiss ->
+                                    DeckTasksMenuItem(tasks.count, tasks.attention, tasks.needsBackground) {
+                                        dismiss()
+                                        smartspaceOpen = false
+                                        runtime.syncAssistantSources()
+                                        tasksSheetOpen = true
+                                    }
+                                }
                             }
                         }
                         EmptyDeckNotice(onOpenAgents)
@@ -586,7 +621,7 @@ internal fun AgentDeckView(
                 }
                 DeckSurfaceBorder(
                     tab = null,
-                    imeOverlapPx = imeOverlapPx,
+                    imeOverlapPx = bottomClipPx,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -735,7 +770,7 @@ internal fun AgentDeckView(
                     poked = false
                     gaze.x.floatValue = 0f
                     gaze.y.floatValue = 0f
-                    val compactPx = with(density) { DECK_GOOSE_REST_SIZE.toPx() }
+                    val compactPx = with(density) { restSize.toPx() }
                     val gooseBounds = deckAnchor.gooseSquareBounds
                     val sz = deckAnchor.size
                     snapSquareBounds =
@@ -865,11 +900,11 @@ internal fun AgentDeckView(
                     }
                 }
 
-            val gooseCenterYPx = with(density) { (DECK_GOOSE_REST_SIZE / 2).toPx() }
-            val cardTopPx = with(density) { DECK_CARD_TOP_OVERHANG.toPx() }
+            val gooseCenterYPx = with(density) { (restSize / 2).toPx() }
+            val cardTopPx = with(density) { cardTop.toPx() }
             val cardCornerPx = with(density) { NothingTokens.CardRadius.toPx() }
             Box(
-                Modifier
+                behind
                     .fillMaxSize()
                     .onGloballyPositioned { deckAnchor.coords = it }
                     .onSizeChanged { deckAnchor.size = it }
@@ -892,13 +927,13 @@ internal fun AgentDeckView(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .padding(top = DECK_CARD_TOP_OVERHANG)
+                            .padding(top = cardTop)
                             .drawWithCache {
                                 val stroke = 1.15.dp.toPx()
                                 val radius = CornerRadius(NothingTokens.CardRadius.toPx())
                                 val clip = Path()
                                 onDrawWithContent {
-                                    val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(stroke)
+                                    val bottom = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(stroke)
                                     drawRoundRect(
                                         color = deckFill,
                                         topLeft = Offset.Zero,
@@ -947,7 +982,9 @@ internal fun AgentDeckView(
                                     onCopyText = handleCopyText,
                                     onMessageLongPress = handleMessageLongPress,
                                     onOpenUiRunPhone = handleOpenUiRunPhone,
+                                    onOpenCall = { if (tab === active) callId = it },
                                     imeOverlapPx = imeOverlapPx,
+                                    resizePx = resizePx,
                                 )
                             }
                         }
@@ -960,9 +997,9 @@ internal fun AgentDeckView(
                                 .background(
                                     Brush.verticalGradient(
                                         0f to deckFill.copy(alpha = 0.97f),
-                                        0.20f to deckFill.copy(alpha = 0.78f),
-                                        0.44f to deckFill.copy(alpha = 0.44f),
-                                        0.75f to deckFill.copy(alpha = 0.10f),
+                                        0.20f to deckFill.copy(alpha = 0.84f),
+                                        0.40f to deckFill.copy(alpha = 0.54f),
+                                        0.67f to deckFill.copy(alpha = 0.12f),
                                         1f to deckFill.copy(alpha = 0f),
                                     ),
                                 ),
@@ -982,7 +1019,7 @@ internal fun AgentDeckView(
                         } else 0f
                         val dim = maxOf(eggBackdrop.value, gooseProjection.stageDim.floatValue, snapDim)
                         if (dim > 0f) {
-                            val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(cardTopPx)
+                            val bottom = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(cardTopPx)
                             drawRoundRect(
                                 color = Color(0xFF06070B).copy(alpha = dim),
                                 topLeft = Offset(0f, cardTopPx),
@@ -995,12 +1032,13 @@ internal fun AgentDeckView(
 
                 DeckSurfaceBorder(
                     tab = active,
-                    imeOverlapPx = imeOverlapPx,
-                    modifier = Modifier.fillMaxSize().padding(top = DECK_CARD_TOP_OVERHANG).zIndex(1.8f),
+                    imeOverlapPx = bottomClipPx,
+                    modifier = Modifier.fillMaxSize().padding(top = cardTop).zIndex(1.8f),
                 )
 
                 FloatingDeckOverlay(
                     runtime = runtime,
+                    hub = hub,
                     glance = glance,
                     smartspaceOpen = smartspaceOpen,
                     tab = active,
@@ -1087,7 +1125,7 @@ internal fun AgentDeckView(
                     val sz = deckAnchor.size
                     val stage = computeGooseClayStageRect(
                         deckWidth = sz.width.toFloat().coerceAtLeast(1f),
-                        deckHeight = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
+                        deckHeight = (sz.height - bottomClipPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
                         centerYRatio = 0.45f,
                         tileBottom = deckAnchor.gooseSquareBounds.bottom,
                     )
@@ -1118,7 +1156,7 @@ internal fun AgentDeckView(
                             drawGooseClayTo3dOverlay(
                                 sample = sampleGooseClayTo3d(gooseProjection.clayTo3dElapsedMs.floatValue),
                                 tileBounds = deckAnchor.gooseSquareBounds,
-                                deckHeight = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(1f),
+                                deckHeight = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(1f),
                                 flatFrame = flat,
                                 colors = colors,
                             )
@@ -1136,7 +1174,7 @@ internal fun AgentDeckView(
                             val sz = deckAnchor.size
                             val stage = computeGooseClayStageRect(
                                 deckWidth = sz.width.toFloat().coerceAtLeast(1f),
-                                deckHeight = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
+                                deckHeight = (sz.height - bottomClipPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f),
                                 centerYRatio = 0.48f,
                                 tileBottom = snapSquareBounds.bottom,
                             )
@@ -1145,7 +1183,7 @@ internal fun AgentDeckView(
                                 drawGooseClayTo2dBackOverlay(
                                     sample = sampleGooseClayTo2d(snapElapsedState.floatValue),
                                     squareBounds = snapSquareBounds,
-                                    deckHeight = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(1f),
+                                    deckHeight = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(1f),
                                     flakePath = snapDustBackPath,
                                 )
                             }
@@ -1173,7 +1211,7 @@ internal fun AgentDeckView(
                                 drawGooseClayTo2dOverlay(
                                     sample = sampleGooseClayTo2d(snapElapsedState.floatValue),
                                     squareBounds = snapSquareBounds,
-                                    deckHeight = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(1f),
+                                    deckHeight = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(1f),
                                     assemblyPlan = snapAssemblyPlan,
                                     accent = snapAccent,
                                     flakePath = snapDustFrontPath,
@@ -1191,7 +1229,7 @@ internal fun AgentDeckView(
                                 val label = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
                                 layout(label.width, label.height) {
                                     val sz = deckAnchor.size
-                                    val visibleH = (sz.height - imeOverlapPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f)
+                                    val visibleH = (sz.height - bottomClipPx().coerceAtLeast(0)).toFloat().coerceAtLeast(1f)
                                     val anchor = if (reducedMotion) deckAnchor.gooseSquareBounds.center else
                                         computeGooseClaySnapBadgeAnchor(sz.width.toFloat().coerceAtLeast(1f), visibleH, snapSquareBounds.bottom)
                                     val edge = 12.dp.toPx()
@@ -1244,7 +1282,7 @@ internal fun AgentDeckView(
                             .drawWithCache {
                                 val radius = CornerRadius(cardCornerPx)
                                 onDrawBehind {
-                                    val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(cardTopPx)
+                                    val bottom = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(cardTopPx)
                                     drawRoundRect(
                                         color = Color.Black.copy(alpha = 0.24f),
                                         topLeft = Offset(0f, cardTopPx),
@@ -1261,7 +1299,7 @@ internal fun AgentDeckView(
                     visible = popover == DeckPopover.AgentPicker,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 42.dp, start = 8.dp).zIndex(6f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = deckMenuTop, start = 8.dp).zIndex(6f),
                 ) {
                     AgentPickerPopover(
                         runtime = runtime,
@@ -1294,11 +1332,7 @@ internal fun AgentDeckView(
                         onOpenTerminal = openTerminal,
                         assistantActions = windowActions?.let { window ->
                             {
-                                window.menu(active, { popover = DeckPopover.None }) {
-                                    popover = DeckPopover.None
-                                    runtime.syncAssistantSources()
-                                    tasksSheetOpen = true
-                                }
+                                window.menu(active) { popover = DeckPopover.None }
                             }
                         },
                     )
@@ -1308,9 +1342,10 @@ internal fun AgentDeckView(
                     visible = popover == DeckPopover.LimitsSheet,
                     enter = scaleIn(spring(dampingRatio = 0.78f, stiffness = 540f), initialScale = 0.92f) + fadeIn(tween(150)),
                     exit = scaleOut(tween(120), targetScale = 0.94f) + fadeOut(tween(110)),
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = DECK_CARD_TOP_OVERHANG + 42.dp, start = 8.dp).zIndex(5f),
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = deckMenuTop, start = 8.dp).zIndex(5f),
                 ) {
                     SessionInspectPopover(
+                        hub = hub,
                         active = active,
                         tabs = hub.tabs,
                         approvalMode = hub.approvalMode,
@@ -1331,7 +1366,7 @@ internal fun AgentDeckView(
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .offset { IntOffset(0, -imeOverlapPx().coerceAtLeast(0)) }
+                            .offset { IntOffset(0, -bottomClipPx().coerceAtLeast(0)) }
                             .padding(bottom = 14.dp)
                             .zIndex(6f),
                 ) {
@@ -1356,7 +1391,7 @@ internal fun AgentDeckView(
                     modifier =
                         Modifier
                             .align(Alignment.BottomCenter)
-                            .offset { IntOffset(0, -imeOverlapPx().coerceAtLeast(0)) }
+                            .offset { IntOffset(0, -bottomClipPx().coerceAtLeast(0)) }
                             .padding(bottom = 14.dp)
                             .zIndex(6f),
                 ) {
@@ -1408,8 +1443,8 @@ internal fun AgentDeckView(
             }
         }
 
-        val sheetTopOffset = if (active != null) DECK_CARD_TOP_OVERHANG + 42.dp else 42.dp
-        val sheetScrimTop = if (active != null) DECK_CARD_TOP_OVERHANG else 0.dp
+        val sheetTopOffset = if (active != null) deckMenuTop else 42.dp
+        val sheetScrimTop = if (active != null) cardTop else 0.dp
         androidx.compose.animation.AnimatedVisibility(
             visible = smartspaceOpen,
             enter = fadeIn(tween(160)),
@@ -1423,7 +1458,7 @@ internal fun AgentDeckView(
                         val topPx = sheetScrimTop.toPx()
                         val radius = CornerRadius(NothingTokens.CardRadius.toPx())
                         onDrawBehind {
-                            val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(topPx)
+                            val bottom = (size.height - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(topPx)
                             drawRoundRect(
                                 color = Color.Black.copy(alpha = 0.24f),
                                 topLeft = Offset(0f, topPx),
@@ -1449,96 +1484,108 @@ internal fun AgentDeckView(
             )
         }
 
-        androidx.compose.animation.AnimatedVisibility(
-            visible = tasksSheetOpen,
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(130)),
-            modifier = Modifier.fillMaxSize().zIndex(7.5f),
+        val motionMs = if (LocalReduceMotion.current) 0 else 210
+        AnimatedVisibility(
+            visibleState = detail,
+            enter = fadeIn(tween(motionMs)) + slideInHorizontally(tween(motionMs)) { it / 12 },
+            exit = fadeOut(tween(motionMs * 2 / 3)) + slideOutHorizontally(tween(motionMs)) { it / 12 },
+            modifier = Modifier.matchParentSize().zIndex(9f)
+                .padding(top = if (active == null) 0.dp else cardTop)
+                .layout { child, constraints ->
+                    val height = (constraints.maxHeight - bottomClipPx().coerceAtLeast(0)).coerceAtLeast(0)
+                    val page = child.measure(constraints.copy(minHeight = height, maxHeight = height))
+                    layout(constraints.maxWidth, constraints.maxHeight) { page.place(0, 0) }
+                },
         ) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawWithCache {
-                        val topPx = sheetScrimTop.toPx()
-                        val radius = CornerRadius(NothingTokens.CardRadius.toPx())
-                        onDrawBehind {
-                            val bottom = (size.height - imeOverlapPx().coerceAtLeast(0)).coerceAtLeast(topPx)
-                            drawRoundRect(
-                                color = Color.Black.copy(alpha = 0.28f),
-                                topLeft = Offset(0f, topPx),
-                                size = Size(size.width, (bottom - topPx).coerceAtLeast(0f)),
-                                cornerRadius = radius,
-                            )
-                        }
-                    }
-                    .pointerInput(Unit) { detectTapGestures { tasksSheetOpen = false } },
-            )
+            val initialCall = remember { callEntry }
+            val conversation = callEntry ?: initialCall.takeUnless { tasksSheetOpen }
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(NothingTokens.CardRadius),
+                color = deckFill.copy(alpha = 1f),
+                border = BorderStroke(1.dp, surfaces.border),
+            ) {
+                if (conversation != null) {
+                    CallConversation(conversation, allowExport = home) { callId = null }
+                } else {
+                    AssistantTaskSheet(
+                        coordinator = runtime.assistantTasks,
+                        device = runtime.deviceControl,
+                        linuxAvailable = runtime.linuxRunning,
+                        onContinueTask = runtime::continueAssistantTask,
+                        manualTaskIds = runtime.manualTaskIds,
+                        onEnableBackgroundAndCheck = { runtime.enableAssistantBackgroundAndCheck() },
+                        onDismiss = { tasksSheetOpen = false },
+                        isQueued = runtime.liveAgent::queued,
+                        callActivity = runtime.liveAgent::activity,
+                    )
+                }
+            }
         }
-        androidx.compose.animation.AnimatedVisibility(
-            visible = tasksSheetOpen,
-            enter =
-                slideInVertically(spring(dampingRatio = 0.84f, stiffness = 460f)) { -it / 12 } +
-                    scaleIn(spring(dampingRatio = 0.82f, stiffness = 480f), initialScale = 0.95f) +
-                    fadeIn(tween(160, easing = FastOutSlowInEasing)),
-            exit =
-                slideOutVertically(tween(120, easing = FastOutSlowInEasing)) { -it / 16 } +
-                    scaleOut(tween(120), targetScale = 0.96f) +
-                    fadeOut(tween(110)),
-            modifier = Modifier.align(Alignment.TopCenter).padding(top = sheetTopOffset, start = 6.dp, end = 6.dp).zIndex(8.5f),
-        ) {
-            AssistantTaskSheet(
-                coordinator = runtime.assistantTasks,
-                linuxAvailable = runtime.linuxRunning,
-                onContinueTask = { id -> runtime.continueAssistantTask(id) },
-                onEnableBackgroundAndCheck = { runtime.enableAssistantBackgroundAndCheck() },
-                onDismiss = { tasksSheetOpen = false },
-            )
+    }
+}
+
+internal data class DeckTasks(
+    val ready: ReadyHelpSummary,
+    val total: Int,
+    val needsBackground: Boolean,
+    val running: Int = 0,
+) {
+    val count get() = ready.totalActionable.takeIf { it > 0 } ?: running.takeIf { it > 0 } ?: total
+    val attention get() = ready.visible || needsBackground || running > 0
+}
+
+@Composable
+private fun rememberDeckTasks(runtime: Runtime): DeckTasks {
+    val state = runtime.assistantTasks.uiState
+    return remember(state) {
+        val now = System.currentTimeMillis()
+        DeckTasks(
+            TaskDelivery.readyHelpSummary(state, now),
+            state.tasks.values.count { TaskDelivery.isCardVisible(it, state.presentations[it.taskId], now) },
+            !state.settings.backgroundEnabled && state.tasks.values.any { !it.isTerminal && it.scope.allowBackground },
+            state.runningCalls().size,
+        )
+    }
+}
+
+@Composable
+private fun DeckMoreMenu(
+    attention: Boolean,
+    badge: String? = null,
+    offset: DpOffset = DpOffset.Zero,
+    items: @Composable (dismiss: () -> Unit) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val more = stringResource(R.string.files_more)
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton({ open = true }, Modifier.size(48.dp).semantics { contentDescription = more }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (badge != null) {
+                    Text(badge, maxLines = 1, style = MonoCode.copy(fontSize = 10.5.sp), color = scheme.primary)
+                }
+                Canvas(Modifier.size(16.dp, 24.dp)) {
+                    for (i in -1..1) drawCircle(scheme.onSurface, 1.8.dp.toPx(), center + Offset(0f, i * 6.dp.toPx()))
+                    if (attention) drawCircle(scheme.primary, 2.6.dp.toPx(), Offset(size.width - 2.6.dp.toPx(), 3.dp.toPx()))
+                }
+            }
+        }
+        DeckActionMenu(open, { open = false }, offset) {
+            items { open = false }
         }
     }
 }
 
 @Composable
-private fun RowScope.DeckReadyHelpSlot(
-    runtime: Runtime,
-    onOpen: () -> Unit,
-) {
-    val assistantState = runtime.assistantTasks.uiState
-    val readyHelp = remember(assistantState) { dev.omalauncher.assistant.TaskDelivery.readyHelpSummary(assistantState, System.currentTimeMillis()) }
-    val visibleTaskCount =
-        remember(assistantState) {
-            val now = System.currentTimeMillis()
-            assistantState.tasks.values.count { dev.omalauncher.assistant.TaskDelivery.isCardVisible(it, assistantState.presentations[it.taskId], now) }
-        }
-    val needsBackgroundOptIn =
-        remember(assistantState) {
-            !assistantState.settings.backgroundEnabled &&
-                assistantState.tasks.values.any { !it.isTerminal && it.scope.allowBackground }
-        }
-    AnimatedVisibility(
-        visible = readyHelp.visible || visibleTaskCount > 0 || needsBackgroundOptIn,
-        enter =
-            fadeIn(tween(150, easing = FastOutSlowInEasing)) +
-                scaleIn(spring(dampingRatio = 0.82f, stiffness = 480f), initialScale = 0.88f) +
-                expandHorizontally(
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 480f),
-                    expandFrom = Alignment.End,
-                ),
-        exit =
-            fadeOut(tween(110)) +
-                scaleOut(tween(110), targetScale = 0.90f) +
-                shrinkHorizontally(
-                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
-                    shrinkTowards = Alignment.End,
-                ),
-    ) {
-        ReadyHelpIndicatorChip(
-            summary = readyHelp,
-            totalTasks = visibleTaskCount,
-            needsBackgroundOptIn = needsBackgroundOptIn,
-            onClick = onOpen,
-            modifier = Modifier.height(28.dp),
-        )
-    }
+private fun DeckTasksMenuItem(count: Int, attention: Boolean, needsBackground: Boolean, onOpen: () -> Unit) {
+    DeckMenuRow(
+        title = stringResource(R.string.assistant_tasks_title),
+        mark = DetailMark.Tasks,
+        hint = if (needsBackground) stringResource(R.string.assistant_tasks_enable_bg_cta) else null,
+        value = count.takeIf { it > 0 }?.toString(),
+        focus = attention, onClick = onOpen,
+    )
 }
 
 @Composable
@@ -1928,8 +1975,37 @@ private fun SmartspaceProSheet(
 }
 
 @Composable
+private fun homeQuotaFits(available: androidx.compose.ui.unit.Dp, agent: String, badge: String, inMenu: Boolean): Boolean {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(available, agent, badge, inMenu, measurer, density) {
+        with(density) {
+            val labelWidth = measurer.measure(agent.uppercase(), Display.copy(fontSize = 11.sp)).size.width.toDp()
+            val valueWidth = measurer.measure(badge, MonoCode.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)).size.width.toDp()
+            val agentWidth = 42.dp + labelWidth
+            val quotaWidth = if (inMenu) 48.dp else maxOf(48.dp, 21.dp + valueWidth)
+            (!inMenu || valueWidth <= 30.dp) && agentWidth + 4.dp + quotaWidth <= available
+        }
+    }
+}
+
+@Composable
+private fun DeckGlanceMenuItem(glance: GlanceStore, onOpen: () -> Unit) {
+    val item = glance.activeItem()
+    val unit = stringResource(R.string.deck_dur_m)
+    val chip = remember(item, unit) { GlanceReducer.formatChip(item, unit) }
+    val preview = listOfNotNull(chip.lead, chip.primary).filter { it.isNotBlank() }.joinToString(" · ")
+    DeckMenuRow(
+        title = stringResource(R.string.deck_smartspace_title),
+        mark = DetailMark.Cards, hint = preview, focus = chip.urgent,
+        onHold = if (glance.items.size > 1) glance::cycle else null, onClick = onOpen,
+    )
+}
+
+@Composable
 private fun FloatingDeckOverlay(
     runtime: Runtime,
+    hub: AgentHub,
     glance: GlanceStore,
     smartspaceOpen: Boolean,
     tab: AgentTab,
@@ -1970,40 +2046,73 @@ private fun FloatingDeckOverlay(
     val surfaces = LocalNothingSurfaceColors.current
     val reduceMotion = LocalReduceMotion.current
     val cutoutWidth by animateDpAsState(
-        targetValue = computeDeckHeaderCutoutDp(scrolledUnder).dp,
+        targetValue = if (onSettings == null) {
+            (if (scrolledUnder) DECK_GOOSE_SHRUNK_SIZE else HOME_GOOSE_SIZE) + 8.dp
+        } else computeDeckHeaderCutoutDp(scrolledUnder).dp,
         animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else spring(dampingRatio = 0.84f, stiffness = 520f),
         label = "gooseHeaderCutout",
     )
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val actionsWidth = (maxWidth - cutoutWidth) / 2 - 8.dp
-        val compact = onSettings != null && actionsWidth < 128.dp * LocalDensity.current.fontScale
+        val home = onSettings == null
+        val homeSpan = (maxWidth - HOME_GOOSE_SIZE - 8.dp) / 2 - 8.dp
+        val callByAgent = if (home) homeSpan < 48.dp * 3 else actionsWidth < 148.dp
+        val fontScale = LocalDensity.current.fontScale
+        val tight = home && callByAgent && homeSpan < 112.dp * fontScale
+        val compact = if (home) callByAgent && homeSpan < 128.dp * fontScale else actionsWidth < 128.dp * fontScale
+        val gutter = if (tight || (!home && compact)) 4.dp else 8.dp
+        val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
+        val quotaFits = home && badgeText != null && homeQuotaFits(homeSpan, tab.label, badgeText, callByAgent)
+        val moreButton: @Composable () -> Unit = {
+            key(tab, mode) {
+                val tasks = rememberDeckTasks(runtime)
+                DeckMoreMenu(
+                    attention = tasks.attention || glance.activeItem().urgent,
+                    badge = badgeText.takeIf { callByAgent && quotaFits },
+                    offset = DpOffset(0.dp, HOME_ACTION_TOP + GOOSE_HEADER_EXTRA + 4.dp),
+                ) { dismiss ->
+                    DeckModelPicker(hub, tab, onSelected = dismiss) {
+                        DeckTasksMenuItem(tasks.count, tasks.attention, tasks.needsBackground) {
+                            dismiss()
+                            onOpenTasks()
+                        }
+                        DeckMenuRow(stringResource(R.string.deck_limits_title), DetailMark.Meter, value = badgeText) {
+                            dismiss()
+                            onToggleLimits()
+                        }
+                        DeckGlanceMenuItem(glance) { dismiss(); onToggleSmartspace() }
+                    }
+                }
+            }
+        }
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(
-                    top = if (onSettings == null) DECK_CARD_TOP_OVERHANG + 8.dp else DECK_CARD_TOP_OVERHANG - 2.dp,
-                    start = if (compact) 4.dp else 8.dp,
-                    end = if (compact) 4.dp else 8.dp,
+                    top = if (home) HOME_ACTION_TOP else DECK_CARD_TOP_OVERHANG - 2.dp,
+                    start = gutter,
+                    end = gutter,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+                horizontalArrangement = Arrangement.spacedBy(if (tight) 0.dp else 4.dp),
+            ) agent@{
                 Row(
                     Modifier
                         .weight(1f, fill = false)
+                        .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
+                        .padding(vertical = if (home) 10.dp else 0.dp)
                         .height(28.dp)
                         .clip(CircleShape)
                         .background(if (popover == DeckPopover.AgentPicker) surfaces.userBubbleFill else surfaces.headerPillFill)
                         .border(1.dp, if (popover == DeckPopover.AgentPicker) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
-                        .tactilePress(onTap = onToggleAgentPicker, hapticOnTap = true)
-                        .padding(horizontal = if (compact) 5.dp else 8.dp),
+                        .padding(horizontal = if (tight) 4.dp else if (compact) 5.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (tight) 2.dp else if (compact) 3.dp else 5.dp),
                 ) {
                     Box(Modifier.size(6.dp).clip(CircleShape).background(statusDot))
                     BasicText(
@@ -2024,7 +2133,14 @@ private fun FloatingDeckOverlay(
                     )
                 }
 
-                val badgeText = AgentUsageTracker.formatCompactBadge(tab.usageState)
+                if (callByAgent) {
+                    if (onSettings == null) dev.omalauncher.digitalassistant.ui.DeckCallButton(runtime)
+                    else dev.omalauncher.digitalassistant.ui.DeckCallButton(runtime) {
+                        SettingsButton(runtime, compact = true, onClick = onSettings)
+                    }
+                    return@agent
+                }
+                if (home && !quotaFits) return@agent
                 val quotaPct = AgentUsageTracker.compactRingPercent(tab.usageState)
                 val isRemaining = AgentUsageTracker.isRemainingQuota(tab.usageState)
                 val ringColor =
@@ -2035,16 +2151,19 @@ private fun FloatingDeckOverlay(
                         !isRemaining && quotaPct != null && quotaPct >= 85 -> scheme.error
                         else -> surfaces.signal
                     }
+                val limitsLabel = stringResource(R.string.deck_limits_title)
                 Row(
                     Modifier
-                        .height(28.dp)
-                        .clip(CircleShape)
-                        .background(if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFill else surfaces.headerPillFill)
-                        .border(1.dp, if (popover == DeckPopover.LimitsSheet) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
                         .tactilePress(onTap = onToggleLimits, hapticOnTap = true)
-                        .padding(horizontal = 6.dp),
+                        .semantics { contentDescription = limitsLabel }
+                        .then(if (home) Modifier.height(48.dp).widthIn(min = 48.dp) else Modifier
+                            .height(28.dp)
+                            .clip(CircleShape)
+                            .background(if (popover == DeckPopover.LimitsSheet) surfaces.userBubbleFill else surfaces.headerPillFill)
+                            .border(1.dp, if (popover == DeckPopover.LimitsSheet) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape))
+                        .padding(horizontal = if (home) 2.dp else 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                 ) {
                     UsageRingGlyph(
                         percent = quotaPct,
@@ -2072,37 +2191,21 @@ private fun FloatingDeckOverlay(
             Row(
                 Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(if (home) 0.dp else 4.dp, Alignment.End),
             ) {
-                if (onSettings == null || actionsWidth >= 160.dp) {
-                    CompactGlanceChip(
+                if (onSettings == null) {
+                    if (!callByAgent) dev.omalauncher.digitalassistant.ui.DeckCallButton(runtime)
+                    DeckSizeButton(full = mode == AgentDeckMode.Full, onClick = onToggleFull)
+                    moreButton()
+                } else {
+                    if (actionsWidth >= 196.dp) CompactGlanceChip(
                         glance = glance,
                         expanded = smartspaceOpen,
                         onOpenSmartspace = onToggleSmartspace,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                }
-                if (onSettings == null || actionsWidth >= 144.dp) {
-                    DeckReadyHelpSlot(
-                        runtime = runtime,
-                        onOpen = onOpenTasks,
-                    )
-                }
-                if (onSettings != null) {
-                    DeckWindowControls(runtime, onSettings, onToggleFull)
-                } else Box(
-                    Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(if (mode == AgentDeckMode.Full) surfaces.userBubbleFill else surfaces.headerPillFill)
-                        .border(1.dp, if (mode == AgentDeckMode.Full) surfaces.signal.copy(alpha = 0.55f) else surfaces.border, CircleShape)
-                        .tactilePress(onTap = onToggleFull, hapticOnTap = true),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ExpandGlyph(
-                        full = mode == AgentDeckMode.Full,
-                        color = if (mode == AgentDeckMode.Full) surfaces.userBubbleFg else scheme.onSurface,
-                    )
+                    if (callByAgent) DeckSizeButton(full = true, onClick = onToggleFull)
+                    else DeckWindowControls(runtime, onSettings, onToggleFull)
                 }
             }
         }
@@ -2130,6 +2233,7 @@ private fun FloatingDeckOverlay(
             snapAssemblyPlan = snapAssemblyPlan,
             projection = projection,
             gooseExposed = gooseExposed,
+            home = home,
             gazeProvider = gazeProvider,
             onGooseBoundsChanged = onGooseBoundsChanged,
             onPoke = onPoke,
@@ -2182,18 +2286,34 @@ private fun CenterGooseCluster(
     onGooseBoundsChanged: (LayoutCoordinates) -> Unit,
     onPoke: () -> Unit,
     onLongPress: () -> Unit,
+    home: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val reduceMotion = LocalReduceMotion.current
+    val muted = dev.omalauncher.digitalassistant.ui.activeDeckCall()?.muted == true
+    val quietInk by animateFloatAsState(
+        if (muted) 1f else 0f, tween(if (reduceMotion) 0 else 190), label = "deckCallMute",
+    )
+    val gooseFilter = remember(quietInk) {
+        if (quietInk == 0f) null else {
+            val matrix = androidx.compose.ui.graphics.ColorMatrix()
+            matrix.setToSaturation(1f - quietInk)
+            for (row in 0..2) for (column in 0..2) {
+                matrix[row, column] = matrix[row, column] * (1f - .28f * quietInk)
+            }
+            androidx.compose.ui.graphics.ColorFilter.colorMatrix(matrix)
+        }
+    }
     val gooseSize by animateDpAsState(
         targetValue =
             when {
-                snapActive -> DECK_GOOSE_REST_SIZE
+                snapActive -> if (home) HOME_GOOSE_SIZE else DECK_GOOSE_REST_SIZE
                 activeEgg != null -> 156.dp
                 poked && !is3d && !reduceMotion -> 108.dp
                 scrolledUnder -> DECK_GOOSE_SHRUNK_SIZE
+                home -> HOME_GOOSE_SIZE
                 else -> DECK_GOOSE_REST_SIZE
             },
         animationSpec = if (snapActive) spring(dampingRatio = 1f, stiffness = 520f) else spring(dampingRatio = 0.72f, stiffness = 360f),
@@ -2264,7 +2384,8 @@ private fun CenterGooseCluster(
                 gazeProvider = gazeProvider,
                 onPoke = onPoke,
                 onLongPress = onLongPress,
-                modifier = Modifier.onGloballyPositioned(onGooseBoundsChanged),
+                modifier = Modifier.onGloballyPositioned(onGooseBoundsChanged)
+                    .graphicsLayer { colorFilter = gooseFilter },
             )
 
             if (activeEgg == GooseEasterEgg.BubblePop && bubbles.isNotEmpty()) {
@@ -2297,8 +2418,10 @@ private fun CenterGooseCluster(
 
             MascotNameBadge(
                 label = LauncherStyle.mascotName,
+                compact = home,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .then(if (home) Modifier.widthIn(max = 112.dp) else Modifier)
                     .offset(y = 6.dp)
                     .graphicsLayer {
                         alpha = nameAlpha.value
@@ -2505,6 +2628,7 @@ internal fun AgentPickerPopover(
                     }
                 }
             }
+            if (assistantActions == null || installed.isNotEmpty()) DeckModelPicker(hub, active)
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).tactilePress(onTap = onManage, hapticOnTap = true)
                     .heightIn(min = 48.dp).padding(horizontal = 10.dp),
@@ -2527,7 +2651,6 @@ internal fun AgentPickerPopover(
                 }
                 return@Column
             }
-            DeckModelPicker(hub, active)
             Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.outlineVariant.copy(alpha = 0.6f)))
             Row(
                 Modifier
@@ -2799,6 +2922,7 @@ private fun ApprovalModePickerRow(
 
 @Composable
 internal fun SessionInspectPopover(
+    hub: AgentHub,
     active: AgentTab,
     tabs: List<AgentTab>,
     approvalMode: ApprovalMode,
@@ -2864,18 +2988,7 @@ internal fun SessionInspectPopover(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                BasicText(
-                    stringResource(R.string.deck_session_model),
-                    style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
-                )
-                BasicText(
-                    active.model ?: stringResource(R.string.deck_session_auto),
-                    style = Mono.copy(color = scheme.onSurface, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            DeckModelPicker(hub, active)
 
             EffortPickerRow(
                 active = active,
@@ -3235,7 +3348,9 @@ internal fun AgentTabFeed(
     onMessageLongPress: (Message) -> Unit,
     onOpenUiRunPhone: suspend (String, List<String>) -> Boolean,
     windowActions: DeckWindowActions? = null,
+    onOpenCall: (String) -> Unit = {},
     imeOverlapPx: () -> Int = { 0 },
+    resizePx: (() -> Int)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -3358,10 +3473,41 @@ internal fun AgentTabFeed(
             )
         }
 
-    Box(Modifier.fillMaxSize().nestedScroll(shadeConnection)) {
-        if (surfaceState == DeckSurfaceState.NoAgents) {
+    val feedTop = if (windowActions == null) HOME_FEED_TOP else DECK_FEED_TOP_PADDING
+    val feedPadding = PaddingValues(start = 12.dp, end = 12.dp, top = feedTop, bottom = 9.dp)
+    val hasChat = surfaceState != DeckSurfaceState.NoAgents && surfaceState !is DeckSurfaceState.Empty
+    val viewport = Modifier.fillMaxSize().nestedScroll(shadeConnection)
+    Box(
+        if (resizePx == null) {
+            viewport
+        } else if (hasChat && scrollController.isFollowing) {
+            viewport.offset { IntOffset(0, -resizePx()) }
+        } else {
+            viewport.layout { measurable, constraints ->
+                val h = (constraints.maxHeight - resizePx()).coerceAtLeast(0)
+                if (hasChat) scrollController.keepReadingPosition(h)
+                val content = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                layout(constraints.maxWidth, constraints.maxHeight) { content.place(0, 0) }
+            }
+        },
+    ) {
+        if (surfaceState == DeckSurfaceState.NoAgents && tab.transcript.any { it.call != null }) {
+            val calls = tab.transcript.asReversed().filter { it.call != null }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                reverseLayout = true,
+                contentPadding = feedPadding,
+                verticalArrangement = Arrangement.spacedBy(ChatStyle.gap),
+            ) {
+                items(calls.size, key = { requireNotNull(calls[it].call).id }) { index ->
+                    val entry = calls[index]
+                    DeckSystemNoteRow(entry.text, onOpen = { entry.call?.id?.let(onOpenCall) })
+                }
+                item { EmptyDeckNotice(onOpenAgents) }
+            }
+        } else if (surfaceState == DeckSurfaceState.NoAgents) {
             Box(
-                Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = DECK_FEED_TOP_PADDING + 8.dp, bottom = 14.dp),
+                Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = feedTop + 8.dp, bottom = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -3378,6 +3524,7 @@ internal fun AgentTabFeed(
             }
         } else {
             CleanConversation(
+                openCall = onOpenCall,
                 windowActions = windowActions,
                 tabBin = tab.bin,
                 onArrival = { tab.arrival++ },
@@ -3396,14 +3543,14 @@ internal fun AgentTabFeed(
                 imeOverlapPx = imeOverlapPx,
                 actions = feedActions,
                 modifier = Modifier.fillMaxSize().clipToBounds(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = DECK_FEED_TOP_PADDING, bottom = 9.dp),
+                contentPadding = feedPadding,
             )
             if (surfaceState is DeckSurfaceState.Empty) {
                 Box(
                     Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = DECK_FEED_TOP_PADDING, bottom = 14.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = feedTop, bottom = 14.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     CleanEmptyStage(
@@ -3489,6 +3636,7 @@ private fun Modifier.revealStep(reveal: HistoryReveal): Modifier =
 
 @Composable
 private fun CleanConversation(
+    openCall: (String) -> Unit,
     windowActions: DeckWindowActions?,
     tabBin: String,
     onArrival: () -> Unit,
@@ -3739,7 +3887,7 @@ private fun CleanConversation(
                         val arrival = motion?.flight?.takeIf {
                             !reduced && scrollController.isFollowing && it.matches(chatProjection, lastUserMsgId)
                         }
-                        val push = arrival?.feedOffset(ChatStyle.gap.toPx(), DECK_FEED_TOP_PADDING.toPx()) ?: 0f
+                        val push = arrival?.feedOffset(ChatStyle.gap.toPx(), contentPadding.calculateTopPadding().toPx()) ?: 0f
                         translationY = push - scrollController.computeImeShiftForDraw(overlap)
                     }
                     .nestedScroll(scrollController.nestedScrollConnection),
@@ -3816,6 +3964,7 @@ private fun CleanConversation(
                         is DeckFeedItem.SystemNote -> {
                             DeckSystemNoteRow(
                                 text = item.text,
+                                onOpen = item.callAction(openCall),
                             )
                         }
                         is DeckFeedItem.TurnHeader -> {
@@ -4047,7 +4196,22 @@ private fun Modifier.arrivalLight(active: Boolean, color: Color): Modifier {
 internal fun DeckSystemNoteRow(
     text: String,
     modifier: Modifier = Modifier,
+    onOpen: (() -> Unit)? = null,
 ) {
+    if (onOpen != null) {
+        val shape = RoundedCornerShape(NothingTokens.CardRadius)
+        ChatCard(shape, modifier.fillMaxWidth().clip(shape).clickable(onClick = onOpen)) {
+            Column(verticalArrangement = Arrangement.spacedBy(ChatStyle.gap)) {
+                BasicText(text.substringBefore('\n'), style = ChatStyle.caption)
+                AnimatedContent(
+                    targetState = text.substringAfter('\n'),
+                    transitionSpec = { fadeIn(tween(190)) togetherWith fadeOut(tween(110)) },
+                    label = "petrCallReceipt",
+                ) { value -> BasicText(value, style = ChatStyle.body) }
+            }
+        }
+        return
+    }
     Box(modifier.fillMaxWidth().padding(vertical = 4.dp, horizontal = 12.dp), contentAlignment = Alignment.Center) {
         BasicText(text, style = ChatStyle.caption.copy(textAlign = TextAlign.Center))
     }

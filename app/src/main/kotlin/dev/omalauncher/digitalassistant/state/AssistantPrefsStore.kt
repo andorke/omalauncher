@@ -28,11 +28,18 @@ class AssistantPrefsStore(
             return AssistantPrefs()
         }
         readOnly = false
-        val json = Versioned.read(text, CURRENT_VERSION) as? JSONObject ?: return AssistantPrefs()
+        val json = Versioned.read(text, CURRENT_VERSION) { from, data ->
+            when (from) {
+                0 -> data
+                1 -> (data as JSONObject).put("voiceCall", true)
+                else -> error("Unsupported schema")
+            }
+        } as? JSONObject ?: return AssistantPrefs()
         val lastDock = DockEdge.fromId(json.optString(KEY_LAST_DOCK))
         val rawSide = DockEdge.fromId(json.optString(KEY_LAST_SIDE_EDGE, DockEdge.Right.id))
         val lastSide = if (rawSide == DockEdge.Left) DockEdge.Left else DockEdge.Right
         return AssistantPrefs(
+            voiceCall = json.optBoolean("voiceCall", true),
             alwaysOn = json.optBoolean(KEY_ALWAYS_ON, true),
             lastDock = lastDock,
             lastSideEdge = lastSide,
@@ -46,6 +53,7 @@ class AssistantPrefsStore(
     fun save(prefs: AssistantPrefs): Boolean {
         if (readOnly) return false
         val data = JSONObject()
+            .put("voiceCall", prefs.voiceCall)
             .put(KEY_ALWAYS_ON, prefs.alwaysOn)
             .put(KEY_LAST_DOCK, prefs.lastDock.id)
             .put(KEY_LAST_SIDE_EDGE, if (prefs.lastSideEdge == DockEdge.Left) DockEdge.Left.id else DockEdge.Right.id)
@@ -65,7 +73,7 @@ class AssistantPrefsStore(
         }.getOrNull()
 
     companion object {
-        const val CURRENT_VERSION = 1
+        const val CURRENT_VERSION = 2
         const val FILE_NAME = "digital-assistant.json"
 
         private const val KEY_ALWAYS_ON = "alwaysOn"

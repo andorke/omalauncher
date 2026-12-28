@@ -136,7 +136,7 @@
 5 app/src/main/kotlin/dev/omalauncher/upgrade/StepJournal.kt
 10 app/src/main/kotlin/dev/omalauncher/upgrade/SyncedFile.kt
 12 app/src/main/kotlin/dev/omalauncher/upgrade/Versioned.kt
-48 app/src/main/kotlin/dev/omalauncher/voice/AgentLink.kt
+47 app/src/main/kotlin/dev/omalauncher/voice/AgentLink.kt
 13 app/src/main/kotlin/dev/omalauncher/voice/Parakeet.kt
 1 app/src/main/kotlin/dev/omalauncher/voice/ParakeetModel.kt
 21 app/src/main/kotlin/dev/omalauncher/voice/SherpaVoice.kt

@@ -497,7 +497,7 @@ object VdNotificationPlanner {
             activeCount = virtuals.size,
             otherApps = others,
             screenLocked = screenLocked,
-            quietProgress = sideGooseVisible && !screenLocked,
+            quietProgress = !screenLocked && (sideGooseVisible || primary.taskId != null),
         )
     }
 
@@ -950,7 +950,7 @@ internal class VdSessionNotifications(context: Context) : ContextWrapper(context
 
     fun foreground(plan: VdNotificationPlan): Notification? = runCatching {
         prepare(manager ?: return null)
-        buildProgressNotification(plan.copy(quietProgress = !plan.screenLocked && current?.quietProgress == true))
+        buildProgressNotification(plan.copy(quietProgress = !plan.screenLocked && (plan.quietProgress || current?.quietProgress == true)))
     }.onFailure { android.util.Log.w(TAG, "Cannot build virtual screen notification", it) }.getOrNull()
 
     fun update(plan: VdNotificationPlan) {

@@ -365,16 +365,7 @@ private fun ListeningActions(
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showKeyboard) GooseButton(stringResource(R.string.voice_type), onType, modifier = sideButton, visualScale = visualScale) {
-                Canvas(Modifier.size(20.dp)) {
-                    val u = size.width / 20f
-                    drawRoundRect(scheme.onSurface, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
-                    for (x in 0..3) for (y in 0..1) {
-                        drawCircle(scheme.onSurface, 0.87f * u, Offset((4.6f + x * 3.6f) * u, (6.7f + y * 3.25f) * u))
-                    }
-                    drawLine(scheme.onSurface, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
-                }
-            }
+            if (showKeyboard) AssistantKeyboardButton(onType, sideButton, visualScale)
             val stop by rememberUpdatedState(onStop)
             GooseButton(
                 stringResource(R.string.voice_stop), onStop, RecordingStopColors.fill,
@@ -822,7 +813,22 @@ private fun AssistantQueue(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactPromptComposerRow(
+internal fun AssistantKeyboardButton(onType: () -> Unit, modifier: Modifier, visualScale: Float = 1f) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    GooseButton(stringResource(R.string.voice_type), onType, modifier = modifier, visualScale = visualScale) {
+        Canvas(Modifier.size(20.dp)) {
+            val u = size.width / 20f
+            drawRoundRect(ink, Offset(u, 3f * u), Size(18f * u, 14f * u), CornerRadius(3f * u), style = Stroke(1.5f * u))
+            for (x in 0..3) for (y in 0..1) {
+                drawCircle(ink, 0.87f * u, Offset((4.6f + x * 3.6f) * u, (6.7f + y * 3.25f) * u))
+            }
+            drawLine(ink, Offset(6f * u, 13.4f * u), Offset(14f * u, 13.4f * u), 1.6f * u, StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+internal fun CompactPromptComposerRow(
     runtime: Runtime,
     history: AssistantHistory,
     host: DeviceControlHost,
@@ -833,6 +839,7 @@ private fun CompactPromptComposerRow(
     onStartListening: () -> Unit,
     onStop: () -> Unit,
     fillPocket: Boolean = false,
+    textOnly: Boolean = false,
 ) {
     val inputText = state.inputText
     val inputRequested = state.inputRequested
@@ -946,7 +953,7 @@ private fun CompactPromptComposerRow(
                 history.dictation.input(it)
                 if (it.text != inputText) onInputChanged(it.text)
             },
-            maxLines = if (pocket) 5 else 3,
+            maxLines = if (textOnly) 2 else if (pocket) 5 else 3,
             textStyle = fieldStyle.copy(color = MaterialTheme.colorScheme.onSurface),
             cursorBrush = SolidColor(accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -986,8 +993,8 @@ private fun CompactPromptComposerRow(
         if (history.dictation.canUndo && inputText.isNotEmpty() && !listening) {
             dev.omalauncher.ui.home.DictationUndo(history.dictation, accent)
         }
-        SpeechActionSlot(runtime)
-        Box(
+        if (!textOnly) SpeechActionSlot(runtime)
+        if (!textOnly || hasText) Box(
             modifier = Modifier
                 .size(48.dp)
                 .semantics { contentDescription = actionLabel }
@@ -1060,7 +1067,7 @@ private fun StopGlyph(color: Color) {
 }
 
 @Composable
-private fun MicGlyph(color: Color) {
+internal fun MicGlyph(color: Color) {
     Canvas(Modifier.size(20.dp)) {
         val u = size.width / 15f
         val s = 1.6f * u

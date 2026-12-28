@@ -1,5 +1,7 @@
 package dev.omalauncher.voice
 
+import dev.omalauncher.voice.live.persisted
+import dev.omalauncher.voice.live.readEntry
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import dev.omalauncher.upgrade.Versioned
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.concurrent.ExecutorService
@@ -154,11 +157,14 @@ data class AgentTabSpec(
     val cwd: String,
     val effort: String? = null,
     val promptChanged: Boolean = false,
+    val call: CallAgentConfig? = null,
 )
 
 interface AgentSessionHandle {
     fun guardVoiceTurn(on: Boolean) {}
     fun sendPrompt(text: String)
+    fun sendCallReply(answer: String) = sendPrompt(answer)
+    fun sendCallStep(step: String) = sendCallReply(step)
 
     fun sendAnswer(
         id: String,
@@ -345,6 +351,7 @@ class AgentTab(
     val transcript = mutableStateListOf<VoiceSession.Entry>()
 
     val chat = AgentChatProjection()
+    internal var conversationGeneration = 0L
     internal var draft by mutableStateOf("")
     internal var attachmentStore by mutableStateOf<DeckAttachmentStore?>(null)
 
@@ -480,10 +487,16 @@ class AgentHub(
     var tabs by mutableStateOf<List<AgentTab>>(initialTabs)
         private set
 
-    var activeBin by mutableStateOf(initialTabs.firstOrNull()?.bin.orEmpty())
-        private set
+    private val selectionFile = storageDir?.let { File(it, "selected-tab.json") }
+    private var selectedBin = selectionFile?.let { file ->
+        runCatching { Versioned.readFile(file, 1)?.optString("bin") }.getOrNull()
+    }
 
-    private var userPickedTab = false
+    private fun selectedOrFirst(available: List<AgentTab>) =
+        (available.firstOrNull { it.bin == selectedBin } ?: available.firstOrNull())?.bin.orEmpty()
+
+    var activeBin by mutableStateOf(selectedOrFirst(initialTabs))
+        private set
 
     private var approvalModeState by mutableStateOf(loadApprovalMode())
 
@@ -564,9 +577,7 @@ class AgentHub(
         if (tabs.map { it.bin } != next.map { it.bin }) {
             tabs = next
         }
-        if (activeBin.isEmpty() || tabs.none { it.bin == activeBin } || !userPickedTab) {
-            activeBin = tabs.firstOrNull()?.bin.orEmpty()
-        }
+        activeBin = selectedOrFirst(tabs)
         if (installed.isNotEmpty()) refreshAllQuotas(force = false)
     }
 
@@ -580,7 +591,12 @@ class AgentHub(
                 handoff = null
             }
         }
-        userPickedTab = true
+        if (selectedBin != bin) {
+            selectedBin = bin
+            selectionFile?.let { file ->
+                files.execute { writeAtomic(file, Versioned.write(1, JSONObject().put("bin", bin))) }
+            }
+        }
         activeBin = target.bin
         refreshBranch(target)
         refreshQuota(target.bin, force = false)
@@ -617,6 +633,17 @@ class AgentHub(
 
     fun ensureStarted(bin: String = activeBin): AgentTab? =
         if (proxyFastReady(bin)) startAgent(bin) else null
+
+    internal fun openCallAgent(
+        origin: dev.omalauncher.voice.live.CallOrigin,
+        config: CallAgentConfig,
+        onEvents: (List<LinkEvent>) -> Unit,
+    ): AgentSessionHandle? {
+        val tab = origin.tab
+        if (!canLaunch() || !origin.canDelegate(this) || tab.bin != config.bin) return null
+        val spec = AgentTabSpec(tab.bin, tab.label, tab.proto, origin.cwd, call = config)
+        return launcher(spec, null, onEvents)
+    }
 
     private fun startAgent(bin: String): AgentTab? {
         val t = tab(bin) ?: return null
@@ -1185,6 +1212,7 @@ class AgentHub(
         val t = tab(bin) ?: return
         closeTab(t)
         if (id != t.sessionId) {
+            t.conversationGeneration++
             t.discardAttachments()
             t.draft = ""
             t.assistantDraft = ""
@@ -1199,6 +1227,21 @@ class AgentHub(
             saveTranscript(t)
         }
         saveSession(t, busy = false)
+    }
+
+    internal fun recordCall(tab: AgentTab, entry: VoiceSession.Entry, update: Boolean) {
+        val stamp = entry.call ?: return
+        if (tab(tab.bin) !== tab) return
+        val index = tab.transcript.indexOfFirst { it.call?.id == stamp.id }
+        if (update) {
+            if (index < 0 || tab.transcript[index].call?.pending != true) return
+            if (!tab.chat.recordCall(stamp.id, entry.text, true)) return
+            tab.transcript[index] = entry
+        } else {
+            if (index >= 0 || !tab.chat.recordCall(stamp.id, entry.text, false)) return
+            tab.transcript += entry
+        }
+        saveTranscript(tab, notify = false)
     }
 
     fun appendNote(
@@ -1286,6 +1329,7 @@ class AgentHub(
         for (e in list) {
             when (e) {
                 is LinkEvent.Session -> {
+                    if (t.sessionId != null && t.sessionId != e.id) t.conversationGeneration++
                     t.sessionId = e.id
                     saveSession(t, busy = t.busy)
                 }
@@ -1685,6 +1729,15 @@ class AgentHub(
         val sFile = File(dir, "session-${t.bin}.json")
         val last = runCatching { JSONObject(sFile.readText()) }.getOrNull()
         val fresh = last != null && System.currentTimeMillis() - last.optLong("at") < VoiceSession.RESUME_MS
+        if (last == null && t.transcript.isEmpty()) {
+            val receipts = runCatching {
+                JSONArray(File(dir, "transcript-${t.bin}.json").readText()).objects().map(::readEntry).filter { it.call != null }
+            }.getOrNull().orEmpty()
+            if (receipts.isNotEmpty()) {
+                t.transcript.addAll(receipts)
+                t.chat.hydrateFromTranscript(receipts)
+            }
+        }
         if (fresh) {
             t.sessionId = last.optString("id").ifEmpty { null }
             t.promptHash = last.optString("promptHash").ifEmpty { null }
@@ -1705,9 +1758,7 @@ class AgentHub(
             }
             val lines =
                 runCatching {
-                    JSONArray(File(dir, "transcript-${t.bin}.json").readText()).objects().map {
-                        VoiceSession.Entry(it.optString("who"), it.optString("text"), it.optString("model").ifBlank { null })
-                    }
+                    JSONArray(File(dir, "transcript-${t.bin}.json").readText()).objects().map(::readEntry)
                 }.getOrNull().orEmpty()
             t.transcript.clear()
             t.transcript.addAll(lines)
@@ -1718,17 +1769,15 @@ class AgentHub(
         }
     }
 
-    private fun saveTranscript(t: AgentTab) {
+    private fun saveTranscript(t: AgentTab, notify: Boolean = true) {
         val dir = storageDir ?: return
         val snapshot = t.transcript.takeLast(200)
         val target = File(dir, "transcript-${t.bin}.json")
         files.execute {
-            val payload = JSONArray(snapshot.map { entry ->
-                json("who" to entry.who, "text" to entry.text).apply { entry.model?.let { put("model", it) } }
-            }).toString()
+            val payload = JSONArray(snapshot.map { it.persisted() }).toString()
             writeAtomic(target, payload)
         }
-        onTranscriptSaved?.invoke(t.bin, t.sessionId)
+        if (notify) onTranscriptSaved?.invoke(t.bin, t.sessionId)
     }
 
     private fun syncUsageTotals() {
@@ -1933,22 +1982,26 @@ class AgentHub(
             onCancelDeviceControl: () -> Unit = {},
             onUserPromptStarted: () -> Unit = {},
             mascotNameProvider: () -> String? = { null },
+            sharedFacts: () -> String = { "" },
             canLaunch: () -> Boolean = { true },
         ): AgentHub {
             val main = Handler(Looper.getMainLooper())
-            val factory = AgentConnectionFactory(proot, main = main, deviceControlAvailable = deviceControlAvailable)
+            val factory = AgentConnectionFactory(proot, main = main, deviceControlAvailable = deviceControlAvailable, sharedFacts = sharedFacts)
             val storage = File(context.filesDir, "voice")
 
             return AgentHub(
                 initialSpecs = specsFor(agents.installed),
                 launcher = { spec, resume, onEvents ->
-                    val prompt = composeVoicePrompt(VOICE_PROMPT, WidgetEngine.userPromptText(proot.home), mascotNameProvider())
+                    val user = WidgetEngine.userPromptText(proot.home)
+                    val prompt = if (spec.call == null) composeVoicePrompt(VOICE_PROMPT, user, mascotNameProvider())
+                    else composeVoicePrompt(CALL_WORK_RULES, user)
                     factory.open(
                         bin = spec.bin,
                         prompt = prompt,
                         resume = resume,
                         effort = spec.effort,
                         promptChanged = spec.promptChanged,
+                        call = spec.call,
                         onEvents = onEvents,
                     )
                 },

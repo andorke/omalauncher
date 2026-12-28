@@ -13,6 +13,7 @@ internal data class CameraJump(
     val direction: Float,
     val phase: Float,
     val reveal: Float,
+    val stunt: CallFlightPose? = null,
 ) {
     fun neckBase(edge: PointF2): PointF2 {
         val blend = (reveal * 3f).coerceIn(0f, 1f)

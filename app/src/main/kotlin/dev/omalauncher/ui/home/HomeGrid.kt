@@ -20,6 +20,7 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -314,6 +315,9 @@ internal fun computeDeckHeightPx(
     return bounded.coerceAtLeast(minDeckPx)
 }
 
+internal fun deckTransitionHeightPx(split: Int, full: Int, progress: Float): Int =
+    split + ((full - split) * progress.coerceIn(0f, 1f)).roundToInt()
+
 internal fun computeDeckImeOverlapPx(
     baseHeightPx: Int,
     visualHeightPx: Int,
@@ -362,7 +366,7 @@ internal fun HomeGrid(
     measureImeBottomPx: () -> Int = imeBottomPx,
     promptBarPx: Int = 0,
     currentPromptBarPx: () -> Int = { 0 },
-    deckSlot: (@Composable (Modifier, () -> Int) -> Unit)? = null,
+    deckSlot: (@Composable (Modifier, () -> Int, () -> Int) -> Unit)? = null,
     folderLift: MutableFloatState? = null,
     overlayAvailable: Boolean = false,
     overlayActive: Boolean = false,
@@ -423,17 +427,13 @@ internal fun HomeGrid(
         val minDeckPx = with(density) { 210.dp.roundToPx() }
         val splitFolderH = (splitFolderRows * (grid.cellW * 1.02f).roundToInt() + gap).coerceIn(1, ((height - pad.top - pad.bottom - minDeckPx).coerceAtLeast(1)))
         val splitGridTop = (height - pad.bottom - splitFolderH).coerceAtLeast(pad.top + minDeckPx + gap)
-        val deckGridPad =
-            when (deckMode) {
-                AgentDeckMode.Split -> pad.copy(top = splitGridTop)
-                AgentDeckMode.Full -> pad
-            }
+        val deckGridPad = pad.copy(top = splitGridTop)
         val deckGrid =
-            remember(width, height, gap, deckGridPad, cols, turned, windowSize, deckMode, per, deckPage) {
+            remember(width, height, gap, deckGridPad, cols, turned, per, deckPage) {
                 if (deckPage == null || per != 1 || turned) {
                     null
                 } else {
-                    Grid(width, height, gap, deckGridPad, cols, false, null, if (deckMode == AgentDeckMode.Split) splitFolderRows else 0, per, splitDeck = deckMode == AgentDeckMode.Split)
+                    Grid(width, height, gap, deckGridPad, cols, false, null, splitFolderRows, per, splitDeck = true)
                 }
             }
         val splitDeckHeight = (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)
@@ -448,16 +448,15 @@ internal fun HomeGrid(
             animateFloatAsState(
                 targetValue = if (deckMode == AgentDeckMode.Full) 1f else 0f,
                 animationSpec = MotionSpecs.floatSpec(MotionSpecs.DeckSheetSpring, reduceMotion),
+                visibilityThreshold = 0.001f,
                 label = "deckExpand",
             )
         val keepFullDeckBox by remember(deckMode) {
-            derivedStateOf { deckMode == AgentDeckMode.Full || deckExpandProgress.value > 0.001f }
+            derivedStateOf { deckMode == AgentDeckMode.Full || deckExpandProgress.value > 0f }
         }
         val measuredDeckHeight = if (keepFullDeckBox) fullDeckHeight else splitDeckHeight
         fun animatedDeckHeightPx(): Int =
-            (splitDeckHeight + (fullDeckHeight - splitDeckHeight) * deckExpandProgress.value)
-                .roundToInt()
-                .coerceAtLeast(minDeckPx)
+            deckTransitionHeightPx(splitDeckHeight, fullDeckHeight, deckExpandProgress.value)
         val navBottomPx = (keepClear.bottom - promptBarPx).coerceAtLeast(0)
         fun deckHeightForIme(ime: Int): Int {
             val available = height - maxOf(navBottomPx, ime) - promptBarPx - gap - pad.top
@@ -466,9 +465,8 @@ internal fun HomeGrid(
             )
         }
         val deckHeightProvider = { deckHeightForIme(imeBottomPx()) }
-        val deckImeOverlapProvider: () -> Int = {
-            computeDeckImeOverlapPx(measuredDeckHeight, deckHeightProvider())
-        }
+        val deckImeOverlapPx = { computeDeckImeOverlapPx(animatedDeckHeightPx(), deckHeightProvider()) }
+        val deckResizePx = { (measuredDeckHeight - animatedDeckHeightPx()).coerceAtLeast(0) }
         val deckRectProvider: (() -> IntRect)? =
             if (deckPage != null && deckSlot != null && deckGrid != null) {
                 { IntRect(pad.left, pad.top, (width - pad.right).coerceAtLeast(pad.left + 1), pad.top + deckHeightProvider()) }
@@ -936,8 +934,8 @@ internal fun HomeGrid(
                             for (page in shown) {
                                 val isDeckHere = deckPage != null && deckSlot != null && deckGrid != null && page == deckPage && !full(page)
                                 Box(Modifier.width(with(density) { g.width.toDp() }).fillMaxHeight()) {
-                                    val showFolderGrid by remember(isDeckHere, deckMode) {
-                                        derivedStateOf { !isDeckHere || deckMode != AgentDeckMode.Full || deckExpandProgress.value < 0.995f }
+                                    val showFolderGrid by remember(isDeckHere) {
+                                        derivedStateOf { !isDeckHere || deckExpandProgress.value < 1f }
                                     }
                                     if (showFolderGrid) {
                                         Box(
@@ -945,12 +943,8 @@ internal fun HomeGrid(
                                                 .fillMaxSize()
                                                 .graphicsLayer {
                                                     if (isDeckHere) {
-                                                        val p = deckExpandProgress.value.coerceIn(0f, 1f)
-                                                        alpha = (1f - p * 1.45f).coerceIn(0f, 1f)
-                                                        val s = 1f - 0.055f * p
-                                                        scaleX = s
-                                                        scaleY = s
-                                                        translationY = p * 22f
+                                                        compositingStrategy = CompositingStrategy.ModulateAlpha
+                                                        alpha = (1f - deckExpandProgress.value).coerceIn(0f, 1f)
                                                     }
                                                 },
                                         ) {
@@ -964,7 +958,7 @@ internal fun HomeGrid(
                                                 .offset { IntOffset(pad.left, pad.top) }
                                                 .size(with(density) { deckW.toDp() }, with(density) { measuredDeckHeight.toDp() }),
                                         ) {
-                                            deckSlot(Modifier.fillMaxSize(), deckImeOverlapProvider)
+                                            deckSlot(Modifier.fillMaxSize(), deckImeOverlapPx, deckResizePx)
                                         }
                                     }
                                 }

@@ -1288,6 +1288,40 @@ class DeviceControlSessionTest {
         }
 
     @Test
+    fun onlyAUserStopReachesTheMatchingTaskAcrossParallelScreens() = runBlocking<Unit> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val stopped = mutableListOf<String>()
+            var deckStops = 0
+            val session = DeviceControlSession(
+                backend = FakeSessionBackend(sdkInt = 35, shizukuReady = true, accessibilityReady = true),
+                settings = newSettings(), scope = scope,
+                onTaskStoppedByUser = { stopped.add(it) },
+                onAllVirtualSessionsStoppedByUser = { deckStops++ },
+            )
+            suspend fun start(id: String) = JSONObject(
+                session.start(taskDeviceClient(id), "App", DisplayMode.Virtual).jsonPayload
+            ).getString("session_id")
+            val a = start("first")
+            val b = start("second")
+            assertEquals("first", session.sessionsState.value.actionTarget(a)?.taskId)
+            session.onUserStop(a)
+            session.onUserStop(a)
+            session.stopAllByUser(setOf(a))
+            assertEquals(listOf("first"), stopped)
+            assertEquals("second", session.sessionsState.value.actionTarget(b)?.taskId)
+            session.onClientClosed(taskDeviceClient("second"))
+            assertEquals(listOf("first"), stopped)
+            val c = start("third")
+            session.stopAllByUser(setOf(c))
+            assertEquals(listOf("first", "third"), stopped)
+            assertEquals(0, deckStops)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun userStopBlocksSameClientRestartReturnsStoppedByUserAndFiresAllVirtualStoppedCallback() =
         runBlocking<Unit> {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

@@ -8,6 +8,24 @@ import org.json.JSONTokener
 import java.math.BigDecimal
 import java.math.BigInteger
 
+internal enum class QuickPhoneAction(val wire: String, val command: List<String>) {
+    Battery("battery", listOf("battery")),
+    Volume("volume", listOf("volume")),
+    Tasks("tasks_list", listOf("tasks", "list")),
+    TorchOn("torch_on", listOf("modes", "torch", "on")),
+    TorchOff("torch_off", listOf("modes", "torch", "off")),
+    Play("play", listOf("media", "play")),
+    Pause("pause", listOf("media", "pause")),
+    Next("next", listOf("media", "next")),
+    Previous("previous", listOf("media", "prev"));
+
+    companion object {
+        val byName = entries.associateBy { it.wire }
+        fun torch(setting: String) = byName["torch_$setting"]?.command ?: listOf("modes", "torch", setting)
+        fun media(action: String) = byName[action]?.command?.takeIf { it.first() == "media" } ?: listOf("media", action)
+    }
+}
+
 internal fun interface PhoneMcpCommandRunner {
     suspend fun run(args: List<String>): PhoneBridge.Answer
 }
@@ -360,7 +378,7 @@ internal class PhoneMcpHandler(
                 if (media !in MEDIA_ACTIONS) {
                     return invalidArgumentsResponse(id, "media must be one of: ${MEDIA_ACTIONS_LIST.joinToString(", ")}")
                 }
-                answerResponse(id, runner.run(listOf("media", media)))
+                answerResponse(id, runner.run(QuickPhoneAction.media(media)))
             }
             stream != null -> {
                 if (stream.lowercase() !in VOLUME_STREAMS) {
@@ -380,7 +398,7 @@ internal class PhoneMcpHandler(
                 if (!validTorch) {
                     return invalidArgumentsResponse(id, "torch must be on, off, or an integer 1..100")
                 }
-                answerResponse(id, runner.run(listOf("modes", "torch", cleanTorch)))
+                answerResponse(id, runner.run(QuickPhoneAction.torch(cleanTorch)))
             }
         }
     }

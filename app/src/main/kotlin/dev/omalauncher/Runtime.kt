@@ -215,6 +215,7 @@ class Runtime(
                 onCancelDeviceControl = { deviceControl.cancelActiveSession() },
                 onUserPromptStarted = { if (deviceControlLazy.isInitialized()) deviceControl.clearUserStopGuard() },
                 mascotNameProvider = { style.style[Style.MASCOT_NAME] },
+                sharedFacts = { liveStore.sharedFacts },
             ).also { hub ->
                 hub.onTranscriptSaved = { _, _ ->
                     if (assistantTasksLazy.isInitialized()) {
@@ -229,6 +230,8 @@ class Runtime(
             }
         }
     val agentHub by agentHubLazy
+    internal val liveAgent by lazy { dev.omalauncher.voice.live.CallAgent(context.applicationContext, this) }
+    internal val liveStore by lazy { dev.omalauncher.voice.live.LiveStore(context) }
 
     private val assistantTasksLazy: Lazy<TaskCoordinator> =
         lazy {
@@ -266,6 +269,7 @@ class Runtime(
                 runner = runner,
                 wakeScheduler = wake,
                 sandboxBaseDir = dir,
+                onCallStopped = { id -> scope.launch(Dispatchers.Main.immediate) { liveAgent.stop(id) } },
             ).also { coordinator ->
                 coordinator.recoverAfterCrash()
             }
@@ -364,6 +368,9 @@ class Runtime(
                         dev.omalauncher.voice.WakeListening.sync(context)
                     }
                 },
+                onTaskStoppedByUser = { id ->
+                    scope.launch(Dispatchers.Main.immediate) { assistantTasks.stopCallTask(id) }
+                },
                 onAllVirtualSessionsStoppedByUser = {
                     scope.launch(Dispatchers.Main.immediate) {
                         if (agentHubLazy.isInitialized()) {
@@ -420,6 +427,10 @@ class Runtime(
 
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.Main + CoroutineExceptionHandler { _, e -> Log.e(TAG, "background job failed", e) })
+
+    init {
+        scope.launch(Dispatchers.IO) { runCatching { liveStore.read() } }
+    }
 
     val terminalWindows = TerminalWindows(proot, scope)
     private var started = false
@@ -1238,15 +1249,20 @@ class Runtime(
         }
     }
 
-    fun continueAssistantTask(taskId: String) {
-        if (!linux) return
-        val task = assistantTasks.store.snapshot().tasks[taskId] ?: return
+    internal var manualTaskIds by mutableStateOf(emptySet<String>())
+        private set
+
+    fun continueAssistantTask(taskId: String): Boolean {
+        if (!linuxRunning || taskId in manualTaskIds) return false
+        val state = assistantTasks.store.snapshot()
+        val task = state.tasks[taskId] ?: return false
+        if (state.runs.any { it.taskId == taskId && it.isActive }) return false
         if (task.isScheduledDispatch) {
             runScheduledTaskNow(taskId)
-            return
+            return true
         }
         val env = currentAssistantEnvironment()
-        val bin = env.verifiedBackgroundBin ?: agents.installed.firstOrNull()?.bin ?: return
+        val bin = env.verifiedBackgroundBin ?: agents.installed.firstOrNull()?.bin ?: return false
         val version = env.verifiedBackgroundVersion
         val profile =
             if (task.scope.allowWebResearch) {
@@ -1254,14 +1270,22 @@ class Runtime(
             } else {
                 TaskExecutionProfile.SNAPSHOT_ONLY
             }
-        scope.launch(Dispatchers.IO) {
-            assistantTasks.continueTaskManually(
-                taskId = taskId,
-                agentBin = bin,
-                agentVersion = version,
-                profile = profile,
-            )
+        manualTaskIds = manualTaskIds + taskId
+        scope.launch(Dispatchers.Main.immediate) {
+            try {
+                withContext(Dispatchers.IO) {
+                    assistantTasks.continueTaskManually(
+                        taskId = taskId,
+                        agentBin = bin,
+                        agentVersion = version,
+                        profile = profile,
+                    )
+                }
+            } finally {
+                manualTaskIds = manualTaskIds - taskId
+            }
         }
+        return true
     }
 
     fun syncAssistantSources() {

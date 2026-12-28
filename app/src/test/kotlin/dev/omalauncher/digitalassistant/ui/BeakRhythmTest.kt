@@ -1,11 +1,71 @@
 package dev.omalauncher.digitalassistant.ui
 
+import androidx.compose.ui.unit.dp
 import dev.omalauncher.digitalassistant.state.VoiceInputLevels
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BeakRhythmTest {
+    @Test fun pocketKeepsFourTargetsAndTheDeckGetsItsOwnWidth() {
+        for (width in listOf(160, 198, 232, 320, 368, 680)) {
+            val collapsed = callPocketContentWidth(width.dp, false)
+            assertEquals(minOf(200, width).dp, collapsed)
+            assertEquals(width.dp, callPocketContentWidth(width.dp, true))
+            assertEquals(collapsed, callPocketContentWidth(width.dp, false))
+        }
+    }
+
+    @Test fun callWaveStaysAboveControlsAndShrinksWhenThereIsNoRoom() {
+        val lane = requireNotNull(callWaveLane(112f, 142f, 10f, 300f, 1f))
+        assertTrue(lane.bottom <= 138f)
+        assertTrue(lane.top < 112f)
+        assertEquals(10f, lane.left, 0f)
+        assertEquals(300f, lane.right, 0f)
+        assertEquals(null, callWaveLane(156f, 142f, 10f, 300f, 1f))
+        val raised = requireNotNull(callWaveLane(156f, 142f, 10f, 300f, 1f, fromSide = true))
+        assertTrue(raised.bottom < 142f)
+        assertEquals(null, callWaveLane(200f, 142f, 10f, 300f, 1f, fromSide = true))
+        assertEquals(null, callWaveLane(112f, 142f, 20f, 30f, 1f))
+    }
+
+    @Test fun liveTrailReachesTheFreeEdgeAtEitherDensityAndStaysInsideItsBuffers() {
+        assertEquals(287f, callWaveLength(292f, 1f), .01f)
+        assertEquals(574f, callWaveLength(584f, 2f), .01f)
+        assertEquals(0f, callWaveLength(-4f, 1f), 0f)
+        assertEquals(0f, callWaveLength(2f, 1f), 0f)
+        assertEquals(70, waveColumns(287f, 1f, true))
+        assertEquals(48, waveColumns(287f, 1f, false))
+        for (width in 1..2000) {
+            val n = waveColumns(width.toFloat(), 1f, true)
+            assertTrue(n in 4..96)
+            val counts = IntArray(5)
+            for (i in 0 until n) counts[i * counts.size / n]++
+            assertTrue(counts.all { it * 7 * 2 <= WAVE_BUCKET_FLOATS })
+        }
+    }
+
+    @Test fun mouthAndTrailIgnoreBriefGapsAndReleaseEvenlyAtDifferentFrameRates() {
+        for (frame in listOf(8, 11, 16, 33)) {
+            val motion = CallSpeechMotion()
+            motion.step(frame.toFloat(), true, 1f)
+            assertTrue(motion.bill > 0f && motion.bill < .69f)
+            repeat(260 / frame) { motion.step(frame.toFloat(), true, 1f) }
+            assertTrue(motion.bill > .99f)
+            assertEquals(1f, motion.opacity, 0f)
+            motion.step(32f, false, 0f)
+            assertTrue(motion.bill in .5f.. .87f)
+            assertTrue(motion.opacity > .7f)
+            repeat(190 / frame) { motion.step(frame.toFloat(), false, 0f) }
+            assertEquals(0f, motion.opacity, 0f)
+            assertEquals(0f, motion.bill, 0f)
+            motion.step(60f, true, 1f)
+            motion.reset()
+            assertEquals(0f, motion.bill, 0f)
+            assertEquals(0f, motion.opacity, 0f)
+        }
+    }
+
     private val rhythm = BeakRhythm()
 
     private fun start() {

@@ -286,9 +286,10 @@ class AssistantTasksBridge(
     private fun listTasks(): PhoneBridge.Answer {
         val state = stateProvider()
         val enabledSources = state.sources.values.filter { it.enabled && it.availability != TaskSourceAvailability.REVOKED }.map { it.sourceId }.toSet()
+        val calls = state.runs.filter { it.isCallTask }.associateBy { it.taskId }
         val visible =
             state.tasks.values
-                .filter { isVisibleWithinConnectedSources(it, enabledSources) }
+                .filter { state.isVisibleWithinConnectedSources(it, enabledSources, calls[it.taskId]) }
                 .sortedWith(compareBy<AssistantTask>({ it.isTerminal }, { it.status == TaskStatus.Candidate }, { -it.updatedAtMs }))
         val items =
             visible.map { task ->
@@ -327,7 +328,8 @@ class AssistantTasksBridge(
         val state = stateProvider()
         val task = state.tasks[taskId] ?: return PhoneBridge.Answer.Error("task not found: $taskId")
         val enabledSources = state.sources.values.filter { it.enabled && it.availability != TaskSourceAvailability.REVOKED }.map { it.sourceId }.toSet()
-        if (!isVisibleWithinConnectedSources(task, enabledSources)) {
+        val call = state.runs.lastOrNull { it.taskId == taskId && it.isCallTask }
+        if (!state.isVisibleWithinConnectedSources(task, enabledSources, call)) {
             return PhoneBridge.Answer.Denied("task source is not connected")
         }
         val refs =
@@ -394,10 +396,15 @@ class AssistantTasksBridge(
         return PhoneBridge.Answer.Ok(payload)
     }
 
-    private fun isVisibleWithinConnectedSources(
+    private fun AssistantState.isVisibleWithinConnectedSources(
         task: AssistantTask,
         enabledSources: Set<String>,
+        call: TaskRun?,
     ): Boolean {
+        if (call != null) {
+            if (call.ownerGeneration != ownerGeneration) return false
+            if (task.origin == TaskLifecycleOrigin.EXPLICIT_REQUEST && task.sourceRefs.isEmpty() && task.scope.allowedSourceIds.isEmpty()) return true
+        }
         if (task.origin == TaskLifecycleOrigin.MANUAL_CREATED && task.sourceRefs.isEmpty()) return true
         if (task.sourceRefs.isEmpty() && task.scope.allowedSourceIds.isEmpty()) return task.status == TaskStatus.Blocked
         return task.sourceRefs.any { it.sourceId in enabledSources } || task.scope.allowedSourceIds.any { it in enabledSources }

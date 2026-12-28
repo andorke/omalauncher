@@ -32,6 +32,16 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.omalauncher.system.AppLanguage
 import java.util.Locale
 
+internal fun Context.withAssistantLanguage(language: String? = AppLanguage.language.value): Context {
+    val locales = when {
+        language != null -> LocaleList(AppLanguage.latinDigits(Locale.forLanguageTag(language)))
+        Build.VERSION.SDK_INT >= 33 -> getSystemService(LocaleManager::class.java)?.applicationLocales
+        else -> null
+    }
+    return if (locales == null || locales.isEmpty) this
+    else createConfigurationContext(Configuration().apply { setLocales(locales) })
+}
+
 internal class VisComposeHost(
     private val context: Context,
 ) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner, OnBackPressedDispatcherOwner {
@@ -82,16 +92,7 @@ internal class VisComposeHost(
     private fun LocalizedAssistant(content: @Composable () -> Unit) {
         val language = AppLanguage.language.collectAsState().value
         val configuration = LocalConfiguration.current
-        val localized = remember(language, configuration) {
-            val locales = when {
-                language != null -> LocaleList(AppLanguage.latinDigits(Locale.forLanguageTag(language)))
-                Build.VERSION.SDK_INT >= 33 -> context.getSystemService(LocaleManager::class.java)?.applicationLocales
-                else -> null
-            }
-            if (locales == null || locales.isEmpty) context else {
-                context.createConfigurationContext(Configuration().apply { setLocales(locales) })
-            }
-        }
+        val localized = remember(language, configuration) { context.withAssistantLanguage(language) }
         CompositionLocalProvider(
             LocalContext provides localized,
             LocalConfiguration provides localized.resources.configuration,

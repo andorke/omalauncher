@@ -20,6 +20,12 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.runtime.collectAsState
+import dev.omalauncher.digitalassistant.ui.CallCapsule
+import dev.omalauncher.digitalassistant.ui.CallCapsuleWidth
+import dev.omalauncher.digitalassistant.ui.activeDeckCall
+import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -140,6 +146,17 @@ internal fun resolveComposerOrbMode(
         deckBusy && !listening -> ComposerOrbMode.Stop
         else -> ComposerOrbMode.Voice
     }
+
+internal fun promptAction(
+    mode: ComposerOrbMode, listening: Boolean, hasDraft: Boolean, inCall: Boolean,
+): InputAction? = when {
+    listening -> InputAction.Send
+    mode == ComposerOrbMode.Stop -> InputAction.StopJob
+    mode == ComposerOrbMode.Queue -> InputAction.Queue
+    mode == ComposerOrbMode.Send || hasDraft -> InputAction.Send
+    inCall -> null
+    else -> InputAction.Mic
+}
 
 internal fun resolvePromptCanSend(
     text: String,
@@ -503,6 +520,7 @@ internal fun PromptBar(
     }
 
     fun listen(hold: Boolean) {
+        if (OmalauncherVoiceInteractionService.inCall()) return
         if (speech.listening || !resumed() || !context.voiceUnlocked()) return
         pendingStart = null
         editor.cancel()
@@ -591,6 +609,7 @@ internal fun PromptBar(
     }
 
     fun tapMic() {
+        if (OmalauncherVoiceInteractionService.inCall()) return
         if (!opensVoice || activeAgent == null) return talk(hold = false)
         runtime.voice.prefer(activeAgent)
         runtime.openVoice()
@@ -659,6 +678,7 @@ internal fun PromptBar(
     val hint =
         when {
             listening -> stringResource(R.string.prompt_listening)
+            deckDirect && activeDeckCall() != null -> stringResource(R.string.digital_assistant_ask_hint)
             deckDirect ->
                 runtime.agentHub.activeTab?.let { stringResource(R.string.prompt_hint_ask, it.bin) }
                     ?: stringResource(R.string.prompt_hint_apps)
@@ -874,13 +894,18 @@ internal fun PromptBar(
         val deckBusy = activeDeckTab?.let { it.busy && it.approvals.isEmpty() } == true
         val deckQueues = activeDeckTab?.let { it.busy || it.approvals.isNotEmpty() || (it.queue.isNotEmpty() && !it.queuePaused) } == true
         val orbMode = resolveComposerOrbMode(hasSend, listening, if (hasSend) deckQueues else deckBusy)
-        val primary = when {
-            listening -> InputAction.Send
-            orbMode == ComposerOrbMode.Stop -> InputAction.StopJob
-            orbMode == ComposerOrbMode.Queue -> InputAction.Queue
-            orbMode == ComposerOrbMode.Send || text.isNotBlank() || attachCount > 0 -> InputAction.Send
-            else -> InputAction.Mic
+        val activeCall = activeDeckCall()
+        val call = activeCall.takeIf { deckDirect }
+        val timeout = androidx.compose.ui.platform.LocalViewConfiguration.current.doubleTapTimeoutMillis
+        var restoringInput by remember { mutableStateOf(false) }
+        LaunchedEffect(call) {
+            if (call != null) restoringInput = true
+            else if (restoringInput) {
+                delay(timeout)
+                restoringInput = false
+            }
         }
+        val primary = promptAction(orbMode, listening, text.isNotBlank() || attachCount > 0, activeCall != null)
         val canSubmit = (hasSend || (listening && !finishing && speech.text.any(Char::isLetterOrDigit))) &&
             attachStore.loadingCount == 0 && enabled
         val latestSubmit by rememberUpdatedState(onSubmit)
@@ -890,7 +915,8 @@ internal fun PromptBar(
                 action = action,
                 accent = activeAccent,
                 foreground = if (nothing) MaterialTheme.colorScheme.onPrimary else Palette.background,
-                enabled = action != InputAction.Send && action != InputAction.Queue || canSubmit,
+                enabled = (call != null || !restoringInput) &&
+                    (action != InputAction.Send && action != InputAction.Queue || canSubmit),
                 onTap = {
                     when (action) {
                         InputAction.Mic -> onMic(false)
@@ -925,7 +951,7 @@ internal fun PromptBar(
                     onAttach()
                 } else if (panelShown) focus.requestFocus() else launcher?.open() ?: onAttach()
             }
-            SpeechActionSlot(runtime)
+            if (activeCall == null) SpeechActionSlot(runtime)
         }
         @Composable
         fun ClearAction() {
@@ -1027,9 +1053,15 @@ internal fun PromptBar(
                     true
                 }
 
-        Box(Modifier.onSizeChanged { size ->
+        BoxWithConstraints(Modifier.fillMaxWidth().onSizeChanged { size ->
             if (!panelShown && size.height > 0) launcher?.barHeight = size.height + gap + edge
         }) {
+            val stack = call != null && maxWidth < CallCapsuleWidth + 180.dp
+            val fieldRow = when {
+                call == null -> Modifier
+                stack -> Modifier.padding(bottom = PromptBarHeight + 4.dp)
+                else -> Modifier.padding(end = CallCapsuleWidth + 8.dp)
+            }
             if (nothing) {
                 val scheme = MaterialTheme.colorScheme
                 val surfaces = LocalNothingSurfaceColors.current
@@ -1043,7 +1075,7 @@ internal fun PromptBar(
                     )
                 val pillFill = surfaces.promptBarFill
                 Row(
-                    Modifier
+                    fieldRow
                         .fillMaxWidth()
                         .graphicsLayer {
                             val p = launcher?.drawerProgress?.coerceIn(0f, 1f) ?: 0f
@@ -1100,14 +1132,14 @@ internal fun PromptBar(
                                 }
                             },
                         )
-                        ClearAction()
+                        if (call == null || stack) ClearAction()
                     }
 
-                    PrimaryAction(primary)
+                    if (primary != null) PrimaryAction(primary)
                 }
             } else {
                 Row(
-                    Modifier.fillMaxWidth().tile(focused),
+                    fieldRow.fillMaxWidth().tile(focused),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
@@ -1141,12 +1173,15 @@ internal fun PromptBar(
                                 }
                             },
                         )
-                        ClearAction()
+                        if (call == null || stack) ClearAction()
                     }
-                    PrimaryAction(primary)
+                    if (primary != null) PrimaryAction(primary)
                 }
             }
-
+            if (call != null) {
+                val prefs = runtime.digitalAssistant.state.collectAsState().value.prefs
+                CallCapsule(call, prefs.hapticsEnabled, Modifier.align(Alignment.BottomEnd))
+            }
         }
     }
 }

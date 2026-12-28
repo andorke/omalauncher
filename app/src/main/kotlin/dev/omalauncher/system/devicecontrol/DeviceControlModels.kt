@@ -107,6 +107,13 @@ data class PendingQuestion(
     val question: String,
 )
 
+private const val TASK_CLIENT_PREFIX = "petr-"
+
+internal fun taskDeviceClient(id: String) = TASK_CLIENT_PREFIX + id
+
+internal fun deviceTaskId(client: String): String? =
+    if (client.startsWith(TASK_CLIENT_PREFIX)) client.removePrefix(TASK_CLIENT_PREFIX).takeIf { it.isNotBlank() } else null
+
 data class DeviceSessionUiState(
     val sessionId: String = "",
     val displayId: Int? = null,
@@ -131,6 +138,7 @@ data class DeviceSessionUiState(
     val lastSwipe: SwipeIndicator? = null,
     val palette: OverlayPalette = OverlayPalette.Aurora,
     val paletteVersion: Int = 0,
+    val taskId: String? = null,
 )
 
 data class DeviceControlUiState(

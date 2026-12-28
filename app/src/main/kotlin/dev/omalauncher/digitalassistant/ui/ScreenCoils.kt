@@ -91,6 +91,13 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal fun coilX(t: Float): Float {
+    val end = (minOf(t, 1f - t) * 7f).coerceIn(0f, 1f)
+    return 30f * sin(3f * PI.toFloat() * t) * end * (2f - end)
+}
+
+internal fun coilY(t: Float) = CoilLayout.pitch * t + 1.8f * sin(2f * PI.toFloat() * t)
+
 private class CoilDots(private val unit: Float, surface: Color, ink: Color) {
     private val colors = floatArrayOf(.41f, .68f, .89f, 1f, .46f, .76f).map { lerp(surface, ink, it).toArgb() }
     private val radius = kotlin.math.ceil(38f * unit).toInt()
@@ -121,8 +128,8 @@ private class CoilDots(private val unit: Float, surface: Color, ink: Color) {
         fun sample(start: Float, end: Float, count: Int, layer: android.graphics.Bitmap) {
             val canvas = android.graphics.Canvas(layer)
             canvas.translate(radius.toFloat(), padding.toFloat())
-            fun x(t: Float) = 30f * sin(3f * PI.toFloat() * t)
-            fun y(t: Float) = CoilLayout.pitch * t - 6.7f * sin(2f * PI.toFloat() * t)
+            fun x(t: Float) = coilX(t)
+            fun y(t: Float) = coilY(t)
             val distances = FloatArray(45)
             fun time(i: Int) = start + (end - start) * i / 44
             for (i in 1..44) {
@@ -147,11 +154,11 @@ private class CoilDots(private val unit: Float, surface: Color, ink: Color) {
                 }
                 xs[index] = x(t) * unit
                 ys[index++] = y(t) * unit
-                for (lane in -1..1) {
-                    val shade = if (lane != -1) tone else if (depth < .45f) 4 else 5
-                    paint.color = colors[shade]
-                    val dot = if (lane == -1) 1.48f else 1.81f * (.76f + .14f * depth)
-                    canvas.drawCircle(xs[index - 1] - lane * 4.07f * dy * unit, ys[index - 1] + lane * 4.07f * dx * unit, dot * unit, paint)
+                for (lane in 0..3) {
+                    val offset = (lane - 1.5f) * 4.1f * unit
+                    paint.color = if (lane != 0) colors[tone] else colors[if (depth < .45f) 4 else 5]
+                    val dot = if (lane == 0) 1.52f else 1.72f * (.86f + .14f * depth)
+                    canvas.drawCircle(xs[index - 1] - offset * dy, ys[index - 1] + offset * dx, dot * unit, paint)
                 }
             }
         }
@@ -585,13 +592,13 @@ internal fun CoilPanel(
             Canvas(Modifier.width(rail).height((CoilLayout.tail - 6).dp).offset(y = (-6).dp)) {
                 val sign = if (right) 1f else -1f
                 val u = 1.dp.toPx()
-                var f = .035f
+                var f = .044f
                 while (f < .78f) {
                     val x = center.x + sign * (106f * f * f) * u
                     val y = (42f * f - 24f * f * f) * u
                     val dx = 212f * f * sign
                     val dy = 42f - 48f * f
-                    val step = 3.95f / kotlin.math.hypot(dx, dy)
+                    val step = 4.1f / kotlin.math.hypot(dx, dy)
                     for (n in 0..3) {
                         val offset = (n - 1.5f) * step * u
                         drawCircle(if (n == 0) scheme.onSurfaceVariant else scheme.onSurface, 1.7f * u, Offset(x - dy * offset, y + dx * offset))

@@ -1,0 +1,129 @@
+package dev.omalauncher.voice.live
+
+import dev.omalauncher.linux.PhoneBridge
+import dev.omalauncher.system.devicecontrol.DeviceControlHost
+import dev.omalauncher.system.devicecontrol.taskDeviceClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONObject
+
+internal fun callDeviceResult(requestId: Any?, reply: String): JSONObject? = runCatching {
+    if (requestId !is Number && requestId !is String || !reply.startsWith("ok\n")) return null
+    val response = JSONObject(reply.substringAfter('\n'))
+    if (response.opt("id") != requestId || response.has("error")) return null
+    val result = response.getJSONObject("result")
+    if (result.opt("isError") != false) return null
+    val item = result.getJSONArray("content").getJSONObject(0)
+    if (item.opt("type") != "text") return null
+    JSONObject(item.getString("text"))
+}.getOrNull()
+
+internal class CallTools(
+    private val work: CallWork,
+    private val device: DeviceControlHost?,
+    private val phone: suspend (List<String>) -> PhoneBridge.Answer,
+    private val command: (suspend (List<String>) -> PhoneBridge.Answer)? = null,
+    private val deck: (suspend (CallAction) -> String)? = null,
+) {
+    private val client = taskDeviceClient(work.id)
+    private val gate = Mutex()
+    private var screen: String? = null
+    private var screenVersion = 0
+    private var stopped = false
+
+    suspend fun handle(args: List<String>): PhoneBridge.Answer = gate.withLock {
+        val server = args.firstOrNull()
+        if (server == "device-mcp-close") return@withLock PhoneBridge.Answer.Ok(null)
+        if (!stopped && work.available() && server in PhoneBridge.COMMANDS && command != null) {
+            if (server in setOf("ui", "launch", "url", "pick", "share", "devices")) {
+                return@withLock PhoneBridge.Answer.Denied("use your task's virtual display")
+            }
+            val label = "omalauncher " + org.json.JSONArray(args).toString()
+            if (label.length > 640 || safeData(label, 640) != label ||
+                !work.beginOperation("command")
+            ) return@withLock PhoneBridge.Answer.Denied("declined_or_expired")
+            try {
+                return@withLock withContext(Dispatchers.IO) { command.invoke(args) }
+            } finally {
+                work.endOperation()
+            }
+        }
+        if (args.size != 4 || server !in setOf("device-mcp", "phone-mcp") || stopped || !work.available()) {
+            return@withLock PhoneBridge.Answer.Denied("inactive voice task")
+        }
+        val display = server == "device-mcp"
+        val data = runCatching { JSONObject(args.last()) }.getOrNull()
+            ?: return@withLock PhoneBridge.Answer.Denied("invalid request")
+        fun reject(reason: String) = PhoneBridge.Answer.Raw(
+            JSONObject().put("jsonrpc", "2.0").put("id", data.opt("id"))
+                .put("error", JSONObject().put("code", -32000).put("message", reason)).toString())
+        if (display && device?.available != true) return@withLock reject("virtual_display_unavailable")
+        val params = data.optJSONObject("params")
+        val tool = params?.optString("name").orEmpty()
+        if (data.optString("method") == "tools/call") {
+            val input = params?.optJSONObject("arguments") ?: JSONObject()
+            if (tool.isBlank() || PhoneBridge.parseReadOnlyFlag(args[2])) return@withLock reject("read_only_sandbox")
+            if (display) {
+                if (tool == "device_start") {
+                    if (input.optString("mode") !in setOf("", "auto", "virtual") || screen != null) {
+                        return@withLock reject("virtual_only")
+                    }
+                    input.put("mode", "virtual")
+                    params?.put("arguments", input)
+                } else if (screen == null || input.optString("session_id") != screen ||
+                    input.optBoolean("keep_app_on_main") || tool == "device_hold") {
+                    return@withLock reject("not_owned_or_unsupported")
+                }
+            }
+            if (!work.beginOperation(tool)) return@withLock reject("task_inactive")
+        }
+        try {
+            if (!work.available()) return@withLock reject("task_inactive")
+            if (!display && data.optString("method") == "tools/call" && tool == CallInbox.READ_DECK) {
+                val input = params?.optJSONObject("arguments") ?: return@withLock reject("invalid request")
+                val query = if (input.optString("scope") == "skills") {
+                    if (input.has("message_id") || input.has("offset")) return@withLock reject("denied")
+                    parseCallAction("chat", "memory_read", input.put("scope", "owner"))?.copy(value = "skills")
+                } else parseCallAction("chat", "memory_read", input)
+                if (deck == null || query == null || query.value == "facts" || !data.has("id")) return@withLock reject("denied")
+                val item = event("text").put("text", deck.invoke(query))
+                val result = JSONObject().put("content", org.json.JSONArray().put(item))
+                return@withLock PhoneBridge.Answer.Raw(JSONObject().put("jsonrpc", "2.0")
+                    .put("id", data.get("id")).put("result", result).toString())
+            }
+            val request = listOf(client, "0", data.toString())
+            if (!display) return@withLock withContext(Dispatchers.IO) { phone(request) }
+            val reply = withContext(Dispatchers.IO) { PhoneBridge.handleDeviceMcp(device, request) }
+            if (data.optString("method") == "tools/call" && (tool == "device_start" || tool == "device_finish")) {
+                val result = callDeviceResult(data.opt("id"), reply.text)
+                if (tool == "device_start" && result != null) {
+                    screen = (result.opt("session_id") as? String)?.takeIf { it.isNotBlank() }
+                    screenVersion = work.version
+                    if (screen == null) {
+                        device?.handleMcpClose(client)
+                        return@withLock reject("unknown_display")
+                    }
+                } else if (tool == "device_finish" && result?.opt("status") == "ok" && result.opt("session_id") == screen) {
+                    screen?.let { work.screenFinished(it, screenVersion, result) }
+                    screen = null
+                }
+            }
+            if (reply.text.contains("stopped_by_user")) stopped = true
+            reply
+        } finally {
+            if (data.optString("method") == "tools/call") work.endOperation()
+        }
+    }
+
+    fun pause(paused: Boolean) {
+        screen?.let { if (paused) device?.pauseSession(it) else device?.resumeSession(it) }
+    }
+
+    suspend fun close() = gate.withLock {
+        stopped = true
+        device?.handleMcpClose(client)
+        screen = null
+    }
+}

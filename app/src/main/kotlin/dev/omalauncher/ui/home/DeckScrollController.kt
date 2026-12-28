@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -180,6 +181,18 @@ internal class DeckScrollController(
         hasUnreadBelow = false
         mode = DeckScrollMode.PinnedToBottom
         imeShiftRevision++
+    }
+
+    fun keepReadingPosition(height: Int) {
+        Snapshot.withoutReadObservation {
+            val info = listState.layoutInfo
+            val previous = info.viewportSize.height
+            if (mode == DeckScrollMode.UserBrowsing && reverseLayout && !listState.isScrollInProgress &&
+                previous > 0 && height > 0 && previous != height && info.totalItemsCount > 0
+            ) {
+                listState.requestScrollToItem(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset + previous - height)
+            }
+        }
     }
 
     fun computeImeShiftForDraw(overlapPx: Float): Float {

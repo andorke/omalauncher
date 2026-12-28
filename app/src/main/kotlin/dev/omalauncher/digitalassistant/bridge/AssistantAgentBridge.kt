@@ -628,6 +628,7 @@ internal class AssistantAgentBridge(
     fun startVoiceCapture() = capture(null)
 
     private fun capture(reading: Readout?) {
+        if (dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService.inCall()) return
         if (isListening || preparing || !context.voiceUnlocked()) return
         if (reading == null) begin()
         val micGranted = context.hasPermission(Manifest.permission.RECORD_AUDIO)

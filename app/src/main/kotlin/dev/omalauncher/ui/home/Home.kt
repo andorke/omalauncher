@@ -536,7 +536,7 @@ fun HomeScreen(
             measureImeBottomPx = { if (deckActive && !state.drawerShown && !terminals.typing) deckMeasureIme.value else 0 },
             promptBarPx = with(density) { barRoom.roundToPx() },
             currentPromptBarPx = { if (deckActive && side == null) state.barHeight else 0 },
-            deckSlot = { deckMod, deckImeOverlap ->
+            deckSlot = { deckMod, deckImeOverlap, deckResizePx ->
                 LauncherDirection {
                     AgentDeckView(
                         runtime = runtime,
@@ -553,6 +553,7 @@ fun HomeScreen(
                         },
                         modifier = deckMod,
                         imeOverlapPx = deckImeOverlap,
+                        resizePx = deckResizePx,
                     )
                 }
             },

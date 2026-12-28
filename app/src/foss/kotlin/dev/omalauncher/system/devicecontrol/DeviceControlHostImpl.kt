@@ -62,6 +62,7 @@ class DeviceControlHostImpl(
     private val scope: CoroutineScope,
     private val onMainSessionStart: () -> Unit = {},
     private val onMainSessionEnd: () -> Unit = {},
+    private val onTaskStoppedByUser: (String) -> Unit = {},
     private val onAllVirtualSessionsStoppedByUser: () -> Unit = {},
 ) : DeviceControlHost {
     private val appContext = context.applicationContext ?: context
@@ -112,6 +113,7 @@ class DeviceControlHostImpl(
             scope = scope,
             onMainSessionStart = onMainSessionStart,
             onMainSessionEnd = onMainSessionEnd,
+            onTaskStoppedByUser = onTaskStoppedByUser,
             onAllVirtualSessionsStoppedByUser = onAllVirtualSessionsStoppedByUser,
         )
 

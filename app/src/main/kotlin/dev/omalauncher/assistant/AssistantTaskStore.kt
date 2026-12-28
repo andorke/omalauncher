@@ -244,6 +244,7 @@ class AssistantTaskStore(
     ): Any =
         when (from) {
             0 -> data as? JSONObject ?: JSONObject()
+            1 -> data
             else -> error("no migration from v$from")
         }
 
@@ -588,6 +589,12 @@ class AssistantTaskStore(
             .put("artifactIds", JSONArray(r.artifactIds))
             .put("startedAtMs", r.startedAtMs)
             .put("finishedAtMs", r.finishedAtMs)
+            .apply {
+                if (r.isCallTask && r.decisions.isNotEmpty()) put("decisions", JSONArray(r.decisions.map {
+                    JSONObject().put("key", it.key).put("subject", it.subject).put("choice", it.choice)
+                        .put("stage", it.stage.name).put("evidence", it.evidence)
+                }))
+            }
 
     private fun parseRun(o: JSONObject): TaskRun? {
         val runId = o.optString("runId").takeIf { it.isNotBlank() } ?: return null
@@ -610,6 +617,10 @@ class AssistantTaskStore(
             artifactIds = runCatching { o.optJSONArray("artifactIds")?.strings() }.getOrNull().orEmpty(),
             startedAtMs = o.optLong("startedAtMs", 0L),
             finishedAtMs = o.optNullableLong("finishedAtMs"),
+            decisions = if (runId != "voice-$taskId") emptyList() else o.optJSONArray("decisions")?.mapObjects {
+                TaskDecision(it.getString("key"), it.getString("subject"), it.getString("choice"),
+                    enumOrNull<DecisionStage>(it.optString("stage")) ?: DecisionStage.Unconfirmed, it.optNullableString("evidence"))
+            }.orEmpty(),
         )
     }
 
@@ -672,7 +683,7 @@ class AssistantTaskStore(
         if (!has(key) || isNull(key)) null else runCatching { getDouble(key) }.getOrNull()
 
     companion object {
-        const val CURRENT_VERSION = 1
+        const val CURRENT_VERSION = 2
         const val STATE_FILE_NAME = "state.json"
     }
 }

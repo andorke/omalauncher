@@ -596,6 +596,7 @@ class DeviceControlSession internal constructor(
     private val onMainSessionEnd: () -> Unit = {},
     private val onVirtualSessionStart: () -> Unit = {},
     private val onSessionEnd: () -> Unit = {},
+    private val onTaskStoppedByUser: (String) -> Unit = {},
     private val onAllVirtualSessionsStoppedByUser: () -> Unit = {},
 ) : DeviceMcpDispatcher {
     constructor(
@@ -606,6 +607,7 @@ class DeviceControlSession internal constructor(
         onMainSessionEnd: () -> Unit = {},
         onVirtualSessionStart: () -> Unit = {},
         onSessionEnd: () -> Unit = {},
+        onTaskStoppedByUser: (String) -> Unit = {},
         onAllVirtualSessionsStoppedByUser: () -> Unit = {},
     ) : this(
         backend = backend,
@@ -617,6 +619,7 @@ class DeviceControlSession internal constructor(
         onMainSessionEnd = onMainSessionEnd,
         onVirtualSessionStart = onVirtualSessionStart,
         onSessionEnd = onSessionEnd,
+        onTaskStoppedByUser = onTaskStoppedByUser,
         onAllVirtualSessionsStoppedByUser = onAllVirtualSessionsStoppedByUser,
     )
 
@@ -727,7 +730,8 @@ class DeviceControlSession internal constructor(
                             sessions.values.firstOrNull {
                                 it.heldForChat && !it.stopping && it.mode == DisplayMode.Virtual && it.clientPid == clientPid
                             } ?: sessions.values.singleOrNull {
-                                it.heldForChat && !it.stopping && it.mode == DisplayMode.Virtual
+                                deviceTaskId(clientPid) == null && deviceTaskId(it.clientPid) == null &&
+                                    it.heldForChat && !it.stopping && it.mode == DisplayMode.Virtual
                             }?.takeIf { sessions.values.none { other -> other !== it && other.mode == DisplayMode.Virtual && !other.heldForChat } }
                         if (heldCandidate == null) {
                             null
@@ -858,6 +862,7 @@ class DeviceControlSession internal constructor(
             val initialUi =
                 DeviceSessionUiState(
                     sessionId = sessionId,
+                    taskId = deviceTaskId(clientPid),
                     displayId = startResult.displayId,
                     active = true,
                     mode = mode,
@@ -1249,6 +1254,7 @@ class DeviceControlSession internal constructor(
         synchronized(stateLock) {
             val current = sessions[sessionId] ?: return
             if (current.stopping || !current.heldForChat) return
+            if (deviceTaskId(clientPid) != deviceTaskId(current.clientPid)) return
             current.clientPid = clientPid
             current.heldForChat = false
             current.heldQuestion = ""
@@ -1279,7 +1285,7 @@ class DeviceControlSession internal constructor(
     override suspend fun onClientClosed(clientPid: String) {
         val detached =
             synchronized(stateLock) {
-                val owned = sessions.values.filter { it.clientPid == clientPid && !it.heldForChat && !it.stopping }
+                val owned = sessions.values.filter { it.clientPid == clientPid && (!it.heldForChat || deviceTaskId(clientPid) != null) && !it.stopping }
                 if (owned.isEmpty()) return
                 owned.forEach { detachForStopLocked(it, evacuate = false) }
                 true
@@ -1352,11 +1358,11 @@ class DeviceControlSession internal constructor(
     }
 
     fun stopAllByUser(expectedIds: Set<String>) {
-        val (detached, allVirtualStopped) =
+        val (taskIds, allVirtualStopped) =
             synchronized(stateLock) {
                 val all = sessions.values.filter { !it.stopping }
                 if (all.isEmpty() || all.size != expectedIds.size || all.any { it.id !in expectedIds }) return
-                val hadVirtual = all.any { it.mode == DisplayMode.Virtual }
+                val hadVirtual = all.any { it.mode == DisplayMode.Virtual && deviceTaskId(it.clientPid) == null }
                 val stoppedAt = nowMs()
                 all.forEach {
                     recordUserStoppedSessionLocked(it.id)
@@ -1364,11 +1370,10 @@ class DeviceControlSession internal constructor(
                     detachForStopLocked(it, evacuate = false)
                 }
                 val noVirtualRemaining = sessions.values.none { !it.stopping && it.mode == DisplayMode.Virtual }
-                true to (hadVirtual && noVirtualRemaining)
+                all.mapNotNull { deviceTaskId(it.clientPid) }.distinct() to (hadVirtual && noVirtualRemaining)
             }
-        if (detached) {
-            launchDrainPendingTeardowns()
-        }
+        launchDrainPendingTeardowns()
+        taskIds.forEach { id -> runCatching { onTaskStoppedByUser(id) } }
         if (allVirtualStopped) {
             runCatching { onAllVirtualSessionsStoppedByUser() }
         }
@@ -1522,7 +1527,7 @@ class DeviceControlSession internal constructor(
     }
 
     fun onUserStop(sessionId: String? = null) {
-        val (detached, allVirtualStopped) =
+        val (taskId, allVirtualStopped) =
             synchronized(stateLock) {
                 val current = resolveTargetSessionLocked(sessionId) ?: return
                 val wasVirtual = current.mode == DisplayMode.Virtual
@@ -1530,10 +1535,12 @@ class DeviceControlSession internal constructor(
                 recordUserStoppedClientPidLocked(current.clientPid, nowMs())
                 detachForStopLocked(current, evacuate = false)
                 val noVirtualRemaining = sessions.values.none { !it.stopping && it.mode == DisplayMode.Virtual }
-                true to (wasVirtual && noVirtualRemaining)
+                deviceTaskId(current.clientPid) to (wasVirtual && noVirtualRemaining)
             }
-        if (detached) {
-            launchDrainPendingTeardowns()
+        launchDrainPendingTeardowns()
+        if (taskId != null) {
+            runCatching { onTaskStoppedByUser(taskId) }
+            return
         }
         if (allVirtualStopped) {
             runCatching { onAllVirtualSessionsStoppedByUser() }

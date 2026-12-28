@@ -184,6 +184,7 @@ class Proot(
     private fun command(
         script: String,
         keepChildren: Boolean,
+        privateBinds: List<Pair<String, File>>,
     ): List<String> {
         return listOf(File(nativeDir, "libproot.so").path) +
             (if (keepChildren) emptyList() else listOf("--kill-on-exit")) +
@@ -195,7 +196,7 @@ class Proot(
                 "-b", "${sysDir.path}:/sys",
                 "-b", "/sys/devices/system/cpu",
             ) + (if (cjkFont.isFile) listOf("-b", "${cjkFont.path}:$GUEST_CJK_FONT") else emptyList()) +
-            binds.flatMap { (guest, host) -> listOf("-b", "${host.path}:$guest") } +
+            (binds.toList() + privateBinds).flatMap { (guest, host) -> listOf("-b", "${host.path}:$guest") } +
             listOf(
                 "-w", GUEST_HOME,
                 "/usr/bin/env", "-i",
@@ -258,9 +259,15 @@ class Proot(
     fun process(
         script: String,
         keepChildren: Boolean = false,
+    ): ProcessBuilder = boundProcess(script, keepChildren, emptyList())
+
+    internal fun boundProcess(
+        script: String,
+        keepChildren: Boolean,
+        privateBinds: List<Pair<String, File>>,
     ): ProcessBuilder {
         if (stopped) throw java.io.IOException("Linux is stopped")
-        return ProcessBuilder(command(script, keepChildren)).apply {
+        return ProcessBuilder(command(script, keepChildren, privateBinds)).apply {
             environment().apply {
                 clear()
                 put("PROOT_LOADER", File(nativeDir, "libproot-loader.so").path)

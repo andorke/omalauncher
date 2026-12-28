@@ -18,6 +18,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,13 +40,42 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
 import dev.omalauncher.voice.ModelStage
+import dev.omalauncher.voice.VoiceSession
 
 @Composable
-internal fun DeckModelPicker(hub: AgentHub, tab: AgentTab) {
-    val model = tab.model ?: return
+internal fun DeckModelPicker(
+    hub: AgentHub,
+    tab: AgentTab,
+    onSelected: () -> Unit = {},
+    overflowItems: (@Composable () -> Unit)? = null,
+) {
     val menu = tab.modelMenu
     val change = tab.modelChange
-    var expanded by remember(tab, menu) { mutableStateOf(false) }
+    val starting = tab.phase == VoiceSession.Phase.Starting
+    val canConnect = tab.proto == "ACP" && (tab.phase == VoiceSession.Phase.Off || starting)
+    val canChoose = menu != null || canConnect
+    var expanded by remember(tab) { mutableStateOf(false) }
+    var retry by remember(tab) { mutableStateOf(false) }
+    if (!canChoose && (overflowItems != null || tab.model == null)) {
+        overflowItems?.invoke()
+        return
+    }
+    LaunchedEffect(menu, tab.phase) {
+        if (expanded && menu == null && !starting) {
+            expanded = false
+            retry = canConnect
+        }
+    }
+    val model = when {
+        retry && menu == null -> stringResource(R.string.home_retry)
+        menu == null && starting -> stringResource(R.string.goose_quote_starting)
+        else -> tab.model ?: stringResource(R.string.deck_session_auto)
+    }
+    fun open() {
+        if (hub.activeTab !== tab) return
+        retry = menu == null && !starting && hub.ensureStarted(tab.bin) == null
+        expanded = !retry
+    }
     val scheme = MaterialTheme.colorScheme
     val failed = change?.stage == ModelStage.Rejected || change?.stage == ModelStage.Uncertain
     val tint by animateColorAsState(
@@ -62,11 +92,58 @@ internal fun DeckModelPicker(hub: AgentHub, tab: AgentTab) {
     val pendingName = menu?.options?.firstOrNull { it.id == change?.id }?.name
     val currentLabel = if (pendingName == null) model else stringResource(R.string.priliv_switch, model, pendingName)
     val description = stringResource(status)
+    val choices: @Composable () -> Unit = {
+        if (menu != null) {
+            if (overflowItems != null) {
+                DeckMenuRow(description, DetailMark.Back, onClick = { expanded = false })
+                DeckMenuDivider()
+            } else {
+                Text(
+                    description,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (failed) scheme.error else scheme.onSurface,
+                )
+            }
+            for (option in menu.options) {
+                val current = option.id == menu.current
+                DropdownMenuItem(
+                    text = { Text(option.name, fontWeight = if (current) FontWeight.Bold else FontWeight.Normal) },
+                    modifier = Modifier.semantics { selected = current },
+                    trailingIcon = {
+                        if (change?.id == option.id) {
+                            Text(stringResource(if (failed) R.string.home_retry else status), color = tint)
+                        } else if (current) {
+                            Box(Modifier.size(7.dp).background(scheme.primary, CircleShape))
+                        }
+                    },
+                    enabled = change?.stage != ModelStage.Sending,
+                    onClick = {
+                        expanded = false
+                        if (hub.activeTab === tab && tab.modelMenu == menu) {
+                            hub.chooseModel(tab, option.id)
+                            onSelected()
+                        }
+                    },
+                )
+            }
+        }
+    }
+    if (overflowItems != null) {
+        if (expanded && menu != null) {
+            choices()
+        } else {
+            DeckMenuRow(description, DetailMark.Model, hint = currentLabel, warn = failed, onClick = ::open)
+            DeckMenuDivider()
+            overflowItems()
+        }
+        return
+    }
     Box(Modifier.fillMaxWidth()) {
         Row(
             Modifier.clip(RoundedCornerShape(12.dp)).semantics { if (change != null) stateDescription = description }
                 .background(scheme.onSurface.copy(alpha = 0.075f))
-                .then(if (menu != null) Modifier.clickable(role = Role.Button, onClickLabel = label) { expanded = true } else Modifier)
+                .then(if (canChoose) Modifier.clickable(role = Role.Button, onClickLabel = label) { open() } else Modifier)
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -83,39 +160,13 @@ internal fun DeckModelPicker(hub: AgentHub, tab: AgentTab) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (menu != null) {
+            if (canChoose) {
                 if (change != null) Box(Modifier.size(5.dp).background(tint, CircleShape))
                 ChevronDownGlyph(color = tint, flipped = expanded)
             }
         }
-        if (menu != null) {
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                Text(
-                    stringResource(status),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (failed) scheme.error else scheme.onSurfaceVariant,
-                )
-                for (option in menu.options) {
-                    val current = option.id == menu.current
-                    DropdownMenuItem(
-                        text = { Text(option.name, fontWeight = if (current) FontWeight.Bold else FontWeight.Normal) },
-                        modifier = Modifier.semantics { selected = current },
-                        trailingIcon = {
-                            if (change?.id == option.id) {
-                                Text(stringResource(if (failed) R.string.home_retry else status), color = tint)
-                            } else if (current) {
-                                Box(Modifier.size(7.dp).background(scheme.primary, CircleShape))
-                            }
-                        },
-                        enabled = change?.stage != ModelStage.Sending,
-                        onClick = {
-                            expanded = false
-                            hub.chooseModel(tab, option.id)
-                        },
-                    )
-                }
-            }
+        DropdownMenu(expanded = expanded && menu != null, onDismissRequest = { expanded = false }) {
+            choices()
         }
     }
 }

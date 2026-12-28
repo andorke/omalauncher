@@ -19,6 +19,28 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 class DigitalAssistantPhysicsTest {
+    @Test fun fiveCallFlightsCrossOncePerTapAndReturnToRestWithoutTouchingControls() {
+        assertEquals(5, CallTrick.entries.size)
+        val paths = CallTrick.entries.map { trick ->
+            assertTrue(trick.seconds in 1.8f..2.3f)
+            val samples = (0..100).map { trick.pose(it / 100f) }
+            assertEquals(-1f, samples.first().side, .0001f)
+            assertEquals(1f, samples.last().side, .0001f)
+            for (end in listOf(samples.first(), samples.last())) {
+                assertEquals(16f, end.drop, .0001f)
+                assertEquals(0f, end.crownLift, .0001f)
+                assertEquals(0f, end.neck.reach, 0f)
+                assertEquals(0f, end.neck.drop, 0f)
+            }
+            assertTrue(samples.all { abs(it.side) <= 1.001f && it.drop in 12f..27f && it.crownLift in 0f..9f })
+            assertTrue(samples.zipWithNext().all { (a,b) -> abs(a.side-b.side) < .13f && abs(a.drop-b.drop) < 2f })
+            samples.map { it.side to it.drop }
+        }
+        assertEquals(5, paths.distinct().size)
+        assertTrue(CallTrick.Roll.pose(.5f).roll > 3f)
+        assertTrue(CallTrick.Crown.pose(.5f).crownLift > 6f)
+    }
+
     @Test fun revealFromEveryEdgeReachesTheExactViewportWithoutReversing() {
         for (size in listOf(Size(310f, 600f), Size(840f, 360f))) {
             for (edge in listOf(DockEdge.Left, DockEdge.Right, DockEdge.Bottom)) {
@@ -369,6 +391,33 @@ class DigitalAssistantPhysicsTest {
             pass(0f, 0.633f)
             pass(0f, 0.696f)
             assertTrue(camera.flinch > 0.8f)
+        }
+    }
+
+    @Test
+    fun callListensLeansAndThinksWithoutSnappingWhenInterrupted() {
+        for (fps in listOf(30, 60, 120)) {
+            val face = PetrExpression()
+            fun frame(emotion: GooseEmotion, hearing: Boolean = false, reduced: Boolean = false) =
+                face.step(emotion, 1f / fps, false, reduced, false, 1f, attentive = hearing)
+            repeat(fps) { frame(GooseEmotion.Listen) }
+            val rest = face.neck.headDx
+            repeat(fps) { frame(GooseEmotion.Listen, true) }
+            assertTrue(face.neck.headDx > rest + .4f)
+            val lean = face.neck.headDx
+            frame(GooseEmotion.Think)
+            assertTrue(face.neck.headDx > 0f && face.neck.headDx < lean)
+            repeat(fps) { frame(GooseEmotion.Think) }
+            assertTrue(face.neck.headDx < 0f && face.lookY < 0f && face.thought > .98f)
+            frame(GooseEmotion.Speak)
+            assertTrue(face.thought > .5f)
+            for (state in GooseEmotion.entries) {
+                frame(state, reduced = true)
+                val frozen = face.neck
+                repeat(5) { frame(state, reduced = true) }
+                assertEquals(frozen.headDx, face.neck.headDx, .0001f)
+                assertEquals(frozen.pitchRad, face.neck.pitchRad, .0001f)
+            }
         }
     }
 
@@ -962,6 +1011,7 @@ class DigitalAssistantPhysicsTest {
             done: Boolean = false,
             poke: Boolean = false,
             combo: Int = 0,
+            call: GooseEmotion? = null,
         ): GooseEmotion = GooseEmotionResolver.resolve(
             mode = mode,
             isSideDocked = side,
@@ -975,8 +1025,13 @@ class DigitalAssistantPhysicsTest {
             pokeActive = poke,
             pokeCombo = combo,
             inputRequested = false,
+            call = call,
         )
 
+        assertEquals(GooseEmotion.Shock, resolve(flight = true, call = GooseEmotion.Work))
+        assertEquals(GooseEmotion.Error, resolve(flight = true, outward = 0.8f, call = GooseEmotion.Speak))
+        assertEquals(GooseEmotion.Work, resolve(call = GooseEmotion.Work))
+        assertEquals(GooseEmotion.Suspicious, resolve(call = GooseEmotion.Suspicious))
         assertEquals(GooseEmotion.Shock, resolve(flight = true, outward = 0f))
         assertEquals(GooseEmotion.Error, resolve(flight = true, outward = 0.7f))
         assertEquals(GooseEmotion.Think, resolve(mode = PresentationMode.Working, thinking = true))

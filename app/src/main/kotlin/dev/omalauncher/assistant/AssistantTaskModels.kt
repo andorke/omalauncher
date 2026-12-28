@@ -246,6 +246,26 @@ data class RunAccounting(
         }
 }
 
+enum class DecisionStage { Queued, Checking, Verified, Unconfirmed, Cancelled, Failed }
+
+data class TaskDecision(
+    val key: String,
+    val subject: String,
+    val choice: String,
+    val stage: DecisionStage,
+    val evidence: String? = null,
+) {
+    override fun toString() = "TaskDecision($stage)"
+}
+
+internal fun List<TaskDecision>.interrupted(cancel: Boolean = false) = map {
+    when (it.stage) {
+        DecisionStage.Queued -> it.copy(stage = if (cancel) DecisionStage.Cancelled else DecisionStage.Unconfirmed)
+        DecisionStage.Checking -> it.copy(stage = DecisionStage.Unconfirmed)
+        else -> it
+    }
+}
+
 data class TaskRun(
     val runId: String,
     val taskId: String,
@@ -263,7 +283,9 @@ data class TaskRun(
     val artifactIds: List<String> = emptyList(),
     val startedAtMs: Long,
     val finishedAtMs: Long? = null,
+    val decisions: List<TaskDecision> = emptyList(),
 ) {
+    val isCallTask: Boolean get() = runId == "voice-$taskId"
     val isActive: Boolean
         get() = status == TaskRunStatus.CLAIMED || status == TaskRunStatus.RUNNING
 }

@@ -125,6 +125,11 @@ class AssistantController(
         }
     }
 
+    internal fun prepareCallDeck(edge: DockEdge) {
+        _state.update { it.copy(visible = true, dismissal = null, dock = edge, mode = PresentationMode.Dialog,
+            deck = DeckStage.Compact, inputRequested = false, sideMinimized = false, screenCoilsOpen = false) }
+    }
+
     internal fun expandDeck(otherHome: Boolean, keyboardConnected: Boolean = false) {
         if (!otherHome) return
         _state.update { cur ->

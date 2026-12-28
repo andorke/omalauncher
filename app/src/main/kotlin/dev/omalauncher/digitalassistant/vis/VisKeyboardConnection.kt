@@ -18,6 +18,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 object VisKeyboardPolicy {
     const val HIDE_TIMEOUT_MILLIS = 600L
 
+    fun layoutInset(bottom: Int, source: Int, target: Int): Int =
+        if (bottom == target) bottom else maxOf(bottom, source, target)
+
     fun imeHidden(imeBottomPx: Int, targetBottomPx: Int): Boolean =
         imeBottomPx == 0 && targetBottomPx == 0
 }

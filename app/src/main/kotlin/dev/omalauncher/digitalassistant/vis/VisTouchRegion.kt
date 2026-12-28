@@ -117,6 +117,16 @@ internal class VisTouchRegion(
     private val onChanged: (hasRegion: Boolean, focusable: Boolean) -> Unit,
 ) {
     private var region: Region? = null
+    private var outside: Rect? = null
+
+    fun watchOutside(bounds: Rect?) {
+        if (outside == bounds) return
+        outside = bounds
+        if (region != null) onChanged(true, focusable)
+    }
+
+    fun outsidePanel(x: Int, y: Int) = outside?.contains(x, y) == true &&
+        region?.let { !it.isEmpty && !it.contains(x, y) } == true
     private var published: IntRectBounds? = null
     private var publishedShape: List<ContourOp>? = null
     private var focusable: Boolean = false
@@ -167,6 +177,14 @@ internal class VisTouchRegion(
         onChanged(true, focusable)
     }
 
+    fun callArea(bounds: Rect, keyboard: Boolean) {
+        published = null
+        publishedShape = null
+        region = Region(bounds)
+        focusable = keyboard
+        onChanged(true, keyboard)
+    }
+
     fun followHead(x: Float, y: Float, radius: Float) {
         published = null
         publishedShape = null
@@ -204,6 +222,7 @@ internal class VisTouchRegion(
         outInsets.contentInsets.setEmpty()
         outInsets.touchableInsets = VoiceInteractionSession.Insets.TOUCHABLE_INSETS_REGION
         outInsets.touchableRegion.set(touchable)
+        if (!touchable.isEmpty) outside?.let { outInsets.touchableRegion.op(it, Region.Op.UNION) }
         if (focusable && !touchable.isEmpty) {
             backEdges.forEach { outInsets.touchableRegion.op(it, Region.Op.UNION) }
         }

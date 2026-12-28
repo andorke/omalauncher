@@ -11,6 +11,12 @@ import dev.ai.elements.core.model.Role
 import dev.ai.elements.core.model.TextPart
 import dev.ai.elements.core.model.ToolPart
 import dev.ai.elements.core.model.ToolState
+import dev.omalauncher.assistant.AssistantTask
+import dev.omalauncher.assistant.CompletionCriterion
+import dev.omalauncher.assistant.CompletionCriterionKind
+import dev.omalauncher.assistant.TaskLifecycleOrigin
+import dev.omalauncher.assistant.TaskResult
+import dev.omalauncher.assistant.TaskStatus
 import dev.omalauncher.theme.Style
 import dev.omalauncher.theme.StyleFile
 import dev.omalauncher.ui.ExpressiveIconShape
@@ -73,7 +79,7 @@ class AgentDeckRoutingTest {
             settings = {},
             canAct = { allowed && it === tab },
             submit = { _, prompt, display -> sent += prompt to display },
-            menu = { _, _, _ -> },
+            menu = { _, _ -> },
             initialPosition = null,
         )
         sendDeckAction(hub, tab, window, "blocked")
@@ -128,6 +134,16 @@ class AgentDeckRoutingTest {
         assertEquals(row, ReplyTyping().advance("", row + "| Пиджак | 1500 ₽ |", true))
     }
 
+    @Test fun deckTransitionUsesTheSameHeightForTheCardAndConversation() {
+        val heights = (-1..11).map { deckTransitionHeightPx(1400, 1800, it / 10f) }
+        assertEquals(listOf(1400) + (1400..1800 step 40) + 1800, heights)
+        for (height in heights + heights.reversed()) {
+            assertEquals(0, computeDeckImeOverlapPx(height, deckViewportHeight(height, 630, 1800, 0)))
+            assertEquals(1270, deckViewportHeight(height, 630, 1350, 80))
+        }
+        assertEquals(630, deckTransitionHeightPx(630, 630, 0.6f))
+    }
+
     @Test fun multilineBarOnlyConsumesSpaceThatWouldOverlapTheDeck() {
         assertEquals(500, deckViewportHeight(500, 140, 720, 78))
         assertEquals(422, deckViewportHeight(500, 140, 500, 78))
@@ -148,6 +164,15 @@ class AgentDeckRoutingTest {
         assertEquals("Read HomeGrid.kt", formatStatusLabel("  read HomeGrid.kt ", Locale.US))
         assertEquals("Готово", formatStatusLabel("Готово", Locale("ru")))
         assertEquals("", formatStatusLabel("   ", Locale.US))
+    }
+
+    @Test fun liveCallKeepsMessageActionsButNeverStartsDictation() {
+        assertEquals(null, promptAction(ComposerOrbMode.Voice, false, false, true))
+        assertEquals(InputAction.Mic, promptAction(ComposerOrbMode.Voice, false, false, false))
+        assertEquals(InputAction.Send, promptAction(ComposerOrbMode.Send, false, true, true))
+        assertEquals(InputAction.Queue, promptAction(ComposerOrbMode.Queue, false, true, true))
+        assertEquals(InputAction.StopJob, promptAction(ComposerOrbMode.Stop, false, false, true))
+        assertEquals(InputAction.Send, promptAction(ComposerOrbMode.Voice, true, false, false))
     }
 
     @Test fun resolveComposerOrbModeReplacesVoiceWithStopWhileDeckBusy() {
@@ -1008,6 +1033,45 @@ class AgentDeckRoutingTest {
     }
 
     @Test
+    fun taskRowsUseTheFullVoiceGoalAndNeverPassOffAPartialResultAsSuccess() {
+        val goal = "Check the opening hours of both branches on the day before the holiday"
+        val task = AssistantTask(
+            taskId = "a", origin = TaskLifecycleOrigin.EXPLICIT_REQUEST, basisHash = "ab", sourceRefs = emptyList(),
+            title = goal.take(64), goal = goal, status = TaskStatus.Waiting, nextStep = goal, createdAtMs = 1, updatedAtMs = 2,
+            criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
+        )
+        assertEquals(goal, task.deckTitle)
+        assertEquals("Hours", task.copy(title = "Hours").deckTitle)
+        assertEquals("Checking", task.deckPreview("Active", "Checking", "Tomorrow"))
+        assertEquals("Tomorrow", task.deckPreview("Active", null, "Tomorrow"))
+        val result = TaskResult(1L, "Open", producedAtMs = 2)
+        val blocked = task.copy(status = TaskStatus.Blocked, result = result, blockDetail = "Not confirmed")
+        assertEquals("Not confirmed", blocked.deckPreview("Blocked", "Checking", null))
+        assertEquals("Which branch?", blocked.copy(status = TaskStatus.NeedsInput, questionForUser = "Which branch?")
+            .deckPreview("Decision", null, null))
+        val complete = task.copy(status = TaskStatus.Completed, result = result)
+        assertEquals("Open", complete.deckPreview("Completed", null, null))
+        val partial = complete.copy(result = result.copy(summary = "Submitted", partial = true))
+        assertEquals(dev.omalauncher.R.string.petr_call_partial, partial.statusLabel(false))
+        assertEquals("Submitted", partial.deckPreview("Partial", null, null))
+    }
+
+    @Test
+    fun deckCountsDecisionsAndUnreadResultsBeforeOtherVisibleTasks() {
+        val idle = DeckTasks(dev.omalauncher.assistant.ReadyHelpSummary(0, 0, 2, null), 8, false)
+        assertEquals(8, idle.count)
+        assertFalse(idle.attention)
+        val running = idle.copy(running = 2)
+        assertTrue(running.attention)
+        assertEquals(2, running.count)
+        assertTrue(idle.copy(needsBackground = true).attention)
+        val ready = idle.copy(ready = idle.ready.copy(readyCount = 1, decisionCount = 2))
+        assertEquals(3, ready.count)
+        assertEquals(3, ready.copy(running = 2).count)
+        assertTrue(ready.attention)
+    }
+
+    @Test
     fun perchedGooseHeaderGeometryLeavesCutoutClearanceAndMaximizesFeed() {
         assertTrue(DECK_CARD_TOP_OVERHANG.value > 0f)
         assertTrue(DECK_CARD_TOP_OVERHANG < DECK_GOOSE_REST_SIZE)
@@ -1018,7 +1082,13 @@ class AgentDeckRoutingTest {
         assertTrue(computeDeckHeaderCutoutDp(scrolledUnder = true) < computeDeckHeaderCutoutDp(scrolledUnder = false))
         val gooseInsideCard = DECK_GOOSE_REST_SIZE.value - DECK_CARD_TOP_OVERHANG.value
         assertTrue(DECK_FEED_TOP_PADDING.value > gooseInsideCard)
-        assertTrue(DECK_TOP_FADE_HEIGHT.value >= DECK_FEED_TOP_PADDING.value)
+        assertEquals(120f, DECK_TOP_FADE_HEIGHT.value)
+        assertEquals(80f, HOME_FEED_TOP.value)
+        assertTrue(DECK_TOP_FADE_HEIGHT > DECK_FEED_TOP_PADDING)
+        assertTrue(DECK_HEADER_HEIGHT.value > computeDeckHeaderCutoutDp(scrolledUnder = false))
+        val homeHeader = HOME_FEED_TOP + HOME_CARD_TOP
+        assertEquals(DECK_HEADER_HEIGHT - DECK_GOOSE_REST_SIZE, homeHeader - HOME_GOOSE_SIZE)
+        assertTrue(homeHeader < DECK_HEADER_HEIGHT)
     }
 
     @Test
