@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">باز کردن</string>
     <string name="deck_deny_reason">دلیل رد (اختیاری)</string>
     <string name="deck_file_unavailable">باز کردن فایل ممکن نیست</string>
+    <string name="deck_price_unavailable">قیمت در دسترس نیست</string>
+    <string name="deck_price_over">%1$s بیشتر از بودجه</string>
+    <string name="deck_price_left">%1$s باقی می‌ماند</string>
+    <string name="deck_price_change">تغییر قیمت · %1$s</string>
+    <string name="deck_price_accept">اعمال در پیش‌نویس</string>
+    <string name="deck_price_saved">پیش‌نویس به‌روز شد. سفارشی ثبت نشد</string>
+    <string name="deck_price_compare">مقایسه قیمت‌ها</string>
+    <string name="deck_transfer_title">پیش‌نویس انتقال</string>
+    <string name="deck_transfer_choose">انتخاب برنامه بانک</string>
+    <string name="deck_transfer_amount">مبلغ</string>
+    <string name="deck_transfer_invalid">مبلغ مثبت با حداکثر دو رقم اعشار وارد کنید</string>
+    <string name="deck_transfer_missing">گیرنده، بانک و حساب را بررسی کنید</string>
+    <string name="deck_transfer_fee">کارمزد</string>
+    <string name="deck_transfer_total">مجموع با کارمزد</string>
+    <string name="deck_transfer_unknown">کارمزد را در بانک بررسی کنید</string>
+    <string name="deck_transfer_notice">پولی ارسال نشده است. انتقال را در برنامه بانک وارد و تأیید کنید.</string>
+    <string name="deck_transfer_edit">ویرایش</string>
+    <string name="deck_transfer_review">بررسی انتقال</string>
 </resources>

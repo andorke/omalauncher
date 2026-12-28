@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Expandir</string>
     <string name="deck_deny_reason">Motivo del rechazo (opcional)</string>
     <string name="deck_file_unavailable">No se puede abrir el archivo</string>
+    <string name="deck_price_unavailable">Precio no disponible</string>
+    <string name="deck_price_over">%1$s por encima del presupuesto</string>
+    <string name="deck_price_left">Quedan %1$s</string>
+    <string name="deck_price_change">Cambio de precio · %1$s</string>
+    <string name="deck_price_accept">Usar en el borrador</string>
+    <string name="deck_price_saved">Borrador actualizado. No se hizo ningún pedido</string>
+    <string name="deck_price_compare">Comparar precios</string>
+    <string name="deck_transfer_title">Borrador de transferencia</string>
+    <string name="deck_transfer_choose">Elegir app bancaria</string>
+    <string name="deck_transfer_amount">Importe</string>
+    <string name="deck_transfer_invalid">Introduce un importe positivo con dos decimales como máximo</string>
+    <string name="deck_transfer_missing">Revisa el destinatario, el banco y la cuenta</string>
+    <string name="deck_transfer_fee">Comisión</string>
+    <string name="deck_transfer_total">Total con comisión</string>
+    <string name="deck_transfer_unknown">Consulta la comisión en tu banco</string>
+    <string name="deck_transfer_notice">No se ha enviado dinero. Introduce y confirma la transferencia en tu banco.</string>
+    <string name="deck_transfer_edit">Editar</string>
+    <string name="deck_transfer_review">Revisar transferencia</string>
 </resources>

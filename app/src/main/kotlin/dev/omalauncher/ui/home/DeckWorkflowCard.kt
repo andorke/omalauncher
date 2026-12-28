@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,6 +175,11 @@ internal fun DeckWorkflowStepperCard(
                 }
                 PlanChevronGlyph(color = scheme.onSurfaceVariant, flipped = expanded)
             }
+            PlanProgressBar(
+                progressState = animatedProgressState,
+                trackColor = scheme.outlineVariant.copy(alpha = 0.45f),
+                fillColor = accentCol,
+            )
             AnimatedVisibility(
                 visible = !expanded && running && activeStep != null,
                 enter = if (reduced) EnterTransition.None else
@@ -197,11 +203,6 @@ internal fun DeckWorkflowStepperCard(
                     )
                 }
             }
-            PlanProgressBar(
-                progressState = animatedProgressState,
-                trackColor = scheme.outlineVariant.copy(alpha = 0.45f),
-                fillColor = accentCol,
-            )
         }
 
         AnimatedVisibility(
@@ -312,7 +313,8 @@ private fun PlanProgressBar(
     Canvas(
         Modifier
             .fillMaxWidth()
-            .height(3.dp),
+            .height(3.dp)
+            .progressSemantics(progressState.value.coerceIn(0f, 1f)),
     ) {
         val radius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
         drawRoundRect(

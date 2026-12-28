@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Раскрыть</string>
     <string name="deck_deny_reason">Причина отказа (по желанию)</string>
     <string name="deck_file_unavailable">Не удалось открыть файл</string>
+    <string name="deck_price_unavailable">Нет данных о цене</string>
+    <string name="deck_price_over">Сверх бюджета на %1$s</string>
+    <string name="deck_price_left">Останется %1$s</string>
+    <string name="deck_price_change">Цена изменилась на %1$s</string>
+    <string name="deck_price_accept">Принять в черновик</string>
+    <string name="deck_price_saved">Черновик обновлён. Покупки не было</string>
+    <string name="deck_price_compare">Сравнить цены</string>
+    <string name="deck_transfer_title">Черновик перевода</string>
+    <string name="deck_transfer_choose">Выбрать приложение банка</string>
+    <string name="deck_transfer_amount">Сумма</string>
+    <string name="deck_transfer_invalid">Введи сумму больше нуля, до двух знаков после запятой</string>
+    <string name="deck_transfer_missing">Проверь получателя, банк и счёт</string>
+    <string name="deck_transfer_fee">Комиссия</string>
+    <string name="deck_transfer_total">С комиссией</string>
+    <string name="deck_transfer_unknown">Уточни комиссию в банке</string>
+    <string name="deck_transfer_notice">Деньги не отправлены. Реквизиты и сумму нужно ввести и подтвердить в банке.</string>
+    <string name="deck_transfer_edit">Изменить</string>
+    <string name="deck_transfer_review">Проверить перевод</string>
 </resources>

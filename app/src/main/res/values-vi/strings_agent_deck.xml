@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Mở rộng</string>
     <string name="deck_deny_reason">Lý do từ chối (không bắt buộc)</string>
     <string name="deck_file_unavailable">Không thể mở tệp</string>
+    <string name="deck_price_unavailable">Không có giá</string>
+    <string name="deck_price_over">Vượt ngân sách %1$s</string>
+    <string name="deck_price_left">Còn lại %1$s</string>
+    <string name="deck_price_change">Thay đổi giá · %1$s</string>
+    <string name="deck_price_accept">Áp dụng vào bản nháp</string>
+    <string name="deck_price_saved">Đã cập nhật bản nháp. Chưa đặt hàng</string>
+    <string name="deck_price_compare">So sánh giá</string>
+    <string name="deck_transfer_title">Bản nháp chuyển tiền</string>
+    <string name="deck_transfer_choose">Chọn ứng dụng ngân hàng</string>
+    <string name="deck_transfer_amount">Số tiền</string>
+    <string name="deck_transfer_invalid">Nhập số tiền dương có tối đa hai chữ số thập phân</string>
+    <string name="deck_transfer_missing">Kiểm tra người nhận, ngân hàng và tài khoản</string>
+    <string name="deck_transfer_fee">Phí</string>
+    <string name="deck_transfer_total">Tổng gồm phí</string>
+    <string name="deck_transfer_unknown">Kiểm tra phí tại ngân hàng</string>
+    <string name="deck_transfer_notice">Chưa gửi tiền. Nhập và xác nhận giao dịch trong ứng dụng ngân hàng.</string>
+    <string name="deck_transfer_edit">Sửa</string>
+    <string name="deck_transfer_review">Kiểm tra giao dịch</string>
 </resources>

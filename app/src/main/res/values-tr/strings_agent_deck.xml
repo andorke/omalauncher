@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Genişlet</string>
     <string name="deck_deny_reason">Reddetme nedeni (isteğe bağlı)</string>
     <string name="deck_file_unavailable">Dosya açılamadı</string>
+    <string name="deck_price_unavailable">Fiyat bilgisi yok</string>
+    <string name="deck_price_over">Bütçe %1$s aşıldı</string>
+    <string name="deck_price_left">Kalan %1$s</string>
+    <string name="deck_price_change">Fiyat değişikliği · %1$s</string>
+    <string name="deck_price_accept">Taslağa uygula</string>
+    <string name="deck_price_saved">Taslak güncellendi. Sipariş verilmedi</string>
+    <string name="deck_price_compare">Fiyatları karşılaştır</string>
+    <string name="deck_transfer_title">Transfer taslağı</string>
+    <string name="deck_transfer_choose">Banka uygulaması seç</string>
+    <string name="deck_transfer_amount">Tutar</string>
+    <string name="deck_transfer_invalid">En fazla iki ondalık basamaklı pozitif bir tutar gir</string>
+    <string name="deck_transfer_missing">Alıcıyı, bankayı ve hesabı kontrol et</string>
+    <string name="deck_transfer_fee">Ücret</string>
+    <string name="deck_transfer_total">Ücret dahil toplam</string>
+    <string name="deck_transfer_unknown">Ücreti bankandan kontrol et</string>
+    <string name="deck_transfer_notice">Para gönderilmedi. Transferi banka uygulamasında gir ve onayla.</string>
+    <string name="deck_transfer_edit">Düzenle</string>
+    <string name="deck_transfer_review">Transferi gözden geçir</string>
 </resources>

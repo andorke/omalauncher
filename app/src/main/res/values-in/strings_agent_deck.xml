@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Bentangkan</string>
     <string name="deck_deny_reason">Alasan menolak (opsional)</string>
     <string name="deck_file_unavailable">File tidak dapat dibuka</string>
+    <string name="deck_price_unavailable">Harga tidak tersedia</string>
+    <string name="deck_price_over">Melebihi anggaran %1$s</string>
+    <string name="deck_price_left">Sisa %1$s</string>
+    <string name="deck_price_change">Perubahan harga · %1$s</string>
+    <string name="deck_price_accept">Terapkan ke draf</string>
+    <string name="deck_price_saved">Draf diperbarui. Tidak ada pesanan yang dibuat</string>
+    <string name="deck_price_compare">Bandingkan harga</string>
+    <string name="deck_transfer_title">Draf transfer</string>
+    <string name="deck_transfer_choose">Pilih aplikasi bank</string>
+    <string name="deck_transfer_amount">Jumlah</string>
+    <string name="deck_transfer_invalid">Masukkan jumlah positif dengan maksimal dua desimal</string>
+    <string name="deck_transfer_missing">Periksa penerima, bank, dan rekening</string>
+    <string name="deck_transfer_fee">Biaya</string>
+    <string name="deck_transfer_total">Total dengan biaya</string>
+    <string name="deck_transfer_unknown">Periksa biaya di bank</string>
+    <string name="deck_transfer_notice">Uang belum dikirim. Masukkan dan konfirmasi transfer di aplikasi bank.</string>
+    <string name="deck_transfer_edit">Edit</string>
+    <string name="deck_transfer_review">Periksa transfer</string>
 </resources>

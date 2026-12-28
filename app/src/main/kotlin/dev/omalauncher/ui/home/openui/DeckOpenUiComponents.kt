@@ -139,6 +139,12 @@ fun Stack(
 
 @OpenUIComponent
 @Composable
+fun ShowWhen(condition: Boolean, children: OpenUIChildren, modifier: Modifier = Modifier) {
+    if (condition) Stack(children, modifier)
+}
+
+@OpenUIComponent
+@Composable
 fun ListRow(
     title: String,
     subtitle: String? = null,
@@ -191,6 +197,8 @@ fun KeyVal(
     }
 }
 
+private val metricTones = setOf("ok", "success", "positive", "warn", "warning", "err", "error", "danger", "accent", "primary", "info", "muted")
+
 @OpenUIComponent
 @Composable
 fun MetricTile(
@@ -203,7 +211,7 @@ fun MetricTile(
     val surfaceSub = scheme.onSurface.copy(alpha = 0.055f)
     val hairline = scheme.outlineVariant.copy(alpha = 0.48f)
     val shape = RoundedCornerShape(11.dp)
-    val statusTone = status?.takeIf { it.isNotBlank() }
+    val statusTone = status?.takeIf { it.lowercase(Locale.ROOT) in metricTones }
     val indicatorColor = statusTone?.let { openUiToneColor(it) }
 
     Column(
@@ -232,6 +240,9 @@ fun MetricTile(
                 direction = 1,
                 style = MonoCode.copy(color = scheme.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold),
             )
+        }
+        if (statusTone == null && !status.isNullOrBlank()) {
+            BasicText(status, style = Mono.copy(color = scheme.onSurfaceVariant, fontSize = 11.sp))
         }
     }
 }
@@ -999,14 +1010,23 @@ fun ActionButton(
     emphasis: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    OpenUiButton(label, emphasis, modifier, if (action == null) null else ({ action.invoke() }))
+}
+
+@Composable
+internal fun OpenUiButton(
+    label: String,
+    emphasis: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)?,
+) {
     val scheme = MaterialTheme.colorScheme
     val streaming = LocalOpenUIIsStreaming.current
     val busy = LocalDeckOpenUiBusy.current
-    val reduced = LocalOpenUiReducedMotion.current
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val kind = emphasis?.lowercase(Locale.ROOT)
-    val enabled = !streaming && !busy && action != null
+    val enabled = !streaming && !busy && onClick != null
     val shape = ActionButtonShape
     val bg =
         when (kind) {
@@ -1046,7 +1066,7 @@ fun ActionButton(
                     enabled = enabled,
                 ) {
                     runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                    action?.invoke()
+                    onClick?.invoke()
                 }
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,

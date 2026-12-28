@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Aufklappen</string>
     <string name="deck_deny_reason">grund für die ablehnung (optional)</string>
     <string name="deck_file_unavailable">datei kann nicht geöffnet werden</string>
+    <string name="deck_price_unavailable">preis nicht verfügbar</string>
+    <string name="deck_price_over">%1$s über dem budget</string>
+    <string name="deck_price_left">%1$s übrig</string>
+    <string name="deck_price_change">preisänderung · %1$s</string>
+    <string name="deck_price_accept">in den entwurf übernehmen</string>
+    <string name="deck_price_saved">entwurf aktualisiert. nichts bestellt</string>
+    <string name="deck_price_compare">preise vergleichen</string>
+    <string name="deck_transfer_title">überweisungsentwurf</string>
+    <string name="deck_transfer_choose">bank-app auswählen</string>
+    <string name="deck_transfer_amount">betrag</string>
+    <string name="deck_transfer_invalid">gib einen positiven betrag mit bis zu zwei nachkommastellen ein</string>
+    <string name="deck_transfer_missing">prüfe empfänger, bank und konto</string>
+    <string name="deck_transfer_fee">gebühr</string>
+    <string name="deck_transfer_total">inklusive gebühr</string>
+    <string name="deck_transfer_unknown">prüfe die gebühr in der bank-app</string>
+    <string name="deck_transfer_notice">kein geld gesendet. gib die überweisung in der bank-app ein und bestätige sie dort.</string>
+    <string name="deck_transfer_edit">ändern</string>
+    <string name="deck_transfer_review">überweisung prüfen</string>
 </resources>

@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">展开</string>
     <string name="deck_deny_reason">拒绝原因（可选）</string>
     <string name="deck_file_unavailable">无法打开文件</string>
+    <string name="deck_price_unavailable">暂无价格</string>
+    <string name="deck_price_over">超出预算 %1$s</string>
+    <string name="deck_price_left">剩余 %1$s</string>
+    <string name="deck_price_change">价格变动 · %1$s</string>
+    <string name="deck_price_accept">应用到草稿</string>
+    <string name="deck_price_saved">草稿已更新，未下单</string>
+    <string name="deck_price_compare">比较价格</string>
+    <string name="deck_transfer_title">转账草稿</string>
+    <string name="deck_transfer_choose">选择银行应用</string>
+    <string name="deck_transfer_amount">金额</string>
+    <string name="deck_transfer_invalid">请输入正数金额，最多两位小数</string>
+    <string name="deck_transfer_missing">检查收款人、银行和账户</string>
+    <string name="deck_transfer_fee">手续费</string>
+    <string name="deck_transfer_total">含手续费总额</string>
+    <string name="deck_transfer_unknown">请在银行应用中核实手续费</string>
+    <string name="deck_transfer_notice">尚未转账。请在银行应用中输入并确认转账信息。</string>
+    <string name="deck_transfer_edit">修改</string>
+    <string name="deck_transfer_review">核对转账</string>
 </resources>

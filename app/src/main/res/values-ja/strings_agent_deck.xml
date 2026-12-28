@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">展開</string>
     <string name="deck_deny_reason">拒否の理由（任意）</string>
     <string name="deck_file_unavailable">ファイルを開けません</string>
+    <string name="deck_price_unavailable">価格情報がありません</string>
+    <string name="deck_price_over">予算を%1$s超過</string>
+    <string name="deck_price_left">残り%1$s</string>
+    <string name="deck_price_change">価格の変更 · %1$s</string>
+    <string name="deck_price_accept">下書きに反映</string>
+    <string name="deck_price_saved">下書きを更新しました。注文はしていません</string>
+    <string name="deck_price_compare">価格を比較</string>
+    <string name="deck_transfer_title">振込の下書き</string>
+    <string name="deck_transfer_choose">銀行アプリを選択</string>
+    <string name="deck_transfer_amount">金額</string>
+    <string name="deck_transfer_invalid">小数点以下2桁以内の正の金額を入力してください</string>
+    <string name="deck_transfer_missing">振込先、銀行、口座をご確認ください</string>
+    <string name="deck_transfer_fee">手数料</string>
+    <string name="deck_transfer_total">手数料込み</string>
+    <string name="deck_transfer_unknown">銀行で手数料をご確認ください</string>
+    <string name="deck_transfer_notice">送金していません。銀行アプリで振込情報を入力し、確定してください。</string>
+    <string name="deck_transfer_edit">編集</string>
+    <string name="deck_transfer_review">振込内容を確認</string>
 </resources>

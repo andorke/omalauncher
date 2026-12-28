@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Expandir</string>
     <string name="deck_deny_reason">Motivo da recusa (opcional)</string>
     <string name="deck_file_unavailable">Não foi possível abrir o arquivo</string>
+    <string name="deck_price_unavailable">Preço indisponível</string>
+    <string name="deck_price_over">%1$s acima do orçamento</string>
+    <string name="deck_price_left">Restam %1$s</string>
+    <string name="deck_price_change">Variação de preço · %1$s</string>
+    <string name="deck_price_accept">Aplicar ao rascunho</string>
+    <string name="deck_price_saved">Rascunho atualizado. Nenhum pedido feito</string>
+    <string name="deck_price_compare">Comparar preços</string>
+    <string name="deck_transfer_title">Rascunho de transferência</string>
+    <string name="deck_transfer_choose">Escolher app do banco</string>
+    <string name="deck_transfer_amount">Valor</string>
+    <string name="deck_transfer_invalid">Insira um valor positivo com até duas casas decimais</string>
+    <string name="deck_transfer_missing">Confira o destinatário, o banco e a conta</string>
+    <string name="deck_transfer_fee">Tarifa</string>
+    <string name="deck_transfer_total">Total com tarifa</string>
+    <string name="deck_transfer_unknown">Confira a tarifa no banco</string>
+    <string name="deck_transfer_notice">Nenhum valor enviado. Insira e confirme a transferência no app do banco.</string>
+    <string name="deck_transfer_edit">Editar</string>
+    <string name="deck_transfer_review">Revisar transferência</string>
 </resources>

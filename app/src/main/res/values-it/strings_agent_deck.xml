@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Espandi</string>
     <string name="deck_deny_reason">Motivo del rifiuto (facoltativo)</string>
     <string name="deck_file_unavailable">Impossibile aprire il file</string>
+    <string name="deck_price_unavailable">Prezzo non disponibile</string>
+    <string name="deck_price_over">Oltre il budget di %1$s</string>
+    <string name="deck_price_left">Restano %1$s</string>
+    <string name="deck_price_change">Variazione di prezzo · %1$s</string>
+    <string name="deck_price_accept">Applica alla bozza</string>
+    <string name="deck_price_saved">Bozza aggiornata. Nessun ordine effettuato</string>
+    <string name="deck_price_compare">Confronta prezzi</string>
+    <string name="deck_transfer_title">Bozza di bonifico</string>
+    <string name="deck_transfer_choose">Scegli app bancaria</string>
+    <string name="deck_transfer_amount">Importo</string>
+    <string name="deck_transfer_invalid">Inserisci un importo positivo con al massimo due decimali</string>
+    <string name="deck_transfer_missing">Controlla beneficiario, banca e conto</string>
+    <string name="deck_transfer_fee">Commissione</string>
+    <string name="deck_transfer_total">Totale con commissione</string>
+    <string name="deck_transfer_unknown">Verifica la commissione in banca</string>
+    <string name="deck_transfer_notice">Nessun invio di denaro. Inserisci e conferma il bonifico nella tua app bancaria.</string>
+    <string name="deck_transfer_edit">Modifica</string>
+    <string name="deck_transfer_review">Verifica bonifico</string>
 </resources>

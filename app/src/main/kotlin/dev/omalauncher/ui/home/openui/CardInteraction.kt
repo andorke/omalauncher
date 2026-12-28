@@ -20,6 +20,7 @@ internal class CardInteraction {
 
     fun save(json: String) {
         if (!valid || snapshot == json) return
+        dismiss()
         snapshot = json
         revision++
     }

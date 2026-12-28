@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Expand</string>
     <string name="deck_deny_reason">Reason for declining (optional)</string>
     <string name="deck_file_unavailable">Cannot open file</string>
+    <string name="deck_price_unavailable">Price unavailable</string>
+    <string name="deck_price_over">%1$s over budget</string>
+    <string name="deck_price_left">%1$s left</string>
+    <string name="deck_price_change">Price change · %1$s</string>
+    <string name="deck_price_accept">Use in draft</string>
+    <string name="deck_price_saved">Draft updated · No order placed</string>
+    <string name="deck_price_compare">Compare prices</string>
+    <string name="deck_transfer_title">Transfer draft</string>
+    <string name="deck_transfer_choose">Choose bank app</string>
+    <string name="deck_transfer_amount">Amount</string>
+    <string name="deck_transfer_invalid">Enter a positive amount with up to two decimal places</string>
+    <string name="deck_transfer_missing">Check recipient, bank and account</string>
+    <string name="deck_transfer_fee">Fee</string>
+    <string name="deck_transfer_total">Total including fee</string>
+    <string name="deck_transfer_unknown">Check the fee in your bank app</string>
+    <string name="deck_transfer_notice">No money sent. Enter and confirm the transfer in your bank app.</string>
+    <string name="deck_transfer_edit">Edit</string>
+    <string name="deck_transfer_review">Review transfer</string>
 </resources>

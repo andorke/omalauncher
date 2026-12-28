@@ -136,6 +136,7 @@ internal class AssistantHistory(tab: AgentTab?) {
     private val expanded = mutableStateMapOf<String, Boolean>()
     val entries by derivedStateOf { if (tab == null) emptyList() else projector.assistantHistory(tab, expanded, this) }
     fun togglePlan(plan: DeckFeedItem.WorkflowPlan) {
+        stopFollowing()
         expanded[plan.messageId] = !plan.expanded
     }
 

@@ -4,7 +4,12 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -127,6 +132,7 @@ internal class DeckScrollController(
         canScrollBackward: Boolean,
     ): Float {
         if (dyPx == 0f) return 0f
+        resizingPlan = null
         isUserScrolling = true
         if (dyPx > 0f) {
             if (mode != DeckScrollMode.UserBrowsing && (canScrollBackward || canScrollForward || imeVisualShiftPx > 0f)) {
@@ -171,12 +177,43 @@ internal class DeckScrollController(
         }
     }
 
+    private class PlanResize(val key: Any, height: Int) {
+        var measured by mutableIntStateOf(height)
+    }
+
+    private var resizingPlan by mutableStateOf<PlanResize?>(null)
+
+    fun beginPlanResize(key: Any) {
+        browseResult()
+        if (!reverseLayout || listState.isScrollInProgress) return
+        val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        resizingPlan = PlanResize(key, row.size)
+    }
+
+    @Composable
+    fun planResizeModifier(key: Any): Modifier {
+        val resize = resizingPlan?.takeIf { it.key == key } ?: return Modifier
+        val height = resize.measured
+        SideEffect {
+            if (resizingPlan !== resize || listState.isScrollInProgress) return@SideEffect
+            val row = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return@SideEffect
+            if (height != row.size) listState.requestScrollToItem(row.index, height - row.size - row.offset)
+        }
+        return Modifier.clipToBounds().layout { measurable, constraints ->
+            val card = measurable.measure(constraints)
+            resize.measured = card.height
+            layout(card.width, height) { card.place(0, 0) }
+        }
+    }
+
     fun browseResult() {
+        resizingPlan = null
         cancelActiveJump()
         mode = DeckScrollMode.UserBrowsing
     }
 
     fun onUserSubmittedPrompt() {
+        resizingPlan = null
         cancelActiveJump()
         hasUnreadBelow = false
         mode = DeckScrollMode.PinnedToBottom
@@ -202,6 +239,7 @@ internal class DeckScrollController(
     }
 
     fun requestJumpToBottom() {
+        resizingPlan = null
         hasUnreadBelow = false
         mode = DeckScrollMode.ReturningToBottom
     }

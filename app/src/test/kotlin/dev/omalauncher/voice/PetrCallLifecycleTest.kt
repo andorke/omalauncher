@@ -1328,7 +1328,7 @@ class PetrCallLifecycleTest {
         assertTrue("Recency alone is never a match" in voice)
         assertTrue("External status checks are new read-only goals" in delegation.getString("description"))
         assertEquals(640, delegation.getJSONObject("parameters").getJSONObject("properties").getJSONObject("task").getInt("maxLength"))
-        assertEquals("4e5303ef2f29264d", promptDigest(VOICE_PROMPT))
+        assertEquals("df8c833770756d77", promptDigest(VOICE_PROMPT))
     }
 
     @Test fun callKeepsToolsButExcludesDeckRendererAndProtectsUncertainty() {

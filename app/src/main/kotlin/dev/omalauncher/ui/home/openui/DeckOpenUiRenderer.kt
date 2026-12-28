@@ -54,6 +54,9 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
@@ -78,6 +81,17 @@ import dev.omalauncher.voice.OpenUiBlockKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlin.coroutines.CoroutineContext
+
+private fun cardInk(preferred: Color, alternative: Color, background: Color): Color {
+    val surface = background.luminance()
+    fun readable(color: Color): Boolean {
+        val ink = color.compositeOver(background).luminance()
+        return (maxOf(surface, ink) + 0.05f) / (minOf(surface, ink) + 0.05f) >= 4.5f
+    }
+    if (readable(preferred)) return preferred
+    val fallback = if (readable(alternative)) alternative else if (surface > 0.18f) Color.Black else Color.White
+    return lerp(preferred, fallback, 0.65f).takeIf(::readable) ?: fallback
+}
 
 internal fun hasFatalOpenUiError(
     source: String,
@@ -259,6 +273,13 @@ internal fun DeckOpenUiBubble(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val colors = remember(scheme, bubbleFill) {
+        val surface = bubbleFill.compositeOver(scheme.surface)
+        scheme.copy(
+            onSurfaceVariant = cardInk(scheme.onSurfaceVariant, scheme.onSurface, surface),
+            onPrimary = cardInk(scheme.onPrimary, scheme.surface, scheme.primary),
+        )
+    }
     val reducedMotion = LocalOpenUiReducedMotion.current || LocalReduceMotion.current
     val uriHandler = LocalUriHandler.current
     val haptic = LocalHapticFeedback.current
@@ -286,7 +307,7 @@ internal fun DeckOpenUiBubble(
     }
 
     val handleAction: (OpenUIActionEvent) -> Unit = action@{ event ->
-        if (!interaction.valid || interaction.running || interaction.pending != null) return@action
+        if (isStreaming || !interaction.valid || interaction.running || interaction.pending != null) return@action
         when (event) {
             is OpenUIActionEvent.ContinueConversation -> {
                 DeckOpenUiActions.formatContinueSubmission(event)?.let(onContinueConversation)
@@ -365,7 +386,9 @@ internal fun DeckOpenUiBubble(
         } else {
             var lastErrors by remember(blockKey) { mutableStateOf<List<OpenUIError>>(emptyList()) }
             val handleError: (List<OpenUIError>) -> Unit = { errs -> lastErrors = errs }
-            val handleStateUpdate: (OpenUIStateSnapshot) -> Unit = { snap -> onSaveState(snap.toJson()) }
+            val handleStateUpdate: (OpenUIStateSnapshot) -> Unit = { snap ->
+                if (interaction.valid) onSaveState(snap.toJson())
+            }
             val entry =
                 remember(pool, blockKey, source, isStreaming, savedStateJson) {
                     pool.acquire(
@@ -402,10 +425,12 @@ internal fun DeckOpenUiBubble(
                     if (showFallback) {
                         DeckOpenUiFallback(source = source)
                     } else {
-                        OpenUIView(
-                            session = entry.session,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                        MaterialTheme(colorScheme = colors) {
+                            OpenUIView(
+                                session = entry.session,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
 
                     interaction.pending?.let { req ->

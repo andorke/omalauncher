@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Розгорнути</string>
     <string name="deck_deny_reason">Причина відмови (необов’язково)</string>
     <string name="deck_file_unavailable">Не вдалося відкрити файл</string>
+    <string name="deck_price_unavailable">Ціна недоступна</string>
+    <string name="deck_price_over">Понад бюджет на %1$s</string>
+    <string name="deck_price_left">Залишиться %1$s</string>
+    <string name="deck_price_change">Ціна змінилася на %1$s</string>
+    <string name="deck_price_accept">Застосувати до чернетки</string>
+    <string name="deck_price_saved">Чернетку оновлено. Покупки не було</string>
+    <string name="deck_price_compare">Порівняти ціни</string>
+    <string name="deck_transfer_title">Чернетка переказу</string>
+    <string name="deck_transfer_choose">Вибрати застосунок банку</string>
+    <string name="deck_transfer_amount">Сума</string>
+    <string name="deck_transfer_invalid">Введи додатну суму, до двох знаків після коми</string>
+    <string name="deck_transfer_missing">Перевір одержувача, банк і рахунок</string>
+    <string name="deck_transfer_fee">Комісія</string>
+    <string name="deck_transfer_total">З комісією</string>
+    <string name="deck_transfer_unknown">Уточни комісію в банку</string>
+    <string name="deck_transfer_notice">Гроші не надіслано. Введи й підтвердь переказ у застосунку банку.</string>
+    <string name="deck_transfer_edit">Змінити</string>
+    <string name="deck_transfer_review">Перевірити переказ</string>
 </resources>

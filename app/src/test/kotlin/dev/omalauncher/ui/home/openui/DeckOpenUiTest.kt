@@ -376,10 +376,25 @@ class DeckOpenUiTest {
     }
 
     @Test
+    fun editsDismissAConfirmationOfPreviousValues() {
+        val interaction = CardInteraction()
+        val request = RunPhone("volume", listOf("50"))
+        interaction.save("""{"level":50}""")
+        interaction.ask(request)
+        interaction.save("""{"level":25}""")
+        assertNull(interaction.pending)
+        assertFalse(interaction.begin(request, true))
+        interaction.invalidate()
+        interaction.save("""{"level":100}""")
+        assertEquals("""{"level":25}""", interaction.snapshot)
+    }
+
+    @Test
     fun promptAndLibraryStayInSync() {
         val spec = JSONObject(DeckOpenUiLibrary.specJson)
         val components = spec.getJSONObject("components")
-        assertEquals(25, OPENUI_DECK_COMPONENT_NAMES.size)
+        assertEquals(32, OPENUI_DECK_COMPONENT_NAMES.size)
+        assertEquals(OPENUI_DECK_COMPONENT_NAMES.size, components.length())
         for (name in OPENUI_DECK_COMPONENT_NAMES) {
             assertTrue("missing component $name in library spec", components.has(name))
             assertTrue("missing component $name in OPENUI_DECK_PROMPT", OPENUI_DECK_PROMPT.contains(name))

@@ -3925,7 +3925,8 @@ private fun CleanConversation(
                 val arrival = if (!reduced && item is DeckFeedItem.UserTurn && item.message.id == lastUserMsgId &&
                     scrollController.isFollowing && item.trimmedText.isNotEmpty()
                 ) motion?.flight?.takeIf { it.matches(chatProjection, item.message.id) } else null
-                Column(movement.fillMaxWidth().padding(top = gap + if (position == 0) 0.dp else 3.dp).chatArrival(
+                val resize = if (item is DeckFeedItem.WorkflowPlan) scrollController.planResizeModifier(item.key) else Modifier
+                Column(movement.then(resize).fillMaxWidth().padding(top = gap + if (position == 0) 0.dp else 3.dp).chatArrival(
                     item.key, isNew && arrival == null && history == null && !streaming && !reduced && !hasIme,
                 )) {
                     val reply = when (item) {
@@ -4028,8 +4029,11 @@ private fun CleanConversation(
                         }
                         is DeckFeedItem.WorkflowPlan -> {
                             val onToggle =
-                                remember(planExpandedOverrides, item.messageId, item.expanded) {
-                                    { planExpandedOverrides[item.messageId] = !item.expanded }
+                                remember(scrollController, planExpandedOverrides, item.key, item.expanded) {
+                                    {
+                                        scrollController.beginPlanResize(item.key)
+                                        planExpandedOverrides[item.messageId] = !item.expanded
+                                    }
                                 }
                             DeckWorkflowStepperCard(
                                 shape = feedItems.agentShapeAt(position),

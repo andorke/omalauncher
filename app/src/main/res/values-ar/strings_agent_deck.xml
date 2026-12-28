@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">توسيع</string>
     <string name="deck_deny_reason">سبب الرفض (اختياري)</string>
     <string name="deck_file_unavailable">تعذر فتح الملف</string>
+    <string name="deck_price_unavailable">السعر غير متاح</string>
+    <string name="deck_price_over">تجاوزت الميزانية بمقدار %1$s</string>
+    <string name="deck_price_left">المتبقي %1$s</string>
+    <string name="deck_price_change">تغير السعر بمقدار %1$s</string>
+    <string name="deck_price_accept">اعتماد في المسودة</string>
+    <string name="deck_price_saved">حُدّثت المسودة. لم يتم تقديم طلب</string>
+    <string name="deck_price_compare">مقارنة الأسعار</string>
+    <string name="deck_transfer_title">مسودة تحويل</string>
+    <string name="deck_transfer_choose">اختيار تطبيق البنك</string>
+    <string name="deck_transfer_amount">المبلغ</string>
+    <string name="deck_transfer_invalid">أدخل مبلغًا موجبًا بمنزلتين عشريتين كحد أقصى</string>
+    <string name="deck_transfer_missing">تحقق من المستلم والبنك والحساب</string>
+    <string name="deck_transfer_fee">الرسوم</string>
+    <string name="deck_transfer_total">الإجمالي مع الرسوم</string>
+    <string name="deck_transfer_unknown">تحقق من الرسوم لدى البنك</string>
+    <string name="deck_transfer_notice">لم يُرسل أي مبلغ. أدخل التحويل وأكده في تطبيق البنك.</string>
+    <string name="deck_transfer_edit">تعديل</string>
+    <string name="deck_transfer_review">مراجعة التحويل</string>
 </resources>

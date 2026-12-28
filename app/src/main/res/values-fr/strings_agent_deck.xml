@@ -333,4 +333,22 @@
     <string name="deck_openui_expand">Déplier</string>
     <string name="deck_deny_reason">Motif du refus (facultatif)</string>
     <string name="deck_file_unavailable">Impossible d’ouvrir le fichier</string>
+    <string name="deck_price_unavailable">Prix indisponible</string>
+    <string name="deck_price_over">Dépassement de %1$s</string>
+    <string name="deck_price_left">Reste %1$s</string>
+    <string name="deck_price_change">Variation du prix · %1$s</string>
+    <string name="deck_price_accept">Appliquer au brouillon</string>
+    <string name="deck_price_saved">Brouillon mis à jour. Aucune commande passée</string>
+    <string name="deck_price_compare">Comparer les prix</string>
+    <string name="deck_transfer_title">Virement en brouillon</string>
+    <string name="deck_transfer_choose">Choisir une appli bancaire</string>
+    <string name="deck_transfer_amount">Montant</string>
+    <string name="deck_transfer_invalid">Saisis un montant positif avec deux décimales au maximum</string>
+    <string name="deck_transfer_missing">Vérifie le bénéficiaire, la banque et le compte</string>
+    <string name="deck_transfer_fee">Frais</string>
+    <string name="deck_transfer_total">Frais inclus</string>
+    <string name="deck_transfer_unknown">Vérifie les frais auprès de ta banque</string>
+    <string name="deck_transfer_notice">Aucun argent envoyé. Saisis et confirme le virement dans ton appli bancaire.</string>
+    <string name="deck_transfer_edit">Modifier</string>
+    <string name="deck_transfer_review">Vérifier le virement</string>
 </resources>
