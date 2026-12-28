@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Background &amp; notifications</string>
     <string name="assistant_tasks_background_toggle">Background follow-through</string>
     <string name="assistant_tasks_background_hint">Off by default. Only accepted tasks run in a restricted profile.</string>
+    <string name="assistant_tasks_battery_exempt">Battery optimisation is off for Omalauncher</string>
+    <string name="assistant_tasks_battery_settings">Allow unrestricted battery use</string>
+    <string name="assistant_tasks_battery_unavailable">Battery settings are unavailable</string>
     <string name="assistant_tasks_notifications_toggle">Task notifications</string>
     <string name="assistant_tasks_notifications_hint">Quiet hours 22:00–09:00. Only verified results or needed decisions.</string>
     <string name="assistant_tasks_linux_unavailable">Linux is not running. Saved results stay readable here.</string>

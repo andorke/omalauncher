@@ -76,7 +76,7 @@ class ProxyTunnelSupervisorTest {
     }
 
     @Test
-    fun aLiveDaemonOnlyRestartsAfterAConfirmedListenerFailure() = runBlocking {
+    fun aLiveDaemonRecoversFromListenerFailuresWithoutAnotherLaunch() = runBlocking {
         val handles = mutableListOf<Handle>()
         val states = mutableListOf<String>()
         val recovered = CompletableDeferred<Unit>()
@@ -90,7 +90,7 @@ class ProxyTunnelSupervisorTest {
             probePorts = { ++attempts !in listOf(2, 4, 5) },
             publish = {
                 states += it.state
-                if (it.state == "up" && it.restarts == 1) recovered.complete(Unit)
+                if (it.state == "up" && attempts >= 6) recovered.complete(Unit)
             },
             healthCheckMs = 10L,
             pollMs = 1L,
@@ -101,14 +101,14 @@ class ProxyTunnelSupervisorTest {
         try {
             withTimeout(2_000L) { recovered.await() }
             assertTrue(attempts >= 6)
-            assertEquals(2, handles.size)
-            assertEquals(listOf("starting", "up", "restarting", "starting", "up"), states)
+            assertEquals(1, handles.size)
+            assertEquals(listOf("starting", "up", "down", "up"), states)
         } finally { job.cancelAndJoin() }
         assertTrue(handles.none { it.isAlive })
     }
 
     @Test
-    fun daemonSurvivesBriefLossAndReopensOnAStableNewNetwork() = runBlocking {
+    fun daemonSurvivesNetworkChangesAndRestartsOnlyAfterExit() = runBlocking {
         val wifi = ProxyNetworkState("wifi", true, 1L)
         val network = MutableStateFlow(wifi)
         val handles = mutableListOf<Handle>()
@@ -134,13 +134,21 @@ class ProxyTunnelSupervisorTest {
                 assertEquals(1, handles.size)
                 assertTrue(handles.first().isAlive)
                 network.value = ProxyNetworkState("mobile", true, 2L)
-                assertEquals(1, states.receive().restarts)
-                assertEquals(2, handles.size)
+                assertEquals(0, states.receive().restarts)
+                assertEquals(1, handles.size)
                 network.value = ProxyNetworkState()
                 assertEquals("waiting-network", states.receive().state)
-                assertTrue(handles.none { it.isAlive })
+                assertTrue(handles.single().isAlive)
                 network.value = wifi
-                assertEquals(2, states.receive().restarts)
+                assertEquals(0, states.receive().restarts)
+                network.value = ProxyNetworkState()
+                assertEquals("waiting-network", states.receive().state)
+                handles.single().exited.complete(Unit)
+                delay(120)
+                assertEquals(1, handles.size)
+                network.value = wifi
+                assertEquals(1, states.receive().restarts)
+                assertEquals(2, handles.size)
             }
         } finally { job.cancelAndJoin() }
         assertTrue(handles.none { it.isAlive })

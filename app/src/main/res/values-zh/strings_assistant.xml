@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">共享屏幕上下文</string>
     <string name="digital_assistant_screen_context_desc">呼出时附带屏幕文本和截图</string>
     <string name="digital_assistant_activation_ripple">呼出边缘波动</string>
-    <string name="digital_assistant_activation_ripple_desc">激活时沿四条屏幕边缘泛起弹性黑色波纹</string>
+    <string name="digital_assistant_activation_ripple_desc">唤起助手时，白色线条沿屏幕边缘划过</string>
     <string name="digital_assistant_haptics">触觉反馈</string>
     <string name="digital_assistant_haptics_desc">呼出和吸附边缘时提供轻触震动</string>
     <string name="digital_assistant_on">开</string>

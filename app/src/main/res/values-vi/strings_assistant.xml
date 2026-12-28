@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">chia sẻ ngữ cảnh màn hình</string>
     <string name="digital_assistant_screen_context_desc">đính kèm chữ và ảnh chụp màn hình khi gọi</string>
     <string name="digital_assistant_activation_ripple">sóng viền khi gọi</string>
-    <string name="digital_assistant_activation_ripple_desc">gợn sóng đen đàn hồi quanh bốn cạnh khi kích hoạt</string>
+    <string name="digital_assistant_activation_ripple_desc">một đường trắng chạy quanh viền màn hình khi gọi trợ lý</string>
     <string name="digital_assistant_haptics">phản hồi rung</string>
     <string name="digital_assistant_haptics_desc">rung nhẹ khi gọi và bám vào cạnh</string>
     <string name="digital_assistant_on">bật</string>

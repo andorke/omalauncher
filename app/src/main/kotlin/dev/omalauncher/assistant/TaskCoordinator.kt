@@ -3,6 +3,7 @@ package dev.omalauncher.assistant
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -928,8 +929,12 @@ class TaskCoordinator(
                 state.copy(settings = nextSettings, runs = nextRuns) to true
             }
         syncUiState(res)
-        wakeScheduler?.syncSchedule(backgroundEnabled = enabled, linuxAvailable = linuxAvailable)
-        return (res as? StoreUpdateResult.Applied)?.value == true
+        if (res !is StoreUpdateResult.Applied) return false
+        wakeScheduler?.let { scheduler ->
+            scheduler.syncSchedule(backgroundEnabled = enabled, linuxAvailable = linuxAvailable)
+            if (enabled && linuxAvailable) res.state.tasks.values.forEach(scheduler::scheduleRetry)
+        }
+        return res.value
     }
 
     fun setNotificationsEnabled(enabled: Boolean): Boolean {
@@ -1061,11 +1066,13 @@ class TaskCoordinator(
         taskId: String,
         origin: RunOrigin,
         agentBin: String?,
+        expectedRevision: Long? = null,
     ): TaskRun? {
         val now = clock()
         val res =
             store.update { state ->
                 val task = state.tasks[taskId] ?: return@update state to null
+                if (expectedRevision != null && task.revision != expectedRevision) return@update state to null
                 if (task.isTerminal || task.status == TaskStatus.Paused) return@update state to null
                 if (state.runs.any { it.taskId == taskId && it.isActive }) return@update state to null
                 var timestamps = TaskSchedulePolicy.pruneRollingTimestamps(state.backgroundRunTimestampsMs, now)
@@ -1120,15 +1127,28 @@ class TaskCoordinator(
     suspend fun evaluateBackgroundTick(
         env: EnvironmentAvailability,
         systemNotificationsAllowed: Boolean,
+        retry: BackgroundRetry? = null,
         onNotify: (NotificationDecision.Deliver) -> Unit = {},
     ): BackgroundTickOutcome =
         runMutex.withLock {
             val now = clock()
             markExpiredDeadlines(now)
             val state = store.snapshot()
-            when (val selection = TaskSchedulePolicy.selectNextBackgroundTask(state, env, now)) {
+            val selection = if (retry == null) {
+                TaskSchedulePolicy.selectNextBackgroundTask(state, env, now)
+            } else {
+                val task = state.tasks[retry.taskId]
+                if (task == null || TaskSchedulePolicy.pendingRetry(task) != retry) {
+                    return@withLock BackgroundTickOutcome.Deferred("stale_retry")
+                }
+                TaskSchedulePolicy.evaluateTask(state, task, env, now)
+            }
+            when (selection) {
                 is BackgroundEligibility.Deferred -> {
-                    if (selection.blockReason in setOf(TaskBlockReason.LINUX_UNAVAILABLE, TaskBlockReason.NETWORK_UNAVAILABLE, TaskBlockReason.EXECUTOR_UNVERIFIED)) {
+                    if (retry == null && selection.blockReason in setOf(
+                            TaskBlockReason.LINUX_UNAVAILABLE, TaskBlockReason.NETWORK_UNAVAILABLE, TaskBlockReason.EXECUTOR_UNVERIFIED,
+                        )
+                    ) {
                         recordEnvironmentBlockForDueTasks(selection.blockReason, selection.reason, now)
                     }
                     BackgroundTickOutcome.Deferred(selection.reason, selection.blockReason)
@@ -1143,7 +1163,7 @@ class TaskCoordinator(
                             TaskExecutionProfile.SNAPSHOT_ONLY
                         }
                     val claimed =
-                        claimRun(task.taskId, RunOrigin.BACKGROUND_FOLLOW_THROUGH, selection.agentBin)
+                        claimRun(task.taskId, RunOrigin.BACKGROUND_FOLLOW_THROUGH, selection.agentBin, task.revision)
                             ?: return@withLock BackgroundTickOutcome.Deferred("claim_failed")
                     val exec = executeClaimedRun(task, claimed, selection.agentBin, selection.agentVersion, profile)
                     val updatedState = store.snapshot()
@@ -1239,6 +1259,9 @@ class TaskCoordinator(
                     },
                     cancelSignal = { cancelledRuns[claimed.runId] },
                 )
+            } catch (e: CancellationException) {
+                commitRunOutcome(claimed, TaskRunExecutionOutcome.Cancelled("worker_stopped", RunAccounting()))
+                throw e
             } finally {
                 sandboxDir.deleteRecursively()
                 cancelledRuns.remove(claimed.runId)
@@ -1268,6 +1291,7 @@ class TaskCoordinator(
         val res =
             store.updateState { state ->
                 val task = state.tasks[claimed.taskId] ?: return@updateState state
+                if (state.runs.none { it.runId == claimed.runId && it.isActive }) return@updateState state
                 val nextAccounting =
                     if (claimed.origin == RunOrigin.BACKGROUND_FOLLOW_THROUGH) {
                         state.totalBackgroundAccounting + outcomeAccounting(outcome)
@@ -1338,11 +1362,14 @@ class TaskCoordinator(
                         }
                         if (outcome.runStatus == TaskRunStatus.FAILED) {
                             val nextErrors = task.transientErrorCount + 1
-                            val nextCheck = TaskSchedulePolicy.nextCheckAfterTransientError(nextErrors, now)
+                            val interrupted = outcome.transportInterrupted && claimed.origin == RunOrigin.BACKGROUND_FOLLOW_THROUGH &&
+                                task.scope.allowBackground && !task.isScheduledDispatch
+                            val nextCheck = TaskSchedulePolicy.nextCheckAfterTransientError(nextErrors, now, interrupted)
                             val updatedTask =
                                 task.copy(
                                     status = TaskStatus.Waiting,
                                     transientErrorCount = nextErrors,
+                                    blockReason = if (interrupted) TaskBlockReason.NETWORK_UNAVAILABLE else TaskBlockReason.NONE,
                                     nextCheckAtMs = nextCheck,
                                     blockDetail = outcome.candidate.missingDetails.firstOrNull(),
                                     revision = task.revision + 1L,
@@ -1433,6 +1460,12 @@ class TaskCoordinator(
                 }
             }
         syncUiState(res)
+        if (res is StoreUpdateResult.Applied && res.state.settings.backgroundEnabled &&
+            claimed.origin == RunOrigin.BACKGROUND_FOLLOW_THROUGH &&
+            outcome is TaskRunExecutionOutcome.Finished && outcome.transportInterrupted
+        ) {
+            res.state.tasks[claimed.taskId]?.let { wakeScheduler?.scheduleRetry(it) }
+        }
     }
 
     private fun buildPermittedContextSnapshot(task: AssistantTask): String {
@@ -1488,7 +1521,9 @@ class TaskCoordinator(
                 val nextTasks =
                     state.tasks.mapValues { (_, task) ->
                         val due = task.nextCheckAtMs == null || nowMs >= task.nextCheckAtMs
-                        if (task.isAccepted && task.scope.allowBackground && task.status != TaskStatus.Paused && due) {
+                        if (task.isAccepted && task.scope.allowBackground && task.status != TaskStatus.Paused &&
+                            due && TaskSchedulePolicy.pendingRetry(task) == null
+                        ) {
                             changed = true
                             task.copy(
                                 status = TaskStatus.Blocked,

@@ -9,10 +9,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
@@ -45,6 +47,23 @@ class WorkManagerTaskWakeBackend(
             COALESCED_WORK_NAME,
             ExistingWorkPolicy.KEEP,
             request,
+        )
+    }
+
+    override fun scheduleRetry(retry: BackgroundRetry) {
+        val data = Data.Builder()
+            .putString(KEY_TASK_ID, retry.taskId)
+            .putLong(KEY_REVISION, retry.revision)
+            .putLong(KEY_RETRY_AT, retry.atMs)
+            .build()
+        val request = OneTimeWorkRequestBuilder<AssistantWakeWorker>()
+            .setInputData(data)
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setInitialDelay((retry.atMs - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+            .addTag(RETRY_TAG)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "${RETRY_TAG}_${retry.taskId}_${retry.revision}", ExistingWorkPolicy.KEEP, request,
         )
     }
 
@@ -88,12 +107,16 @@ class WorkManagerTaskWakeBackend(
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(PERIODIC_WORK_NAME)
         wm.cancelUniqueWork(COALESCED_WORK_NAME)
+        wm.cancelAllWorkByTag(RETRY_TAG)
     }
 
     companion object {
         const val PERIODIC_WORK_NAME = "omalauncher_assistant_tasks_periodic"
         const val COALESCED_WORK_NAME = "omalauncher_assistant_tasks_coalesced"
         const val KEY_TASK_ID = "task_id"
+        internal const val KEY_REVISION = "task_revision"
+        internal const val KEY_RETRY_AT = "retry_at"
+        private const val RETRY_TAG = "omalauncher_assistant_retry"
         const val ACTION_SCHEDULED_ALARM = "dev.omalauncher.action.SCHEDULED_TASK_ALARM"
         private const val SCHEDULED_WORK_PREFIX = "omalauncher_assistant_scheduled_"
         private const val COALESCE_DELAY_SECONDS = 10L
@@ -166,7 +189,17 @@ class AssistantWakeWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val runtime = (applicationContext as? App)?.runtime ?: return Result.success()
-        runtime.runAssistantBackgroundTick()
+        val retry = inputData.getString(WorkManagerTaskWakeBackend.KEY_TASK_ID)?.let { taskId ->
+            BackgroundRetry(
+                taskId,
+                inputData.getLong(WorkManagerTaskWakeBackend.KEY_REVISION, -1L),
+                inputData.getLong(WorkManagerTaskWakeBackend.KEY_RETRY_AT, -1L),
+            )
+        }
+        val result = runtime.runAssistantBackgroundTick(retry)
+        if (retry != null && runAttemptCount < 2 && result is BackgroundTickOutcome.Deferred &&
+            result.reason in setOf("network_unavailable", "linux_unavailable", "user_agent_busy", "active_background_limit", "next_check_not_due")
+        ) return Result.retry()
         return Result.success()
     }
 }

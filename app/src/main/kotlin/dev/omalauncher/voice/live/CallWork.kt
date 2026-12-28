@@ -56,7 +56,7 @@ internal class CallWork(
     var onStop: (() -> Unit)? = null
     var onPause: ((Boolean) -> Unit)? = null
     var onStep: ((Int) -> Unit)? = null
-    var observe: (suspend () -> String?)? = null
+    var observe: (suspend () -> CallScreen?)? = null
     var step by mutableStateOf("starting")
         private set
 

@@ -25,6 +25,8 @@ sealed class BackgroundEligibility {
     ) : BackgroundEligibility()
 }
 
+data class BackgroundRetry(val taskId: String, val revision: Long, val atMs: Long)
+
 object TaskSchedulePolicy {
     const val PERIODIC_INTERVAL_MS = 60L * 60L * 1000L
     const val ROLLING_WINDOW_MS = 24L * 60L * 60L * 1000L
@@ -46,10 +48,22 @@ object TaskSchedulePolicy {
             else -> null
         }
 
+    private val interruptionDelays = listOf(30_000L, 60_000L)
+
+    fun pendingRetry(task: AssistantTask): BackgroundRetry? {
+        if (task.status != TaskStatus.Waiting || task.blockReason != TaskBlockReason.NETWORK_UNAVAILABLE ||
+            task.transientErrorCount !in 1..interruptionDelays.size || !task.scope.allowBackground ||
+            task.isScheduledDispatch || task.nextCheckAtMs == null
+        ) return null
+        return BackgroundRetry(task.taskId, task.revision, task.nextCheckAtMs)
+    }
+
     fun nextCheckAfterTransientError(
         errorCountAfterThisRun: Int,
         nowMs: Long,
+        interrupted: Boolean = false,
     ): Long {
+        if (interrupted) interruptionDelays.getOrNull(errorCountAfterThisRun - 1)?.let { return nowMs + it }
         val shift = (errorCountAfterThisRun - 1).coerceIn(0, 6)
         val delay = min(BASE_TRANSIENT_ERROR_DELAY_MS shl shift, MAX_TRANSIENT_ERROR_DELAY_MS)
         return nowMs + delay
@@ -137,7 +151,7 @@ object TaskSchedulePolicy {
         if (task.nextCheckAtMs != null && nowMs < task.nextCheckAtMs) {
             return BackgroundEligibility.Deferred("next_check_not_due", retryAfterMs = task.nextCheckAtMs - nowMs)
         }
-        if (task.scope.allowWebResearch && !env.networkAvailable) {
+        if (!env.networkAvailable && (task.scope.allowWebResearch || pendingRetry(task) != null)) {
             return BackgroundEligibility.Deferred("network_unavailable", TaskBlockReason.NETWORK_UNAVAILABLE)
         }
         val requiredSources = task.scope.allowedSourceIds
@@ -190,6 +204,8 @@ interface TaskWakeBackend {
 
     fun requestCoalescedEvaluation(reason: String)
 
+    fun scheduleRetry(retry: BackgroundRetry)
+
     fun scheduleOneShotAt(
         taskId: String,
         triggerAtMs: Long,
@@ -241,6 +257,10 @@ class TaskWakeScheduler(
             backend.requestCoalescedEvaluation(reason)
             true
         }
+
+    fun scheduleRetry(task: AssistantTask) = synchronized(lock) {
+        if (periodicScheduled) TaskSchedulePolicy.pendingRetry(task)?.let(backend::scheduleRetry)
+    }
 
     fun scheduleOneShot(
         taskId: String,

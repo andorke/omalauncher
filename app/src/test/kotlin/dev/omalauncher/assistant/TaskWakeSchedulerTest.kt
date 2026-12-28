@@ -20,6 +20,12 @@ class TaskWakeSchedulerTest {
         var lastIntervalMs = 0L
         val coalescedReasons = ArrayList<String>()
         var cancelCalls = 0
+        val retries = linkedSetOf<BackgroundRetry>()
+
+        override fun scheduleRetry(retry: BackgroundRetry) {
+            retries.add(retry)
+        }
+
         val oneShotSchedules = linkedMapOf<String, Long>()
         val cancelledOneShots = ArrayList<String>()
 
@@ -45,6 +51,7 @@ class TaskWakeSchedulerTest {
 
         override fun cancelAll() {
             cancelCalls++
+            retries.clear()
         }
     }
 
@@ -81,6 +88,96 @@ class TaskWakeSchedulerTest {
 
         scheduler.syncSchedule(backgroundEnabled = false, linuxAvailable = true)
         assertEquals(1, backend.cancelCalls)
+    }
+
+    private fun backgroundCoordinator(backend: FakeWakeBackend, transport: TaskExecutionTransport): TaskCoordinator {
+        val index = SourceIndexStore(tempDir)
+        val artifacts = TaskArtifactStore(tempDir)
+        return TaskCoordinator(
+            store = AssistantTaskStore(tempDir),
+            sourceIndexStore = index,
+            artifactStore = artifacts,
+            sourceReader = TaskSourceReader(index, { emptyList() }, { _, _ -> Result.success("") }),
+            discovery = TaskDiscovery { DiscoveryModelResponse("""{"proposals":[]}""") },
+            runner = TaskRunner(artifacts, transport, clock = { nowMs }),
+            wakeScheduler = TaskWakeScheduler(backend, clock = { nowMs }),
+            sandboxBaseDir = tempDir,
+            clock = { nowMs },
+        ).also { it.setBackgroundEnabled(true) }
+    }
+
+    private val ready = EnvironmentAvailability(true, true, false, "claude", "1.2.0")
+
+    @Test
+    fun lostAgentOutputIsRetriedWithShortBackoffAndRecoveryClearsTheFailure() = runBlocking {
+        val backend = FakeWakeBackend()
+        var calls = 0
+        val coordinator = backgroundCoordinator(backend) { _, _, _, _ ->
+            if (++calls < 3) TaskTransportResult("", error = "agent output closed")
+            else TaskTransportResult("""{"summary":"Still looking","claimedComplete":false,"noProgress":true}""")
+        }
+        val id = coordinator.createManualTask("Find", "Check", allowBackground = true)!!.taskId
+        assertTrue(coordinator.evaluateBackgroundTick(ready, false) is BackgroundTickOutcome.Executed)
+        for (delay in listOf(30_000L, 60_000L)) {
+            val waiting = coordinator.store.snapshot().tasks.getValue(id)
+            val retry = backend.retries.last()
+            assertEquals(BackgroundRetry(id, waiting.revision, nowMs + delay), retry)
+            assertEquals(retry.atMs, waiting.nextCheckAtMs)
+            assertEquals(TaskBlockReason.NETWORK_UNAVAILABLE, waiting.blockReason)
+            assertEquals(0, waiting.noProgressCount)
+            nowMs += delay - 1
+            assertTrue(coordinator.evaluateBackgroundTick(ready, false, retry) is BackgroundTickOutcome.Deferred)
+            nowMs++
+            assertTrue(coordinator.evaluateBackgroundTick(ready.copy(networkAvailable = false), false, retry) is BackgroundTickOutcome.Deferred)
+            assertTrue(coordinator.evaluateBackgroundTick(ready, false, retry) is BackgroundTickOutcome.Executed)
+            assertEquals(BackgroundTickOutcome.Deferred("stale_retry"), coordinator.evaluateBackgroundTick(ready, false, retry))
+        }
+        val recovered = coordinator.store.snapshot().tasks.getValue(id)
+        assertEquals(TaskBlockReason.NONE, recovered.blockReason)
+        assertNull(recovered.blockDetail)
+        assertEquals(0, recovered.transientErrorCount)
+        assertEquals(3, calls)
+        assertEquals(2, backend.retries.size)
+        assertEquals(3, coordinator.store.snapshot().backgroundRunTimestampsMs.size)
+    }
+
+    @Test
+    fun retriesAreBoundToOneRevisionAndCannotRunOtherTasksAfterPauseOrDisable() = runBlocking {
+        val backend = FakeWakeBackend()
+        var calls = 0
+        val coordinator = backgroundCoordinator(backend) { _, _, _, _ ->
+            calls++
+            TaskTransportResult("", error = "proxy_unavailable:no network for proxy daemon")
+        }
+        val id = coordinator.createManualTask("First", "Check", allowBackground = true)!!.taskId
+        coordinator.evaluateBackgroundTick(ready, false)
+        val retry = backend.retries.single()
+        nowMs = retry.atMs
+        coordinator.createManualTask("Second", "Other check", allowBackground = true)
+        coordinator.setBackgroundEnabled(false)
+        assertTrue(backend.retries.isEmpty())
+        assertTrue(coordinator.evaluateBackgroundTick(ready, false, retry) is BackgroundTickOutcome.Deferred)
+        coordinator.setBackgroundEnabled(true)
+        assertEquals(retry, backend.retries.single())
+        assertTrue(coordinator.evaluateBackgroundTick(ready.copy(userAgentBusy = true), false, retry) is BackgroundTickOutcome.Deferred)
+        coordinator.pauseTask(id)
+        assertEquals(BackgroundTickOutcome.Deferred("stale_retry"), coordinator.evaluateBackgroundTick(ready, false, retry))
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun permissionFailureAndManualDisconnectDoNotScheduleTransportRetries() = runBlocking {
+        val backend = FakeWakeBackend()
+        var reason = "permission denied"
+        val coordinator = backgroundCoordinator(backend) { _, _, _, _ -> TaskTransportResult("", error = reason) }
+        val id = coordinator.createManualTask("Check", "Query", allowBackground = true)!!.taskId
+        coordinator.evaluateBackgroundTick(ready, false)
+        assertEquals(nowMs + TaskSchedulePolicy.BASE_TRANSIENT_ERROR_DELAY_MS, coordinator.store.snapshot().tasks.getValue(id).nextCheckAtMs)
+        reason = "agent output closed"
+        coordinator.continueTaskManually(id, "claude", "1.2.0")
+        assertTrue(backend.retries.isEmpty())
+        assertFalse(TaskTransportResult("", error = reason, cancelled = true).isTransportInterruption())
+        assertEquals(nowMs + 4 * TaskSchedulePolicy.BASE_TRANSIENT_ERROR_DELAY_MS, TaskSchedulePolicy.nextCheckAfterTransientError(3, nowMs, true))
     }
 
     @Test

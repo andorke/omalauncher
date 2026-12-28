@@ -292,6 +292,9 @@ internal fun AssistantDeckScreen(
             }
             if (settings.isNotEmpty()) SettingsPages(runtime, settings, 1) { settings.clear() }
         }
+        if (direct && !viewer && settings.isEmpty()) AssistantArrival(stage, reduced) {
+            dev.omalauncher.digitalassistant.physics.ScreenCornerRadii.uniform(0f)
+        }
     }
 }
 

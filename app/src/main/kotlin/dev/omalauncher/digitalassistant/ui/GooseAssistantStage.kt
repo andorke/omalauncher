@@ -172,6 +172,9 @@ private fun rememberPowerSaver(context: Context): Boolean {
 }
 
 internal class AssistantStageState {
+    var rim by mutableLongStateOf(0L)
+    var preview by mutableStateOf<android.graphics.Bitmap?>(null)
+
     val physics = GooseStagePhysics()
     var activation = 0L
     var pocketSize = IntSize.Zero
@@ -229,6 +232,7 @@ internal class GooseStagePhysics {
 
     val clip = Path()
     val beakWave = BeakWave(clip)
+    var fullFrame: CallFold? = null
     var voiceEnv = 0f
     var sleepMorph = 0f
     var sideIdleElapsedSec = 0f
@@ -265,6 +269,8 @@ internal class GooseStagePhysics {
     var fixedDensity = 0f
 
     fun resetCallPose() {
+        fullFrame = null
+        beakWave.fold = null
         dismissing = false
         dismissProgress = 0f
         dragging = false
@@ -696,6 +702,26 @@ internal fun GooseAssistantStage(
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val d = density.density.coerceAtLeast(1f)
+        val source = remember(live) {
+            phys.fullFrame?.takeIf { it.token == live?.token && it.fits(widthPx, heightPx) }
+        }
+        val moving by remember(source) { derivedStateOf { source?.active == true } }
+        val fold = source?.takeIf { moving && !reduceMotion && !viewerVisible && it.fits(widthPx, heightPx) }
+        DisposableEffect(phys, fold) {
+            phys.fullFrame = null
+            phys.beakWave.fold = fold
+            onDispose { phys.beakWave.fold = null }
+        }
+        LaunchedEffect(fold, initializedUi) {
+            if (fold == null) {
+                source?.progress = 1f
+            } else if (initializedUi) {
+                phys.timeSec = fold.time
+                animate(0f, 1f, animationSpec = tween(520, easing = LinearEasing)) { progress, _ ->
+                    fold.progress = progress
+                }
+            }
+        }
         val perimLen = PerimeterTrack.length(widthPx, heightPx)
         val cutout = if (draggingUi || flyingUi) view.rootWindowInsets?.displayCutout else null
         val camera = remember(cutout, widthPx, d, reduceMotion) {
@@ -758,7 +784,7 @@ internal fun GooseAssistantStage(
                 phys.targetWall = phys.anchorWall
                 phys.sRoot = PerimeterTrack.wallToPerimeterS(phys.anchorWall, phys.hx, phys.hy, widthPx, heightPx)
                 phys.spanSp.snap(GooseLiquidGeometry.SIDE_IDLE_SPAN_DP * d)
-                if (reduceMotion || live != null && state.isSideDocked) {
+                if (reduceMotion || fold != null || live != null && state.isSideDocked) {
                     phys.depthSp.snap(GooseLiquidGeometry.SIDE_IDLE_DEPTH_DP * d)
                     phys.botBarSp.snap(if (initDock == DockEdge.Bottom) baseBottomBar else 0f)
                 } else {
@@ -1328,7 +1354,7 @@ internal fun GooseAssistantStage(
                 val audible = input.visible && !input.dismissRequested && (activeInput || playing)
                 phys.voiceEnv = if (live != null) phys.beakWave.stepCall(
                     now / 1_000_000L, live,
-                    !neckInFlight && !latestRail && !keyboardMoving && !cur.sideMinimized, curReduce,
+                    !neckInFlight && !latestRail && !keyboardMoving && (!cur.sideMinimized || source?.active == true), curReduce,
                 ) else phys.beakWave.step(
                     now = System.nanoTime() / 1_000_000L,
                     owner = if (audible) voiceOwner else null,
@@ -1370,7 +1396,7 @@ internal fun GooseAssistantStage(
                     val room = if (cur.isSideDocked) pocketHeight else phys.botBarSp.value - curNavBottom
                     val welcome = live.welcoming && !cur.isSideDocked
                     val listening = (live.ready && live.emotion == GooseEmotion.Listen) || (welcome && live.emotion == GooseEmotion.Wake)
-                    val hasRoom = !live.miniDeck && !live.screensOpen && !latestRail && !cur.sideMinimized && !kbOpen &&
+                    val hasRoom = source?.active != true && !live.miniDeck && !live.screensOpen && !latestRail && !cur.sideMinimized && !kbOpen &&
                         !neckInFlight && !phys.dismissing && span >= 234f * d && room >= 135f * d
                     val busy = live.closed || live.muted || live.audible || live.working ||
                         live.pending != null || live.status != 0
@@ -1452,7 +1478,9 @@ internal fun GooseAssistantStage(
                     GooseFacePainter.fillPath(phys.lastMainOps, phys.clip)
                 }
                 val ops = phys.lastMainOps
-                if (phys.flyingToDock) {
+                if (source?.active == true) {
+                    touchRegion.expandFullScreen(widthPx.roundToInt(), heightPx.roundToInt(), false)
+                } else if (phys.flyingToDock) {
                     touchRegion.followHead(phys.hx, phys.hy, 48f * d)
                 } else if (!neckInFlight) {
                     touchRegion.updateFromOps(
@@ -2036,7 +2064,19 @@ internal fun GooseAssistantStage(
             }
             Canvas(modifier = Modifier.fillMaxSize().then(phys.beakWave.canvas).graphicsLayer()) {
                 frameTick
-                if (!phys.initialized) return@Canvas
+                if (!phys.initialized) {
+                    if (fold != null && live != null) {
+                        drawRect(colors.backdrop)
+                        val dir = fold.root.nx
+                        val wave = phys.beakWave
+                        drawLedWhiteNeckPetr(
+                            fold.root, fold.x, fold.y, fold.cell, dir, fold.time, live.emotion, phys.face, colors, true, false,
+                            wave.callLevel, wave.callLevel, 0f, fold.pose.pitch * .6f, dir * .4f, -.15f,
+                            fold.cell * sin(fold.time * 2f), 0f, ledScratch, neckPose = fold.pose, anchorHead = true, wave = wave,
+                        )
+                    }
+                    return@Canvas
+                }
                 val cur = latestState
                 val t = if (latestReduceMotion) 0f else phys.timeSec
                 val retreat = GooseMotionController.dismissTravel(phys.dismissProgress)
@@ -2067,6 +2107,11 @@ internal fun GooseAssistantStage(
                     }
                 }
 
+                if (fold != null) {
+                    val side = cur.isSideDocked
+                    val target = Offset(phys.hx, phys.hy - if (side) sideHeadLift() else 0f)
+                    fold.shade(this, target, !side, cur.dock == DockEdge.Left, colors.backdrop)
+                }
                 if (!neckInFlight) {
                     val shift = panelShift()
                     if (shift == Offset.Zero) {
@@ -2161,12 +2206,14 @@ internal fun GooseAssistantStage(
                     val headY = heightPx - latestNavBottom - pose.lift * d
                     val cell = pose.cell * d
                     val root = bottomRoot(pose, d, heightPx, keyboard, speechClearance)
+                    val targetX = phys.hx + shakeX - nod * 4f + keyboard.progress * 10f * d * speechClearance
+                    val targetY = headY + ((phys.hy - phys.ty) * 0.35f).coerceIn(-3f * d, 12f * d) - nod * 5.5f
                     drawLedWhiteNeckPetr(
-                        root = root,
+                        root = fold?.anchor(root) ?: root,
                         pause = drawnPose,
-                        headX = phys.hx + shakeX - nod * 4f + keyboard.progress * 10f * d * speechClearance,
-                        headY = headY + ((phys.hy - phys.ty) * 0.35f).coerceIn(-3f * d, 12f * d) - nod * 5.5f,
-                        cell = cell,
+                        headX = fold?.headX(targetX) ?: targetX,
+                        headY = fold?.headY(targetY) ?: targetY,
+                        cell = fold?.dot(cell) ?: cell,
                         dir = -1f,
                         timeSec = t,
                         emotion = emotion,
@@ -2186,7 +2233,7 @@ internal fun GooseAssistantStage(
                         scratch = ledScratch,
                         workingPulse = live?.working == true && !latestReduceMotion && live.pending == null,
                         holdingPulse = live?.pending != null || latestReduceMotion && live?.working == true,
-                        neckPose = phys.neckMotion.pose,
+                        neckPose = fold?.neck(phys.neckMotion.pose) ?: phys.neckMotion.pose,
                         dismissProgress = phys.dismissProgress,
                     )
                     if (navigationFade != null) {
@@ -2210,12 +2257,14 @@ internal fun GooseAssistantStage(
                             wall = if (right) PerimeterWall.Right else PerimeterWall.Left,
                         )
                         val cell = (GooseLiquidGeometry.SIDE_IDLE_CELL_DP + 0.25f * opened) * d
+                        val targetX = phys.hx + shakeX + (opened * 3f * d + nod * 3.5f) * dir
+                        val targetY = phys.hy - sideHeadLift() - nod * 2.8f
                         drawLedWhiteNeckPetr(
-                            root = root,
+                            root = fold?.anchor(root) ?: root,
                             pause = drawnPose,
-                            headX = phys.hx + shakeX + (opened * 3f * d + nod * 3.5f) * dir,
-                            headY = phys.hy - sideHeadLift() - nod * 2.8f,
-                            cell = cell,
+                            headX = fold?.headX(targetX) ?: targetX,
+                            headY = fold?.headY(targetY) ?: targetY,
+                            cell = fold?.dot(cell) ?: cell,
                             dir = dir,
                             timeSec = t,
                             emotion = emotion,
@@ -2235,7 +2284,7 @@ internal fun GooseAssistantStage(
                             scratch = ledScratch,
                             workingPulse = live?.working == true && !latestReduceMotion && live.pending == null,
                             holdingPulse = live?.pending != null || latestReduceMotion && live?.working == true,
-                            neckPose = phys.neckMotion.pose,
+                            neckPose = fold?.neck(phys.neckMotion.pose) ?: phys.neckMotion.pose,
                             dismissProgress = phys.dismissProgress,
                             coilArrival = motion.coils * (1f - retreat),
                             coilJoin = if (motion.coils > 0f) Offset(
@@ -2275,6 +2324,10 @@ internal fun GooseAssistantStage(
             StageBody(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(if (fold == null) Modifier else Modifier.graphicsLayer {
+                        alpha = fold.arrival
+                        translationY = (1f - fold.arrival) * 14f * d
+                    })
                     .drawWithContent {
                         val ops = phys.lastMainOps
                         val lifting = draggingUi && state.dock == DockEdge.Bottom && bottomAlpha() > 0f
@@ -2554,7 +2607,24 @@ internal fun GooseAssistantStage(
                 }
             }
         }
+        if (fold != null && live != null) {
+            FullCallChrome(live, runtime, false, fold.short, with(density) { fold.top.toDp() },
+                with(density) { fold.controls.toDp() },
+                Modifier.clearAndSetSemantics {}.graphicsLayer {
+                    alpha = fold.chrome
+                    scaleX = .85f + .15f * fold.chrome
+                    scaleY = scaleX
+                    translationX = (if (live.left) -1 else 1) * (1f - fold.chrome) * 24f * d
+                },
+            )
+            Box(Modifier.fillMaxSize().pointerInput(fold) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                }
+            })
+        }
     }
+    if (!viewerVisible && !dismissingUi) AssistantArrival(stageState, reduceMotion, cornerRadiiProvider)
     if (gallery != null) {
         LifecycleEventEffect(Lifecycle.Event.ON_STOP) { history.closeGallery() }
         androidx.compose.runtime.key(gallery) {

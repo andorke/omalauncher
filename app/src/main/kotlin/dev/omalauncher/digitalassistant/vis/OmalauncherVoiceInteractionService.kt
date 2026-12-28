@@ -77,7 +77,7 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
             putBoolean(VisSessionLifecyclePolicy.EXTRA_RECAPTURE_CONTEXT, true)
             putString(EXTRA_CALL_OBSERVATION, id)
         }
-        showSession(args, VoiceInteractionSession.SHOW_WITH_ASSIST)
+        showSession(args, VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
         true
     }.getOrDefault(false)
 

@@ -74,6 +74,8 @@ import dev.omalauncher.ui.settings.SettingsPage
 import dev.omalauncher.assistant.AgentHubChatProvider
 import dev.omalauncher.assistant.AssistantTask
 import dev.omalauncher.assistant.AssistantTaskStore
+import dev.omalauncher.assistant.BackgroundRetry
+import dev.omalauncher.assistant.BackgroundTickOutcome
 import dev.omalauncher.assistant.EnvironmentAvailability
 import dev.omalauncher.assistant.PhoneFolderFileProvider
 import dev.omalauncher.assistant.ProotTaskExecutionTransport
@@ -1086,10 +1088,10 @@ class Runtime(
             dev.omalauncher.assistant.TaskResultActivity.intent(context, decision.taskId, decision.resultRevision),
         )
 
-    suspend fun runAssistantBackgroundTick() {
+    suspend fun runAssistantBackgroundTick(retry: BackgroundRetry? = null): BackgroundTickOutcome {
         val env = currentAssistantEnvironment()
         val notificationsAllowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
-        assistantTasks.evaluateBackgroundTick(env, notificationsAllowed) { decision ->
+        return assistantTasks.evaluateBackgroundTick(env, notificationsAllowed, retry) { decision ->
             notifyTask(decision)
         }
     }

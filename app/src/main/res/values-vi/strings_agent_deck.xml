@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Chạy nền &amp; thông báo</string>
     <string name="assistant_tasks_background_toggle">Tiếp tục trong nền</string>
     <string name="assistant_tasks_background_hint">Mặc định tắt. Chỉ tác vụ đã chấp nhận mới chạy trong hồ sơ giới hạn.</string>
+    <string name="assistant_tasks_battery_exempt">Đã tắt tối ưu hoá pin cho Omalauncher</string>
+    <string name="assistant_tasks_battery_settings">Cho phép sử dụng pin không hạn chế</string>
+    <string name="assistant_tasks_battery_unavailable">Không có chế độ cài đặt pin</string>
     <string name="assistant_tasks_notifications_toggle">Thông báo tác vụ</string>
     <string name="assistant_tasks_notifications_hint">Giờ yên tĩnh 22:00–09:00. Chỉ kết quả đã xác minh hoặc cần quyết định.</string>
     <string name="assistant_tasks_linux_unavailable">Linux chưa chạy. Kết quả đã lưu vẫn đọc được tại đây.</string>

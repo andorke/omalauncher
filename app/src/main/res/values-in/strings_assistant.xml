@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">bagikan konteks layar</string>
     <string name="digital_assistant_screen_context_desc">lampirkan teks dan tangkapan layar saat dipanggil</string>
     <string name="digital_assistant_activation_ripple">gelombang tepi saat dipanggil</string>
-    <string name="digital_assistant_activation_ripple_desc">riakan hitam cair di keempat tepi saat diaktifkan</string>
+    <string name="digital_assistant_activation_ripple_desc">garis putih menyusuri tepi layar saat asisten dipanggil</string>
     <string name="digital_assistant_haptics">umpan balik haptik</string>
     <string name="digital_assistant_haptics_desc">getaran halus saat dipanggil dan menempel di tepi</string>
     <string name="digital_assistant_on">aktif</string>

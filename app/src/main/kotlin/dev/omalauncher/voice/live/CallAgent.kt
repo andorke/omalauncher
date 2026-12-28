@@ -276,14 +276,13 @@ internal class CallAgent(
                             } while (version != work.version)
                             val revision = work.version
                             val observe = work.observe
-                            params.observation = null
                             if (observe != null && revision == 0) {
                                 val observation = withTimeoutOrNull(2600) { observe() }
                                 if (work.ended || !accepted() || link.closed) return@withLock
-                                if (work.version == revision) {
-                                    params.observation = if (work.observe == null || observation.isNullOrBlank()) {
-                                        "No fresh readable screen text was returned. No image is attached. Report this limitation without guessing."
-                                    } else observation
+                                if (work.version == revision && work.observe != null) {
+                                    withContext(Dispatchers.IO) { params.setScreen(observation) }
+                                    if (work.ended || !accepted() || link.closed) return@withLock
+                                    if (work.version != revision || work.observe == null) params.clearScreen()
                                 }
                                 work.observe = null
                             }
@@ -306,7 +305,7 @@ internal class CallAgent(
                             }
                         } finally {
                             inbox = idle
-                            config?.apply { skill = ""; catalog = ""; deck = "" }
+                            config?.apply { clearScreen(); skill = ""; catalog = ""; deck = "" }
                             if (!work.ended) channel?.close()
                             withContext(NonCancellable) { runCatching { tools.close() } }
                         }

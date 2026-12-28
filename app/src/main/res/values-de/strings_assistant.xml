@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">bildschirmkontext teilen</string>
     <string name="digital_assistant_screen_context_desc">bildschirmtext und screenshot beim aufruf anhängen</string>
     <string name="digital_assistant_activation_ripple">randwelle beim aufruf</string>
-    <string name="digital_assistant_activation_ripple_desc">schwarze welle an allen vier rändern beim aufruf</string>
+    <string name="digital_assistant_activation_ripple_desc">beim aufruf läuft eine weiße linie um den bildschirm</string>
     <string name="digital_assistant_haptics">haptisches feedback</string>
     <string name="digital_assistant_haptics_desc">spürbarer impuls beim aufruf und einrasten am rand</string>
     <string name="digital_assistant_on">an</string>

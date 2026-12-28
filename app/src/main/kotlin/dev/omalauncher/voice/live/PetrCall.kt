@@ -17,6 +17,7 @@ import dev.omalauncher.voice.VoiceSource
 import dev.omalauncher.voice.WakeListening
 import dev.omalauncher.voice.voiceUnlocked
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
@@ -184,7 +185,30 @@ internal class PetrCall(
     private var inputTurns = 0L
     private var decisionTurn = 0L
     private var observedTurn = 0L
-    var readScreen: (suspend (String) -> String?)? = null
+    var readScreen: (suspend (String) -> CallScreen?)? = null
+    private var openingFrame: Job? = null
+
+    private var screenRevision = 0L
+
+    fun invalidateScreen() {
+        screenRevision++
+        openingFrame?.cancel()
+        openingFrame = null
+    }
+
+    private fun canShareScreen() = ready && valid() && !screensOpen && surface != CallSurface.Hidden &&
+        runtime.digitalAssistant.state.value.prefs.attachScreenContext
+
+    fun attachScreen(capture: suspend () -> CallScreen?) {
+        invalidateScreen()
+        openingFrame = scope.launch {
+            val id = UUID.randomUUID().toString()
+            val frame = capture() ?: return@launch
+            val item = withContext(Dispatchers.Default) { frame.message(id) }
+            if (!ready) withTimeoutOrNull(8000) { androidx.compose.runtime.snapshotFlow { ready }.first { it } }
+            if (canShareScreen()) engine.sendScreen(item)
+        }
+    }
     private var rules = ""
     private var displayName = ""
     private var phoneFallback: Boolean? = null
@@ -234,18 +258,20 @@ internal class PetrCall(
         finishPlayback(heard, incomplete)
     }
 
-    private fun finishPlayback(heard: Boolean, cut: Boolean) {
+    private fun finishPlayback(heard: Boolean, cut: Boolean, byVoice: Boolean = false) {
         if (heard) overlap.finished(spokenText)
-        if (heard && !cut) {
-            journal.spoken("petr:$serial", spokenText)
-            questionInFlight?.takeIf { it === pending }?.let {
+        if (heard && !cut) journal.spoken("petr:$serial", spokenText)
+        questionInFlight?.takeIf { it === pending }?.let {
+            if (heard && (!cut || byVoice)) {
                 it.heard(inputTurns)
                 expires = SystemClock.elapsedRealtime() + 120_000L
-                trace("question-played", taskIndex(it.taskId))
             }
-        } else questionInFlight?.takeIf { it === pending }?.let {
-            trace(if (heard) "question-cut" else "question-unheard", taskIndex(it.taskId))
             if (!heard) it.retryIfSilent()
+            trace(when {
+                !heard -> "question-unheard"
+                cut -> "question-cut"
+                else -> "question-played"
+            }, taskIndex(it.taskId))
         }
         spokenText = ""
         questionInFlight = null
@@ -277,7 +303,7 @@ internal class PetrCall(
             trace("barge-in")
         }
         if (flush || questionInFlight != null || activeReports.isNotEmpty()) {
-            finishPlayback(flush && audio.audibleStart, true)
+            finishPlayback(flush && audio.audibleStart, cut = true, byVoice = byVoice)
         }
         lastSound = -1000L
         playbackGeneration++
@@ -762,6 +788,8 @@ internal class PetrCall(
                         result(id, control(request))
                     request.tool == "delegate_task" && request.operation == "update" && request.taskId !in jobs -> result(id, "unknown_task")
                     request.tool == "phone_action" && phoneFallback != true -> result(id, "denied")
+                    request.currentScreen && (phoneFallback == true || origin == null || host.unavailable(origin.tab.bin) != null) ->
+                        observeWithoutAgent(id)
                     request.tool == "delegate_task" && phoneFallback == true -> result(id, "no_originating_agent")
                     request.tool == "delegate_task" && (origin == null || origin.tab.bin !in setOf("agy", "codex") ||
                         !origin.current(hub)) -> result(id, "no_originating_agent")
@@ -787,7 +815,8 @@ internal class PetrCall(
             }
             "error" -> {
                 val error = data.optJSONObject("error")
-                val cleanup = error?.optString("event_id").orEmpty().startsWith("discard-")
+                val eventId = error?.optString("event_id").orEmpty()
+                val cleanup = eventId.startsWith("discard-") || eventId.startsWith("screen-")
                 if (!cleanup && error?.optString("code") != "response_cancel_not_active") {
                     trace("server-error")
                     stop(true)
@@ -1020,6 +1049,35 @@ internal class PetrCall(
         return if (state.startsWith("{")) JSONObject(state).put("task_id", id).toString() else state
     }
 
+    private fun requestFrame(id: String, allowed: () -> Boolean): suspend () -> CallScreen? {
+        val turn = inputTurns
+        if (observedTurn == turn) return { null }
+        observedTurn = turn
+        invalidateScreen()
+        val revision = screenRevision
+        val deadline = SystemClock.elapsedRealtime() + 8_000L
+        fun current() = revision == screenRevision && turn == inputTurns && SystemClock.elapsedRealtime() < deadline &&
+            canShareScreen() && allowed()
+        val frame = scope.async { if (current()) readScreen?.invoke(id) else null }
+        return {
+            val view = if (current()) frame.await() else null
+            if (current()) view else null
+        }
+    }
+
+    private fun observeWithoutAgent(id: String) {
+        scope.launch {
+            val turn = inputTurns
+            val frame = requestFrame(id) { true }()
+            val revision = screenRevision
+            val item = frame?.let { withContext(Dispatchers.Default) { it.message(UUID.randomUUID().toString()) } }
+            val fresh = turn == inputTurns && !turns.speaking
+            val sent = item != null && fresh && revision == screenRevision && canShareScreen() && engine.sendScreen(item)
+            result(id, if (sent) "Use only the new foreground observation for this read. No actions performed."
+                else "No fresh observation. Do not rely on an earlier frame.", fresh)
+        }
+    }
+
     private fun delegate(request: CallAction): String {
         val target = origin ?: return "unavailable"
         if (request.operation == "update") {
@@ -1037,16 +1095,7 @@ internal class PetrCall(
         }, { completed(id, it) }, id) ?: return "unavailable"
         jobs[id] = job
         if (request.currentScreen) {
-            val turn = inputTurns
-            val deadline = SystemClock.elapsedRealtime() + 8_000L
-            val fresh = observedTurn != turn
-            observedTurn = turn
-            job.observe = {
-                fun current() = fresh && turn == inputTurns && !closed && valid() && jobs[id] === job &&
-                    job.available() && job.version == 0 && SystemClock.elapsedRealtime() < deadline
-                val view = if (current()) readScreen?.invoke(id) else null
-                if (current()) view else null
-            }
+            job.observe = requestFrame(id) { jobs[id] === job && job.available() && job.version == 0 }
         }
         delivery.accept(id)
         journal.action("goal:$id", request.value)
@@ -1154,6 +1203,7 @@ internal class PetrCall(
         trace(if (failed) "failure" else "end")
         closed = true
         diagnostics.finish(context.noBackupFilesDir, token, dev.omalauncher.BuildConfig.VERSION_CODE, android.os.Build.VERSION.SDK_INT)
+        invalidateScreen()
         readScreen = null
         typing = false
         audible = false

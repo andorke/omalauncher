@@ -46,6 +46,10 @@ import androidx.compose.runtime.collectAsState
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.state.DeckStage
 import dev.omalauncher.digitalassistant.ui.AssistantStageState
+import dev.omalauncher.digitalassistant.ui.AssistantArrival
+import dev.omalauncher.voice.live.CallScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import dev.omalauncher.digitalassistant.ui.PetrFarewell
 import dev.omalauncher.digitalassistant.ui.PetrFarewellLayer
 import dev.omalauncher.digitalassistant.ui.farewell
@@ -73,29 +77,51 @@ internal class OmalauncherVoiceInteractionSession(
     private val controller get() = runtime.digitalAssistant
     private val mainHandler = Handler(Looper.getMainLooper())
     private val screenContext = ScreenContextCapture()
-    private class Observation(val id: String, val owner: PetrCall, val activity: ActivityId?) {
-        val text = kotlinx.coroutines.CompletableDeferred<String?>()
-        var prepared = false
+    private class Observation(
+        val id: String, val owner: PetrCall, val activity: ActivityId?, flags: Int,
+    ) {
+        var prepared = flags and SHOW_WITH_SCREENSHOT != 0
+        val data = ScreenRequest(!prepared || flags and SHOW_WITH_ASSIST != 0, true)
     }
     private var observation: Observation? = null
 
-    private suspend fun readCurrentScreen(active: PetrCall, task: String): String? {
-        fun current() = active === call && !active.closed && windowShown && !closing && context.voiceUnlocked() &&
-            deckActivity == null && !runtime.deviceControl.viewerVisible.value && !active.screensOpen
-        if (!current() || observation != null) return null
-        val request = Observation(task, active, focusedActivity)
+    private fun screenAllowed() = context.voiceUnlocked() && bridge?.locked == false &&
+        controller.state.value.prefs.attachScreenContext && !runtime.deviceControl.viewerVisible.value
+
+    private suspend fun readCurrentScreen(active: PetrCall, id: String, flags: Int = 0): CallScreen? {
+        fun current() = active === call && !active.closed && windowShown && !closing && screenAllowed() &&
+            deckActivity == null && !active.screensOpen && active.surface != CallSurface.Hidden
+        if (!current()) return null
+        observation?.data?.discard()
+        stageState.preview = null
+        val request = Observation(id, active, focusedActivity, flags)
         observation = request
         return try {
-            if (OmalauncherVoiceInteractionService.current()?.requestCallScreen(task) != true) return null
-            kotlinx.coroutines.withTimeoutOrNull(2200) { request.text.await() }?.takeIf { current() }
+            if (!request.prepared && OmalauncherVoiceInteractionService.current()?.requestCallScreen(id) != true) return null
+            val frame = request.data.receive() ?: return null
+            if (!current() || observation !== request) return null
+            val encoded = withContext(Dispatchers.Default) { CallScreen.encode(frame) } ?: return null
+            if (!current() || observation !== request) return null
+            if (encoded.jpeg != null) stageState.preview = frame.screenshot
+            encoded
         } finally {
             if (observation === request) observation = null
         }
     }
 
     private fun clearObservation() {
-        observation?.text?.complete(null)
+        call?.invalidateScreen()
+        if (call != null) stageState.preview = null
+        observation?.data?.discard()
         observation = null
+    }
+
+    private fun invoked(active: PetrCall?, flags: Int) {
+        stageState.preview = null
+        stageState.rim = if (controller.state.value.prefs.activationRipple) SystemClock.uptimeMillis() else 0L
+        if (active != null && screenAllowed()) {
+            active.attachScreen { readCurrentScreen(active, java.util.UUID.randomUUID().toString(), flags) }
+        }
     }
 
     private val touchRegion = VisTouchRegion(::onTouchRegionChanged)
@@ -189,9 +215,9 @@ internal class OmalauncherVoiceInteractionSession(
                             touchRegion.callArea(android.graphics.Rect(), false)
                         }
                         CallSurface.Full -> {
-                            LaunchedEffect(active) { stageState.physics.resetCallPose() }
                             PetrCallScreen(active, controller.state.collectAsState().value.prefs.hapticsEnabled,
-                                touchRegion, runtime, stageState.physics.beakWave)
+                                touchRegion, runtime, stageState.physics)
+                            AssistantArrival(stageState, dev.omalauncher.ui.LocalReduceMotion.current, ::currentCornerRadii)
                         }
                         else -> AssistantContent(activeBridge, active)
                     }
@@ -519,8 +545,12 @@ internal class OmalauncherVoiceInteractionSession(
         clearObservation()
         setUiEnabled(deckActivity == null)
         if (deckActivity != null) return
-        if (call != null || systemEntry(args) && (!windowShown || !controller.state.value.preserveInteraction)) {
+        if (call != null) {
             screenContext.clear()
+            return
+        }
+        if (systemEntry(args) && (!windowShown || !controller.state.value.preserveInteraction)) {
+            screenContext.beginActivation(++launchSeq)
             return
         }
         if (args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true) return
@@ -535,7 +565,10 @@ internal class OmalauncherVoiceInteractionSession(
             screenContext.clear()
             return
         }
-        if (!isRecapture) {
+        if (isRecapture) {
+            screenContext.beginActivation(++launchSeq)
+            stageState.preview = null
+        } else {
             closing = false
             launchSeq++
             val currentLaunch = launchSeq
@@ -583,6 +616,7 @@ internal class OmalauncherVoiceInteractionSession(
                 live.surface == CallSurface.Hidden -> live.surface = CallSurface.Tide
             }
             composeHost?.requestLayout()
+            if (!expanded) invoked(live, showFlags)
             return
         }
         val launcherScreens = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true
@@ -623,6 +657,10 @@ internal class OmalauncherVoiceInteractionSession(
             composeHost?.onShow()
             watchFirstFrame()
             startCall(expanded)
+            if (!expanded) {
+                watchActivityChanges()
+                invoked(call, showFlags)
+            }
             return
         }
         if (VisSessionLifecyclePolicy.startsRuntime(launcherScreens, isRecapture, fresh, preserve)) runtime.start()
@@ -636,6 +674,7 @@ internal class OmalauncherVoiceInteractionSession(
         bridge?.attach()
 
         WakeListening.visible = wakeReceiver
+        if (!launcherScreens && !isRecapture && !expanded && !local && id == 0L) invoked(null, showFlags)
         if (direct) {
             if (wantsCall && bridge?.locked != true) {
                 android.widget.Toast.makeText(context, context.withAssistantLanguage().getString(R.string.petr_call_error), android.widget.Toast.LENGTH_LONG).show()
@@ -694,20 +733,23 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHandleAssist(state: AssistState) {
         super.onHandleAssist(state)
-        if (deckActivity != null) return
-        if (state.isFocused) focusedActivity = state.activityId
+        if (!state.isFocused || deckActivity != null && !directDeck) return
+        focusedActivity = state.activityId
         val request = observation
-        if (request != null && request.prepared && state.isFocused) {
-            val same = request.activity == null || request.activity == state.activityId
+        if (request != null && request.prepared) {
+            if (request.activity != null && request.activity != state.activityId || request.owner !== call || !screenAllowed()) {
+                clearObservation()
+                return
+            }
             val structure = state.assistStructure
-            val text = if (same && request.owner === call && context.voiceUnlocked() && structure != null) {
+            val text = if (structure != null) {
                 val snippet = extractAssistTextSnippet(structure, visibleOnly = true)
                 val safe = dev.omalauncher.voice.live.safeData(snippet.orEmpty(), CapturedScreenContext.MAX_SNIPPET_CHARS)
                 if (safe.isBlank()) null else CapturedScreenContext(
                     packageName = structure.activityComponent?.packageName, textSnippet = safe,
                 ).formatPromptNote()
             } else null
-            request.text.complete(text)
+            request.data.assist(text)
             return
         }
         if (call != null || bridge?.acceptsContext != true || !controller.state.value.prefs.attachScreenContext) return
@@ -725,9 +767,14 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         super.onHandleScreenshot(screenshot)
-        if (deckActivity != null) return
-        if (call != null || bridge?.acceptsContext != true || !controller.state.value.prefs.attachScreenContext) return
-        screenContext.onScreenshot(screenshot)
+        if (deckActivity != null && !directDeck || !screenAllowed()) return
+        val request = observation
+        if (request != null && request.prepared && request.owner === call) {
+            request.data.image(screenshot)
+        } else if (call == null && bridge?.acceptsContext == true) {
+            screenContext.onScreenshot(screenshot)
+            stageState.preview = screenshot?.takeUnless { it.isRecycled }
+        }
     }
 
     override fun onComputeInsets(outInsets: Insets) {
@@ -748,6 +795,7 @@ internal class OmalauncherVoiceInteractionSession(
                 val focused = activityId == focusedActivity
                 if (focused) {
                     focusedActivity = null
+                    stageState.preview = null
                     clearObservation()
                 }
                 if (!VisSessionLifecyclePolicy.shouldHandleInvisible(
@@ -811,6 +859,10 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHide() {
         clearObservation()
+        if (deckActivity == null) {
+            stageState.preview = null
+            stageState.rim = 0L
+        }
         farewell = null
         if (call != null) {
             controller.windowDrawn.value = false

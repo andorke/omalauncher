@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">compartilhar contexto da tela</string>
     <string name="digital_assistant_screen_context_desc">anexar texto e captura da tela ao chamar</string>
     <string name="digital_assistant_activation_ripple">pulso nas bordas ao chamar</string>
-    <string name="digital_assistant_activation_ripple_desc">onda preta líquida nas quatro bordas ao ativar</string>
+    <string name="digital_assistant_activation_ripple_desc">uma linha branca percorre as bordas da tela ao chamar o assistente</string>
     <string name="digital_assistant_haptics">retorno tátil</string>
     <string name="digital_assistant_haptics_desc">impulso tátil ao chamar e encaixar na borda</string>
     <string name="digital_assistant_on">sim</string>

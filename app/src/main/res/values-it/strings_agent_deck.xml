@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Background e notifiche</string>
     <string name="assistant_tasks_background_toggle">Continuazione in background</string>
     <string name="assistant_tasks_background_hint">Disattivata di default. Solo le attività accettate girano in profilo limitato.</string>
+    <string name="assistant_tasks_battery_exempt">Ottimizzazione della batteria disattivata per Omalauncher</string>
+    <string name="assistant_tasks_battery_settings">Consenti uso della batteria senza limiti</string>
+    <string name="assistant_tasks_battery_unavailable">Impostazioni della batteria non disponibili</string>
     <string name="assistant_tasks_notifications_toggle">Notifiche attività</string>
     <string name="assistant_tasks_notifications_hint">Ore silenziose 22:00–09:00. Solo risultati verificati o decisioni necessarie.</string>
     <string name="assistant_tasks_linux_unavailable">Linux non è attivo. I risultati salvati restano leggibili qui.</string>

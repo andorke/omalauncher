@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">后台与通知</string>
     <string name="assistant_tasks_background_toggle">后台继续执行</string>
     <string name="assistant_tasks_background_hint">默认关闭。仅已接受的任务在受限配置下运行。</string>
+    <string name="assistant_tasks_battery_exempt">Omalauncher 的电池优化已关闭</string>
+    <string name="assistant_tasks_battery_settings">允许不受限制地使用电池</string>
+    <string name="assistant_tasks_battery_unavailable">电池设置不可用</string>
     <string name="assistant_tasks_notifications_toggle">任务通知</string>
     <string name="assistant_tasks_notifications_hint">勿扰时段 22:00–09:00。仅推送已验证结果或需要确认的事项。</string>
     <string name="assistant_tasks_linux_unavailable">Linux 未运行。已保存的结果仍可在此查看。</string>

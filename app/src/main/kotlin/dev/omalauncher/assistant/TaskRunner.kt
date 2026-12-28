@@ -44,7 +44,17 @@ data class TaskTransportResult(
     val rawOutput: String,
     val error: String? = null,
     val cancelled: Boolean = false,
-)
+) {
+    internal fun isTransportInterruption(): Boolean {
+        if (cancelled || error == null) return false
+        val reason = error.trim().lowercase()
+        return reason in setOf(
+            "agent output closed", "connection reset", "connection reset by peer", "broken pipe",
+            "network is unreachable", "temporary failure in name resolution", "connection timed out",
+        ) || reason.startsWith("proxy_unavailable:no network for proxy ") ||
+            reason.startsWith("proxy_unavailable:proxy ") && " not ready:" in reason
+    }
+}
 
 fun interface TaskExecutionTransport {
     suspend fun execute(
@@ -61,6 +71,7 @@ sealed class TaskRunExecutionOutcome {
         val candidate: RunOutcomeCandidate,
         val accounting: RunAccounting,
         val limitReason: String? = null,
+        val transportInterrupted: Boolean = false,
     ) : TaskRunExecutionOutcome()
 
     data class Cancelled(
@@ -253,6 +264,7 @@ class TaskRunner(
                         missingDetails = listOf("executor_error:${transportResult.error}"),
                         partial = true,
                     ),
+                transportInterrupted = transportResult.isTransportInterruption(),
                 accounting = accounting,
             )
         }

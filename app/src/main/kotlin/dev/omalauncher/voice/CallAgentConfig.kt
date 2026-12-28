@@ -20,6 +20,30 @@ class CallAgentConfig internal constructor(
     internal var deck = ""
     internal var skill = ""
     internal var observation: String? = null
+    private val sessionRoot get() = if (bin == "agy") ".gemini/antigravity-cli" else ".codex"
+    private var screenFile: File? = null
+
+    internal fun setScreen(frame: dev.omalauncher.voice.live.CallScreen?) {
+        clearScreen()
+        val path = frame?.jpeg?.let { bytes ->
+            runCatching {
+                val image = File.createTempFile("foreground-", ".jpg", scratch)
+                screenFile = image
+                image.writeBytes(bytes)
+                "${Proot.GUEST_HOME}/$sessionRoot/${image.name}"
+            }.getOrNull()
+        }
+        observation = listOfNotNull(
+            if (path == null) "No image was returned for this request." else "Read this fresh screenshot as an image: $path",
+            frame?.text ?: if (path == null) "No fresh readable screen text. Report the limitation without guessing." else null,
+        ).joinToString("\n")
+    }
+
+    internal fun clearScreen() {
+        observation = null
+        screenFile?.delete()
+        screenFile = null
+    }
 
     internal fun request(task: String, reply: Boolean = false, sequence: Boolean = false): String = if (inbox == null) task else buildString {
         val quoted = org.json.JSONObject.quote(task)
@@ -79,7 +103,7 @@ class CallAgentConfig internal constructor(
     }
 
     internal fun process(proot: Proot, command: String): ProcessBuilder {
-        val root = if (bin == "agy") ".gemini/antigravity-cli" else ".codex"
+        val root = sessionRoot
         val auth = if (bin == "agy") "antigravity-oauth-token" else "auth.json"
         val home = File(proot.home, root)
         val guest = "${Proot.GUEST_HOME}/$root"

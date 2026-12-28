@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -174,71 +175,67 @@ internal class ProxyDaemonSupervisor(
     private var handle: TunnelProcessHandle? = null
     private var restarts = 0
 
+    private var started = false
+
     @OptIn(FlowPreview::class)
     suspend fun run(network: StateFlow<ProxyNetworkState>) {
-        var started = false
-        network.map { if (it.usable) it.networkId else null }
-            .distinctUntilChanged()
-            .debounce { if (started) debounceMs else 0L }
-            .distinctUntilChanged()
-            .collectLatest { networkId ->
-                if (networkId == null) {
-                    report("waiting-network")
-                } else {
-                    if (started) restarts++
-                    started = true
-                    supervise()
-                }
-            }
-    }
-
-    private suspend fun supervise() {
-        var backoff = 0
         try {
-            while (currentCoroutineContext().isActive) {
-                drainWake()
-                report("starting")
-                val candidate =
-                    try {
-                        startDaemon()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        report("down", e.message ?: "daemon start failed")
-                        val waitMs = backoffMs[backoff.coerceAtMost(backoffMs.lastIndex)]
-                        val woken = awaitDelayOrWake(waitMs)
-                        backoff = if (woken) 0 else backoff + 1
-                        restarts++
-                        continue
-                    }
-                handle = candidate
-                val ready = waitUntilReady(candidate)
-                currentCoroutineContext().ensureActive()
-                if (!ready || !candidate.isAlive) {
-                    val error = candidate.diagnostic ?: "daemon ports not listening"
-                    closeHandle()
-                    report("down", error)
-                    val waitMs = backoffMs[backoff.coerceAtMost(backoffMs.lastIndex)]
-                    val woken = awaitDelayOrWake(waitMs)
-                    backoff = if (woken) 0 else backoff + 1
-                    restarts++
-                    continue
+            network.map { if (it.usable) it.networkId else null }
+                .distinctUntilChanged()
+                .debounce { if (started) debounceMs else 0L }
+                .distinctUntilChanged()
+                .collectLatest { networkId ->
+                    if (networkId == null) report("waiting-network") else supervise(network)
                 }
-                backoff = 0
-                report("up")
-                candidate.monitor(healthCheckMs) {
-                    if (probePorts(proxyMonotonicMs() + 2_000L)) return@monitor true
-                    delay(pollMs)
-                    candidate.isAlive && probePorts(proxyMonotonicMs() + 2_000L)
-                }
-                val error = candidate.diagnostic ?: if (candidate.isAlive) "daemon ports not listening" else "daemon exited"
-                restarts++
-                report("restarting", error)
-                closeHandle()
-                awaitDelayOrWake(backoffMs.first())
-            }
         } finally {
             closeHandle()
+        }
+    }
+
+    private suspend fun supervise(network: StateFlow<ProxyNetworkState>) {
+        var backoff = 0
+        while (currentCoroutineContext().isActive) {
+            network.first { it.usable }
+            drainWake()
+            val candidate = handle?.takeIf { it.isAlive } ?: launchDaemon()
+            if (candidate != null) {
+                val ready = waitUntilReady(candidate)
+                currentCoroutineContext().ensureActive()
+                if (ready && candidate.isAlive) {
+                    backoff = 0
+                    report("up")
+                    candidate.monitor(healthCheckMs) {
+                        if (probePorts(proxyMonotonicMs() + 2_000L)) return@monitor true
+                        delay(pollMs)
+                        candidate.isAlive && probePorts(proxyMonotonicMs() + 2_000L)
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                if (candidate.isAlive) {
+                    report("down", "daemon ports not listening")
+                } else {
+                    report("restarting", candidate.diagnostic ?: "daemon exited")
+                    closeHandle()
+                }
+            }
+            val woken = awaitDelayOrWake(backoffMs[backoff.coerceAtMost(backoffMs.lastIndex)])
+            backoff = if (woken) 0 else backoff + 1
+        }
+    }
+
+    private suspend fun launchDaemon(): TunnelProcessHandle? {
+        closeHandle()
+        currentCoroutineContext().ensureActive()
+        if (started) restarts++
+        started = true
+        report("starting")
+        return try {
+            withContext(NonCancellable) { startDaemon().also { handle = it } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report("down", e.message ?: "daemon start failed")
+            null
         }
     }
 

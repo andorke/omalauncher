@@ -238,7 +238,7 @@ class SidePocketDeviceTest {
                         if (exit != null) {
                             PetrFarewellLayer(exit, afterExit)
                         } else if (live?.surface == CallSurface.Full) {
-                            PetrCallScreen(live, false, region, runtime, androidx.compose.runtime.remember { BeakWave() })
+                            PetrCallScreen(live, false, region, runtime, stage.physics)
                         } else if (live?.surface == CallSurface.Hidden) {
                             androidx.compose.runtime.LaunchedEffect(live) { region.callArea(Rect(), false) }
                         } else if (controller.state.collectAsState().value.deck != DeckStage.Compact) {
@@ -303,7 +303,9 @@ class SidePocketDeviceTest {
 
     @Test fun bottomMorphAndCornerHoldKeepOneCall() = livePockets(false, docks = true)
 
-    private fun livePockets(crowns: Boolean, docks: Boolean = false) {
+    @Test fun fullCallFoldsIntoTheCurrentAssistant() = livePockets(false, fold = true)
+
+    private fun livePockets(crowns: Boolean, docks: Boolean = false, fold: Boolean = false) {
         val inst = InstrumentationRegistry.getInstrumentation()
         org.junit.Assume.assumeTrue(android.os.Build.HARDWARE == "ranchu" && InstrumentationRegistry.getArguments().getString("petrLive") == "true")
         val app = inst.targetContext.applicationContext as App
@@ -362,6 +364,12 @@ class SidePocketDeviceTest {
                 val end = SystemClock.uptimeMillis() + 20000
                 while (!call.ready && !call.closed && SystemClock.uptimeMillis() < end) SystemClock.sleep(40)
                 assertTrue("Call startup, closed=" + call.closed, call.ready)
+                if (fold) {
+                    inst.runOnMainSync { stage.rim = SystemClock.uptimeMillis() }
+                    shot("rim", 425)
+                    verifyFold(call, stage.physics)
+                    return@withAssistantStage
+                }
                 if (docks) {
                     verifyDocks(call, stage.physics)
                     return@withAssistantStage
@@ -698,6 +706,47 @@ class SidePocketDeviceTest {
         } finally {
             if (session.isInitialized()) inst.runOnMainSync { session.value.stop() }
             store.save(original)
+        }
+    }
+
+    private fun verifyFold(call: PetrCall, physics: GooseStagePhysics) {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val capture = InstrumentationRegistry.getArguments().getString("snapshots") == "true"
+        fun await(name: String, condition: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 5000
+            while (SystemClock.uptimeMillis() < end) {
+                var ready = false
+                inst.runOnMainSync { ready = condition() }
+                if (ready) return
+                SystemClock.sleep(15)
+            }
+            error("Missing $name during ${call.surface}")
+        }
+        inst.runOnMainSync { call.mute() }
+        for (target in listOf("right", "left", "bottom")) {
+            inst.runOnMainSync { call.left = target == "left"; call.surface = CallSurface.Full }
+            await("full") { physics.fullFrame != null }
+            shot("fold-full-$target", 480)
+            val frame = requireNotNull(physics.fullFrame)
+            inst.runOnMainSync { if (target == "bottom") call.toggleMiniDeck() else call.minimize() }
+            await("in transit") { frame.progress in .04f.. .87f && call.pause.headCell > 0f }
+            val frames = mutableListOf<Bitmap>()
+            if (capture) {
+                while (frame.active && frames.size < 7) frames.add(inst.deckAutomation.takeScreenshot())
+            }
+            await("arrival") { !frame.active && physics.initialized && call.pause.headCell < frame.cell }
+            frames.forEachIndexed { index, image -> saveFrame("fold-$target-$index", image) }
+            shot("fold-end-$target", 320)
+            inst.runOnMainSync {
+                assertTrue(call.ready && !call.closed && call.muted)
+                if (target == "bottom") {
+                    assertTrue(call.miniDeck)
+                    assertEquals(CallSurface.Tide, call.surface)
+                } else {
+                    assertEquals(CallSurface.Side, call.surface)
+                    assertEquals(call.left, call.pause.headX < frame.size.width / 2)
+                }
+            }
         }
     }
 
@@ -1043,6 +1092,7 @@ class SidePocketDeviceTest {
         val activity = inst.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val original = dev.omalauncher.ui.LauncherStyle.style
         val tasks = runtime.assistantTasks
+        val background = tasks.uiState.settings.backgroundEnabled
         val notifications = tasks.uiState.settings.notificationsEnabled
         val task = "Проверить доставку"
         var id = ""
@@ -1064,6 +1114,29 @@ class SidePocketDeviceTest {
             controlBounds(task)
             shot("home-tasks")
             tap(R.string.assistant_tasks_settings_heading)
+            if (!background) tap(R.string.assistant_tasks_background_toggle)
+            val power = requireNotNull(app.getSystemService(android.os.PowerManager::class.java))
+            val exempt = power.isIgnoringBatteryOptimizations(app.packageName)
+            controlBounds(strings.getString(if (exempt) R.string.assistant_tasks_battery_exempt else R.string.assistant_tasks_battery_settings))
+            shot("home-battery")
+            if (!exempt) {
+                val automation = inst.deckAutomation
+                fun changeExemption(prefix: String) {
+                    val pipe = automation.executeShellCommand("cmd deviceidle whitelist $prefix${app.packageName}")
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe).use { it.readBytes() }
+                }
+                tap(R.string.assistant_tasks_battery_settings)
+                awaitNode("battery settings") { it.packageName?.toString() == "com.android.settings" }
+                try {
+                    changeExemption("+")
+                    val back = automation.executeShellCommand("input keyevent KEYCODE_BACK")
+                    android.os.ParcelFileDescriptor.AutoCloseInputStream(back).use { it.readBytes() }
+                    controlBounds(strings.getString(R.string.assistant_tasks_battery_exempt))
+                } finally {
+                    changeExemption("-")
+                }
+            }
+            if (!background) tap(R.string.assistant_tasks_background_toggle)
             tap(R.string.assistant_tasks_notifications_toggle)
             inst.runOnMainSync { assertEquals("Toggle by title", !notifications, tasks.uiState.settings.notificationsEnabled) }
             tap(R.string.device_control_back)
@@ -1086,6 +1159,7 @@ class SidePocketDeviceTest {
         } finally {
             inst.runOnMainSync {
                 if (id.isNotBlank()) tasks.deleteTask(id, forgetSuppression = true)
+                if (tasks.uiState.settings.backgroundEnabled != background) tasks.setBackgroundEnabled(background, runtime.linuxRunning)
                 if (tasks.uiState.settings.notificationsEnabled != notifications) tasks.setNotificationsEnabled(notifications)
                 runtime.style.update { original }
                 activity.finish()

@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">передавати контекст екрана</string>
     <string name="digital_assistant_screen_context_desc">додавати текст і знімок екрана під час виклику</string>
     <string name="digital_assistant_activation_ripple">хвиля по краях при виклику</string>
-    <string name="digital_assistant_activation_ripple_desc">пружне чорне посмикування всіх чотирьох країв при активації</string>
+    <string name="digital_assistant_activation_ripple_desc">під час виклику асистента вздовж країв екрана пробігає біла лінія</string>
     <string name="digital_assistant_haptics">тактильний відгук</string>
     <string name="digital_assistant_haptics_desc">імпульс при виклику та перемиканні на край</string>
     <string name="digital_assistant_on">увімк</string>

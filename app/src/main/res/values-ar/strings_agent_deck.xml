@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">الخلفية والإشعارات</string>
     <string name="assistant_tasks_background_toggle">المتابعة في الخلفية</string>
     <string name="assistant_tasks_background_hint">متوقفة افتراضياً. تعمل المهام المقبولة فقط ضمن وضع مقيد.</string>
+    <string name="assistant_tasks_battery_exempt">تحسين البطارية متوقف لتطبيق Omalauncher</string>
+    <string name="assistant_tasks_battery_settings">السماح باستخدام البطارية بلا قيود</string>
+    <string name="assistant_tasks_battery_unavailable">إعدادات البطارية غير متاحة</string>
     <string name="assistant_tasks_notifications_toggle">إشعارات المهام</string>
     <string name="assistant_tasks_notifications_hint">ساعات الهدوء 22:00–09:00. للنتائج المؤكدة أو القرارات المطلوبة فقط.</string>
     <string name="assistant_tasks_linux_unavailable">لينكس غير مشغل. تبقى النتائج المحفوظة قابلة للقراءة هنا.</string>

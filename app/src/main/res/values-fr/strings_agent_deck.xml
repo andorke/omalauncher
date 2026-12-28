@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Arrière-plan et notifications</string>
     <string name="assistant_tasks_background_toggle">Suivi en arrière-plan</string>
     <string name="assistant_tasks_background_hint">Désactivé par défaut. Seules les tâches acceptées tournent en profil restreint.</string>
+    <string name="assistant_tasks_battery_exempt">Optimisation de la batterie désactivée pour Omalauncher</string>
+    <string name="assistant_tasks_battery_settings">Autoriser l’utilisation sans restriction</string>
+    <string name="assistant_tasks_battery_unavailable">Réglages de batterie indisponibles</string>
     <string name="assistant_tasks_notifications_toggle">Notifications de tâches</string>
     <string name="assistant_tasks_notifications_hint">Heures calmes 22:00–09:00. Uniquement résultats vérifiés ou décisions requises.</string>
     <string name="assistant_tasks_linux_unavailable">Linux ne tourne pas. Les résultats enregistrés restent lisibles ici.</string>

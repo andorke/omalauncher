@@ -338,14 +338,15 @@ private fun CallControls(
 
 @Composable
 internal fun PetrCallScreen(
-    call: PetrCall, haptics: Boolean, touch: VisTouchRegion, runtime: dev.omalauncher.Runtime, wave: BeakWave,
+    call: PetrCall, haptics: Boolean, touch: VisTouchRegion, runtime: dev.omalauncher.Runtime, physics: GooseStagePhysics,
 ) {
+    val wave = physics.beakWave
     val density = LocalDensity.current
     val view = LocalView.current
     val colors = LocalNothingSurfaceColors.current
-    val scheme = MaterialTheme.colorScheme
     val scratch = remember { LedDotScratch() }
-    val face = remember(call) { PetrExpression() }
+    val face = physics.face
+    LaunchedEffect(call) { physics.resetCallPose() }
     val accessibility = view.context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
     val reduce = LocalReduceMotion.current || isAnimatorScaleZero(view.context) || accessibility?.isTouchExplorationEnabled == true
     val direction = if (call.left) 1f else -1f
@@ -385,7 +386,10 @@ internal fun PetrCallScreen(
         val bottom = with(density) { max(safe.getBottom(density), system?.bottom ?: 0).toDp() }
         val short = maxHeight-top-bottom < 420.dp
         val controls = bottom + if (short) 8.dp else 38.dp
-        val horizontal = safe.only(WindowInsetsSides.Horizontal)
+        val source = remember(call, w, h, status, controls, reduce) {
+            if (reduce) null else CallFold(call.token, androidx.compose.ui.geometry.Size(w.toFloat(), h.toFloat()),
+                status.toFloat(), with(density) { controls.toPx() }, short)
+        }
         LaunchedEffect(w, h) { touch.expandFullScreen(w, h, false) }
         val deckLabel = stringResource(R.string.deck_expand)
         Canvas(Modifier.fillMaxSize().semantics {
@@ -427,6 +431,15 @@ internal fun PetrCallScreen(
             val x = size.width * .5f - flip * (size.width * .5f + 15 * cell)
             val y = hy + (pose?.drop ?: 16f) * cell
             val root = PerimeterSample(x, y, dir, 0f, 0f, -dir, if (dir < 0) PerimeterWall.Right else PerimeterWall.Left)
+            if (source != null) {
+                source.root = root
+                source.x = hx
+                source.y = hy
+                source.cell = cell
+                source.pose = pose?.neck ?: NeckPose.Rest
+                source.time = time
+                physics.fullFrame = source
+            }
             drawLedWhiteNeckPetr(
                 root, hx, hy, cell, dir, time, call.emotion, face, colors, true, false,
                 wave.callLevel, wave.callLevel, 0f, (pose?.neck?.pitch ?: 0f) * .6f,
@@ -437,6 +450,18 @@ internal fun PetrCallScreen(
                 holdingPulse = request != null || reduce && call.working,
             )
         }
+        FullCallChrome(call, runtime, haptics, short, top, controls)
+    }
+}
+
+@Composable
+internal fun FullCallChrome(
+    call: PetrCall, runtime: dev.omalauncher.Runtime, haptics: Boolean, short: Boolean,
+    top: Dp, controls: Dp, modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val horizontal = WindowInsets.safeDrawing.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
+    Box(modifier.fillMaxSize()) {
         Box(Modifier.align(Alignment.TopStart).windowInsetsPadding(horizontal)
             .padding(top = top + 8.dp, start = 12.dp)) { CallScreens(runtime, call::showScreens) }
         Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(horizontal)

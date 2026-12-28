@@ -322,11 +322,12 @@ object AssistantTaskLifecycle {
                 else -> TaskStatus.Waiting
             }
         val nextNoProgress = if (candidate.noProgress) task.noProgressCount + 1 else 0
+        val clearBlock = check.verified || task.blockReason == TaskBlockReason.NETWORK_UNAVAILABLE
         val updatedTask =
             task.copy(
                 status = nextStatus,
-                blockReason = if (check.verified) TaskBlockReason.NONE else task.blockReason,
-                blockDetail = if (check.verified) null else task.blockDetail,
+                blockReason = if (clearBlock) TaskBlockReason.NONE else task.blockReason,
+                blockDetail = if (clearBlock) null else task.blockDetail,
                 questionForUser = if (check.verified) null else candidate.questionForUser,
                 nextStep = candidate.nextStep ?: task.nextStep,
                 nextCheckAtMs = if (check.verified) null else candidate.nextCheckAtMs,

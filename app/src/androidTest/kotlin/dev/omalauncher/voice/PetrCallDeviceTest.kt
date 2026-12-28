@@ -1,5 +1,8 @@
 package dev.omalauncher.voice
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.os.Build
 import android.os.SystemClock
 import android.system.Os
@@ -8,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
+import dev.omalauncher.digitalassistant.vis.ScreenRequest
 import kotlinx.coroutines.*
 import dev.omalauncher.voice.live.*
 import org.json.JSONObject
@@ -316,6 +320,76 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun screenFramesAreFreshAndEphemeral() = replayCall { call, emit, sent ->
+        val first = Bitmap.createBitmap(900, 2000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        val next = Bitmap.createBitmap(540, 960, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
+        val opening = ScreenRequest(true, true).apply { image(first); assist("first screen") }
+        val repeat = ScreenRequest(true, true).apply { assist("second screen"); image(next) }
+        val stale = ScreenRequest(true, true).apply { image(first); discard(); assist("late") }
+        assertNull(stale.receive())
+        val late = ScreenRequest(true, true).apply { assist("text only") }
+        assertNull(late.receive(1)?.screenshot)
+        late.image(first)
+        assertNull(late.receive()?.screenshot)
+        assertNull(ScreenRequest(false, true).apply { image(null) }.receive())
+        val red = requireNotNull(CallScreen.encode(requireNotNull(opening.receive())))
+        val blue = requireNotNull(CallScreen.encode(requireNotNull(repeat.receive())))
+        val bytes = requireNotNull(red.jpeg)
+        assertTrue(bytes.size <= 90 * 1024)
+        assertEquals(1440, BitmapFactory.decodeByteArray(bytes, 0, bytes.size).height)
+        val scratch = java.nio.file.Files.createTempDirectory(app.cacheDir.toPath(), "frame-").toFile()
+        try {
+            for (bin in listOf("agy", "codex")) {
+                val config = CallAgentConfig(bin, ".", scratch, scratch)
+                config.setScreen(red)
+                val file = scratch.listFiles()!!.single()
+                assertArrayEquals(bytes, file.readBytes())
+                val prompt = config.request("read this screen")
+                assertTrue(file.name in prompt && "first screen" in prompt)
+                assertFalse(file.name in config.request("unrelated task"))
+                config.setScreen(blue)
+                assertFalse(file.exists())
+                assertArrayEquals(blue.jpeg, scratch.listFiles()!!.single().readBytes())
+                config.clearScreen()
+                assertTrue(scratch.listFiles()!!.isEmpty())
+            }
+        } finally {
+            scratch.deleteRecursively()
+        }
+        fun frames() = sent.filter { it.optString("event_id").startsWith("screen-") }
+        fun url(event: JSONObject) = event.getJSONObject("item").getJSONArray("content").getJSONObject(1).getString("image_url")
+        suspend fun until(test: () -> Boolean) = withTimeout(6000) { while (!test()) delay(30) }
+        val delayed = CompletableDeferred<CallScreen>()
+        call.attachScreen { delayed.await() }
+        call.invalidateScreen()
+        delayed.complete(red)
+        call.attachScreen { red }
+        until { frames().isNotEmpty() }
+        assertTrue(url(frames().single()).startsWith("data:image/jpeg;base64,"))
+        assertTrue(sent.none { it.optString("type") == "response.create" })
+        emit(event("error").put("error", JSONObject().put("event_id", frames().single().getString("event_id"))))
+        assertFalse(call.closed)
+        var requests = 0
+        call.readScreen = { requests++; blue }
+        call.word(emit, "refresh", true)
+        until { sent.any { it.optString("type") == "response.create" } }
+        val response = JSONObject().put("id", "refresh")
+        emit(event("response.created").put("response", response))
+        val args = JSONObject().put("task", "read the screen again").put("current_screen", true)
+        val tool = event("response.function_call_arguments.done").put("response_id", "refresh").put("call_id", "look")
+            .put("name", "delegate_task").put("arguments", args.toString())
+        emit(tool)
+        emit(tool)
+        emit(event("response.done").put("response", response))
+        until { frames().size >= 2 }
+        assertEquals(1, requests)
+        assertEquals(2, frames().size)
+        assertNotEquals(url(frames().first()), url(frames().last()))
+        assertTrue(sent.filterNot { it in frames() }.none { "data:image/" in it.toString() })
+        first.recycle()
+        next.recycle()
+    }
+
     private fun PetrCall.word(emit: (JSONObject) -> Unit, id: String, commit: Boolean = false) {
         val tone = ByteArray(960) { if (it % 2 == 0) 0 else (18 * kotlin.math.sin(it * .035)).toInt().toByte() }
         repeat(8) { input.offer(tone) }
@@ -326,7 +400,11 @@ class PetrCallDeviceTest {
         }
     }
 
-    @Test fun decisionsAdvanceByVoiceWhileTheFirstWriteIsStillRunning() {
+    @Test fun decisionsAdvanceByVoiceWhileTheFirstWriteIsStillRunning() = voiceDecisions(false)
+
+    @Test fun anAnswerCanInterruptTheAudibleQuestionWhileTheFirstWriteContinues() = voiceDecisions(true)
+
+    private fun voiceDecisions(interruptSecond: Boolean) {
         lateinit var receive: (List<LinkEvent>) -> Unit
         val prompts = mutableListOf<String>()
         val link = object : AgentSessionHandle {
@@ -354,6 +432,11 @@ class PetrCallDeviceTest {
             suspend fun say(id: String, input: JSONObject) {
                 val before = replies()
                 call.word(emit, id, true)
+                if (interruptSecond && id == "two") {
+                    emit(event("conversation.item.input_audio_transcription.completed").put("item_id", id)
+                        .put("transcript", input.getString("answer")))
+                    assertFalse(call.audio.playing)
+                }
                 until { replies() > before }
                 val reply = JSONObject().put("id", id)
                 emit(event("response.created").put("response", reply))
@@ -367,8 +450,13 @@ class PetrCallDeviceTest {
                 until { call.pending != null && sent.lastOrNull { it.optString("type") == "response.create" }
                     ?.optJSONObject("response")?.optString("instructions")?.contains(call.pending!!.question.text) == true }
                 val q = requireNotNull(call.pending)
-                voiceReply(emit, "present-$index", 320)
-                delay(1100)
+                if (interruptSecond && index == 2) {
+                    voiceReply(emit, "present-$index", 4200, q.question.text)
+                    until { call.audible && call.audio.heardMs > 500 }
+                } else {
+                    voiceReply(emit, "present-$index", 320)
+                    delay(1100)
+                }
                 return q
             }
             fun decide(q: SpokenQuestion, value: String) = JSONObject().put("operation", "answer")
@@ -560,6 +648,7 @@ class PetrCallDeviceTest {
         voiceReply(emit, "started", 2100)
         withTimeout(1600) { while (!call.audible) delay(20) }
         call.routeLost()
+        assertNull(question.resolve(CallAction("id", "delegate_task", "Monday", question.token, "answer", question.taskId), 1))
         delay(950)
         assertEquals(1, replies())
         assertFalse(question.needsPresentation)
@@ -826,13 +915,16 @@ class PetrCallDeviceTest {
         assertFalse(sent.spokenItems().any { it.toString().contains("Четыре записи") })
     }
 
-    private fun voiceReply(emit: (JSONObject) -> Unit, id: String, ms: Int) {
+    private fun voiceReply(emit: (JSONObject) -> Unit, id: String, ms: Int, transcript: String? = null) {
         val response = JSONObject().put("id", id)
         emit(event("response.created").put("response", response))
         if (ms > 0) {
             val pcm = ByteArray(48 * ms) { if (it / 48 % 2 == 0) 38 else -38 }
             emit(event("response.output_audio.delta").put("response_id", id).put("item_id", "item-$id")
                 .put("delta", java.util.Base64.getEncoder().encodeToString(pcm)))
+        }
+        if (transcript != null) {
+            emit(event("response.output_audio_transcript.done").put("response_id", id).put("transcript", transcript))
         }
         emit(event("response.done").put("response", response))
     }

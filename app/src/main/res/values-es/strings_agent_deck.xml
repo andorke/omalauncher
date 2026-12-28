@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Segundo plano y notificaciones</string>
     <string name="assistant_tasks_background_toggle">Continuación en segundo plano</string>
     <string name="assistant_tasks_background_hint">Desactivada por defecto. Solo las tareas aceptadas se ejecutan en perfil restringido.</string>
+    <string name="assistant_tasks_battery_exempt">La optimización de batería está desactivada para Omalauncher</string>
+    <string name="assistant_tasks_battery_settings">Permitir uso de batería sin restricciones</string>
+    <string name="assistant_tasks_battery_unavailable">Ajustes de batería no disponibles</string>
     <string name="assistant_tasks_notifications_toggle">Notificaciones de tareas</string>
     <string name="assistant_tasks_notifications_hint">Horas de silencio 22:00–09:00. Solo resultados verificados o decisiones necesarias.</string>
     <string name="assistant_tasks_linux_unavailable">Linux no está en marcha. Los resultados guardados siguen legibles aquí.</string>

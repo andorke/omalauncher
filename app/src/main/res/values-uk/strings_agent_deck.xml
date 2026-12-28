@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Фон і сповіщення</string>
     <string name="assistant_tasks_background_toggle">Фонове продовження</string>
     <string name="assistant_tasks_background_hint">Вимкнено за замовчуванням. Запускаються лише прийняті справи в обмеженому профілі.</string>
+    <string name="assistant_tasks_battery_exempt">Оптимізацію батареї для Omalauncher вимкнено</string>
+    <string name="assistant_tasks_battery_settings">Зняти обмеження батареї</string>
+    <string name="assistant_tasks_battery_unavailable">Налаштування батареї недоступні</string>
     <string name="assistant_tasks_notifications_toggle">Сповіщення про справи</string>
     <string name="assistant_tasks_notifications_hint">Тихі години 22:00–09:00. Лише перевірені результати або потрібні рішення.</string>
     <string name="assistant_tasks_linux_unavailable">Linux не запущено. Збережені результати залишаються доступними тут.</string>

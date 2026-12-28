@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Latar belakang &amp; notifikasi</string>
     <string name="assistant_tasks_background_toggle">Lanjutan di latar belakang</string>
     <string name="assistant_tasks_background_hint">Nonaktif secara default. Hanya tugas diterima yang berjalan dalam profil terbatas.</string>
+    <string name="assistant_tasks_battery_exempt">Pengoptimalan baterai untuk Omalauncher nonaktif</string>
+    <string name="assistant_tasks_battery_settings">Izinkan penggunaan baterai tanpa batas</string>
+    <string name="assistant_tasks_battery_unavailable">Setelan baterai tidak tersedia</string>
     <string name="assistant_tasks_notifications_toggle">Notifikasi tugas</string>
     <string name="assistant_tasks_notifications_hint">Jam tenang 22:00–09:00. Hanya hasil terverifikasi atau keputusan diperlukan.</string>
     <string name="assistant_tasks_linux_unavailable">Linux tidak berjalan. Hasil tersimpan tetap bisa dibaca di sini.</string>

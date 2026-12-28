@@ -1,5 +1,8 @@
 package dev.omalauncher.ui.home
 
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -53,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.omalauncher.R
 import dev.omalauncher.assistant.AssistantState
 import dev.omalauncher.assistant.AssistantTask
@@ -77,6 +82,7 @@ import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.DeviceSessionUiState
 import dev.omalauncher.ui.LocalNothingSurfaceColors
 import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.ui.appDetails
 
 @Composable
 fun ReadyHelpIndicatorChip(
@@ -259,6 +265,7 @@ fun AssistantTaskSheet(
                                 if (enabled) onEnableBackgroundAndCheck() else coordinator.setBackgroundEnabled(false, linuxAvailable)
                             },
                         )
+                        if (state.settings.backgroundEnabled) BackgroundBatterySetting()
                         SettingToggleRow(
                             title = stringResource(R.string.assistant_tasks_notifications_toggle),
                             hint = stringResource(R.string.assistant_tasks_notifications_hint),
@@ -529,6 +536,28 @@ private fun TaskDetails(
             },
             dismissButton = { TextButton(onClick = { delete = false }) { Text(stringResource(R.string.files_cancel)) } },
         )
+    }
+}
+
+@Composable
+private fun BackgroundBatterySetting() {
+    val context = LocalContext.current
+    fun unrestricted() = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
+    var exempt by remember(context) { mutableStateOf(unrestricted()) }
+    var unavailable by remember(context) { mutableStateOf(false) }
+    LifecycleResumeEffect(context) {
+        exempt = unrestricted()
+        unavailable = false
+        onPauseOrDispose {}
+    }
+    when {
+        exempt == true -> BasicText(stringResource(R.string.assistant_tasks_battery_exempt), style = TaskCaption)
+        exempt == null || unavailable -> BasicText(stringResource(R.string.assistant_tasks_battery_unavailable), style = TaskCaption)
+        else -> TaskButton(stringResource(R.string.assistant_tasks_battery_settings)) {
+            unavailable = runCatching {
+                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.recoverCatching { context.startActivity(appDetails(context)) }.isFailure
+        }
     }
 }
 

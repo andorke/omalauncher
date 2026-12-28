@@ -2,6 +2,8 @@ package dev.omalauncher.digitalassistant.vis
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class CapturedScreenContext(
     val packageName: String? = null,
@@ -32,6 +34,41 @@ data class CapturedScreenContext(
 
     companion object {
         const val MAX_SNIPPET_CHARS = 1200
+    }
+}
+
+internal class ScreenRequest(expectAssist: Boolean, expectScreenshot: Boolean) {
+    private val ready = CompletableDeferred<Unit>()
+    private var waitingForAssist = expectAssist
+    private var waitingForImage = expectScreenshot
+    private var frame = CapturedScreenContext()
+    private var cancelled = false
+
+    fun assist(note: String?) {
+        if (!waitingForAssist || ready.isCompleted) return
+        frame = frame.copy(textSnippet = note)
+        waitingForAssist = false
+        if (!waitingForImage) ready.complete(Unit)
+    }
+
+    fun image(bitmap: Bitmap?) {
+        if (!waitingForImage || ready.isCompleted) return
+        frame = frame.copy(screenshot = bitmap?.takeUnless { it.isRecycled })
+        waitingForImage = false
+        if (!waitingForAssist) ready.complete(Unit)
+    }
+
+    fun discard() {
+        cancelled = true
+        frame = CapturedScreenContext()
+        ready.complete(Unit)
+    }
+
+    suspend fun receive(timeoutMs: Long = 1600L): CapturedScreenContext? {
+        withTimeoutOrNull(timeoutMs) { ready.await() }
+        ready.complete(Unit)
+        if (cancelled || waitingForAssist) return null
+        return frame.takeIf { it.hasData() }
     }
 }
 

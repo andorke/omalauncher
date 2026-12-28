@@ -282,6 +282,9 @@
     <string name="assistant_tasks_settings_heading">Arka plan ve bildirimler</string>
     <string name="assistant_tasks_background_toggle">Arka planda sürdürme</string>
     <string name="assistant_tasks_background_hint">Varsayılan olarak kapalı. Yalnızca kabul edilen görevler kısıtlı profilde çalışır.</string>
+    <string name="assistant_tasks_battery_exempt">Omalauncher için pil optimizasyonu kapalı</string>
+    <string name="assistant_tasks_battery_settings">Sınırsız pil kullanımına izin ver</string>
+    <string name="assistant_tasks_battery_unavailable">Pil ayarları kullanılamıyor</string>
     <string name="assistant_tasks_notifications_toggle">Görev bildirimleri</string>
     <string name="assistant_tasks_notifications_hint">Sessiz saatler 22:00–09:00. Yalnızca doğrulanmış sonuçlar veya gerekli kararlar.</string>
     <string name="assistant_tasks_linux_unavailable">Linux çalışmıyor. Kayıtlı sonuçlar burada okunabilir.</string>

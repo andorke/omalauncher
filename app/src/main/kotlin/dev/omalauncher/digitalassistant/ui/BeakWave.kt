@@ -93,6 +93,7 @@ internal class BeakWave(private val panel: androidx.compose.ui.graphics.Path? = 
     private var lastTime = -1L
     private var lastWord = 0
     private var wordAt = -1000L
+    var fold: CallFold? = null
     private var extent = 0f
     private var still = false
     private var level = 0f
@@ -184,7 +185,7 @@ internal class BeakWave(private val panel: androidx.compose.ui.graphics.Path? = 
 
     private fun laneBounds(scope: DrawScope, y: Float): Rect? {
         val live = source as? PetrCall
-        if (live?.surface == CallSurface.Full) {
+        if (live?.surface == CallSurface.Full || (fold?.wave ?: 0f) > 0f) {
             val d = scope.density
             return callWaveLane(y, scope.size.height, 18f * d, scope.size.width - 18f * d, d)
         }
@@ -229,7 +230,14 @@ internal class BeakWave(private val panel: androidx.compose.ui.graphics.Path? = 
         val clear = bounds != null && bounds.height > 32f * d && room > 34f * d &&
             y >= bounds.top - 37f * d && y <= bounds.bottom + (if (source is PetrCall) 42f else 14f) * d
         val call = source is PetrCall
-        val length = if (clear) callWaveLength(room, d) * (if (call) 1f else ease(extent)) else 0f
+        val transit = fold
+        val ratio = when {
+            transit != null && transit.wave > 0f -> transit.wave
+            transit != null -> transit.arrival
+            call -> 1f
+            else -> ease(extent)
+        }
+        val length = if (clear) callWaveLength(room, d) * ratio else 0f
         laneVisible = length >= 48f * d && extent > .92f
         if (still || length < 10f * d) {
             paint.strokeWidth = cell * .54f
@@ -288,7 +296,7 @@ internal class BeakWave(private val panel: androidx.compose.ui.graphics.Path? = 
         paint.strokeWidth = waveWidth
         val callSource = source as? PetrCall
         val surface = callSource?.surface
-        if (panel != null && (surface == CallSurface.Pocket || surface == CallSurface.Side ||
+        if (panel != null && (transit?.wave ?: 0f) == 0f && (surface == CallSurface.Pocket || surface == CallSurface.Side ||
                 surface == CallSurface.Tide && callSource.miniDeck)) {
             scope.clipPath(panel) { drawTrail(this) }
         } else drawTrail(scope)
