@@ -414,6 +414,108 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun ongoingSpeechCutsGenerationOnceAndKeepsTheNewTurn() = replayCall { call, emit, sent ->
+        fun count(type: String) = sent.count { it.optString("type") == type }
+        call.word(emit, "first", true)
+        val reply = JSONObject().put("id", "long")
+        emit(event("response.created").put("response", reply))
+        val delta = event("response.output_audio.delta").put("response_id", "long").put("item_id", "voice")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 }))
+        emit(delta)
+        withTimeout(2000) { while (!call.audible || call.audio.heardMs < 120) delay(20) }
+        call.word(emit, "change")
+        assertTrue(call.audio.playing)
+        val speech = ByteArray(960) { if (it % 2 == 0) 0 else (16 * kotlin.math.sin(it * .029)).toInt().toByte() }
+        repeat(12) { call.input.offer(speech) }
+        withTimeout(1000) { while (call.audio.playing || !call.hearing) delay(20) }
+        assertFalse(call.audible)
+        assertEquals(1, count("response.cancel"))
+        val trim = sent.single { it.optString("type") == "conversation.item.truncate" }
+        assertEquals("voice", trim.getString("item_id"))
+        assertTrue(trim.getLong("audio_end_ms") in 100..3200)
+        emit(delta)
+        emit(event("input_audio_buffer.speech_started").put("item_id", "change"))
+        emit(event("input_audio_buffer.speech_stopped").put("item_id", "change"))
+        repeat(2) { emit(event("input_audio_buffer.committed").put("item_id", "change")) }
+        assertFalse(call.audio.playing)
+        assertEquals(1, count("response.create"))
+        emit(event("response.done").put("response", reply.put("status", "cancelled")))
+        withTimeout(1500) { while (count("response.create") < 2) delay(20) }
+        assertEquals(1, count("response.cancel"))
+        assertEquals(1, count("conversation.item.truncate"))
+        voiceReply(emit, "answer", 360)
+        withTimeout(1600) { while (!call.audible) delay(20) }
+        delay(700)
+        assertEquals(2, count("response.create"))
+        assertFalse(call.closed)
+    }
+
+    @Test fun aShortCorrectionCutsTheLocalTailWithoutCancellingAnotherResponse() = replayCall { call, emit, sent ->
+        call.word(emit, "first", true)
+        val reply = JSONObject().put("id", "old")
+        emit(event("response.created").put("response", reply))
+        emit(event("response.output_audio.delta").put("response_id", "old").put("item_id", "tail")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
+        emit(event("response.output_audio_transcript.done").put("response_id", "old")
+            .put("transcript", "Начну с разбора задач."))
+        emit(event("response.done").put("response", reply))
+        withTimeout(2000) { while (!call.audible) delay(20) }
+        call.word(emit, "short", true)
+        assertTrue(call.audio.playing)
+        val words = event("conversation.item.input_audio_transcription.completed").put("item_id", "short")
+            .put("transcript", "Погоди!")
+        repeat(2) { emit(words) }
+        assertFalse(call.audio.playing)
+        assertFalse(sent.any { it.optString("type") == "response.cancel" })
+        assertEquals("tail", sent.single { it.optString("type") == "conversation.item.truncate" }.getString("item_id"))
+        assertEquals(2, sent.count { it.optString("type") == "response.create" })
+        voiceReply(emit, "new", 440)
+        emit(words)
+        assertTrue(call.audio.playing)
+        assertFalse(call.closed)
+    }
+
+    @Test fun aShortCorrectionDuringStreamingUsesTheCurrentWordsAndIgnoresEcho() = replayCall { call, emit, sent ->
+        call.word(emit, "first", true)
+        val reply = JSONObject().put("id", "active")
+        emit(event("response.created").put("response", reply))
+        emit(event("response.output_audio.delta").put("response_id", "active").put("item_id", "voice")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
+        for (part in listOf("Он придёт ", "в среду.")) {
+            emit(event("response.output_audio_transcript.delta").put("response_id", "active").put("delta", part))
+        }
+        withTimeout(2000) { while (!call.audible) delay(20) }
+        fun short(id: String, text: String) {
+            call.word(emit, id, true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", id).put("transcript", text))
+        }
+        short("echo", "Придет в среду!")
+        assertTrue(call.audio.playing)
+        short("correction", "Завтра")
+        assertFalse(call.audio.playing)
+        assertEquals(1, sent.count { it.optString("type") == "response.cancel" })
+        emit(event("response.done").put("response", reply.put("status", "cancelled")))
+        assertEquals(2, sent.count { it.optString("type") == "response.create" })
+        assertEquals("echo", sent.single { it.optString("type") == "conversation.item.delete" }.getString("item_id"))
+    }
+
+    @Test fun speechBeforeTheFirstPacketCancelsOnlyTheOldResponse() = replayCall { call, emit, sent ->
+        call.word(emit, "first", true)
+        val tone = ByteArray(960) { if (it % 2 == 0) 0 else (18 * kotlin.math.sin(it * .035)).toInt().toByte() }
+        repeat(12) { call.input.offer(tone) }
+        call.word(emit, "replacement", true)
+        assertFalse(sent.any { it.optString("type") == "response.cancel" })
+        voiceReply(emit, "late", 1300)
+        assertFalse(call.audio.playing)
+        assertEquals(1, sent.count { it.optString("type") == "response.cancel" })
+        assertFalse(sent.any { it.optString("type") == "conversation.item.truncate" })
+        assertEquals(2, sent.count { it.optString("type") == "response.create" })
+        voiceReply(emit, "current", 550)
+        withTimeout(5000) { while (call.audio.playing) delay(20) }
+        assertEquals(550L, call.audio.heardMs)
+        assertFalse(call.closed)
+    }
+
     @Test fun repeatedSpeakerEchoDoesNotInterruptOrOpenAnotherTurn() = replayCall { call, emit, sent ->
         fun count(type: String) = sent.count { it.optString("type") == type }
         call.report("report", CallOutcome(CallState.Finished, "Поезд придёт в пятницу."))

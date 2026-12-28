@@ -41,6 +41,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
     }
 
     val responding get() = response != null || requested
+    val canInterrupt get() = responding && !interrupted
 
     fun listen(id: String): Boolean {
         skipGreeting()
@@ -137,7 +138,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
     fun acceptsAudio(id: String, started: Boolean) = !interrupted && response == id && (started || !silentResponse)
 
     fun interruptResponse(): Boolean {
-        if (!responding || interrupted) return false
+        if (!canInterrupt) return false
         interrupted = true
         return response != null
     }

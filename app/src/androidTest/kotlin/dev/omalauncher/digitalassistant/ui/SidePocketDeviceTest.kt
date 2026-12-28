@@ -28,6 +28,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
 import dev.omalauncher.MainActivity
 import dev.omalauncher.R
+import dev.omalauncher.digitalassistant.physics.PerimeterWall
 import dev.omalauncher.digitalassistant.physics.ScreenCornerRadii
 import dev.omalauncher.digitalassistant.state.ActivationTrigger
 import dev.omalauncher.digitalassistant.state.AssistantController
@@ -300,7 +301,9 @@ class SidePocketDeviceTest {
 
     @Test fun twoListeningCrownsReturnOnEveryEdge() = livePockets(true)
 
-    private fun livePockets(crowns: Boolean) {
+    @Test fun bottomMorphAndCornerHoldKeepOneCall() = livePockets(false, docks = true)
+
+    private fun livePockets(crowns: Boolean, docks: Boolean = false) {
         val inst = InstrumentationRegistry.getInstrumentation()
         org.junit.Assume.assumeTrue(android.os.Build.HARDWARE == "ranchu" && InstrumentationRegistry.getArguments().getString("petrLive") == "true")
         val app = inst.targetContext.applicationContext as App
@@ -319,7 +322,7 @@ class SidePocketDeviceTest {
                 emit = { data ->
                     if (data.optString("type") == "input_audio_buffer.speech_started") {
                         val sample = ByteArray(960) { if (it % 2 == 0) 0 else (18 * kotlin.math.sin(it * .035)).toInt().toByte() }
-                        repeat(8) { call.input.offer(sample) }
+                        repeat(if (call.audible) 12 else 8) { call.input.offer(sample) }
                     }
                     event(data)
                 }
@@ -359,6 +362,10 @@ class SidePocketDeviceTest {
                 val end = SystemClock.uptimeMillis() + 20000
                 while (!call.ready && !call.closed && SystemClock.uptimeMillis() < end) SystemClock.sleep(40)
                 assertTrue("Call startup, closed=" + call.closed, call.ready)
+                if (docks) {
+                    verifyDocks(call, stage.physics)
+                    return@withAssistantStage
+                }
                 if (crowns) {
                     verifyCrowns(call, emit)
                     return@withAssistantStage
@@ -691,6 +698,87 @@ class SidePocketDeviceTest {
         } finally {
             if (session.isInitialized()) inst.runOnMainSync { session.value.stop() }
             store.save(original)
+        }
+    }
+
+    private fun verifyDocks(call: PetrCall, physics: GooseStagePhysics) {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val metrics = inst.targetContext.resources.displayMetrics
+        val w = metrics.widthPixels.toFloat()
+        val h = metrics.heightPixels.toFloat()
+        val d = metrics.density
+        fun await(name: String, condition: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 5000
+            do {
+                var ready = false
+                inst.runOnMainSync { ready = !call.closed && condition() }
+                if (ready) return
+                SystemClock.sleep(12)
+            } while (SystemClock.uptimeMillis() < end)
+            fail("$name " + call.surface + " drag=" + physics.dragging + " flight=" + physics.flyingToDock +
+                " morph=" + physics.bottomMorph.progress + " anchor=" + physics.anchorWall)
+        }
+        fun down(): Long {
+            val at = SystemClock.uptimeMillis()
+            touch(at, MotionEvent.ACTION_DOWN, call.pause.headX, call.pause.headY)
+            return at
+        }
+        inst.runOnMainSync { call.mute() }
+        await("initial pose") { physics.initialized && call.pause.headCell > 0f && physics.timeSec > .7f }
+        for (left in listOf(false, true)) {
+            val edge = if (left) "left" else "right"
+            val x = if (left) .16f * w else .84f * w
+            val y = .86f * h
+            inst.runOnMainSync {
+                call.left = left
+                call.sideY = .48f
+                call.surface = CallSurface.Side
+            }
+            await("side") { kotlin.math.abs(call.pause.headY - h * .46f) < 70f * d &&
+                (call.pause.headX < w * .5f) == left && !physics.flyingToDock }
+            SystemClock.sleep(350)
+            val hold = down()
+            touch(hold, MotionEvent.ACTION_MOVE, x, y)
+            await("corner hold") { physics.dragging && kotlin.math.abs(physics.hx - x) < 3f * d }
+            val wall = if (left) PerimeterWall.Left else PerimeterWall.Right
+            repeat(14) {
+                inst.runOnMainSync { assertEquals(wall, physics.anchorWall) }
+                SystemClock.sleep(20)
+            }
+            shot("corner-$edge", 0)
+            touch(hold, MotionEvent.ACTION_UP, x, y)
+            await("stay on edge") { !physics.dragging && !physics.flyingToDock && call.surface == CallSurface.Side }
+            SystemClock.sleep(260)
+            val land = down()
+            touch(land, MotionEvent.ACTION_MOVE, w * .51f, y)
+            await("pull to bottom") { physics.dragging && physics.anchorWall == PerimeterWall.Bottom }
+            touch(land, MotionEvent.ACTION_UP, w * .51f, y)
+            await("landing") { physics.flyingToDock && physics.bottomMorph.progress in .18f.. .87f }
+            shot("landing-$edge", 0)
+            await("bottom") { call.surface == CallSurface.Tide && !physics.flyingToDock }
+            shot("docked-$edge", 380)
+            val lift = down()
+            val liftX = call.pause.headX
+            val liftY = call.pause.headY - 30f * d
+            touch(lift, MotionEvent.ACTION_MOVE, liftX, liftY)
+            await("lift") { physics.dragging && physics.bottomMorph.progress in .12f.. .94f }
+            shot("lifting-$edge", 0)
+            touch(lift, MotionEvent.ACTION_MOVE, w - 42f * d, h * .48f)
+            await("detached") { physics.dragging && physics.bottomMorph.progress == 0f }
+            shot("detached-$edge", 0)
+            touch(lift, MotionEvent.ACTION_UP, w - 42f * d, h * .48f)
+            await("returned") { call.surface == CallSurface.Side && !physics.flyingToDock && !physics.dragging }
+        }
+        assertFalse(call.closed)
+    }
+
+    private fun touch(start: Long, action: Int, x: Float, y: Float) {
+        val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0)
+        try {
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            check(InstrumentationRegistry.getInstrumentation().uiAutomation.injectInputEvent(event, true))
+        } finally {
+            event.recycle()
         }
     }
 

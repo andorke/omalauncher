@@ -32,7 +32,13 @@ object PerimeterTrack {
     const val SIDE_DOCK_CATCH_FRACTION = 0.25f
     const val BOTTOM_SIDE_ZONE_FRACTION = 0.22f
     const val DROP_TO_BOTTOM_Y_FRACTION = 0.78f
-    const val DROP_TO_BOTTOM_X_MARGIN = 0.14f
+    private const val DROP_TO_BOTTOM_X_MARGIN = .22f
+
+    internal fun inBottomDock(x: Float, y: Float, width: Float, height: Float, held: Boolean): Boolean {
+        val tolerance = if (held) .06f else 0f
+        return y >= height * (DROP_TO_BOTTOM_Y_FRACTION - tolerance) &&
+            minOf(x, width - x) >= width * (DROP_TO_BOTTOM_X_MARGIN - tolerance)
+    }
 
     fun length(width: Float, height: Float): Float = 2f * (width + height)
 
@@ -177,39 +183,16 @@ object PerimeterTrack {
             }
             return PerimeterWall.Bottom
         }
-        val stretchMax = width * SIDE_STRETCH_FRACTION
-        val dockCatch = width * SIDE_DOCK_CATCH_FRACTION
-        return when (currentWall) {
-            PerimeterWall.Left -> {
-                if (hy > height * DROP_TO_BOTTOM_Y_FRACTION && hx > width * DROP_TO_BOTTOM_X_MARGIN) {
-                    PerimeterWall.Bottom
-                } else if (hx <= stretchMax) {
-                    PerimeterWall.Left
-                } else if (hy < height * 0.5f) {
-                    PerimeterWall.Top
-                } else {
-                    PerimeterWall.Bottom
-                }
-            }
-            PerimeterWall.Right -> {
-                if (hy > height * DROP_TO_BOTTOM_Y_FRACTION && hx < width * (1f - DROP_TO_BOTTOM_X_MARGIN)) {
-                    PerimeterWall.Bottom
-                } else if (hx >= width - stretchMax) {
-                    PerimeterWall.Right
-                } else if (hy < height * 0.5f) {
-                    PerimeterWall.Top
-                } else {
-                    PerimeterWall.Bottom
-                }
-            }
-            PerimeterWall.Top, PerimeterWall.Bottom -> {
-                when {
-                    hx <= dockCatch -> PerimeterWall.Left
-                    hx >= width - dockCatch -> PerimeterWall.Right
-                    hy < height * 0.5f -> PerimeterWall.Top
-                    else -> PerimeterWall.Bottom
-                }
-            }
+        if (inBottomDock(hx, hy, width, height, currentWall == PerimeterWall.Bottom)) return PerimeterWall.Bottom
+        val catchMargin = width * SIDE_DOCK_CATCH_FRACTION
+        val stretch = width * SIDE_STRETCH_FRACTION
+        return when {
+            hx <= catchMargin -> PerimeterWall.Left
+            hx >= width - catchMargin -> PerimeterWall.Right
+            currentWall == PerimeterWall.Left && hx <= stretch -> PerimeterWall.Left
+            currentWall == PerimeterWall.Right && hx >= width - stretch -> PerimeterWall.Right
+            hy < height * .5f -> PerimeterWall.Top
+            else -> PerimeterWall.Bottom
         }
     }
 

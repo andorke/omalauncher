@@ -26,6 +26,20 @@ internal class PlaybackOverlap(private val now: () -> Long) {
 
     fun matches(id: String) = candidate == id
 
+    fun claimSpeech() {
+        candidate = null
+    }
+
+    fun distinctFrom(output: String): Boolean {
+        if (output.isBlank() || pending.isEmpty()) return false
+        val spoken = words(output)
+        if (spoken.isEmpty()) return false
+        return pending.values.any { input ->
+            val heard = words(input.transcript.orEmpty())
+            input.duringPlayback && heard.isNotEmpty() && " $heard " !in " $spoken "
+        }
+    }
+
     fun hold(id: String) {
         candidate = null
         pending[id] = Input(now(), duringPlayback)

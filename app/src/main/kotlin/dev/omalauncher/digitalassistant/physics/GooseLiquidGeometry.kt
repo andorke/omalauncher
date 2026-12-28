@@ -425,7 +425,12 @@ object GooseLiquidGeometry {
         catchSec: Float = 1f,
         catchStrength: Float = 0f,
         activity: Float = if (active) 1f else 0f,
+        fromDrop: UnifiedDropGeometry? = null,
+        arrival: Float = 1f,
     ): List<ContourOp> {
+        if (fromDrop != null && arrival <= 0f) return fromDrop.ops
+        val arc = if (fromDrop != null && arrival < 1f) sampleDropEdge(fromDrop, steps, horizontal = true) else null
+        val peak = arc?.indices?.minByOrNull { arc[it].y }?.coerceIn(1, steps - 1) ?: 0
         val ops = ArrayList<ContourOp>(steps + 4)
         ops.add(ContourOp.Move(PointF2(-4f, height + 4f)))
         val crest = PrilivMotion.progress(catchSec)
@@ -435,7 +440,11 @@ object GooseLiquidGeometry {
         val domeHeight = 9.5f * scale
         val invScale = 1f / scale.coerceAtLeast(1f)
         for (i in 0..steps) {
-            val x = (i.toFloat() / steps) * width
+            val x = when {
+                arc == null -> (i.toFloat() / steps) * width
+                i <= peak -> gooseX * i / peak
+                else -> gooseX + (width - gooseX) * (i - peak) / (steps - peak)
+            }
             val d = (x - gooseX) / sigma
             val env = exp(-(d * d))
             val distance = (x - center) / sigma
@@ -447,7 +456,8 @@ object GooseLiquidGeometry {
             val live = sin(u * 0.026f - timeSec * 2.4f) * (1.8f + 1.2f * voiceLevel) +
                 cos(u * 0.048f + timeSec * 1.6f)
             val rip = (drift + (live - drift) * activity) * scale
-            ops.add(ContourOp.Line(PointF2(x, height - max(2f, barHeight + dome + rip + imp))))
+            val point = PointF2(x, height - max(2f, barHeight + dome + rip + imp))
+            ops.add(ContourOp.Line(arc?.get(i)?.toward(point, arrival) ?: point))
         }
         ops.add(ContourOp.Line(PointF2(width + 4f, height + 4f)))
         ops.add(ContourOp.Close)
@@ -927,7 +937,7 @@ object GooseLiquidGeometry {
         return UnifiedDropGeometry(ops = ops, p0 = p0, p1 = p1, p2 = p2, p3 = p3, stretchNorm = stretchNorm)
     }
 
-    private fun sampleDropEdge(drop: UnifiedDropGeometry, steps: Int): Array<PointF2> {
+    private fun sampleDropEdge(drop: UnifiedDropGeometry, steps: Int, horizontal: Boolean = false): Array<PointF2> {
         val arc = ArrayList<PointF2>(61)
         for (op in drop.ops) {
             when (op) {
@@ -939,7 +949,8 @@ object GooseLiquidGeometry {
                 else -> Unit
             }
         }
-        if (arc.first().y > arc.last().y) arc.reverse()
+        val reversed = if (horizontal) arc.first().x > arc.last().x else arc.first().y > arc.last().y
+        if (reversed) arc.reverse()
         return resamplePolylineUniform(arc, steps)
     }
 

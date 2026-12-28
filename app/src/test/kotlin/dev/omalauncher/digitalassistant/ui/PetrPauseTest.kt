@@ -8,6 +8,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PetrPauseTest {
+    @Test fun catchingAnIdlePoseKeepsTheHeadUnderTheFingerAsTheNeckUnfolds() {
+        for (dir in listOf(-1f, 1f)) for (pose in PausePose.entries) {
+            val pause = PetrPause().apply { width = 320f }
+            pause.approach(pose, 2f)
+            val root = if (dir > 0) 37f else 283f
+            pause.moveHead(root, 90f, 4f, 0f, dir, 0f)
+            val grab = Offset(pause.headX, pause.headY)
+            repeat(45) { frame ->
+                val x = grab.x - frame * dir
+                val y = grab.y - frame
+                pause.moveHead(x, y, 4f, 0f, dir, frame / 60f, held = true)
+                assertEquals(x, pause.headX, .001f)
+                assertEquals(y, pause.headY, .001f)
+                if (frame == 0) {
+                    assertEquals(root, pause.originX, .001f)
+                    assertEquals(90f, pause.originY, .001f)
+                }
+                pause.step(1f / 60f, false, false)
+            }
+            assertEquals(0f, pause.amount, .001f)
+        }
+    }
+
     @Test fun listeningTurnsSmoothlyAndNodsOncePerUtterance() {
         for (hz in listOf(30, 60, 120)) {
             val face = PetrExpression()

@@ -33,7 +33,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-internal class SideLanding(
+internal class DockLanding(
     val progress: Float,
     val root: PerimeterSample,
     val contour: (UnifiedDropGeometry) -> List<ContourOp>,
@@ -367,7 +367,7 @@ object GooseFacePainter {
         edgeInsetPx: Float = 0f,
         camera: CameraCatch? = null,
         wave: BeakWave? = null,
-        landing: SideLanding? = null,
+        landing: DockLanding? = null,
         dismissProgress: Float = 0f,
         flight: CameraJump? = null,
         anchorHead: Boolean = false,
@@ -381,7 +381,9 @@ object GooseFacePainter {
         val t = timeSec
         val arrival = landing?.progress ?: 0f
         val choreo = expression.neck
+        val bottomLanding = landing?.root?.wall == PerimeterWall.Bottom
         val scale = when {
+            bottomLanding -> 1f
             landing != null || compact -> .48f
             inBlackBg -> 1f
             else -> 0f
@@ -406,7 +408,7 @@ object GooseFacePainter {
         val rotation = choreo.pitchRad * posture * scale + neckPose.pitch * range + expression.tilt
         val restAngle = worldRotRad + (rotation - accentNod * .085f - stretch * .05f +
             (retreat?.pitch ?: 0f) - .12f * grip - .19f * flick) * dir
-        pause?.moveHead(baseX, baseY, cell, restAngle, dir, t)
+        pause?.moveHead(baseX, baseY, cell, restAngle, dir, t, held = !inBlackBg)
         val hx = pause?.headX ?: baseX
         val hy = pause?.headY ?: baseY
         val headCell = pause?.headCell ?: cell
@@ -431,7 +433,9 @@ object GooseFacePainter {
             fillPath(shape, scratch.casingPath)
             val dock = landing?.let {
                 GooseLiquidGeometry.neckControlPoints(
-                    it.root, hx, hy, midLagX * .35f, midLagY * .35f, cell, dir, true, rotRad,
+                    it.root, pause?.originX ?: hx, pause?.originY ?: hy,
+                    midLagX * (if (bottomLanding) .5f else .35f),
+                    midLagY * (if (bottomLanding) .45f else .35f), cell, dir, true, rotRad,
                     choreo.midDx * cell * dir * scale, choreo.midDy * cell * scale,
                 )
             }
@@ -442,7 +446,7 @@ object GooseFacePainter {
                 p2 = blend(drop.p2, 2),
                 p3 = blend(drop.p3, 3),
                 cell = cell,
-                startFromHeadPx = 2f * cell * (1f - arrival),
+                startFromHeadPx = lerp(2f, if (bottomLanding) .85f else 0f, arrival) * cell,
                 stretchNorm = drop.stretchNorm * (1f - arrival),
                 camera = camera,
                 timeSec = timeSec,
@@ -515,8 +519,8 @@ object GooseFacePainter {
         }
 
         val posing = pause != null && pause.amount > .001f
-        val chest = if (bottom) ((size.height - headY) / cell * 0.36f).coerceIn(0f, 14f) else 0f
-        val spread = 1f - (pause?.amount ?: 0f).coerceIn(0f, 1f)
+        val chest = if (bottom || bottomLanding) ((size.height - headY) / cell * .36f).coerceIn(0f, 14f) else 0f
+        val spread = (1f - (pause?.amount ?: 0f).coerceIn(0f, 1f)) * (if (bottomLanding) arrival else 1f)
         fun neckRow(px: Float, py: Float, nx: Float, ny: Float, u: Float, widthScale: Float) {
             val row = (size.height - py) / cell
             if (chest >= 4f && row < chest && spread > 0f) {
@@ -556,7 +560,7 @@ object GooseFacePainter {
             }
         }
         if (posing) {
-            scratch.pauseNeck.draw(neckSamples, pause, dir, cell, baseX, baseY, t) { px, py, nx, ny, u ->
+            scratch.pauseNeck.draw(neckSamples, pause, dir, cell, pause.originX, pause.originY, t) { px, py, nx, ny, u ->
                 val flare = (1f - u / .22f).coerceAtLeast(0f) * .28f * spread
                 neckRow(px, py, nx, ny, u, 1f + flare)
             }

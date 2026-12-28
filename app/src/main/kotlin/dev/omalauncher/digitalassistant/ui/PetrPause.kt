@@ -33,6 +33,10 @@ internal class PetrPause(
         private set
     var amount = 0f
         private set
+    var originX = 0f
+        private set
+    var originY = 0f
+        private set
     var headX = 0f
     var headY = 0f
     var headAngle = 0f
@@ -123,7 +127,9 @@ internal class PetrPause(
     fun hit(x: Float, y: Float, density: Float) =
         amount > .002f && hypot(x - headX, y - headY) <= max(36f * density, headCell * 7f)
 
-    fun moveHead(x: Float, y: Float, cell: Float, angle: Float, dir: Float, t: Float) {
+    fun moveHead(x: Float, y: Float, cell: Float, angle: Float, dir: Float, t: Float, held: Boolean = false) {
+        originX = x
+        originY = y
         headX = x
         headY = y
         headAngle = angle
@@ -138,6 +144,12 @@ internal class PetrPause(
             headY += w * ((pose.y - 65f) * min(width / 360f, cell * .204f) + .55f * cell * cos(t * 1.97f))
             headCell += w * cell * (pose.size - 1f + if (pose == PausePose.Close) .065f * breath else 0f)
             headAngle += w * dir * (pose.angle + .056f * breath)
+        }
+        if (held) {
+            originX -= headX - x
+            originY -= headY - y
+            headX = x
+            headY = y
         }
     }
 }

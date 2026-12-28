@@ -14,7 +14,6 @@ data class DragSnapshot(
     val height: Float,
     val density: Float,
     val pullSnapY: Float = height - 145f * density,
-    val bottomDockY: Float = height * 0.75f,
     val sideEdgeZoneX: Float = width * 0.24f,
     val topInsetPx: Float = 0f,
 )
@@ -67,6 +66,7 @@ object GooseGestureClassifier {
         kbOpen: Boolean,
         kbTopY: Float,
         lastSideEdge: PerimeterWall,
+        anchor: PerimeterWall = snapshot.originWall,
     ): GestureOutcome {
         val d = snapshot.density.coerceAtLeast(1f)
         val dtSec = ((endTimeMs - snapshot.startTimeMs).coerceAtLeast(35L)) / 1000f
@@ -118,15 +118,7 @@ object GooseGestureClassifier {
             return GestureOutcome.Dismiss
         }
 
-        val inBottomDockZone = !kbOpen &&
-            endY > snapshot.bottomDockY &&
-            endX > w * 0.10f &&
-            endX < w * 0.90f
-        val fastSwipeDown = !kbOpen &&
-            vy > 260f * d &&
-            abs(vx) < 240f * d &&
-            dy > 55f * d
-        if (inBottomDockZone || fastSwipeDown) {
+        if (!kbOpen && PerimeterTrack.inBottomDock(endX, endY, w, h, anchor == PerimeterWall.Bottom)) {
             return GestureOutcome.SnapToBottom
         }
 

@@ -133,6 +133,20 @@ object GooseMotionController {
         return PointF2(gx, gy)
     }
 
+    internal class BottomMorph {
+        private var phase = 0f
+        val progress get() = phase * phase * (3f - 2f * phase)
+
+        fun settle(bottom: Boolean) {
+            phase = if (bottom) 1f else 0f
+        }
+
+        fun step(landing: Boolean, seconds: Float) {
+            val duration = if (landing) .34f else -.21f
+            phase = (phase + seconds / duration).coerceIn(0f, 1f)
+        }
+    }
+
     fun sideArrival(elapsed: Float, distanceDp: Float): Float {
         val time = (elapsed / .18f).coerceIn(0f, 1f)
         val position = (1f - distanceDp / 80f).coerceIn(0f, 1f)

@@ -144,8 +144,8 @@ internal class CallAudio(
                 capture.withLock {
                     if (generation == captureEpoch && !muted && running) {
                         check(n > 0 && context.voiceUnlocked())
-                        if (n == bytes.size) echo.filter(bytes, output.playbackHeadPosition.toLong())
-                        this.input.offer(if (n == bytes.size) bytes else bytes.copyOf(n))
+                        val correlated = n == bytes.size && echo.filter(bytes, output.playbackHeadPosition.toLong())
+                        this.input.offer(if (n == bytes.size) bytes else bytes.copyOf(n), correlated)
                     }
                 }
             }
@@ -271,8 +271,8 @@ internal class CallAudio(
     fun interrupt(): Pair<String, Long>? {
         val out = track ?: return null
         val heard = out.playbackHeadPosition.toLong()
-        if (heard >= received) return null
-        val truncate = itemId.takeIf { it.isNotBlank() }?.let { it to (heard - itemStart).coerceAtLeast(0L) / 24 }
+        if (itemId.isBlank()) return null
+        val truncate = itemId to (minOf(heard, received) - itemStart).coerceAtLeast(0L) / 24
         epoch++
         packets.clear()
         tail = null
@@ -322,15 +322,29 @@ internal class CallAudio(
 }
 
 internal class CallInput(private val send: (ByteArray) -> Unit) {
+    private companion object {
+        const val NEAR_LEVEL = 112
+        const val REQUIRED_FRAMES = 9
+        const val SPEECH_MASK = (1 shl 12) - 1
+        const val RECENT_MASK = (1 shl 4) - 1
+    }
+
     private val lead = ArrayDeque<ByteArray>()
     private var window = 0
+    private var independent = 0
+    private var echoInFrame = false
     private var samples = 0
     private var energy = 0
     private var voiceAge = Int.MAX_VALUE
     private var overlapAge = Int.MAX_VALUE
 
     @Synchronized
+    fun sustainedSpeech() = independent.countOneBits() >= REQUIRED_FRAMES && independent and RECENT_MASK != 0
+
+    @Synchronized
     fun forgetVoice() {
+        independent = 0
+        echoInFrame = false
         window = 0
         samples = 0
         energy = 0
@@ -341,14 +355,18 @@ internal class CallInput(private val send: (ByteArray) -> Unit) {
     @Synchronized
     fun recentVoice(overPlayback: Boolean): Boolean = (if (overPlayback) overlapAge else voiceAge) < 24_000 / 2
 
-    private fun measure(pcm: ByteArray): Boolean {
+    private fun measure(pcm: ByteArray, correlated: Boolean): Boolean {
         var signal = false
         for (i in pcm.indices step 2) {
             val sample = (pcm[i].toInt() and 255) or (pcm[i + 1].toInt() shl 8)
             val magnitude = kotlin.math.abs(sample)
             if (magnitude > 48) signal = true
             energy += magnitude.coerceAtMost(512)
+            if (correlated) echoInFrame = true
             if (++samples < 480) continue
+            val near = !echoInFrame && energy >= samples * NEAR_LEVEL
+            independent = ((independent shl 1) and SPEECH_MASK) or if (near) 1 else 0
+            echoInFrame = false
             val voiced = energy >= samples * 48
             window = ((window shl 1) and 1023) or if (voiced) 1 else 0
             val frames = window.countOneBits()
@@ -378,10 +396,10 @@ internal class CallInput(private val send: (ByteArray) -> Unit) {
     }
 
     @Synchronized
-    fun offer(pcm: ByteArray) {
+    fun offer(pcm: ByteArray, correlated: Boolean = false) {
         if (muted || pcm.isEmpty() || pcm.size % 2 != 0) return
         if (inSpeech) meter.accept(pcm)
-        val sound = measure(pcm)
+        val sound = measure(pcm, correlated)
         if (inSpeech || sound) tail = 24000 * 2
         if (tail > 0) {
             while (lead.isNotEmpty()) send(lead.removeFirst())

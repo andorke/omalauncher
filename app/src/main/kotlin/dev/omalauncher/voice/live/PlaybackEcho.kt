@@ -39,19 +39,19 @@ internal class PlaybackEcho {
         return count
     }
 
-    fun filter(pcm: ByteArray, played: Long) {
-        if (pcm.size != mic.size * 2 || played < mic.size) return
+    fun filter(pcm: ByteArray, played: Long): Boolean {
+        if (pcm.size != mic.size * 2 || played < mic.size) return false
         val count = copyPlayed(played)
-        if (count == 0) return
+        if (count == 0) return false
         var energy = 0.0
         for (i in mic.indices) {
             val value = (pcm[i * 2].toInt() and 255) or (pcm[i * 2 + 1].toInt() shl 8)
             mic[i] = value.toShort()
             if (i % 12 == 0) energy += value * value
         }
-        if (energy < 48.0 * 48 * mic.size / 12) return
+        if (energy < 48.0 * 48 * mic.size / 12) return false
         var best = -1
-        var score = energy * .72
+        var score = energy * .30
         for (start in 0..count - mic.size) {
             var dot = 0.0
             var power = 0.0
@@ -65,7 +65,7 @@ internal class PlaybackEcho {
                 best = start
             }
         }
-        if (best < 0) return
+        if (best < 0) return false
         var dot = 0.0
         var power = 0.0
         energy = 0.0
@@ -75,12 +75,14 @@ internal class PlaybackEcho {
             power += sample * sample
             energy += mic[i] * mic[i]
         }
-        if (dot * dot < .81 * power * energy) return
+        if (power == 0.0 || dot * dot < .25 * power * energy) return false
+        if (dot * dot < .81 * power * energy) return true
         val gain = dot / power
         for (i in mic.indices) {
             val clean = (mic[i] - reference[best + i] * gain).roundToInt().coerceIn(-32768, 32767)
             pcm[i * 2] = clean.toByte()
             pcm[i * 2 + 1] = (clean shr 8).toByte()
         }
+        return true
     }
 }

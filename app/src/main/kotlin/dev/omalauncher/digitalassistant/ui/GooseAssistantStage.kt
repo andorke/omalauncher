@@ -104,6 +104,7 @@ import dev.omalauncher.digitalassistant.physics.DragSnapshot
 import dev.omalauncher.digitalassistant.physics.GestureOutcome
 import dev.omalauncher.digitalassistant.physics.GooseGestureClassifier
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
+import dev.omalauncher.digitalassistant.physics.UnifiedDropGeometry
 import dev.omalauncher.digitalassistant.physics.GooseMotionController
 import dev.omalauncher.digitalassistant.physics.GooseNeckMotion
 import dev.omalauncher.digitalassistant.physics.NeckTrick
@@ -195,6 +196,10 @@ internal class GooseStagePhysics {
     var sRoot = 0f
     val glide = PerimeterGlide()
     var anchorWall = PerimeterWall.Bottom
+    var targetWall = PerimeterWall.Bottom
+    val bottomMorph = GooseMotionController.BottomMorph()
+    var grabX = 0f
+    var grabY = 0f
     var facing = -1f
     var worldRotRad = 0f
     var impactWave = 0f
@@ -265,6 +270,9 @@ internal class GooseStagePhysics {
         dragging = false
         flyingToDock = false
         activeSnapshot = null
+        bottomMorph.settle(false)
+        arrival = 0f
+        arrivalAge = 0f
         dragOutwardProg = 0f
         upperThrow = null
         initialized = false
@@ -532,6 +540,9 @@ internal fun GooseAssistantStage(
             phys.flyingToDock = false
             phys.dragOutwardProg = 0f
             phys.activeSnapshot = null
+            phys.bottomMorph.settle(false)
+            phys.arrival = 0f
+            phys.arrivalAge = 0f
             phys.upperThrow = null
             draggingUi = false
             flyingUi = false
@@ -744,6 +755,7 @@ internal fun GooseAssistantStage(
                 phys.tx = phys.hx
                 phys.ty = phys.hy
                 phys.anchorWall = initDock.toPerimeterWall()
+                phys.targetWall = phys.anchorWall
                 phys.sRoot = PerimeterTrack.wallToPerimeterS(phys.anchorWall, phys.hx, phys.hy, widthPx, heightPx)
                 phys.spanSp.snap(GooseLiquidGeometry.SIDE_IDLE_SPAN_DP * d)
                 if (reduceMotion || live != null && state.isSideDocked) {
@@ -788,6 +800,7 @@ internal fun GooseAssistantStage(
                     delay(42L)
                     if (state.prefs.hapticsEnabled) {
                         repeat(3) {
+                            if (phys.dragging || phys.flyingToDock || phys.dismissing) return@LaunchedEffect
                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                             delay(45L)
                         }
@@ -1068,9 +1081,14 @@ internal fun GooseAssistantStage(
                     val available = heightPx - curImeBottom - latestStatusTop - 8f * d + curNavBottom
                     min(restBar, available.coerceAtLeast(curNavBottom))
                 } else max(112f * d, composerHeightPx + 36f * d) + curNavBottom
-                var tgtBotBar = when {
-                    neckInFlight || cur.dock != DockEdge.Bottom -> 0f
-                    else -> keyboard.blend(restBar, typingBar)
+                val bottom = cur.dock == DockEdge.Bottom
+                val morph = phys.bottomMorph
+                if (curReduce || !neckInFlight) morph.settle(false)
+                else if (phys.dragging || !bottom) morph.step(false, frameSeconds)
+                val tgtBotBar = when {
+                    bottom -> keyboard.blend(restBar, typingBar)
+                    morph.progress > 0f -> phys.botBarSp.value
+                    else -> 0f
                 }
 
                 if (!phys.dragging) {
@@ -1083,8 +1101,7 @@ internal fun GooseAssistantStage(
                             }
                             val liveBobY = if (!curReduce && activeMotion) sin(phys.timeSec * 2.3f) * 1.1f * d else 0f
                             val barRef = when {
-                                neckInFlight -> bottomHeight(curNavBottom)
-                                keyboardMoving -> tgtBotBar
+                                neckInFlight || keyboardMoving -> tgtBotBar
                                 else -> phys.botBarSp.value
                             }
                             val pose = bottomPose(barRef, curNavBottom)
@@ -1125,11 +1142,11 @@ internal fun GooseAssistantStage(
                 }
 
                 val drag = phys.activeSnapshot
-                val wall = when {
+                phys.targetWall = when {
                     !phys.dragging -> cur.dock.toPerimeterWall()
                     drag != null && GooseGestureClassifier.pullingThroughBottom(drag, phys.fingerX, phys.fingerY) -> PerimeterWall.Bottom
                     else -> PerimeterTrack.resolveAnchorWall(
-                        phys.fingerX, phys.fingerY, widthPx, heightPx, phys.anchorWall,
+                        phys.fingerX, phys.fingerY, widthPx, heightPx, phys.targetWall,
                         drag?.originWall,
                         drag?.pullSnapY ?: (heightPx - max(tgtBotBar + 24f * d, 136f * d)),
                         topBand = latestStatusTop + 112f * d,
@@ -1137,11 +1154,17 @@ internal fun GooseAssistantStage(
                         camera = latestCamera,
                     )
                 }
-                val prevWall = phys.anchorWall
+                val sideDeparture = phys.flyingToDock && !bottom && morph.progress > 0f
+                val wall = if (morph.progress > 0f) PerimeterWall.Bottom else phys.targetWall
                 val goalY = if (phys.flyingToDock && cur.isSideDocked) phys.ty - sideHeadLift() else phys.ty
+                val aimX = if (phys.dragging) phys.fingerX else phys.tx
+                val rootX = if (morph.progress > 0f) {
+                    val corners = cornerRadiiProvider()
+                    val limit = min(widthPx, heightPx) * .45f
+                    aimX.coerceIn(min(corners.bottomLeft, limit), widthPx - min(corners.bottomRight, limit))
+                } else aimX
                 val goalS = PerimeterTrack.wallToPerimeterS(
-                    wall,
-                    if (phys.dragging) phys.fingerX else phys.tx,
+                    wall, rootX,
                     if (phys.dragging) phys.fingerY else goalY,
                     widthPx, heightPx, 0f, 0f,
                 )
@@ -1168,11 +1191,14 @@ internal fun GooseAssistantStage(
                     phys.arrival = if (curReduce || phys.anchorWall != cur.dock.toPerimeterWall()) 0f
                         else GooseMotionController.approachValue(phys.arrival, 0f, frameSeconds, durationSec = .10f)
                     val follow = if (curReduce) 1f else 1f - exp(-frameSeconds / 0.026f)
-                    val dx = (phys.tx - phys.hx) * follow
-                    phys.vx = (latestCamera?.headStep(dx, phys.ty, d, frameSeconds) ?: dx) / frameSeconds
+                    val grab = if (drag == null) 0f else morph.progress
+                    val targetX = lerp(phys.tx, phys.grabX + phys.fingerX, grab)
+                    val targetY = lerp(phys.ty, phys.grabY + phys.fingerY, grab)
+                    val dx = (targetX - phys.hx) * follow
+                    phys.vx = (latestCamera?.headStep(dx, targetY, d, frameSeconds) ?: dx) / frameSeconds
                     val speedLimit = if (curReduce) Float.MAX_VALUE else 2150f * d
                     phys.vx = phys.vx.coerceIn(-speedLimit, speedLimit)
-                    phys.vy = ((phys.ty - phys.hy) * follow / frameSeconds).coerceIn(-speedLimit, speedLimit)
+                    phys.vy = ((targetY - phys.hy) * follow / frameSeconds).coerceIn(-speedLimit, speedLimit)
                     phys.hx += phys.vx * frameSeconds
                     phys.hy += phys.vy * frameSeconds
                 } else if (phys.flyingToDock) {
@@ -1194,7 +1220,7 @@ internal fun GooseAssistantStage(
                         val tip = PerimeterTrack.sampleSmoothRoot(phys.glide.tip, widthPx, heightPx, 90f * d)
                         val remaining = abs(PerimeterTrack.shortestPerimDelta(phys.glide.tip, goalS, perimLen))
                         val along = (remaining / (78f * d)).coerceIn(0f, 1f)
-                        val follow = along * along * (3f - 2f * along)
+                        val follow = if (sideDeparture) 1f else along * along * (3f - 2f * along)
                         val lens = latestCamera
                         val clearTop = if (lens != null && !lens.wide) lens.cy + lens.radius + 68f * d else latestStatusTop + 38f * d
                         val pathX = (tip.x + tip.nx * 38f * d).coerceIn(32f * d, widthPx - 32f * d)
@@ -1228,13 +1254,16 @@ internal fun GooseAssistantStage(
                     val side = cur.isSideDocked && cur.mode != PresentationMode.Stealth
                     val remaining = abs(PerimeterTrack.shortestPerimDelta(phys.glide.tip, goalS, perimLen))
                     val gap = max(distToTarget, remaining) / d
-                    val approaching = side && phys.anchorWall == wall && phys.upperThrow == null && gap < 80f
+                    val approaching = side && morph.progress == 0f && phys.anchorWall == wall && phys.upperThrow == null && gap < 80f
+                    if (bottom && !curReduce && (morph.progress > 0f || phys.anchorWall == wall && gap < 100f)) {
+                        morph.step(true, frameSeconds)
+                    }
                     phys.arrivalAge = if (approaching) phys.arrivalAge + frameSeconds else 0f
                     phys.arrival = GooseMotionController.sideArrival(phys.arrivalAge, gap)
                     val reached = if (side) {
                         phys.arrival >= .999f && gap <= .25f
                     } else {
-                        distToTarget <= 1.5f * d && phys.glide.arrived(goalS, perimLen, d)
+                        (!bottom || morph.progress >= 1f) && distToTarget <= 1.5f * d && phys.glide.arrived(goalS, perimLen, d)
                     }
                     if (curReduce || reached) {
                         phys.hy = phys.ty
@@ -1243,16 +1272,13 @@ internal fun GooseAssistantStage(
                         phys.flyingToDock = false
                         phys.arrival = 0f
                         phys.arrivalAge = 0f
+                        morph.settle(false)
                         neckInFlight = false
                         flyingUi = false
                         if (!curReduce) {
                             phys.landingSquashSec = 0f
-                            phys.crownYSp.impulse((if (side) -56f else -135f) * d)
-                            if (cur.dock == DockEdge.Bottom) {
-                                phys.impactWave = 16f * d
-                                tgtBotBar = bottomHeight(curNavBottom)
-                                phys.botBarSp.snap(tgtBotBar)
-                            }
+                            phys.crownYSp.impulse(-56f * d)
+                            if (bottom) phys.impactWave = 2f * d
                         }
                         if (cur.prefs.hapticsEnabled) {
                             view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
@@ -1340,7 +1366,7 @@ internal fun GooseAssistantStage(
 
                 if (live != null) {
                     val span = if (cur.isSideDocked) pocketWidth else widthPx
-                    live.pause.width = min(span, 460f * d)
+                    if (!neckInFlight) live.pause.width = min(span, 460f * d)
                     val room = if (cur.isSideDocked) pocketHeight else phys.botBarSp.value - curNavBottom
                     val welcome = live.welcoming && !cur.isSideDocked
                     val listening = (live.ready && live.emotion == GooseEmotion.Listen) || (welcome && live.emotion == GooseEmotion.Wake)
@@ -1367,16 +1393,6 @@ internal fun GooseAssistantStage(
                 phys.face.step(emotion, dt, latestRest && phys.pokeElapsedSec >= POKE_BURST_SEC &&
                     phys.doneElapsedSec >= DONE_BURST_SEC, curReduce, phys.flyingToDock, phys.landingSquashSec,
                     attentive = live?.hearing == true, level = phys.voiceEnv, live = live)
-                if (prevWall != phys.anchorWall) {
-                    if (!curReduce) {
-                        phys.crownYSp.impulse(-115f * d)
-                        phys.impactWave = 12f * d
-                    }
-                    if (cur.prefs.hapticsEnabled) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    }
-                }
-
                 val (squashDepth, squashSpan) = if (curReduce) 1f to 1f else GooseMotionController.landingSquashScale(phys.landingSquashSec)
 
                 val baseDepth = when {
@@ -1593,6 +1609,13 @@ internal fun GooseAssistantStage(
             animationSpec = if (reduceMotion) tween(0) else spring(dampingRatio = 0.82f, stiffness = 420f),
             label = "bottomContentReveal",
         )
+        fun bottomAlpha(): Float {
+            val lift = if (draggingUi) {
+                frameTick
+                ((phys.bottomMorph.progress - .7f) / .3f).coerceIn(0f, 1f)
+            } else 1f
+            return contentReveal * bodyReveal.value * lift
+        }
         val sidePocketReveal by remember(animation, leaving, rail) {
             derivedStateOf {
                 when {
@@ -1730,6 +1753,7 @@ internal fun GooseAssistantStage(
                 phys.lastFrameNanos = 0L
                 phys.flightAge = 0f
                 phys.upperThrow = null
+                phys.bottomMorph.settle(!latestReduceMotion)
                 phys.glide.begin(phys.sRoot)
                 val top = minOf(heightPx / 2f, latestStatusTop + 104f * d)
                 val bottom = max(top, heightPx - latestNavBottom - 104f * d)
@@ -1828,12 +1852,10 @@ internal fun GooseAssistantStage(
                             val ny = change.position.y.coerceIn(curTop + 24f * d, heightPx - 10f * d)
                             if (!change.pressed) {
                                 releasedAt = change.uptimeMillis
-                                if (live != null && !startedDrag && !anyChildConsumed) {
-                                    startedDrag = (change.position - down.position).getDistance() >= touchSlopPx
-                                }
                                 lastX = nx
                                 lastY = ny
-                                break
+                                if (startedDrag || live == null || anyChildConsumed ||
+                                    (change.position - down.position).getDistance() < touchSlopPx) break
                             }
                             if (!startedDrag) {
                                 val moved = hypot((nx - snap.startX).toDouble(), (ny - snap.startY).toDouble()).toFloat()
@@ -1846,12 +1868,16 @@ internal fun GooseAssistantStage(
                                         )
                                         phys.hy -= sideHeadLift()
                                     }
-                                    if (onPose) {
+                                    if (onPose || !phys.flyingToDock && live != null && live.pause.amount > 0f) {
                                         phys.hx = live.pause.headX
                                         phys.hy = live.pause.headY
                                     }
-                                    live?.pause?.clearPose()
+                                    phys.grabX = phys.hx - snap.startX
+                                    phys.grabY = phys.hy - snap.startY
+                                    phys.targetWall = phys.anchorWall
                                     if (!phys.flyingToDock) {
+                                        phys.bottomMorph.settle(cur.dock == DockEdge.Bottom && !latestReduceMotion)
+                                        if (cur.isSideDocked && !latestReduceMotion) phys.arrival = 1f
                                         phys.lastFrameNanos = 0L
                                         phys.glide.begin(phys.sRoot)
                                         latestCamera?.reset()
@@ -1895,6 +1921,7 @@ internal fun GooseAssistantStage(
                             }
                             lastX = nx
                             lastY = ny
+                            if (!change.pressed) break
                         }
 
                         if (!startedDrag) {
@@ -1925,6 +1952,7 @@ internal fun GooseAssistantStage(
                             kbOpen = imeBottomPx > 0,
                             kbTopY = if (curAfter.isSideDocked) heightPx else heightPx - latestNavBottom,
                             lastSideEdge = curAfter.lastSideEdge.toPerimeterWall(),
+                            anchor = phys.targetWall,
                         )
                         if (outcome != GestureOutcome.Dismiss || live != null) {
                             phys.dragging = false
@@ -2071,18 +2099,24 @@ internal fun GooseAssistantStage(
                 val emotion = phys.face.emotion
 
                 if (neckInFlight) {
-                    val corners = cornerRadiiProvider()
-                    val root = PerimeterTrack.edgePoint(phys.glide.tip, widthPx, heightPx, corners)
+                    val bottom = phys.bottomMorph.progress * (1f - retreat)
+                    val root = PerimeterTrack.edgePoint(phys.glide.tip, widthPx, heightPx, cornerRadiiProvider())
                     val shrink = 1f - phys.dragOutwardProg * 0.22f
-                    val arrival = if (cur.isSideDocked) phys.arrival * (1f - retreat) else 0f
-                    val landing = if (arrival > 0f) {
+                    val arrival = if (bottom > 0f) bottom else if (cur.isSideDocked) phys.arrival * (1f - retreat) else 0f
+                    val pose = if (bottom > 0f) bottomPose(phys.botBarSp.value, latestNavBottom) else null
+                    val landing = if (pose != null) {
+                        val dock = bottomRoot(pose, d, heightPx, keyboard, speechClearance)
+                        DockLanding(bottom, dock) { drop ->
+                            bottomContour(phys, cur, widthPx, heightPx, d, drop, bottom)
+                        }
+                    } else if (arrival > 0f) {
                         val center = phys.hy + sideHeadLift()
                         val right = cur.dock == DockEdge.Right
                         val dock = root.copy(
                             x = if (right) widthPx + 5f * d else -5f * d,
                             y = center + PrilivMotion.sideRoot(0f, 0f, sideActionTop(), d),
                         )
-                        SideLanding(arrival, dock) { drop ->
+                        DockLanding(arrival, dock) { drop ->
                             GooseLiquidGeometry.buildSeamlessSideMorph(
                                 widthPx, cur.dock.toPerimeterWall(), center, 0f,
                                 phys.depthSp.value, phys.spanSp.value, pocketWidth, pocketHeight, d,
@@ -2097,7 +2131,7 @@ internal fun GooseAssistantStage(
                         pause = drawnPose,
                         headX = phys.hx + shakeX,
                         headY = phys.hy,
-                        cell = lerp(3.15f, GooseLiquidGeometry.SIDE_IDLE_CELL_DP, arrival) * d * shrink,
+                        cell = lerp(3.15f, pose?.cell ?: GooseLiquidGeometry.SIDE_IDLE_CELL_DP, arrival) * d * shrink,
                         dir = phys.facing,
                         timeSec = t,
                         emotion = emotion,
@@ -2108,7 +2142,7 @@ internal fun GooseAssistantStage(
                         voiceLevel = voice,
                         beakOpenAmount = beakOpen,
                         wave = if (voiceOwner != null && !viewerVisible) phys.beakWave else null,
-                        crownYOffsetPx = phys.crownYSp.value * lerp(.25f, .18f, arrival),
+                        crownYOffsetPx = phys.crownYSp.value * lerp(.25f, if (pose != null) .22f else .18f, arrival),
                         crownRotRad = phys.crownRotSp.value,
                         gazeX = gaze.x / d,
                         gazeY = gaze.y / d,
@@ -2126,15 +2160,7 @@ internal fun GooseAssistantStage(
                     val pose = bottomPose(phys.botBarSp.value, latestNavBottom)
                     val headY = heightPx - latestNavBottom - pose.lift * d
                     val cell = pose.cell * d
-                    val root = PerimeterSample(
-                        x = (pose.rootX + keyboard.blend(16f, 4f) * speechClearance) * d,
-                        y = heightPx + 5f * d,
-                        nx = 0f,
-                        ny = -1f,
-                        tx = -1f,
-                        ty = 0f,
-                        wall = PerimeterWall.Bottom,
-                    )
+                    val root = bottomRoot(pose, d, heightPx, keyboard, speechClearance)
                     drawLedWhiteNeckPetr(
                         root = root,
                         pause = drawnPose,
@@ -2251,7 +2277,8 @@ internal fun GooseAssistantStage(
                     .fillMaxSize()
                     .drawWithContent {
                         val ops = phys.lastMainOps
-                        if (ops.isNotEmpty() && !draggingUi && !flyingUi) {
+                        val lifting = draggingUi && state.dock == DockEdge.Bottom && bottomAlpha() > 0f
+                        if (ops.isNotEmpty() && (lifting || !draggingUi && !flyingUi)) {
                             val insideWave = state.dock == DockEdge.Bottom && !dismissingUi &&
                                 imeBottomPx == 0 && bottomContentHeightPx > 0 &&
                                 barHeight >= navBarBottomPx + max(132f * d, bottomContentHeightPx + 20f * d) &&
@@ -2426,7 +2453,7 @@ internal fun GooseAssistantStage(
                             }
                             .width(PrilivMotion.BOTTOM_RAIL_DP.dp)
                             .padding(horizontal = 5.dp)
-                            .graphicsLayer { alpha = if (voicePanel) 0f else contentReveal * bodyReveal.value },
+                            .graphicsLayer { alpha = if (voicePanel) 0f else bottomAlpha() },
                         contentAlignment = Alignment.Center,
                     ) {
                         PetrBadge(Modifier)
@@ -2437,7 +2464,7 @@ internal fun GooseAssistantStage(
                         modifier = Modifier
                             .align(AbsoluteAlignment.BottomLeft)
                             .graphicsLayer {
-                                alpha = contentReveal * bodyReveal.value
+                                alpha = bottomAlpha()
                                 translationY = (1f - alpha) * 12f * d
                             }
                             .absolutePadding(
@@ -2542,6 +2569,34 @@ internal fun GooseAssistantStage(
     }
 }
 
+private fun bottomRoot(
+    pose: PrilivMotion.BottomPose, d: Float, heightPx: Float, keyboard: PrilivMotion.KeyboardFrame, speechClearance: Float,
+) = PerimeterSample(
+    x = (pose.rootX + keyboard.blend(16f, 4f) * speechClearance) * d,
+    y = heightPx + 5f * d,
+    nx = 0f, ny = -1f, tx = -1f, ty = 0f, wall = PerimeterWall.Bottom,
+)
+
+private fun bottomContour(
+    phys: GooseStagePhysics, state: AssistantOverlayState, widthPx: Float, heightPx: Float, d: Float,
+    drop: UnifiedDropGeometry? = null, arrival: Float = 1f,
+) = GooseLiquidGeometry.buildBottomBlackSpace(
+    width = widthPx,
+    height = heightPx,
+    gooseX = phys.hx,
+    barHeight = max(12f * d, phys.botBarSp.value),
+    scale = d,
+    timeSec = phys.wavePhase,
+    voiceLevel = phys.voiceEnv,
+    catchSec = phys.catchSec,
+    catchStrength = phys.catchStrength,
+    active = state.mode == PresentationMode.Speaking || state.mode == PresentationMode.Listening || state.mode == PresentationMode.Working,
+    activity = (phys.morphWave / 0.65f).coerceIn(0f, 1f),
+    impactWave = phys.impactWave,
+    fromDrop = drop,
+    arrival = arrival,
+)
+
 private fun computeMainContourOps(
     phys: GooseStagePhysics,
     state: AssistantOverlayState,
@@ -2557,23 +2612,7 @@ private fun computeMainContourOps(
 ): List<ContourOp> {
     val t = phys.timeSec
     val activeWave = state.mode == PresentationMode.Speaking || state.mode == PresentationMode.Listening || state.mode == PresentationMode.Working
-    if (state.dock == DockEdge.Bottom) {
-        val barH = max(12f * d, phys.botBarSp.value)
-        return GooseLiquidGeometry.buildBottomBlackSpace(
-            width = widthPx,
-            height = heightPx,
-            gooseX = phys.hx,
-            barHeight = barH,
-            scale = d,
-            timeSec = phys.wavePhase,
-            voiceLevel = phys.voiceEnv,
-            catchSec = phys.catchSec,
-            catchStrength = phys.catchStrength,
-            active = activeWave,
-            activity = (phys.morphWave / 0.65f).coerceIn(0f, 1f),
-            impactWave = phys.impactWave,
-        )
-    }
+    if (state.dock == DockEdge.Bottom) return bottomContour(phys, state, widthPx, heightPx, d)
     val side = state.dock.toPerimeterWall()
     val depth = max(8f * d, phys.depthSp.value)
     val morph = if (state.mode == PresentationMode.Stealth) 0f else phys.pocketSp.value.coerceIn(0f, 1f)

@@ -59,7 +59,7 @@ internal class CallDiagnostics {
         private val allowed = setOf(
             "start", "connected", "ready", "greeting", "vad-start", "vad-confirmed", "vad-noise", "vad-stop",
             "commit-ignored", "commit", "create", "created", "packet", "played", "cut", "drained", "flush-ms",
-            "cancel-speech", "cancel-greeting", "cancel-route", "cancel-overflow", "done", "done-partial", "ask", "question",
+            "barge-in", "cancel-speech", "cancel-greeting", "cancel-route", "cancel-overflow", "done", "done-partial", "ask", "question",
             "function", "function-silent", "step", "report", "report-retry", "report-unheard", "result",
             "overlap-held", "overlap-owner", "overlap-echo", "overlap-unclear", "overlap-cleared",
             "queued", "started", "mute", "unmute", "route", "route-error", "end", "failure",

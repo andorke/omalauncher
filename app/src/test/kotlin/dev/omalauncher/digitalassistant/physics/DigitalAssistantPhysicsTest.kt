@@ -683,6 +683,34 @@ class DigitalAssistantPhysicsTest {
         )
     }
 
+    @Test fun holdingEitherBottomCornerCannotAlternateBetweenTwoAnchors() {
+        for (edge in listOf(PerimeterWall.Left, PerimeterWall.Right)) {
+            for (inset in 8..132) {
+                val x = if (edge == PerimeterWall.Left) inset.toFloat() else 400f - inset
+                var wall = edge
+                val anchors = List(60) {
+                    PerimeterTrack.resolveAnchorWall(x, 710f, 400f, 800f, wall, edge).also { wall = it }
+                }
+                assertEquals("edge=$edge inset=$inset", 1, anchors.distinct().size)
+            }
+        }
+    }
+
+    @Test fun aVerticalSlideAlongTheEdgeStaysThereEvenOnAFastRelease() {
+        for (edge in listOf(PerimeterWall.Left, PerimeterWall.Right)) {
+            val x = if (edge == PerimeterWall.Left) 46f else 354f
+            val drag = DragSnapshot(3, edge, x, 410f, 0, 400f, 800f, 1f)
+            fun release(end: Float, time: Long, keyboard: Boolean = false) =
+                GooseGestureClassifier.classifyRelease(drag, end, 710f, time, keyboard, 640f, edge)
+            for (duration in listOf(150L, 2200L)) {
+                val side = release(x, duration)
+                assertTrue(side is GestureOutcome.StayOnSide && side.edge == edge)
+                assertEquals(GestureOutcome.SnapToBottom, release(200f, duration))
+                assertTrue(release(200f, duration, keyboard = true) is GestureOutcome.StayOnSide)
+            }
+        }
+    }
+
     @Test
     fun bottomDragSnapsToNearestSideAndSideDropSnapsToBottom() {
         val w = 360f
@@ -907,6 +935,73 @@ class DigitalAssistantPhysicsTest {
             lastSideEdge = PerimeterWall.Left,
         )
         assertEquals(GestureOutcome.Dismiss, pushOffLeftEdge)
+    }
+
+    @Test fun bottomDockHasSeparateEntryAndExitAndUsesTheSameChoiceOnRelease() {
+        for (edge in listOf(PerimeterWall.Left, PerimeterWall.Right)) {
+            val left = edge == PerimeterWall.Left
+            fun x(inset: Float) = if (left) inset else 400f - inset
+            val drag = DragSnapshot(3L, edge, x(40f), 400f, 0L, 400f, 800f, 1f)
+            var wall = edge
+            for ((inset, expected) in listOf(75f to edge, 100f to PerimeterWall.Bottom,
+                76f to PerimeterWall.Bottom, 68f to PerimeterWall.Bottom, 42f to edge)) {
+                wall = PerimeterTrack.resolveAnchorWall(x(inset), 692f, 400f, 800f, wall, edge)
+                assertEquals(expected, wall)
+                val result = GooseGestureClassifier.classifyRelease(drag, x(inset), 692f, 750L, false, 800f, edge, wall)
+                assertEquals(expected == PerimeterWall.Bottom, result == GestureOutcome.SnapToBottom)
+            }
+        }
+    }
+
+    @Test fun bottomMorphReversesInPlaceAcrossFrameRatesAndHasNoHardLastStep() {
+        for (hz in listOf(30, 60, 90, 120)) {
+            val morph = GooseMotionController.BottomMorph()
+            val dt = 1f / hz
+            for (step in 1..hz / 6) morph.step(true, dt)
+            val midway = morph.progress
+            assertTrue(midway in .33f.. .56f)
+            morph.step(false, dt)
+            assertTrue(midway - morph.progress in .001f..(7.2f * dt))
+            repeat(hz / 2) {
+                val previous = morph.progress
+                morph.step(true, dt)
+                assertTrue(morph.progress - previous in 0f..(4.5f * dt))
+            }
+            assertEquals(1f, morph.progress, 0f)
+            repeat(hz / 4) {
+                val previous = morph.progress
+                morph.step(false, dt)
+                assertTrue(previous - morph.progress in 0f..(7.2f * dt))
+            }
+            assertEquals(0f, morph.progress, 0f)
+        }
+    }
+
+    @Test fun bottomMorphUsesOneClosedOutlineAndMatchesBothExistingShapes() {
+        for (scale in listOf(1f, 2.75f)) {
+            val w = 400f * scale
+            val h = 860f * scale
+            val root = PerimeterTrack.samplePerimeter(w + h + 40f * scale, w, h)
+            val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(root, w - 40f * scale, h - 152f * scale,
+                0f, 0f, 0f, 3.15f * scale)
+            fun shape(progress: Float, source: UnifiedDropGeometry? = drop) =
+                GooseLiquidGeometry.buildBottomBlackSpace(w, h, w - 40f * scale, 210f * scale, scale,
+                    0f, 0f, false, fromDrop = source, arrival = progress)
+            assertEquals(drop.ops, shape(0f))
+            assertEquals(shape(1f, null), shape(1f))
+            var lastTop = h
+            for (frame in 1..24) {
+                val ops = shape(frame / 24f)
+                assertEquals(1, ops.count { it is ContourOp.Move })
+                assertEquals(1, ops.count { it == ContourOp.Close })
+                val rim = ops.filterIsInstance<ContourOp.Line>().map { it.p }
+                assertTrue(rim.all { it.x.isFinite() && it.y.isFinite() })
+                val top = rim.minOf { it.y }
+                assertTrue(top <= lastTop + scale)
+                assertTrue(top <= h - 174f * scale)
+                lastTop = top
+            }
+        }
     }
 
     @Test

@@ -505,6 +505,45 @@ class PetrCallLifecycleTest {
         assertFalse(turns.announcing)
     }
 
+    @Test fun aSustainedIndependentVoiceCanInterruptButAnEchoClickOrOldWindowCannot() {
+        val gate = CallInput {}
+        val speech = ByteArray(960) { if (it % 2 == 0) 0 else (18 * kotlin.math.sin(it * .035)).toInt().toByte() }
+        repeat(22) { gate.offer(speech, correlated = true) }
+        assertTrue(gate.recentVoice(true))
+        assertFalse(gate.sustainedSpeech())
+        repeat(8) { gate.offer(speech) }
+        assertFalse(gate.sustainedSpeech())
+        gate.offer(speech)
+        assertTrue(gate.sustainedSpeech())
+        repeat(5) { gate.offer(ByteArray(960)) }
+        assertFalse(gate.sustainedSpeech())
+        repeat(14) { gate.offer(speech) }
+        gate.mute(true)
+        gate.mute(false)
+        assertFalse(gate.sustainedSpeech())
+        repeat(25) { gate.offer(ByteArray(960).also { it[1] = 126 }) }
+        assertFalse(gate.sustainedSpeech())
+    }
+
+    @Test fun onlyTheCurrentIndependentUtteranceMayCutWhileAudioIsPlaying() {
+        val gate = PlaybackOverlap { 0 }
+        gate.listen("unlikely", true)
+        gate.hold("unlikely")
+        assertFalse(gate.distinctFrom("Ещё одна задача"))
+        gate.transcribed("unlikely", "Еще одна")
+        assertFalse(gate.distinctFrom("Ещё одна задача"))
+        gate.listen("active", true)
+        gate.claimSpeech()
+        assertFalse(gate.matches("active"))
+        gate.listen("correct", true)
+        gate.hold("correct")
+        gate.transcribed("correct", "Другая")
+        assertFalse(gate.distinctFrom(""))
+        assertTrue(gate.distinctFrom("Ещё одна задача"))
+        gate.clear {}
+        assertFalse(gate.distinctFrom("Ещё одна задача"))
+    }
+
     @Test fun onlyMatchingPlayedAudioIsFilteredAndSoftSpeechSurvives() {
         val random = kotlin.random.Random(21)
         val echo = PlaybackEcho()
@@ -519,7 +558,7 @@ class PetrCallLifecycleTest {
         echo.filter(unheard, 8600)
         assertArrayEquals(echoOnly(), unheard)
         val playback = echoOnly()
-        echo.filter(playback, 10730)
+        assertTrue(echo.filter(playback, 10730))
         assertArrayEquals(ByteArray(960), playback)
         val mixed = signal { out[8731 + it] / 4 + speech[it] }
         echo.filter(mixed, 10940)
@@ -527,7 +566,7 @@ class PetrCallLifecycleTest {
         assertTrue(speech.indices.all { kotlin.math.abs(actual[it] - speech[it]) < 32 })
         val newWords = signal { speech[it].toInt() }
         val independent = newWords.copyOf()
-        echo.filter(independent, 11000)
+        assertFalse(echo.filter(independent, 11000))
         assertArrayEquals(newWords, independent)
         repeat(15) { echo.filter(ByteArray(960), 11000) }
         val expired = echoOnly()
