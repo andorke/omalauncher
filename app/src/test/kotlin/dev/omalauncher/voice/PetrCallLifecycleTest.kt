@@ -100,6 +100,92 @@ class PetrCallLifecycleTest {
         assertEquals(1, sent.count { it.optString("method") == "session/set_config_option" })
     }
 
+    @Test fun aVoiceCandidateCannotStopGenerationOrTheTailOfAnAnswer() {
+        for (created in listOf(false, true)) {
+            val turns = CallTurns()
+            turns.request()
+            assertTrue(turns.takeResponse(false))
+            if (created) assertTrue(turns.created("first"))
+            assertTrue(turns.listen("owner"))
+            assertTrue(turns.probe(true))
+            if (!created) assertTrue(turns.created("first"))
+            assertTrue(turns.accepts("first"))
+            assertTrue(turns.committed("owner"))
+            assertFalse(turns.takeResponse(false))
+            assertTrue(turns.done("first"))
+            assertFalse(turns.takeResponse(true))
+            assertTrue(turns.takeResponse(false))
+            assertFalse(turns.announcing)
+        }
+    }
+
+    @Test fun overlapWaitsForPlaybackAndKeepsTheOriginalOrderAcrossLateTranscripts() {
+        var clock = 0L
+        val gate = PlaybackOverlap { clock }
+        val released = mutableListOf<String>()
+        fun drain() = gate.drain { id, decision, _ -> released.add("$id $decision") }
+        gate.listen("echo", true)
+        gate.hold("echo")
+        gate.listen("choice", true)
+        gate.hold("choice")
+        gate.transcribed("choice", "Второй")
+        gate.transcribed("choice", "придёт в среду")
+        clock = 3200L
+        gate.finished("Он придёт в среду.")
+        assertFalse(drain())
+        assertTrue(released.isEmpty())
+        gate.transcribed("echo", "Придет, В среду!")
+        assertTrue(drain())
+        assertEquals(listOf("echo Echo", "choice Owner"), released)
+        gate.listen("tail", false)
+        assertTrue(gate.matches("tail"))
+        gate.hold("tail")
+        gate.transcribed("tail", "Да")
+        assertTrue(drain())
+        assertEquals("tail Owner", released.last())
+        clock += 501L
+        gate.listen("normal", false)
+        assertFalse(gate.matches("normal"))
+    }
+
+    @Test fun failedOrMissingOverlapDoesNotLoopOrHoldTheNextQuestionForever() {
+        var clock = 0L
+        val gate = PlaybackOverlap { clock }
+        val released = mutableListOf<String>()
+        fun drain() = gate.drain { id, decision, _ -> released.add("$id $decision") }
+        for (id in listOf("failed", "missing", "new")) {
+            gate.listen(id, true)
+            gate.hold(id)
+        }
+        gate.transcribed("failed", "")
+        gate.transcribed("new", "Останови задачу")
+        gate.finished("Три встречи.")
+        assertFalse(drain())
+        clock += 1600
+        assertTrue(drain())
+        gate.transcribed("missing", "Поздно")
+        assertTrue(drain())
+        assertEquals(listOf("failed Unclear", "missing Unclear", "new Owner"), released)
+    }
+
+    @Test fun aLateWaitToolCannotRevokeANewerOwnerTurnOrCutStartedAudio() {
+        val turns = CallTurns()
+        turns.ownerTurn()
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("first"))
+        turns.ownerTurn()
+        turns.silent()
+        assertTrue(turns.acceptsAudio("first", started = true))
+        assertFalse(turns.acceptsAudio("old", started = true))
+        assertFalse(turns.accepts("first"))
+        assertTrue(turns.done("first"))
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("next"))
+        assertTrue(turns.firstStatus("current"))
+        assertTrue(turns.done("next"))
+        assertFalse(turns.takeResponse(false))
+    }
+
     @Test fun noCommitWithoutCurrentSpeechAndNoSecondCancellation() {
         var clock = 0L
         val turns = CallTurns { clock }
@@ -109,7 +195,8 @@ class PetrCallLifecycleTest {
         assertTrue(turns.takeResponse(false))
         assertTrue(turns.created("answer"))
         assertTrue(turns.speech(true, "new"))
-        assertFalse(turns.accepts("answer"))
+        assertTrue(turns.accepts("answer"))
+        assertTrue(turns.interruptResponse())
         assertFalse(turns.interruptResponse())
         assertFalse(turns.committed("other"))
         assertTrue(turns.speech(false, "new"))
@@ -308,7 +395,9 @@ class PetrCallLifecycleTest {
         turns.created("story")
         assertTrue(fitsPlaybackBuffer(300_000L, 70_000L))
         assertTrue(fitsPlaybackBuffer(550_000L, 70_000L))
-        assertFalse(fitsPlaybackBuffer(550_001L, 70_000L))
+        assertTrue(fitsPlaybackBuffer(550_001L, 70_000L))
+        assertTrue(fitsPlaybackBuffer(2_950_000L, 70_000L))
+        assertFalse(fitsPlaybackBuffer(2_950_001L, 70_000L))
         assertFalse(turns.stopOutput("old"))
         assertTrue(turns.stopOutput("story"))
         assertFalse(turns.stopOutput("story"))
@@ -407,7 +496,7 @@ class PetrCallLifecycleTest {
         assertTrue(turns.speech(true, "c"))
         assertFalse(turns.speech(true, "c"))
         assertTrue(turns.created("late"))
-        assertFalse(turns.accepts("late"))
+        assertTrue(turns.accepts("late"))
         assertFalse(turns.committed("b"))
         assertTrue(turns.speaking)
         assertTrue(turns.committed("c"))
@@ -533,7 +622,7 @@ class PetrCallLifecycleTest {
         assertFalse(turns.takeResponse(false))
         turns.created("old")
         turns.speech(true)
-        assertFalse(turns.accepts("old"))
+        assertTrue(turns.accepts("old"))
         turns.request()
         turns.done("old")
         assertFalse(turns.takeResponse(false))

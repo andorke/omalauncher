@@ -14,6 +14,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
     private var response: String? = null
     private var requested = false
     private var waiting = false
+    private var ownerWaiting = false
     private var interrupted = false
     private var silentResponse = false
     var speaking = false
@@ -40,8 +41,6 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
     }
 
     val responding get() = response != null || requested
-
-    val cancellable get() = response != null && !interrupted
 
     fun listen(id: String): Boolean {
         skipGreeting()
@@ -75,8 +74,6 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
             input?.takeIf { it.isNotEmpty() && it != id }?.let(settledInputs::add)
             input = id
             commitUntil = 0
-            if (responding) interrupted = true
-            waiting = false
         } else {
             if (!speaking || id != input) return false
             commitUntil = now() + 2000
@@ -93,14 +90,19 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
         commitUntil = 0
     }
 
-    fun committed(id: String = ""): Boolean {
+    fun committed(id: String = "", defer: Boolean = false): Boolean {
         if (candidate == id) dismissCandidate()
         if (input != id || !speaking && now() >= commitUntil) return false
         clearInput()
+        if (!defer) ownerTurn()
+        return true
+    }
+
+    fun ownerTurn() {
         userTurn = true
+        ownerWaiting = true
         statusTasks.clear()
         request()
-        return true
     }
 
     fun firstStatus(task: String): Boolean = userTurn && statusTasks.add(task)
@@ -115,8 +117,8 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
 
     fun silent() {
         silentResponse = true
-        userTurn = false
-        waiting = false
+        userTurn = ownerWaiting
+        waiting = ownerWaiting
     }
 
     fun request() {
@@ -127,11 +129,12 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
         if (!requested || id.isEmpty() || !responses.add(id)) return false
         response = id
         requested = false
-        if (speaking) interrupted = true
         return true
     }
 
-    fun accepts(id: String) = !interrupted && !silentResponse && response == id
+    fun accepts(id: String) = acceptsAudio(id, started = false)
+
+    fun acceptsAudio(id: String, started: Boolean) = !interrupted && response == id && (started || !silentResponse)
 
     fun interruptResponse(): Boolean {
         if (!responding || interrupted) return false
@@ -139,7 +142,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
         return response != null
     }
 
-    fun stopOutput(id: String): Boolean = accepts(id) && interruptResponse()
+    fun stopOutput(id: String): Boolean = response == id && interruptResponse()
 
     fun done(id: String): Boolean {
         if (id != response) return false
@@ -165,6 +168,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
         if (announcing) background()
         requested = true
         waiting = false
+        ownerWaiting = false
         return true
     }
 }

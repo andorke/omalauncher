@@ -414,6 +414,69 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun repeatedSpeakerEchoDoesNotInterruptOrOpenAnotherTurn() = replayCall { call, emit, sent ->
+        fun count(type: String) = sent.count { it.optString("type") == type }
+        call.report("report", CallOutcome(CallState.Finished, "Поезд придёт в пятницу."))
+        withTimeout(3000) { while (count("response.create") < 1) delay(25) }
+        val response = JSONObject().put("id", "playing")
+        emit(event("response.created").put("response", response))
+        val delta = event("response.output_audio.delta").put("response_id", "playing").put("item_id", "speech")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(48000) { 40 }))
+        emit(delta)
+        withTimeout(2000) { while (!call.audible) delay(20) }
+        fun echo(id: String) {
+            call.word(emit, id, true)
+            val item = JSONObject().put("id", id).put("role", "user")
+            emit(event("conversation.item.added").put("item", item))
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", id)
+                .put("transcript", "Придет в пятницу!"))
+            emit(event("input_audio_buffer.committed").put("item_id", id))
+        }
+        echo("first")
+        assertEquals(0, count("response.cancel"))
+        assertTrue(call.audio.playing)
+        emit(delta)
+        emit(event("response.output_audio_transcript.done").put("response_id", "playing")
+            .put("transcript", "Поезд придёт в пятницу."))
+        emit(event("response.done").put("response", response))
+        echo("tail")
+        assertTrue(call.audio.playing)
+        assertEquals(0, count("conversation.item.truncate"))
+        withTimeout(5000) { while (call.audio.playing || count("conversation.item.delete") < 2) delay(25) }
+        delay(700)
+        assertEquals(2, count("conversation.item.delete"))
+        assertEquals(1, count("response.create"))
+        assertEquals(0, count("response.cancel"))
+        assertFalse(call.closed)
+    }
+
+    @Test fun aPartlyPlayedQuestionNeedsAnExplicitRepeat() = replayCall { call, emit, sent ->
+        fun replies() = sent.count { it.optString("type") == "response.create" }
+        val question = SpokenQuestion("task", CallQuestion("wire", "На какой день?"))
+        call.ask(question)
+        withTimeout(3000) { while (replies() == 0) delay(25) }
+        voiceReply(emit, "started", 2100)
+        withTimeout(1600) { while (!call.audible) delay(20) }
+        call.routeLost()
+        delay(950)
+        assertEquals(1, replies())
+        assertFalse(question.needsPresentation)
+        question.repeatQuestion()
+        withTimeout(2500) { while (replies() != 2) delay(25) }
+        voiceReply(emit, "again", 220)
+        delay(800)
+        assertEquals(2, replies())
+        assertEquals(1, sent.spokenItems().count { it.toString().contains(question.token) })
+    }
+
+    @Test fun playbackCapacityDoesNotDependOnFragmentation() = replayCall { call, _, _ ->
+        val fragment = ByteArray(96) { 12 }
+        repeat(700) { i -> assertNull("dropped fragment $i", call.audio.enqueueOrTrim("speech", fragment)) }
+        assertTrue(call.audio.playing)
+        withTimeout(5000) { while (call.audio.playing) delay(25) }
+        assertEquals(1400L, call.audio.heardMs)
+    }
+
     @Test fun noiseCannotCutAResultAndSideSpeechDoesNotStartAnotherReply() = replayCall { call, emit, sent ->
         fun count(type: String) = sent.count { it.optString("type") == type }
         call.report("work", CallOutcome(CallState.Finished, "Встреча в пятницу."))
@@ -441,9 +504,14 @@ class PetrCallDeviceTest {
         emit(event("input_audio_buffer.committed").put("item_id", "owner"))
         emit(event("conversation.item.added").put("item", noise.put("id", "owner")))
         assertEquals(1, count("conversation.item.delete"))
-        emit(event("response.done").put("response", reply.put("status", "cancelled")))
-        assertEquals(1, count("response.cancel"))
-        assertEquals(1, count("conversation.item.truncate"))
+        emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "owner")
+            .put("transcript", "Another subject"))
+        emit(event("response.done").put("response", reply))
+        assertEquals(0, count("response.cancel"))
+        assertEquals(0, count("conversation.item.truncate"))
+        assertEquals(1, count("response.create"))
+        withTimeout(4500) { while (count("response.create") < 2) delay(30) }
+        assertFalse(call.audio.playing)
         assertEquals(2, count("response.create"))
         val side = JSONObject().put("id", "side")
         emit(event("response.created").put("response", side))
@@ -477,17 +545,24 @@ class PetrCallDeviceTest {
         val delta = event("response.output_audio.delta").put("response_id", "voice").put("item_id", "item")
             .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(48000) { 40 }))
         emit(delta)
-        delay(240)
-        call.word(emit, "interrupt")
+        withTimeout(1600) { while (!call.audible) delay(20) }
+        call.word(emit, "interrupt", commit = true)
         emit(delta)
         emit(event("response.done").put("response", JSONObject().put("id", "voice")))
-        assertEquals(1, sent.count { it.optString("type") == "conversation.item.truncate" })
-        assertFalse(call.audible)
+        assertFalse(sent.any { it.optString("type") in setOf("response.cancel", "conversation.item.truncate") })
+        assertTrue(call.audio.playing)
         call.mute()
+        emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "interrupt")
+            .put("transcript", "Late input"))
         emit(event("input_audio_buffer.speech_started"))
         emit(event("input_audio_buffer.committed"))
-        assertEquals(4, replies())
+        assertTrue(call.audio.playing)
+        withTimeout(5000) { while (call.audio.playing) delay(25) }
+        assertEquals(2000L, call.audio.heardMs)
+        assertEquals(1, sent.count { it.optString("type") == "conversation.item.delete" && it.optString("item_id") == "interrupt" })
         call.mute()
+        delay(650)
+        assertEquals(4, replies())
         call.word(emit, "turn-multi", commit = true)
         val multi = JSONObject().put("id", "multi")
         emit(event("response.created").put("response", multi))
@@ -546,11 +621,16 @@ class PetrCallDeviceTest {
         assertTrue(call.audible)
         assertEquals(2, replies().size)
         call.word(emit, "next")
-        assertFalse(call.audible)
-        val ms = sent.single { it.optString("type") == "conversation.item.truncate" }.getLong("audio_end_ms")
-        assertTrue(ms in 1 until 1200L)
+        assertTrue(call.audible)
+        assertTrue(call.audio.playing)
         emit(event("input_audio_buffer.speech_stopped").put("item_id", "next"))
         emit(event("input_audio_buffer.committed").put("item_id", "next"))
+        emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "next")
+            .put("transcript", "Next question"))
+        assertEquals(2, replies().size)
+        withTimeout(3500) { while (replies().size < 3) delay(25) }
+        assertFalse(call.audio.playing)
+        assertFalse(sent.any { it.optString("type") in setOf("response.cancel", "conversation.item.truncate") })
         voiceReply(emit, "owner-reply", 220)
         delay(980)
         assertEquals(3, replies().size)
@@ -575,6 +655,7 @@ class PetrCallDeviceTest {
         fun count() = sent.count { it.optString("type") == "response.create" }
         call.report("first", CallOutcome(CallState.Finished, "Ничего не изменилось"))
         withTimeout(2000) { while (count() == 0) delay(30) }
+        call.routeLost()
         call.word(emit, "mic")
         emit(event("input_audio_buffer.speech_stopped").put("item_id", "mic"))
         emit(event("input_audio_buffer.committed").put("item_id", "mic"))
@@ -608,8 +689,8 @@ class PetrCallDeviceTest {
         withTimeout(2200) { while (count() == 0) delay(30) }
         val response = JSONObject().put("id", "route")
         emit(event("response.created").put("response", response))
-        call.interruptOutput(true)
-        call.interruptOutput(true)
+        call.routeLost()
+        call.routeLost()
         emit(event("response.done").put("response", response.put("status", "cancelled")))
         call.mute()
         emit(event("input_audio_buffer.committed").put("item_id", "muted"))
@@ -617,7 +698,7 @@ class PetrCallDeviceTest {
         withTimeout(2200) { while (count() < 2) delay(30) }
         voiceReply(emit, "retry", 720)
         withTimeout(1500) { while (!call.audible) delay(20) }
-        call.interruptOutput(true)
+        call.routeLost()
         delay(780)
         assertEquals(2, count())
         assertFalse(call.closed)

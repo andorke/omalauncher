@@ -157,14 +157,15 @@ internal class PetrCall(
     private val owner = store.revision
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @get:androidx.annotation.VisibleForTesting
-    internal val audio = CallAudio(context, engine, ::fail) { scope.launch { interruptOutput(true) } }
+    internal val audio = CallAudio(context, engine, ::fail) { scope.launch { routeLost() } }
     val started = SystemClock.elapsedRealtime()
     private var lastSpeech = started
     var ready by mutableStateOf(false)
         private set
     private var profile = LiveProfile()
     private val processed = mutableSetOf<String>()
-    private enum class InputItem { Accepted, Discard, Settled }
+    private enum class InputItem { Accepted, Overlap, Discard, Settled }
+    private val overlap = PlaybackOverlap(SystemClock::elapsedRealtime)
     private val inputItems = mutableMapOf<String, InputItem>()
     private val flashlight = Mutex()
     @get:androidx.annotation.VisibleForTesting
@@ -233,6 +234,7 @@ internal class PetrCall(
     }
 
     private fun finishPlayback(heard: Boolean, cut: Boolean) {
+        if (heard) overlap.finished(spokenText)
         if (heard && !cut) {
             journal.spoken("petr:$serial", spokenText)
             questionInFlight?.takeIf { it === pending }?.let {
@@ -242,7 +244,7 @@ internal class PetrCall(
             }
         } else questionInFlight?.takeIf { it === pending }?.let {
             trace(if (heard) "question-cut" else "question-unheard", taskIndex(it.taskId))
-            it.retryIfSilent()
+            if (!heard) it.retryIfSilent()
         }
         spokenText = ""
         questionInFlight = null
@@ -262,9 +264,8 @@ internal class PetrCall(
     }
 
     @androidx.annotation.VisibleForTesting
-    internal fun interruptOutput(routeLost: Boolean) {
+    internal fun routeLost() {
         if (closed) return
-        if (!routeLost && (audible || audio.playing)) surprisedUntil = SystemClock.elapsedRealtime() + 320
         markPlayback()
         val flush = firstPacket
         if (flush || questionInFlight != null || activeReports.isNotEmpty()) {
@@ -273,7 +274,7 @@ internal class PetrCall(
         lastSound = -1000L
         playbackGeneration++
         updateAudible(false)
-        if (routeLost && turns.interruptResponse()) {
+        if (turns.interruptResponse()) {
             trace("cancel-route")
             engine.send(event("response.cancel"))
         }
@@ -362,7 +363,7 @@ internal class PetrCall(
     @get:androidx.annotation.VisibleForTesting
     internal val input get() = audio.input
     val microphone get() = audio.input.meter
-    val level get() = if (closed || turns.speaking) 0f else audio.level
+    val level get() = if (closed) 0f else audio.level
     var playbackGeneration = 0L
         private set
     var duration by mutableStateOf("00:00")
@@ -498,7 +499,7 @@ internal class PetrCall(
                 }
                 confirmSpeech()
                 markPlayback()
-                hearing = turns.speaking && !muted
+                hearing = turns.speaking && !muted && !firstPacket
                 updateAudible(now - lastSound < 190 && audio.playing)
                 if (now - lastSpeech > 120000 && !working && jobs.isEmpty() && pending == null) {
                     trace("idle-timeout")
@@ -516,7 +517,7 @@ internal class PetrCall(
                     else jobs.values.lastOrNull { !it.paused }?.step.orEmpty()
                 activity = callActivity(null, step, working, if (activityUntil > now) transientActivity else 0)
                 emotion = callEmotion(
-                    ready, muted, working, pending != null, audible, turns.speaking,
+                    ready, muted, working, pending != null, audible, hearing,
                     turns.responding, feedback?.takeIf { feedbackUntil > now },
                 )
                 delay(if (surface == CallSurface.Hidden) 80 else 32)
@@ -526,14 +527,47 @@ internal class PetrCall(
 
     private fun confirmSpeech() {
         if (turns.candidate == null) return
-        val cancel = turns.cancellable
         if (!turns.probe(audio.input.recentVoice(audio.playing || firstPacket))) return
         audio.input.inSpeech = true
         lastSpeech = SystemClock.elapsedRealtime()
         trace("vad-confirmed")
+    }
+
+    private fun discardInput(id: String) {
+        inputItems[id] = InputItem.Settled
+        engine.send(event("conversation.item.delete").put("item_id", id).put("event_id", "discard-$id"))
+    }
+
+    private fun recordSpeech(id: String, text: String) {
+        inputItems[id] = InputItem.Settled
+        if (text.isNotBlank()) {
+            summary.topic(text)
+            journal.owner("owner:$id", text)
+        }
+    }
+
+    private fun ownerTurn(id: String) {
+        inputTurns++
+        journal.reserve("owner:$id")
+        requested.clear()
         statusReports.clear()
-        if (cancel) engine.send(event("response.cancel"))
-        interruptOutput(false)
+        trace("commit")
+    }
+
+    private fun releaseOverlap(id: String, decision: PlaybackOverlap.Decision, text: String) {
+        when (decision) {
+            PlaybackOverlap.Decision.Owner -> {
+                trace("overlap-owner")
+                turns.ownerTurn()
+                ownerTurn(id)
+                recordSpeech(id, text)
+                surprisedUntil = SystemClock.elapsedRealtime() + 320
+            }
+            else -> {
+                trace(if (decision == PlaybackOverlap.Decision.Echo) "overlap-echo" else "overlap-unclear")
+                discardInput(id)
+            }
+        }
     }
 
     private fun receive(data: JSONObject) {
@@ -559,6 +593,7 @@ internal class PetrCall(
             "input_audio_buffer.speech_started" -> if (!muted && data.optString("item_id") !in inputItems &&
                 turns.listen(data.optString("item_id"))
             ) {
+                overlap.listen(data.optString("item_id"), firstPacket && audio.audibleStart)
                 trace("vad-start")
                 confirmSpeech()
             }
@@ -582,40 +617,45 @@ internal class PetrCall(
                 val id = data.optString("item_id")
                 if (id in inputItems) return
                 if (!muted && turns.candidate == id) confirmSpeech()
-                val accepted = !muted && turns.committed(id)
-                if (id.isNotEmpty()) inputItems[id] = if (accepted) InputItem.Accepted else InputItem.Discard
-                if (!accepted) {
+                val defer = overlap.matches(id)
+                if (muted || !turns.committed(id, defer)) {
+                    if (id.isNotEmpty()) inputItems[id] = InputItem.Discard
                     trace("commit-ignored")
                     return
                 }
                 audio.input.inSpeech = false
                 audio.input.forgetVoice()
                 markPlayback()
-                inputTurns++
-                journal.reserve("owner:$id")
-                requested.clear()
-                trace("commit")
+                if (defer) {
+                    inputItems[id] = InputItem.Overlap
+                    overlap.hold(id)
+                    trace("overlap-held")
+                } else {
+                    if (id.isNotEmpty()) inputItems[id] = InputItem.Accepted
+                    ownerTurn(id)
+                }
                 pump()
             }
             "conversation.item.added", "conversation.item.created" -> {
                 val item = data.optJSONObject("item") ?: return
                 val id = item.optString("id")
                 if (item.optString("role") == "user" && inputItems[id] == InputItem.Discard) {
-                    inputItems[id] = InputItem.Settled
-                    engine.send(event("conversation.item.delete").put("item_id", id).put("event_id", "discard-$id"))
+                    discardInput(id)
                 }
             }
             "conversation.item.input_audio_transcription.completed", "conversation.item.input_audio_transcription.failed" -> {
                 val id = data.optString("item_id")
-                if (inputItems[id] != InputItem.Accepted) return
-                inputItems[id] = InputItem.Settled
-                if (type.endsWith(".completed")) {
-                    val text = data.optString("transcript")
-                    summary.topic(text)
-                    journal.owner("owner:$id", text)
+                val text = if (type.endsWith(".completed")) data.optString("transcript") else ""
+                when (inputItems[id]) {
+                    InputItem.Accepted -> recordSpeech(id, text)
+                    InputItem.Overlap -> {
+                        overlap.transcribed(id, text)
+                        pump()
+                    }
+                    else -> Unit
                 }
             }
-            "response.output_audio_transcript.done" -> if (turns.accepts(data.optString("response_id"))) {
+            "response.output_audio_transcript.done" -> if (turns.acceptsAudio(data.optString("response_id"), firstPacket)) {
                 spokenText = data.optString("transcript").take(4097)
             }
             "response.created" -> {
@@ -623,11 +663,11 @@ internal class PetrCall(
                 if (!turns.created(id)) return
                 trace("created")
                 if (!turns.accepts(id)) {
-                    trace("cancel-speech")
+                    trace(if (turns.greeting) "cancel-greeting" else "cancel-route")
                     engine.send(event("response.cancel"))
                 }
             }
-            "response.output_audio.delta" -> if (turns.accepts(data.optString("response_id"))) {
+            "response.output_audio.delta" -> if (turns.acceptsAudio(data.optString("response_id"), firstPacket)) {
                 if (yieldGreeting()) return
                 val item = data.getString("item_id")
                 val bytes = Base64.getDecoder().decode(data.getString("delta"))
@@ -718,7 +758,7 @@ internal class PetrCall(
                     trace("response-failed")
                     return stop(true)
                 }
-                if (turns.accepts(id) && response.optString("status", "completed") != "completed") incomplete = true
+                if (turns.acceptsAudio(id, firstPacket) && response.optString("status", "completed") != "completed") incomplete = true
                 if (!turns.done(id)) return
                 trace(if (incomplete) "done-partial" else "done")
                 pump()
@@ -742,7 +782,10 @@ internal class PetrCall(
         if (firstPacket || !turns.greeting || !turns.responding) return false
         if (!muted && pending == null && waitingReports.isEmpty() && unheardReports.isEmpty() &&
             surface != CallSurface.Hidden && !audio.input.recentVoice(false)) return false
-        if (turns.cancelGreeting()) engine.send(event("response.cancel"))
+        if (turns.cancelGreeting()) {
+            trace("cancel-greeting")
+            engine.send(event("response.cancel"))
+        }
         return true
     }
 
@@ -750,6 +793,7 @@ internal class PetrCall(
         if (closed || !ready || yieldGreeting()) return
         markPlayback()
         if (firstPacket || questionInFlight != null || activeReports.isNotEmpty()) return
+        if (!overlap.drain(::releaseOverlap)) return
         val question = pending
         val notice = question?.needsPresentation ?: (unheardReports.isNotEmpty() || waitingReports.isNotEmpty())
         if (muted || pending != null || audio.input.recentVoice(false) || surface == CallSurface.Hidden) turns.skipGreeting()
@@ -1040,7 +1084,10 @@ internal class PetrCall(
         trace(if (muted) "mute" else "unmute")
         if (runCatching { audio.mute(muted) }.isFailure) return stop(true)
         turns.clearInput()
-        if (muted && ready) engine.send(event("input_audio_buffer.clear"))
+        if (muted && ready) {
+            overlap.clear { trace("overlap-cleared"); discardInput(it) }
+            engine.send(event("input_audio_buffer.clear"))
+        }
     }
 
     fun route() {
@@ -1091,6 +1138,7 @@ internal class PetrCall(
         pending = null
         openDeck = null
         backgroundAllowed = null
+        overlap.clear {}
         waitingReports.clear()
         activeReports.clear()
         unheardReports.clear()

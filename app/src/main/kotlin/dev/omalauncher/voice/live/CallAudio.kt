@@ -23,7 +23,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlin.concurrent.thread
 
-internal fun fitsPlaybackBuffer(end: Long, heard: Long) = end - heard <= 24_000L * 20
+internal fun fitsPlaybackBuffer(end: Long, heard: Long) = end - heard <= 24_000L * 120
 
 internal class CallAudio(
     private val context: Context,
@@ -38,8 +38,20 @@ internal class CallAudio(
         .setAudioAttributes(attrs).setOnAudioFocusChangeListener { if (it < 0) failure() }.build()
     private val envelope = PlaybackEnvelope(24000)
     private val echo = PlaybackEcho()
-    private val packets = LinkedBlockingQueue<Chunk>(256)
-    private data class Chunk(val epoch: Int, val samples: ByteArray)
+    private val packets = LinkedBlockingQueue<Chunk>()
+    private var tail: Chunk? = null
+    private class Chunk(val epoch: Int, data: ByteArray) {
+        val samples = if (data.size < 960) data.copyOf(960) else data
+        var size = data.size
+            private set
+
+        fun append(data: ByteArray): Boolean {
+            if (data.size > samples.size - size) return false
+            data.copyInto(samples, size)
+            size += data.size
+            return true
+        }
+    }
     private var routingId = 0
     private var registered = false
     private val devices = object : AudioDeviceCallback() {
@@ -142,6 +154,7 @@ internal class CallAudio(
             while (running) {
                 val chunk = packets.poll(20, TimeUnit.MILLISECONDS)
                 synchronized(this) {
+                    if (chunk === tail) tail = null
                     if (running) level = envelope.at(output.playbackHeadPosition.toLong())
                 }
                 if (chunk != null) write(output, chunk)
@@ -203,8 +216,8 @@ internal class CallAudio(
         var offset = 0
         val shorts = ShortArray(480)
         val floats = FloatArray(480)
-        while (running && chunk.epoch == epoch && offset < chunk.samples.size) {
-            val count = minOf(480, (chunk.samples.size - offset) / 2)
+        while (running && chunk.epoch == epoch && offset < chunk.size) {
+            val count = minOf(480, (chunk.size - offset) / 2)
             for (i in 0 until count) {
                 val index = offset + i * 2
                 shorts[i] = ((chunk.samples[index].toInt() and 255) or (chunk.samples[index + 1].toInt() shl 8)).toShort()
@@ -229,8 +242,13 @@ internal class CallAudio(
         if (!running || data.isEmpty() || data.size % 2 != 0) return null
         val heard = track?.playbackHeadPosition?.toLong() ?: return null
         val end = received + data.size / 2
-        if (!fitsPlaybackBuffer(end, heard) || !packets.offer(Chunk(epoch, data))) {
+        if (!fitsPlaybackBuffer(end, heard)) {
             return if (itemId == item) (received - itemStart) / 24 else 0L
+        }
+        if (tail?.append(data) != true) {
+            val chunk = Chunk(epoch, data)
+            packets.add(chunk)
+            tail = chunk
         }
         if (itemId != item) {
             itemId = item
@@ -257,6 +275,7 @@ internal class CallAudio(
         val truncate = itemId.takeIf { it.isNotBlank() }?.let { it to (heard - itemStart).coerceAtLeast(0L) / 24 }
         epoch++
         packets.clear()
+        tail = null
         echo.clear()
         out.pause()
         out.flush()
@@ -283,6 +302,7 @@ internal class CallAudio(
         }
         epoch++
         packets.clear()
+        tail = null
         echo.clear()
         runCatching { mic?.stop() }
         runCatching { aec?.release() }
