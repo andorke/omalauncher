@@ -46,7 +46,7 @@ import androidx.compose.runtime.collectAsState
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.state.DeckStage
 import dev.omalauncher.digitalassistant.ui.AssistantStageState
-import dev.omalauncher.digitalassistant.ui.AssistantArrival
+import dev.omalauncher.digitalassistant.ui.AssistantScreenPreview
 import dev.omalauncher.voice.live.CallScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -118,7 +118,6 @@ internal class OmalauncherVoiceInteractionSession(
 
     private fun invoked(active: PetrCall?, flags: Int) {
         stageState.preview = null
-        stageState.rim = if (controller.state.value.prefs.activationRipple) SystemClock.uptimeMillis() else 0L
         if (active != null && screenAllowed()) {
             active.attachScreen { readCurrentScreen(active, java.util.UUID.randomUUID().toString(), flags) }
         }
@@ -217,7 +216,7 @@ internal class OmalauncherVoiceInteractionSession(
                         CallSurface.Full -> {
                             PetrCallScreen(active, controller.state.collectAsState().value.prefs.hapticsEnabled,
                                 touchRegion, runtime, stageState.physics)
-                            AssistantArrival(stageState, dev.omalauncher.ui.LocalReduceMotion.current, ::currentCornerRadii)
+                            AssistantScreenPreview(stageState, dev.omalauncher.ui.LocalReduceMotion.current)
                         }
                         else -> AssistantContent(activeBridge, active)
                     }
@@ -859,10 +858,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onHide() {
         clearObservation()
-        if (deckActivity == null) {
-            stageState.preview = null
-            stageState.rim = 0L
-        }
+        if (deckActivity == null) stageState.preview = null
         farewell = null
         if (call != null) {
             controller.windowDrawn.value = false

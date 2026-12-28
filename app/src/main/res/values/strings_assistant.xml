@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">share screen context</string>
     <string name="digital_assistant_screen_context_desc">attach screen text and screenshot when summoned</string>
     <string name="digital_assistant_activation_ripple">edge pulse on invoke</string>
-    <string name="digital_assistant_activation_ripple_desc">a white outline travels around the screen when summoned</string>
+    <string name="digital_assistant_activation_ripple_desc">liquid black ripple along all four edges when summoned</string>
     <string name="digital_assistant_haptics">haptic feedback</string>
     <string name="digital_assistant_haptics_desc">tactile impulse on invoke and edge snap</string>
     <string name="digital_assistant_on">on</string>

@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">画面コンテキストを共有</string>
     <string name="digital_assistant_screen_context_desc">呼び出し時に画面テキストとスクリーンショットを添付</string>
     <string name="digital_assistant_activation_ripple">起動時の端パルス</string>
-    <string name="digital_assistant_activation_ripple_desc">呼び出すと白い線が画面の縁を一周します</string>
+    <string name="digital_assistant_activation_ripple_desc">呼び出し時に四辺へ黒い波紋を流す</string>
     <string name="digital_assistant_haptics">触覚フィードバック</string>
     <string name="digital_assistant_haptics_desc">呼び出し時と端吸着時の触覚パルス</string>
     <string name="digital_assistant_on">オン</string>

@@ -365,8 +365,6 @@ class SidePocketDeviceTest {
                 while (!call.ready && !call.closed && SystemClock.uptimeMillis() < end) SystemClock.sleep(40)
                 assertTrue("Call startup, closed=" + call.closed, call.ready)
                 if (fold) {
-                    inst.runOnMainSync { stage.rim = SystemClock.uptimeMillis() }
-                    shot("rim", 425)
                     verifyFold(call, stage.physics)
                     return@withAssistantStage
                 }

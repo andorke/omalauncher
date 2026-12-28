@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">مشاركة سياق الشاشة</string>
     <string name="digital_assistant_screen_context_desc">إرفاق نص ولقطة الشاشة عند الاستدعاء</string>
     <string name="digital_assistant_activation_ripple">تموج الحواف عند الاستدعاء</string>
-    <string name="digital_assistant_activation_ripple_desc">يمر خط أبيض حول الشاشة عند استدعاء المساعد</string>
+    <string name="digital_assistant_activation_ripple_desc">موجة سوداء مرنة على الحواف الأربع عند التفعيل</string>
     <string name="digital_assistant_haptics">اهتزاز لمسي</string>
     <string name="digital_assistant_haptics_desc">نبضة لمسية عند الاستدعاء والتثبيت على الحافة</string>
     <string name="digital_assistant_on">تشغيل</string>

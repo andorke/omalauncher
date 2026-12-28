@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">передавать контекст экрана</string>
     <string name="digital_assistant_screen_context_desc">прикладывать текст и снимок экрана при вызове</string>
     <string name="digital_assistant_activation_ripple">волна по краям при вызове</string>
-    <string name="digital_assistant_activation_ripple_desc">при вызове ассистента по краям экрана пробегает белая линия</string>
+    <string name="digital_assistant_activation_ripple_desc">упругое чёрное подёргивание всех четырёх краёв при активации</string>
     <string name="digital_assistant_haptics">тактильный отклик</string>
     <string name="digital_assistant_haptics_desc">импульсы при вызове и перещёлкивании на край</string>
     <string name="digital_assistant_on">вкл</string>

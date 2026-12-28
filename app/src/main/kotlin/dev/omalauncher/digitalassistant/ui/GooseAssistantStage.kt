@@ -172,7 +172,6 @@ private fun rememberPowerSaver(context: Context): Boolean {
 }
 
 internal class AssistantStageState {
-    var rim by mutableLongStateOf(0L)
     var preview by mutableStateOf<android.graphics.Bitmap?>(null)
 
     val physics = GooseStagePhysics()
@@ -2624,7 +2623,7 @@ internal fun GooseAssistantStage(
             })
         }
     }
-    if (!viewerVisible && !dismissingUi) AssistantArrival(stageState, reduceMotion, cornerRadiiProvider)
+    if (!viewerVisible && !dismissingUi) AssistantScreenPreview(stageState, reduceMotion)
     if (gallery != null) {
         LifecycleEventEffect(Lifecycle.Event.ON_STOP) { history.closeGallery() }
         androidx.compose.runtime.key(gallery) {

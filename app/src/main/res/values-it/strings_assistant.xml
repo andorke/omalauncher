@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">condividi contesto schermo</string>
     <string name="digital_assistant_screen_context_desc">allega testo e schermata quando viene chiamato</string>
     <string name="digital_assistant_activation_ripple">impulso sui bordi all\'avvio</string>
-    <string name="digital_assistant_activation_ripple_desc">una linea bianca percorre i bordi dello schermo all\'attivazione</string>
+    <string name="digital_assistant_activation_ripple_desc">onda nera liquida lungo i quattro bordi all\'attivazione</string>
     <string name="digital_assistant_haptics">feedback aptico</string>
     <string name="digital_assistant_haptics_desc">impulso tattile all\'attivazione e all\'aggancio al bordo</string>
     <string name="digital_assistant_on">on</string>

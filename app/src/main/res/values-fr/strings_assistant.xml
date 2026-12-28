@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">partager le contexte d\'écran</string>
     <string name="digital_assistant_screen_context_desc">joindre le texte et la capture d\'écran à l\'appel</string>
     <string name="digital_assistant_activation_ripple">onde sur les bords à l\'appel</string>
-    <string name="digital_assistant_activation_ripple_desc">une ligne blanche longe les bords de l\'écran à l\'activation</string>
+    <string name="digital_assistant_activation_ripple_desc">onde noire liquide sur les quatre bords à l\'activation</string>
     <string name="digital_assistant_haptics">retour haptique</string>
     <string name="digital_assistant_haptics_desc">impulsion tactile à l\'appel et à l\'accroche au bord</string>
     <string name="digital_assistant_on">oui</string>

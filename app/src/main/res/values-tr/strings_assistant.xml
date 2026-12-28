@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">ekran bağlamını paylaş</string>
     <string name="digital_assistant_screen_context_desc">çağrıldığında ekran metnini ve görüntüsünü ekle</string>
     <string name="digital_assistant_activation_ripple">çağrıda kenar dalgası</string>
-    <string name="digital_assistant_activation_ripple_desc">asistanı çağırdığında ekranın kenarlarında beyaz bir çizgi ilerler</string>
+    <string name="digital_assistant_activation_ripple_desc">etkinleştirildiğinde dört kenarda sıvı siyah dalga</string>
     <string name="digital_assistant_haptics">dokunsal geri bildirim</string>
     <string name="digital_assistant_haptics_desc">çağrı ve kenara tutunma anında dokunsal tepki</string>
     <string name="digital_assistant_on">açık</string>

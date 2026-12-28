@@ -13,7 +13,7 @@
     <string name="digital_assistant_screen_context">اشتراک‌گذاری محتوای صفحه</string>
     <string name="digital_assistant_screen_context_desc">پیوست کردن متن و تصویر صفحه هنگام فراخوانی</string>
     <string name="digital_assistant_activation_ripple">موج لبه‌ها هنگام فراخوانی</string>
-    <string name="digital_assistant_activation_ripple_desc">هنگام فراخوانی دستیار، خطی سفید دور صفحه حرکت می‌کند</string>
+    <string name="digital_assistant_activation_ripple_desc">موج سیاه روان در چهار لبه صفحه هنگام فعال‌سازی</string>
     <string name="digital_assistant_haptics">بازخورد لمسی</string>
     <string name="digital_assistant_haptics_desc">لرزش ملایم هنگام فراخوانی و چسبیدن به لبه</string>
     <string name="digital_assistant_on">روشن</string>
