@@ -69,7 +69,7 @@ internal class ListeningCrown {
         follow = 0f
     }
 
-    fun step(seconds: Float, speaking: Boolean, busy: Boolean, bands: VoiceBands) {
+    fun step(seconds: Float, speaking: Boolean, busy: Boolean, bands: VoiceBands?, amplitude: Float = 0f) {
         val dt = seconds.coerceIn(0f, .05f)
         val active = speaking && !busy
         if (active) {
@@ -90,7 +90,7 @@ internal class ListeningCrown {
             return
         }
         for (i in peaks.indices) {
-            val value = if (!active) 0f else when (i) {
+            val value = if (!active) 0f else if (bands == null) amplitude else when (i) {
                 0 -> bands.low
                 1 -> bands.mid
                 else -> bands.high
@@ -102,12 +102,12 @@ internal class ListeningCrown {
         follow += (bounce - follow) * (1f - exp(-dt * 8f))
     }
 
-    fun place(mid: Float, top: Float, span: Float, height: Float, d: Float) {
+    fun place(mid: Float, top: Float, span: Float, height: Float, d: Float, lane: androidx.compose.ui.geometry.Rect? = null) {
         centerX = mid
-        centerY = top + min(54f * d, height * .337f)
+        centerY = lane?.center?.y ?: (top + min(54f * d, height * .337f))
         density = d
         ceiling = top + 8f * d
-        floor = top + height - 71f * d
+        floor = min(top + height - 71f * d, lane?.bottom ?: Float.MAX_VALUE)
         space = min(span * .405f, 138f * d)
         pitch = minOf(10.65f * d, span / 31f, (height - 82f * d) / 5.7f).coerceAtLeast(1f)
     }
@@ -162,7 +162,7 @@ internal class ListeningCrown {
         bottom = max(bottom, xy[index + 1])
     }
 
-    private val diameter get() = .844f * if (move == CrownMove.Hiccup)
+    val diameter get() = .844f * if (move == CrownMove.Hiccup)
         blend(unit * (1f + .38f * approach), pitch, pinch)
     else blend(unit, pitch, smooth(open, .105f, .882f))
 
@@ -174,9 +174,10 @@ internal class ListeningCrown {
 
     private val bars = Array(palette.size * 3) { LedPoints(48) }
 
-    fun draw(canvas: Canvas, paint: Paint, gold: Int) {
+    fun draw(canvas: Canvas, paint: Paint, gold: Int, arrival: CrownArrival? = null) {
         fit()
-        val visibility = smooth(open, .67f, .98f)
+        val visibility = if (arrival?.airborne == true) smooth(open, .02f, .38f)
+            else smooth(open, .67f, .98f)
         if (visibility > 0f) {
             for (bucket in bars) bucket.clear()
             for (sign in -1..1 step 2) {
@@ -188,7 +189,10 @@ internal class ListeningCrown {
                     val amp = energy * (1f - k) + follow * k
                     val osc = sin(time * 4.4f - k * 8.6f + sign)
                     val x = anchorX + side * sign * (near + n * 4.25f * density)
-                    val y = blend(anchorY + pitch * .32f, centerY, k) + density * (1.7f + 3f * amp) * osc
+                    val delay = (arrival?.age ?: -1f) - k * .204f
+                    val response = if (arrival == null || arrival.side) 0f else
+                        sin(k * PI.toFloat()) * (9f * pulse(delay, .042f, .042f) - 5.8f * pulse(delay, .11f, .056f))
+                    val y = blend(anchorY + pitch * .32f, centerY, k) + density * ((1.7f + 3f * amp) * osc + response)
                     val height = (.14f + amp * (3.4f + 1.6f * osc)) * (.63f + .37f * sin(k * PI.toFloat()))
                     val band = (k * palette.size).toInt()
                     val radius = ceil(height).toInt()
@@ -209,9 +213,10 @@ internal class ListeningCrown {
                 bars[i].draw(canvas, paint, palette[band].copy(alpha = alpha), density * (3.12f - .26f * band) * size)
             }
         }
+        if (arrival?.airborne == true) return
         paint.color = gold
         paint.strokeWidth = diameter
-        canvas.drawPoints(xy, 0, count * 2, paint)
+        canvas.drawPoints(if (arrival != null && arrival.time < CrownArrival.LIFT) arrival.home else xy, 0, count * 2, paint)
     }
 
     private fun pulse(x: Float, at: Float, range: Float): Float {

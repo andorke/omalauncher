@@ -11,10 +11,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.toSize
+import dev.omalauncher.digitalassistant.physics.GooseMotionController
 import dev.omalauncher.digitalassistant.physics.PerimeterSample
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
 import dev.omalauncher.digitalassistant.ui.GooseFacePainter.drawLedWhiteNeckPetr
@@ -32,6 +39,16 @@ private fun smooth(t: Float, begin: Float, end: Float): Float {
 
 internal const val FAREWELL_SECONDS = 2.52f
 
+internal data class SideRetreat(val shift: Float, val progress: Float)
+
+internal fun sideDuration(depth: Float, width: Float) = .350f + .035f * (depth / width.coerceAtLeast(1f)).coerceIn(0f, 1f)
+
+internal fun sideRetreat(width: Float, panel: Rect, left: Boolean, elapsed: Float): SideRetreat {
+    val depth = (if (left) panel.right else width - panel.left).coerceIn(0f, width)
+    val progress = (elapsed / sideDuration(depth, width)).coerceIn(0f, 1f)
+    return SideRetreat((if (left) -depth else depth) * smooth(progress, 0f, 1f), progress)
+}
+
 internal fun farewellTime(elapsed: Float): Float =
     elapsed + .20f * smooth(elapsed, 0f, .8f) + .14f * smooth(elapsed, 2.05f, FAREWELL_SECONDS)
 
@@ -40,16 +57,24 @@ private fun bump(t: Float, at: Float, radius: Float): Float {
     return (1f - d * d) * (1f - d * d)
 }
 
+internal data class ReleasedNeck(val root: PerimeterSample, val lagX: Float, val lagY: Float, val inset: Float, val wave: Path?)
+
 internal class PetrFarewell(
     val catch: CrownCatch, val side: Boolean, val left: Boolean,
     val start: Offset, val cell: Float, val angle: Float, val panel: Path,
     val neck: PetrNeck? = null, val facing: Float = if (left) 1f else -1f, val turn: Float = 0f,
     val quietInk: Float = 0f,
+    val released: ReleasedNeck? = null, val controls: GraphicsLayer? = null,
+    val viewport: Size = Size.Unspecified,
 )
 
-internal fun PetrPause.farewell(kind: CrownCatch, side: Boolean, left: Boolean, panel: Path) =
+internal fun PetrPause.farewell(kind: CrownCatch, side: Boolean, left: Boolean, panel: Path, wave: Path? = null) =
     PetrFarewell(kind, side, side && left, Offset(headX, headY), headCell, headAngle,
-        Path().apply { addPath(panel) }, snapshot(), facing, turn, quietInk)
+        Path().apply { addPath(panel) }, snapshot(), facing, turn, quietInk,
+        releaseRoot?.let { root ->
+            ReleasedNeck(root, lagX, lagY, edgeInset, wave?.takeUnless { it.isEmpty }?.let { Path().apply { addPath(it) } })
+        },
+        controls.takeIf { side && releaseRoot == null }, viewport)
 
 internal data class CrownSite(val at: Offset, val sign: Float, val cell: Float)
 
@@ -132,13 +157,11 @@ internal fun crownFrame(
 @Composable
 internal fun PetrFarewellLayer(exit: PetrFarewell, done: () -> Unit) {
     val reduced = LocalReduceMotion.current
-    val colors = LocalNothingSurfaceColors.current
-    val scratch = remember(exit) { LedDotScratch() }
-    val face = remember(exit) { PetrExpression(muted = exit.quietInk) }
     var elapsed by remember(exit) { mutableFloatStateOf(0f) }
+    var resized by remember(exit) { mutableStateOf(false) }
     val finish by rememberUpdatedState(done)
-    LaunchedEffect(exit, reduced) {
-        if (!reduced) {
+    LaunchedEffect(exit, reduced, resized) {
+        if (!reduced && !resized) {
             val first = withFrameNanos { it }
             while (elapsed < FAREWELL_SECONDS) {
                 elapsed = withFrameNanos { ((it - first) / 1e9f).coerceAtMost(FAREWELL_SECONDS) }
@@ -146,10 +169,22 @@ internal fun PetrFarewellLayer(exit: PetrFarewell, done: () -> Unit) {
         }
         finish()
     }
-    if (reduced) return
+    if (reduced || resized) return
+    PetrFarewellFrame(exit, Modifier.onSizeChanged {
+        if (exit.viewport != Size.Unspecified && it.toSize() != exit.viewport) resized = true
+    }) { if (resized) FAREWELL_SECONDS else elapsed }
+}
+
+@Composable
+internal fun PetrFarewellFrame(exit: PetrFarewell, modifier: Modifier = Modifier, seconds: () -> Float) {
+    val colors = LocalNothingSurfaceColors.current
+    val scratch = remember(exit) { LedDotScratch() }
+    val face = remember(exit) { PetrExpression(muted = exit.quietInk) }
     val bars = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.navigationBarsIgnoringVisibility)
         .union(WindowInsets.displayCutout)
-    Canvas(Modifier.fillMaxSize()) {
+    Canvas(modifier.fillMaxSize()) {
+        val elapsed = seconds()
+        if (elapsed >= FAREWELL_SECONDS) return@Canvas
         val t = farewellTime(elapsed)
         val edgeSign = if (exit.left) -1f else 1f
         val angle = exit.angle
@@ -167,8 +202,10 @@ internal fun PetrFarewellLayer(exit: PetrFarewell, done: () -> Unit) {
         val distance = if (!exit.side) size.height - at.y else if (exit.left) at.x else size.width - at.x
         val frame = crownFrame(exit.catch, exit.side, t, launch, angle * sign, distance / u)
         fun screen(point: Offset) = at + Offset(point.x * sign * u, point.y * u)
-        val leaving = smooth(t, 0f, .57f)
-        val drop = if (exit.side) Offset(edgeSign * size.width, 0f) else Offset(0f, size.height - exit.panel.getBounds().top + u * 12)
+        val bounds = exit.panel.getBounds()
+        val side = if (exit.side) sideRetreat(size.width, bounds, exit.left, elapsed) else null
+        val leaving = side?.progress ?: smooth(t, 0f, .57f)
+        val drop = if (side != null) Offset(side.shift, 0f) else Offset(0f, (size.height - bounds.top + u * 12) * leaving)
         val crown = screen(frame.crown)
         val radius = exit.cell + (u - exit.cell) * smooth(t, .03f, .7f)
         val center = crown + Offset(sign * sin(frame.rotation), -cos(frame.rotation)) * radius
@@ -177,12 +214,25 @@ internal fun PetrFarewellLayer(exit: PetrFarewell, done: () -> Unit) {
             addOval(Rect(center, radius * 5.4f))
         }
         val leavingPanel = leaving < 1f
-        val head = if (leavingPanel) exit.start else screen(frame.head)
+        val released = exit.released?.takeIf { leavingPanel }
+        val recoil = released?.let {
+            GooseMotionController.retract(it.root, exit.start.x, exit.start.y, exit.cell, leaving)
+        }
+        if (recoil != null && released.wave != null) {
+            translate(recoil.root.x - released.root.x, recoil.root.y - released.root.y) {
+                drawPath(released.wave, colors.deckFill, alpha = 1f - smooth(leaving, 0f, .8f))
+            }
+        }
+        val head = when {
+            recoil != null -> Offset(recoil.x, recoil.y)
+            leavingPanel -> exit.start
+            else -> screen(frame.head)
+        }
         val depth = if (!exit.side) size.height - head.y else if (exit.left) head.x else size.width - head.x
         val returning = t > .79f && depth > -11f * u
-        if (!returning) {
+        if (!returning && recoil == null) {
             scratch.casingPath.reset()
-            if (leavingPanel) scratch.casingPath.addPath(exit.panel, drop * leaving)
+            if (leavingPanel) scratch.casingPath.addPath(exit.panel, drop)
             drawLiquidPanel(scratch, colors.deckFill, stretched = true)
         }
         val edge = if (exit.side) {
@@ -192,15 +242,20 @@ internal fun PetrFarewellLayer(exit: PetrFarewell, done: () -> Unit) {
         if (leavingPanel || returning) {
             face.catching(frame, exit.catch, t, exit.turn * (1f - smooth(elapsed, 0f, .22f)))
             withTransform({
-                if (leavingPanel) translate(drop.x * leaving, drop.y * leaving)
+                if (leavingPanel && recoil == null) translate(drop.x, drop.y)
             }) {
                 drawLedWhiteNeckPetr(
-                    edge, head.x, head.y, if (leavingPanel) exit.cell else u, if (leavingPanel) exit.facing else -sign,
+                    recoil?.root ?: edge, head.x, head.y, if (leavingPanel) exit.cell else u, if (leavingPanel) exit.facing else -sign,
                     t, GooseEmotion.Listen,
-                    face, colors, leavingPanel, exit.side, 0f, frame.jaw, 0f, 0f, 0f, 0f, 0f, 0f, scratch,
-                    worldRotRad = if (leavingPanel) exit.angle else sign * frame.angle,
-                    anchorHead = true, drawCrown = false, exitingNeck = if (leavingPanel) exit.neck else null,
+                    face, colors, leavingPanel && recoil == null, exit.side && recoil == null, 0f, frame.jaw, 0f, 0f, 0f, 0f,
+                    (released?.lagX ?: 0f) * (1f - leaving), (released?.lagY ?: 0f) * (1f - leaving), scratch,
+                    worldRotRad = if (leavingPanel) exit.angle + (recoil?.pitch ?: 0f) * exit.facing else sign * frame.angle,
+                    edgeInsetPx = released?.inset ?: 0f,
+                    anchorHead = true, drawCrown = false, exitingNeck = if (leavingPanel && recoil == null) exit.neck else null,
                 )
+            }
+            if (leavingPanel) exit.controls?.let { layer ->
+                translate(drop.x, drop.y) { drawLayer(layer) }
             }
         }
         withTransform({

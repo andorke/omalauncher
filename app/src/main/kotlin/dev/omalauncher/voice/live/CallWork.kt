@@ -1,5 +1,7 @@
 package dev.omalauncher.voice.live
 
+import dev.omalauncher.assistant.TraceKind
+
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -52,6 +54,8 @@ internal class CallWork(
     var queued by mutableStateOf(false)
     var paused = false
         private set
+    var progress: ((TraceKind) -> Unit)? = null
+    private var observed = false
     var onFinish: ((CallOutcome) -> Boolean)? = null
     var onStop: (() -> Unit)? = null
     var onPause: ((Boolean) -> Unit)? = null
@@ -68,6 +72,7 @@ internal class CallWork(
         if (!sent || !available() || inOperation || !canWork || ++operations > operationLimit) return false
         step = if (tool.startsWith("device_")) "device" else "phone"
         inOperation = true
+        progress?.invoke(if (tool == "device_start") TraceKind.ScreenBegin else if (tool.startsWith("device_")) TraceKind.ScreenAction else TraceKind.Step)
         return true
     }
 
@@ -127,10 +132,14 @@ internal class CallWork(
 
     private var ready = false
     private fun dispatch() {
+        val session = handle ?: return
+        if (ended || paused || sent || !ready) return
+        if (!valid()) return cancel()
         sent = true
         step = "running"
         output.clear()
-        handle?.sendPrompt(task)
+        session.sendPrompt(task)
+        progress?.invoke(TraceKind.Sent)
     }
     private val output = StringBuilder()
     private val seen = mutableSetOf<String>()
@@ -147,18 +156,24 @@ internal class CallWork(
         if (value == null) return cancel("agent_unavailable")
         handle = value
         value.guardVoiceTurn(true)
+        if (ready) dispatch()
     }
 
     fun receive(events: List<LinkEvent>) {
         for (event in events) {
             if (ended) return
             if (!valid()) return cancel()
+            if (event == LinkEvent.Ready) {
+                ready = true
+                dispatch()
+                continue
+            }
             val connection = handle ?: return finish()
+            if (sent && !observed && event !is LinkEvent.Failed) {
+                observed = true
+                progress?.invoke(TraceKind.FirstEvent)
+            }
             when (event) {
-                LinkEvent.Ready -> if (!sent) {
-                    ready = true
-                    if (!paused) dispatch()
-                }
                 is LinkEvent.Step -> {
                     step = event.act.verb.name
                     onStep?.invoke(revision)
@@ -278,6 +293,7 @@ internal class CallWork(
             return
         }
         pending = value
+        progress?.invoke(TraceKind.Asked)
         question?.invoke(value)
     }
 
@@ -287,10 +303,12 @@ internal class CallWork(
             cancel("declined")
             return false
         }
+        progress?.invoke(TraceKind.Answered)
         val batch = sequence
         if (batch != null) {
             val readyToSend = !batch.writing
             if (!batch.accept(value, answer)) return false
+            progress?.invoke(TraceKind.Applied)
             pending = null
             if (readyToSend) advance(batch)
             if (!ended) batch.question?.let(::ask)
@@ -316,6 +334,7 @@ internal class CallWork(
 
     fun expireQuestion() {
         if (pending == null) return
+        progress?.invoke(TraceKind.Expired)
         val batch = sequence
         if (batch == null || !batch.hasDecisions) return cancel("answer_timeout")
         pending = null

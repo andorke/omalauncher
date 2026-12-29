@@ -8,6 +8,8 @@ internal class CallChannel(private val dispose: () -> Unit) {
     private val ready = CompletableDeferred<Boolean>()
     private var connection: AgentSessionHandle? = null
     private var current: CallWork? = null
+    var used = false
+        private set
     var closed = false
         private set
 
@@ -34,6 +36,7 @@ internal class CallChannel(private val dispose: () -> Unit) {
         val link = checkNotNull(connection)
         check(!closed && ready.isCompleted && current == null && !work.ended)
         current = work
+        used = true
         work.attach(object : AgentSessionHandle by link {
             override fun sendCancel() {
                 if (current === work) {

@@ -43,6 +43,7 @@ internal fun PetrCallSettings(runtime: Runtime, configured: Boolean) {
         if (configured) Text(" · " + stringResource(R.string.petr_call_saved))
     }
     dev.omalauncher.ui.home.CallExportButton()
+    dev.omalauncher.ui.home.TaskTraceView()
     if (editing) PetrPrivateEditor(runtime, configured) { editing = false }
 }
 

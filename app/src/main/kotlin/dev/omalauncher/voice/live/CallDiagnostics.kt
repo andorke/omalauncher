@@ -88,6 +88,14 @@ internal class CallDiagnostics {
             files(root).filterNot { it == target }.drop(7).forEach { it.delete() }
         }
 
+        fun exportTask(root: File, task: String?, choice: String?): String? {
+            if (task == null && choice == null) return null
+            val report = dev.omalauncher.assistant.TaskTrace.open(root).read(task = task, choice = choice)
+            if (report.rows.isEmpty()) return null
+            return JSONObject().put("schema", 1).put("journal_included", false)
+                .put("task_diagnostics", report.export()).toString(2)
+        }
+
         @Synchronized
         fun export(root: File, stamp: CallStamp?, includeJournal: Boolean): String? {
             val file = if (stamp == null) files(root).firstOrNull()
@@ -131,6 +139,11 @@ internal class CallDiagnostics {
                     val rows = encode(stamp.journal.takeLast(CallJournal.LIMIT))
                     result.put("journal", encode(CallJournal.decode(rows)))
                 }
+            }
+            val id = stamp?.id ?: file?.nameWithoutExtension
+            if (id != null) {
+                val trace = dev.omalauncher.assistant.TaskTrace.open(root).read(call = id)
+                result.put("task_diagnostics", trace.export())
             }
             return result.toString(2)
         }

@@ -27,6 +27,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrilivTest {
+    @Test fun resizeStopsAtOccupiedCellsAndDoesNotMutateThePreferredFrame() {
+        val rules = DeckLimits(6, 8, 4, 3)
+        val start = rules.auto
+        assertEquals(Cell(0, 0, 6, 6), start)
+        val side = rules.drag(start, DeckHandle.Left, 5, emptyList())
+        assertEquals(Cell(2, 0, 4, 6), side)
+        assertEquals(side, rules.drag(side, DeckHandle.Left, -3, listOf(Cell(0, 0, 2, 2))))
+        assertEquals(start, rules.drag(start, DeckHandle.Bottom, 5, listOf(Cell(5, 6, 1, 1))))
+        assertEquals(7, rules.drag(start, DeckHandle.Bottom, 5, emptyList()).h)
+        assertEquals(3, rules.drag(side, DeckHandle.Bottom, -5, emptyList()).h)
+        assertEquals(Cell(0, 0, 6, 6), start)
+    }
+
     @Test fun galleryKeepsTheTappedGroupAndDirectoryWhileTheAgentContinues() {
         val tab = AgentHub(listOf(AgentTabSpec("agy", "agy", "ACP", "/root")), { _, _, _ -> null }).activeTab!!
         tab.assistantDraft = "draft"

@@ -210,6 +210,7 @@ internal class AssistantAgentBridge(
         val fromEditor: Boolean,
         val displayText: String? = null,
         val accepted: (() -> Unit)? = null,
+        val correction: dev.omalauncher.voice.QueueTarget? = null,
     )
 
     private var manualText: ManualRequest? = null
@@ -723,13 +724,13 @@ internal class AssistantAgentBridge(
         }
     }
 
-    fun submitPrompt(text: String) = submitEditor(text, null)
+    fun submitPrompt(text: String) = submitEditor(text, accepted = null)
 
-    fun submitEditor(text: String, accepted: (() -> Unit)?) {
+    fun submitEditor(text: String, correction: dev.omalauncher.voice.QueueTarget? = null, accepted: (() -> Unit)?) {
         cancelEdit()
         val tab = runtime.agentHub.activeTab
         if (text.isBlank() && tab?.assistantStore?.items.isNullOrEmpty()) return
-        sendManual(ManualRequest(text, tab?.let { VoiceSession.AssistantTarget(it) }, true, accepted = accepted))
+        sendManual(ManualRequest(text, tab?.let { VoiceSession.AssistantTarget(it) }, true, accepted = accepted, correction = correction))
     }
 
     fun submitDeckAction(tab: AgentTab, text: String, displayText: String?) {
@@ -805,7 +806,7 @@ internal class AssistantAgentBridge(
                 ) return@launch
                 if (fromEditor && (tab.assistantDraft != draft || files != tab.assistantStore?.items.orEmpty() || store?.discarded == true)) return@launch
                 sent = runtime.voice.tryAsk(trimmed, target, attachments, files, spoken, guarded, options = snapshot,
-                    admission = admission, displayText = request?.displayText)
+                    admission = admission, displayText = request?.displayText, correction = request?.correction)
                 if (sent) {
                     store?.clear(deleteOwned = false)
                     controller.appendFeed(

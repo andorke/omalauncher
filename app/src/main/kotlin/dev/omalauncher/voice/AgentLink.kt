@@ -69,6 +69,8 @@ sealed interface LinkEvent {
         val steps: List<PlanStep>,
     ) : LinkEvent
 
+    data class Correction(val id: String, val result: CorrectionResult) : LinkEvent
+
     data class SteerFailed(
         val text: String,
     ) : LinkEvent
@@ -147,6 +149,8 @@ abstract class AgentLink(
     open fun setEffort(effort: String?): Boolean = false
 
     open fun steer(text: String): Boolean = false
+
+    open fun correct(id: String, text: String): Boolean = false
 
     abstract fun prompt(text: String)
 
@@ -936,7 +940,23 @@ class AcpLink(
         promptUpdated = true
     }
 
+    private var original: LinkEvent.Done? = null
+    private var outstanding = 0
+    private var editing = false
+    private var stopping = false
+    private var continuation: LinkEvent.Done? = null
+
+    override fun correct(id: String, text: String): Boolean {
+        if (serve != "agy acp" || fastCall || session == null || editing || stopping || outstanding != 1 || asked.isNotEmpty()) return false
+        editing = true
+        sendPart(text, id)
+        return true
+    }
+
     override fun startTurn(text: String) {
+        original = null
+        continuation = null
+        stopping = false
         planCallIds.clear()
         val said =
             when {
@@ -946,14 +966,36 @@ class AcpLink(
             }
         primed = true
         promptUpdated = false
+        sendPart(said, null)
+    }
+
+    private fun sendPart(said: String, id: String?) {
+        outstanding++
         call("session/prompt", json("sessionId" to session, "prompt" to JSONArray().put(json("type" to "text", "text" to said)))) { result, error ->
             val stop = result?.optString("stopReason")
             val incomplete = fastCall && stop != "end_turn" && stop != "cancelled"
-            finished(LinkEvent.Done(error = error?.let(::reason) ?: if (incomplete) "incomplete" else null, cancelled = stop == "cancelled"))
+            val done = LinkEvent.Done(error = error?.let(::reason) ?: if (incomplete) "incomplete" else null, cancelled = stop == "cancelled")
+            outstanding--
+            val updates = mutableListOf<LinkEvent>()
+            if (id == null) original = done else {
+                val status = when {
+                    error != null -> CorrectionResult.Refused
+                    stopping || stop != "end_turn" -> CorrectionResult.Unknown
+                    else -> CorrectionResult.Accepted
+                }
+                if (error == null) continuation = done
+                updates += LinkEvent.Correction(id, status)
+            }
+            if (outstanding == 0) {
+                editing = false
+                updates += finished(if (stopping) LinkEvent.Done(cancelled = true) else continuation ?: original ?: done)
+            }
+            updates
         }
     }
 
     override fun cancel() {
+        stopping = true
         planCallIds.clear()
         dropQueued()
         session?.let { notify("session/cancel", json("sessionId" to it)) }
@@ -1298,38 +1340,60 @@ class CodexLink(
         }
     }
 
+    private var correctionId: String? = null
     private var steering = false
     private var awaitingInput: String? = null
     private var deferredEnd: LinkEvent.Done? = null
 
     private fun ended(done: LinkEvent.Done): List<LinkEvent> {
         turn = null
+        if (steering && correctionId != null) steering = false
         if (steering) {
             deferredEnd = done
             return emptyList()
         }
         val missing = awaitingInput
         awaitingInput = null
+        val pending = correctionId
+        correctionId = null
+        if (pending != null) return listOf(LinkEvent.Correction(pending, CorrectionResult.Unknown)) + finished(done)
         val correction = if (missing != null && !done.cancelled && done.error == null) listOf(LinkEvent.SteerFailed(missing)) else emptyList()
         return correction + finished(done)
     }
 
-    override fun steer(text: String): Boolean {
+    override fun steer(text: String) = sendInput(null, text)
+
+    override fun correct(id: String, text: String) = sendInput(id, text)
+
+    private fun sendInput(id: String?, text: String): Boolean {
         val active = turn ?: return false
         val th = thread ?: return false
         if (steering || awaitingInput != null) return false
-        steering = ephemeral
-        if (ephemeral) awaitingInput = text
+        steering = true
+        correctionId = id
+        if (ephemeral || id != null) awaitingInput = text
         call(
             "turn/steer",
             json("threadId" to th, "input" to JSONArray().put(json("type" to "text", "text" to text)), "expectedTurnId" to active),
             if (ephemeral) REQUEST_TIMEOUT_MS else null,
-        ) { _, error ->
+        ) { result, error ->
+            if (id != null && id != correctionId) return@call emptyList()
             steering = false
             val end = deferredEnd
             deferredEnd = null
             if (error != null) awaitingInput = null
-            val events = if (error != null) listOf(LinkEvent.SteerFailed(text)) else emptyList()
+            val events = when {
+                id == null -> if (error != null) listOf(LinkEvent.SteerFailed(text)) else emptyList()
+                error != null -> listOf(LinkEvent.Correction(id, CorrectionResult.Refused))
+                result == null || result.optString("turnId", active) != active ->
+                    listOf(LinkEvent.Correction(id, CorrectionResult.Unknown))
+                awaitingInput == null -> listOf(LinkEvent.Correction(id, CorrectionResult.Accepted))
+                else -> emptyList()
+            }
+            if (id != null && events.isNotEmpty()) {
+                awaitingInput = null
+                correctionId = null
+            }
             events + end?.let(::ended).orEmpty()
         }
         return true
@@ -1361,13 +1425,13 @@ class CodexLink(
         id: Any?,
         params: JSONObject,
     ): List<LinkEvent>? =
-        if (ephemeral && (id == null || fastCall) && (params.has("threadId") && params.optString("threadId") != thread ||
+        if ((ephemeral || turn != null) && (id == null || fastCall) && (params.has("threadId") && params.optString("threadId") != thread ||
                 turn != null && params.has("turnId") && params.optString("turnId") != turn ||
                 turn != null && method == "turn/completed" && params.optJSONObject("turn")?.let { it.has("id") && it.optString("id") != turn } == true)
         ) null else when (method) {
             "item/tool/requestUserInput" -> if (ephemeral && fastCall && id != null) voiceInput(id, params) else null
             "item/agentMessage/delta" -> {
-                if (awaitingInput != null) return emptyList()
+                if (ephemeral && awaitingInput != null) return emptyList()
                 val item = params.optString("itemId")
                 val gap = if (message != null && message != item) "\n\n" else ""
                 message = item
@@ -1432,6 +1496,10 @@ class CodexLink(
                 if (itemType == "userMessage" && awaitingInput != null &&
                     item.optJSONArray("content")?.objects()?.any { it.optString("text") == awaitingInput } == true) {
                     awaitingInput = null
+                    if (!steering) correctionId?.let {
+                        correctionId = null
+                        return listOf(LinkEvent.Correction(it, CorrectionResult.Accepted))
+                    }
                 }
                 if (itemType in setOf("plan", "todo_list") || (itemId != null && itemId in planItemIds)) {
                     val parsed =

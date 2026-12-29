@@ -5,6 +5,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.PathOperation
@@ -21,7 +22,6 @@ import dev.omalauncher.digitalassistant.physics.CameraCatch
 import dev.omalauncher.digitalassistant.physics.CameraJump
 import dev.omalauncher.digitalassistant.physics.ContourOp
 import dev.omalauncher.digitalassistant.physics.GooseLiquidGeometry
-import dev.omalauncher.digitalassistant.physics.GooseMotionController
 import dev.omalauncher.digitalassistant.physics.NeckPose
 import dev.omalauncher.digitalassistant.physics.PerimeterSample
 import dev.omalauncher.digitalassistant.physics.PerimeterWall
@@ -135,6 +135,8 @@ internal class LedPoints(capacity: Int) {
 }
 
 class LedDotScratch {
+    internal val crownWave by lazy(LazyThreadSafetyMode.NONE) { CrownWave() }
+    internal var corners = dev.omalauncher.digitalassistant.physics.ScreenCornerRadii.uniform(0f)
     internal val pauseNeck by lazy(LazyThreadSafetyMode.NONE) { PauseNeck() }
     internal val buckets = Array(9) { LedPoints(64) }
     internal val faceBuckets = Array(9) { LedPoints(48) }
@@ -368,7 +370,6 @@ object GooseFacePainter {
         camera: CameraCatch? = null,
         wave: BeakWave? = null,
         landing: DockLanding? = null,
-        dismissProgress: Float = 0f,
         flight: CameraJump? = null,
         anchorHead: Boolean = false,
         pause: PetrPause? = null,
@@ -398,17 +399,18 @@ object GooseFacePainter {
         val drop = choreo.headDy * posture * scale + neckPose.drop * range - .5f * accentNod - .85f * stretch
         val x = if (anchorHead) headX else headX + reach.coerceIn(-3.4f, MAX_FORWARD_HEAD_EXCURSION_CELLS) * dir * cell
         val y = if (anchorHead) headY else headY + drop.coerceAtLeast(-2.2f) * cell
-        val retreat = if (dismissProgress > 0f) GooseMotionController.retract(root, x, y, cell, dismissProgress) else null
-        val base = retreat?.root ?: root
         val listeningCrown = pause?.crown?.takeIf { drawCrown && inBlackBg && it.open > 0f }
+        val entrance = pause?.arrival?.takeIf { drawCrown && inBlackBg && it.active }
+        val flying = entrance?.takeIf { it.airborne }
+        val press = (entrance?.press ?: 0f) * (1f - (listeningCrown?.open ?: 0f))
+        val reachUp = (entrance?.reach ?: 0f) * (1f - (listeningCrown?.open ?: 0f))
         val grip = listeningCrown?.grip ?: 0f
         val flick = listeningCrown?.flick ?: 0f
-        val baseX = (retreat?.x ?: x) + dir * 4.8f * cell * grip
-        val baseY = (retreat?.y ?: y) + cell * (grip - flick)
+        val baseX = x + dir * 4.8f * cell * grip
+        val baseY = y + cell * (grip - flick + 2.45f * press - reachUp)
         val rotation = choreo.pitchRad * posture * scale + neckPose.pitch * range + expression.tilt
-        val restAngle = worldRotRad + (rotation - accentNod * .085f - stretch * .05f +
-            (retreat?.pitch ?: 0f) - .12f * grip - .19f * flick) * dir
-        pause?.moveHead(baseX, baseY, cell, restAngle, dir, t, held = !inBlackBg)
+        val restAngle = worldRotRad + (rotation - accentNod * .085f - stretch * .05f - .12f * grip - .19f * flick) * dir
+        pause?.moveHead(baseX, baseY, cell, restAngle + .079f * reachUp - .116f * press, dir, t, held = !inBlackBg)
         val hx = pause?.headX ?: baseX
         val hy = pause?.headY ?: baseY
         val headCell = pause?.headCell ?: cell
@@ -419,7 +421,7 @@ object GooseFacePainter {
         val bottom = inBlackBg && root.wall == PerimeterWall.Bottom && !compact
         val neckSamples = if (!inBlackBg) {
             val drop = GooseLiquidGeometry.buildUnifiedObsidianDrop(
-                root = base,
+                root = root,
                 headX = hx,
                 headY = hy,
                 rotRad = rotRad,
@@ -453,7 +455,7 @@ object GooseFacePainter {
             )
         } else {
             val cp = GooseLiquidGeometry.neckControlPoints(
-                root = base,
+                root = root,
                 headX = baseX,
                 headY = baseY,
                 midLagX = midLagX,
@@ -613,6 +615,7 @@ object GooseFacePainter {
             wave.draw(
                 this, hx + bx * cosR - by * sinR, hy + bx * sinR + by * cosR, dir, cell, cosR, sinR,
                 expression.ink(ColorBeak), expression.ink(ColorCrown), expression.ink(colors.signal),
+                listening = listeningCrown?.open ?: 0f,
             )
         }
         for (i in 0..3) {
@@ -652,14 +655,19 @@ object GooseFacePainter {
             val beakY = (-.5f - openBill * .72f) * headCell
             listeningCrown.prepare(t, dir, hx + beakX * cosR - beakY * sinR, hy + beakX * sinR + beakY * cosR, headCell)
         }
+        var index = 0
         fun crownDot(x: Int, y: Float, row: Int, color: Int) {
             val drift = if (trick == null) 0f else trick.crownX * flight.direction * dir
             val gx = x * spinX - (y + 1f) * spinY - .5f + drift
             val gy = cBaseY - lift - 1f + x * spinY + (y + 1f) * spinX
-            if (listeningCrown == null) put(gx, gy, color)
-            else listeningCrown.point(x, row,
-                hx + headCell * (dir * gx * cosR - gy * sinR),
-                hy + headCell * (dir * gx * sinR + gy * cosR))
+            if (listeningCrown == null && flying == null) return put(gx, gy, color)
+            val px = hx + headCell * (dir * gx * cosR - gy * sinR)
+            val py = hy + headCell * (dir * gx * sinR + gy * cosR)
+            if (listeningCrown != null) listeningCrown.point(x, row, px, py)
+            if (entrance != null) {
+                entrance.home[index++] = px
+                entrance.home[index++] = py
+            }
         }
         if (drawCrown) for (cx in -2..2) {
             val ty = (if (cx < 0) -0.45f else if (cx > 0) 0.45f else 0f) * cTilt
@@ -687,6 +695,11 @@ object GooseFacePainter {
             }
         }
         if (pause != null) {
+            pause.viewport = size
+            pause.releaseRoot = if (!inBlackBg && landing == null) root else null
+            pause.lagX = midLagX
+            pause.lagY = midLagY
+            pause.edgeInset = edgeInsetPx
             pause.neck = scratch.buckets
             pause.neckCell = cell
         }
@@ -723,13 +736,16 @@ object GooseFacePainter {
             scratch.faceBuckets[code].draw(canvas, paint, color, diameter * faceDot / dot)
             scratch.smallBuckets[code].draw(canvas, paint, color, faceDot * 0.72f)
         }
-        listeningCrown?.draw(canvas, paint, expression.ink(ColorCrown).toArgb())
+        val gold = expression.ink(ColorCrown).toArgb()
+        listeningCrown?.draw(canvas, paint, gold, entrance)
+        if (flying != null) scratch.crownWave.draw(flying, canvas, scratch.lastPanel.asAndroidPath(),
+            listeningCrown?.xy ?: flying.home, listeningCrown?.diameter ?: faceDot, gold, dir)
         withTransform({
             translate(hx, hy)
             rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)
             scale(dir * headCell, headCell, Offset.Zero)
         }) {
-            drawEye(expression, t, gazeX * dir, gazeY, max(flinch, max(accentNod, stretch * .62f)))
+            drawEye(expression, t, gazeX * dir, gazeY - reachUp, max(press, max(flinch, max(accentNod, stretch * .62f))))
         }
     }
 

@@ -8,6 +8,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeWidgetLayoutTest {
+    @Test fun normalDeckBoundsMigrateIndependentlyOfWidgetCells() {
+        val cells = org.json.JSONObject().put("a", "kept")
+        val v1 = dev.omalauncher.upgrade.Versioned.write(1, org.json.JSONObject().put("cells", cells))
+        val data = readLayout(v1)!!
+        org.junit.Assert.assertEquals("kept", data.getJSONObject("cells").getString("a"))
+        org.junit.Assert.assertNull(readDeckSize(data, Screen.MAIN))
+        writeDeckSize(data, Screen.MAIN, Cell(1, 0, 4, 3))
+        writeDeckSize(data, Screen.COVER, Cell(0, 0, 5, 4))
+        org.junit.Assert.assertEquals(Cell(1, 0, 4, 3), readDeckSize(data, Screen.MAIN))
+        writeDeckSize(data, Screen.MAIN, null)
+        org.junit.Assert.assertNull(readDeckSize(data, Screen.MAIN))
+        org.junit.Assert.assertEquals(Cell(0, 0, 5, 4), readDeckSize(data, Screen.COVER))
+        data.put("deck_cover", org.json.JSONObject().put("w", -5))
+        org.junit.Assert.assertNull(readDeckSize(data, Screen.COVER))
+    }
+
     private val native = NativeWidgetItem(NativeWidgetRecord("android-widget:calendar", 1, "example/.Widget", 0, "Calendar"), 2, 3 to 2)
 
     @Test fun addingAWidgetOnTheNextPageKeepsTheAgentDeckHome() {

@@ -1,5 +1,8 @@
 package dev.omalauncher.voice.live
 
+import dev.omalauncher.assistant.TraceKind
+import dev.omalauncher.assistant.TraceRef
+
 import dev.omalauncher.upgrade.Versioned
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.AgentTab
@@ -108,6 +111,7 @@ data class CallStamp(
 internal fun VoiceSession.Entry.persisted() = JSONObject().put("who", who).put("text", text).apply {
     model?.let { put("model", it) }
     call?.let { put("call", it.encode()) }
+    promptId?.let { put("promptId", it) }
 }
 
 internal fun readEntry(json: JSONObject): VoiceSession.Entry {
@@ -117,7 +121,7 @@ internal fun readEntry(json: JSONObject): VoiceSession.Entry {
     if (stamp?.pending == true) {
         return VoiceSession.Entry("note", text.substringBefore('\n') + "\n" + stamp.interrupted, call = stamp.copy(pending = false))
     }
-    return VoiceSession.Entry(who, text, json.optString("model").ifBlank { null }, stamp)
+    return VoiceSession.Entry(who, text, json.optString("model").ifBlank { null }, stamp, json.optString("promptId").ifBlank { null })
 }
 
 internal class CallOrigin(val tab: AgentTab) {
@@ -154,7 +158,11 @@ internal class CallReceipt(
     }
 
     private fun publish(summary: String, waiting: Boolean, update: Boolean) {
-        if (summary.isBlank() || origin == null || !origin.current(hub)) return
+        hub.taskTrace?.mark(TraceKind.Publishing, TraceRef(call = id))
+        if (summary.isBlank() || origin == null || !origin.current(hub)) {
+            hub.taskTrace?.mark(TraceKind.DeckSkipped, TraceRef(call = id))
+            return
+        }
         val stamp = CallStamp(id, waiting, interrupted, delivery.snapshot(), journal.snapshot())
         hub.recordCall(origin.tab, VoiceSession.Entry("note", "$title\n${summary.take(180)}", call = stamp), update)
     }

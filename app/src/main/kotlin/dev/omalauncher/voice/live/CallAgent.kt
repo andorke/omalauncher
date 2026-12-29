@@ -1,5 +1,8 @@
 package dev.omalauncher.voice.live
 
+import dev.omalauncher.assistant.TraceKind
+import dev.omalauncher.assistant.TraceRef
+
 import android.content.Context
 import dev.omalauncher.Runtime
 import dev.omalauncher.assistant.RunBudget
@@ -110,8 +113,12 @@ internal class CallAgent(
             fun accepted() = valid() && (!connected || host.connected) &&
                 coordinator.uiState.runs.any { it == claimed && it.isActive }
             val work = CallWork(id = id, task = task, valid = ::accepted, question = question, complete = complete)
+            work.progress = { kind ->
+                runtime.taskTrace.mark(kind, TraceRef(task = id, run = claimed.runId, version = claimed.taskRevision, owner = claimed.ownerGeneration))
+            }
             work.isolatedTools = true
             work.queued = active.size >= CallSlots.PARALLELISM
+            if (work.queued) work.progress?.invoke(TraceKind.WaitingSlot)
             outstanding++
             active[work.id] = work
             work.onRevision = { goal ->
@@ -140,13 +147,18 @@ internal class CallAgent(
                     else -> null
                 }
                 val blocker = if (state == TaskStatus.Blocked && text == null) report.receipt(context) else null
-                runCatching { coordinator.updateCallTask(run, work.goal, state, work.operations, text, result, blocker) }.getOrNull() != null
+                if (report.state == CallState.Finished && report.finding.isNullOrBlank())
+                    work.progress?.invoke(TraceKind.Empty)
+                else if (text != null) work.progress?.invoke(TraceKind.Returned)
+                runCatching { coordinator.updateCallTask(run, work.goal, state, work.operations, text, result, blocker) }
+                    .onFailure { work.progress?.invoke(TraceKind.WriteFailed) }.getOrNull() != null
             }
             val job = scope.launch {
                 try {
                     yield()
                     withTimeout(budget.maxDurationMs) {
                         slots.execute(work) {
+                            work.progress?.invoke(TraceKind.Slot)
                             if (!accepted()) return@execute
                             val worker = if (primary.occupied) extra.value else primary
                             worker.run(work, ::accepted, { connected = true }) { state ->
@@ -221,6 +233,17 @@ internal class CallAgent(
                 return connection
             }
 
+            private suspend fun acquire(work: CallWork, accepted: () -> Boolean): CallChannel? {
+                val previous = channel?.takeUnless { it.closed }
+                work.progress?.invoke(if (previous?.used == true) TraceKind.Reused else TraceKind.Preparing)
+                val starting = previous ?: connect() ?: return null
+                return starting.awaitStartup {
+                    if (work.ended || !accepted()) return@awaitStartup null
+                    work.progress?.invoke(TraceKind.Preparing)
+                    connect()
+                }
+            }
+
             private fun tools(work: CallWork): CallTools {
                 val lookup: (suspend (CallAction) -> String)? = if (!shareDeck) null else { request ->
                     val unavailable = """{"status":"unavailable"}"""
@@ -252,11 +275,9 @@ internal class CallAgent(
                         if (work.ended || !accepted()) return@withLock
                         val tools = tools(work)
                         try {
-                            val starting = channel?.takeUnless { it.closed } ?: connect()
-                            val link = starting?.awaitStartup {
-                                if (work.ended || !accepted()) null else connect()
-                            } ?: return@withLock work.cancel("agent_unavailable")
+                            val link = acquire(work, accepted) ?: return@withLock work.cancel("agent_unavailable")
                             onConnected()
+                            work.progress?.invoke(TraceKind.Ready)
                             if (work.ended || !accepted()) return@withLock
                             val params = requireNotNull(config)
                             do {

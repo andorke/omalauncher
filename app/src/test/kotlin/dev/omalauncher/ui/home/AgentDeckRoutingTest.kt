@@ -93,6 +93,15 @@ class AgentDeckRoutingTest {
         assertEquals("draft", tab.assistantDraft)
     }
 
+    @Test fun smoothTextPreservesMarkdownRenderingAndMixedScripts() {
+        assertTrue(canRevealAsText("Пётр выбрал пиджак 🪿 за 2 300 ₽"))
+        assertTrue(canRevealAsText("مرحبا, Пётр!"))
+        for (markdown in listOf("**жирный**", "[ссылка](https://ya.ru)", "1. один", "код\nответ",
+            "| № | День |", "~~отмена~~", "# заголовок", "   отступ", "user_name", "https://example.org")) {
+            assertFalse(markdown, canRevealAsText(markdown))
+        }
+    }
+
     @Test fun liveReplyRevealsWordsAndFinishesTheEntireBacklog() {
         val typing = ReplyTyping()
         val first = typing.advance("", "Пётр выбрал пиджак", true)

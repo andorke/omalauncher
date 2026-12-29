@@ -25,6 +25,9 @@ data class TaskExecutionRequest(
 )
 
 interface TaskExecutionCallbacks {
+    fun ready() = Unit
+    fun submitted() = Unit
+
     fun onOperation(request: ProtocolToolRequest): PolicyVerdict
 
     fun onOutputChunk(chunk: String): Boolean
@@ -91,6 +94,8 @@ class TaskRunner(
     private val transport: TaskExecutionTransport,
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) {
+    internal var tracing: TaskTrace? = null
+
     suspend fun run(
         request: TaskExecutionRequest,
         isStillValid: () -> Boolean,
@@ -151,9 +156,16 @@ class TaskRunner(
             return null
         }
 
+        val ref = TraceRef(task = request.task.taskId, run = request.run.runId,
+            version = request.run.taskRevision, owner = request.run.ownerGeneration)
         val callbacks =
             object : TaskExecutionCallbacks {
+                private val first = AtomicBoolean(true)
+                override fun ready() { tracing?.mark(TraceKind.Ready, ref) }
+                override fun submitted() { tracing?.mark(TraceKind.Sent, ref) }
+
                 override fun onOperation(op: ProtocolToolRequest): PolicyVerdict {
+                    tracing?.mark(TraceKind.Step, ref)
                     val stop = checkCancelledOrBudget()
                     if (stop != null) return PolicyVerdict.Deny(stop)
                     val count = operations.incrementAndGet()
@@ -166,6 +178,7 @@ class TaskRunner(
                 }
 
                 override fun onOutputChunk(chunk: String): Boolean {
+                    if (chunk.isNotEmpty() && first.compareAndSet(true, false)) tracing?.mark(TraceKind.FirstEvent, ref)
                     val stop = checkCancelledOrBudget()
                     if (stop != null) return false
                     val chunkBytes = chunk.toByteArray(Charsets.UTF_8).size
@@ -438,8 +451,19 @@ class ProotTaskExecutionTransport(
         }
         val done = CompletableDeferred<TaskTransportResult>()
         val output = StringBuilder()
-        var handleRef: dev.omalauncher.voice.AgentSessionHandle? = null
+        val handleRef = AtomicReference<dev.omalauncher.voice.AgentSessionHandle?>()
+        val ready = AtomicBoolean(false)
         val promptSent = AtomicBoolean(false)
+        fun submitIfReady() {
+            val session = handleRef.get() ?: return
+            if (!ready.get() || done.isCompleted || !promptSent.compareAndSet(false, true)) return
+            if (callbacks.isCancelled()) {
+                done.complete(TaskTransportResult("", cancelled = true))
+                return
+            }
+            session.sendPrompt(prompt)
+            callbacks.submitted()
+        }
 
         val handle =
             connectionFactory.open(
@@ -452,21 +476,20 @@ class ProotTaskExecutionTransport(
                 onEvents = { events ->
                     for (ev in events) {
                         if (callbacks.isCancelled()) {
-                            handleRef?.sendCancel()
+                            handleRef.get()?.sendCancel()
                             done.complete(TaskTransportResult(output.toString(), cancelled = true))
                             return@open
                         }
                         when (ev) {
                             is LinkEvent.Ready -> {
-                                if (promptSent.compareAndSet(false, true)) {
-                                    handleRef?.sendPrompt(prompt)
-                                }
+                                if (ready.compareAndSet(false, true)) callbacks.ready()
+                                submitIfReady()
                             }
                             is LinkEvent.Text -> {
                                 if (callbacks.onOutputChunk(ev.text)) {
                                     output.append(ev.text)
                                 } else {
-                                    handleRef?.sendCancel()
+                                    handleRef.get()?.sendCancel()
                                     done.complete(TaskTransportResult(output.toString(), cancelled = true))
                                     return@open
                                 }
@@ -474,7 +497,7 @@ class ProotTaskExecutionTransport(
                             is LinkEvent.Ask -> {
                                 val req = toProtocolRequest(ev.act)
                                 val verdict = callbacks.onOperation(req)
-                                handleRef?.sendAnswer(
+                                handleRef.get()?.sendAnswer(
                                     ev.id,
                                     allow = verdict is PolicyVerdict.Allow,
                                     always = false,
@@ -485,7 +508,7 @@ class ProotTaskExecutionTransport(
                                 val req = toProtocolRequest(ev.act)
                                 val verdict = callbacks.onOperation(req)
                                 if (verdict is PolicyVerdict.Deny) {
-                                    handleRef?.sendCancel()
+                                    handleRef.get()?.sendCancel()
                                     done.complete(TaskTransportResult(output.toString(), error = verdict.reason, cancelled = true))
                                     return@open
                                 }
@@ -504,9 +527,10 @@ class ProotTaskExecutionTransport(
                     }
                 },
             ) ?: return TaskTransportResult("", error = "failed_to_start_process")
-        handleRef = handle
+        handleRef.set(handle)
 
         return try {
+            submitIfReady()
             withTimeoutOrNull(timeoutMs) { done.await() }
                 ?: run {
                     handle.sendCancel()

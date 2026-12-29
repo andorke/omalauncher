@@ -1,7 +1,11 @@
 package dev.omalauncher.ui.home
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -12,9 +16,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
 import dev.ai.elements.core.model.SourcePart
 import dev.ai.elements.ui.markdown.MarkdownContent
+import dev.ai.elements.ui.theme.AiSpacing
+import dev.ai.elements.ui.theme.AiType
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.home.openui.LocalOpenUiReducedMotion
 import dev.omalauncher.voice.ReplyCursor
@@ -63,26 +69,49 @@ internal fun ReplyMarkdown(
     arrived: Boolean = false,
     cursor: ReplyCursor? = null,
 ) {
-    val visible = typedReply(text, arrived || cursor != null, streaming, cursor?.visible)
+    val fresh = arrived || cursor != null
+    val visible = typedReply(text, fresh, streaming, cursor?.visible)
     if (cursor != null) SideEffect {
         val previous = cursor.visible
         if (previous == null || !text.startsWith(previous) || visible.length > previous.length) cursor.visible = visible
     }
+    val reduced = LocalReduceMotion.current || LocalOpenUiReducedMotion.current
+    val initial = remember { cursor?.visible?.takeIf { text.startsWith(it) } ?: if (fresh) "" else visible }
     val live = streaming || visible.length < text.length
-    if (!live) {
+    var settled by remember(text, live, reduced) { mutableStateOf(!live && (reduced || initial == text)) }
+    if (settled) {
         MarkdownContent(markdown = text, citations = sources, streaming = false)
         return
     }
+    if (!live) LaunchedEffect(text) {
+        delay(REPLY_REVEAL_MS.toLong())
+        settled = true
+    }
     val (finished, tail) = remember(visible) { splitFrozenMarkdownPrefix(visible) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((index, part) in finished.withIndex()) {
-            key(index) { MarkdownContent(markdown = part, citations = sources, streaming = false) }
-        }
-        if (tail.isNotBlank()) {
-            key(-1) { MarkdownContent(markdown = tail, citations = sources, streaming = true) }
+    val resize = if (reduced) Modifier else Modifier.animateContentSize(tween(110))
+    Column(Modifier.fillMaxWidth().then(resize), verticalArrangement = Arrangement.spacedBy(AiSpacing.m)) {
+        var offset = 0
+        for (index in 0..finished.size) {
+            val part = finished.getOrNull(index) ?: tail
+            if (part.isBlank()) continue
+            val start = visible.indexOf(part, offset).coerceAtLeast(offset)
+            offset = start + part.length
+            key(index) {
+                val plain = remember(part) { canRevealAsText(part) }
+                if (plain && sources.isEmpty()) {
+                    val seen = remember { part.take((initial.length - start).coerceIn(0, part.length)) }
+                    RevealedText(part, seen, AiType.body.copy(color = MaterialTheme.colorScheme.onSurface))
+                } else {
+                    MarkdownContent(markdown = part, citations = sources, streaming = live && index == finished.size)
+                }
+            }
         }
     }
 }
+
+private val MARKDOWN = Regex("""[\n\r\t`*_~|<>&\\#\[\]$]|^\s*(?:[-+]|\d+[.)])\s|://|  """)
+
+internal fun canRevealAsText(text: String) = !MARKDOWN.containsMatchIn(text)
 
 @Composable
 internal fun typedReply(text: String, arrived: Boolean, streaming: Boolean = false, previous: String? = null): String {

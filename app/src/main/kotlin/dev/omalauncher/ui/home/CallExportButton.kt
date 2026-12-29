@@ -30,10 +30,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun CallExportButton(call: CallStamp? = null) {
+internal fun CallExportButton(
+    call: CallStamp? = null,
+    task: String? = null,
+    choice: String? = null,
+    valid: () -> Boolean = { true },
+) {
     val context = LocalContext.current
     val job = rememberCoroutineScope()
-    val label = stringResource(if (call == null) R.string.petr_export_latest else R.string.petr_export_title)
+    val technical = task != null || choice != null
+    val current by rememberUpdatedState(valid)
+    fun allowed() = context.voiceUnlocked() && current()
+    val label = stringResource(when {
+        technical -> R.string.trace_export
+        call == null -> R.string.petr_export_latest
+        else -> R.string.petr_export_title
+    })
     var visible by remember(call?.id) { mutableStateOf(false) }
     var include by remember(call?.id) { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -44,7 +56,7 @@ internal fun CallExportButton(call: CallStamp? = null) {
         pending = null
         if (uri == null) {
             saving = false
-        } else if (payload == null || !context.voiceUnlocked()) {
+        } else if (payload == null || !allowed()) {
             saving = false
             notifyUser(R.string.files_failed)
         } else {
@@ -62,7 +74,7 @@ internal fun CallExportButton(call: CallStamp? = null) {
         }
     }
     fun open() {
-        if (context.voiceUnlocked() && !saving) {
+        if (allowed() && !saving) {
             include = false
             visible = true
         }
@@ -75,11 +87,11 @@ internal fun CallExportButton(call: CallStamp? = null) {
         }
     }
     if (visible) AlertDialog(
-        onDismissRequest = { visible = false },
+        onDismissRequest = { include = false; visible = false },
         title = { Text(label) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.petr_export_explain))
+                Text(stringResource(if (technical) R.string.trace_explain else R.string.petr_export_explain))
                 if (call?.journal?.any { it.kind != "end" } == true) {
                     Row(
                         Modifier.fillMaxWidth().toggleable(include, role = Role.Checkbox) { include = it }.heightIn(min = 48.dp),
@@ -93,21 +105,24 @@ internal fun CallExportButton(call: CallStamp? = null) {
         },
         confirmButton = {
             TextButton(onClick = {
-                if (saving || !context.voiceUnlocked()) return@TextButton
+                if (saving || !allowed()) return@TextButton
                 val withText = include
                 include = false
                 visible = false
                 saving = true
                 job.launch {
                     val json = withContext(Dispatchers.IO) {
-                        runCatching { CallDiagnostics.export(context.noBackupFilesDir, call, withText) }.getOrNull()
+                        runCatching {
+                            if (technical) CallDiagnostics.exportTask(context.noBackupFilesDir, task, choice)
+                            else CallDiagnostics.export(context.noBackupFilesDir, call, withText)
+                        }.getOrNull()
                     }
-                    if (json == null || !context.voiceUnlocked()) {
+                    if (json == null || !allowed()) {
                         saving = false
                         notifyUser(R.string.petr_export_missing)
                     } else {
                         pending = json
-                        runCatching { picker.launch("petr-call-" + System.currentTimeMillis() + ".json") }.onFailure {
+                        runCatching { picker.launch((if (technical) "petr-task-" else "petr-call-") + System.currentTimeMillis() + ".json") }.onFailure {
                             pending = null
                             saving = false
                             notifyUser(R.string.files_failed)
@@ -116,6 +131,6 @@ internal fun CallExportButton(call: CallStamp? = null) {
                 }
             }) { Text(stringResource(R.string.assistant_tasks_action_save)) }
         },
-        dismissButton = { TextButton(onClick = { visible = false }) { Text(stringResource(R.string.files_cancel)) } },
+        dismissButton = { TextButton(onClick = { include = false; visible = false }) { Text(stringResource(R.string.files_cancel)) } },
     )
 }

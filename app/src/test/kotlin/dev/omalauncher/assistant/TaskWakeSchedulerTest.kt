@@ -166,6 +166,34 @@ class TaskWakeSchedulerTest {
     }
 
     @Test
+    fun retriesLinkTheActualWorkerToAdmissionWithoutRelaunchingTheGoal() = runBlocking {
+        val backend = FakeWakeBackend()
+        var calls = 0
+        val coordinator = backgroundCoordinator(backend) { _, _, _, _ ->
+            calls++
+            TaskTransportResult("", error = "agent output closed")
+        }
+        val log = TaskTrace(tempDir) { nowMs }
+        coordinator.tracing = log
+        val id = coordinator.createManualTask("Find", "Check", allowBackground = true)!!.taskId
+        coordinator.evaluateBackgroundTick(ready, true, wakeId = "first")
+        val retry = backend.retries.last()
+        nowMs = retry.atMs
+        coordinator.evaluateBackgroundTick(ready.copy(networkAvailable = false), true, retry, wakeId = "network")
+        val rows = log.read(task = id).rows
+        assertTrue(rows.any { it.kind == TraceKind.Registered })
+        assertTrue(rows.any { it.kind == TraceKind.Retry })
+        assertEquals(rows.last { it.kind == TraceKind.Wake }.ref.attempt,
+            rows.last { it.kind == TraceKind.NoNetwork }.ref.attempt)
+        assertEquals(1, calls)
+        assertEquals(TraceKind.Disabled, BackgroundEligibility.Deferred("off").traceKind(false))
+        assertEquals(TraceKind.Limited, BackgroundEligibility.Deferred("user_agent_busy").traceKind(true))
+        assertEquals(TraceKind.Coalesced, BackgroundEligibility.Deferred("task_already_running").traceKind(true))
+        assertEquals(TraceKind.NoLinux,
+            BackgroundEligibility.Deferred("offline", TaskBlockReason.LINUX_UNAVAILABLE).traceKind(true))
+    }
+
+    @Test
     fun permissionFailureAndManualDisconnectDoNotScheduleTransportRetries() = runBlocking {
         val backend = FakeWakeBackend()
         var reason = "permission denied"

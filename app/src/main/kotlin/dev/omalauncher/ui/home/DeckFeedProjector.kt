@@ -33,6 +33,7 @@ internal sealed interface DeckFeedItem {
         val topGap: Boolean,
         val connectTop: Boolean = false,
         val connectBottom: Boolean = false,
+        val pending: dev.omalauncher.voice.QueuedPrompt? = null,
     ) : DeckFeedItem {
         override val contentType: String get() = "user"
     }
@@ -362,6 +363,7 @@ internal class DeckFeedProjector {
         planExpandedOverrides: Map<String, Boolean>,
         bubblesOnly: Boolean = false,
         pinned: OpenUiBlockKey? = null,
+        pending: List<dev.omalauncher.voice.QueuedPrompt> = emptyList(),
     ): DeckFeedSnapshot {
         val messages = state.messages
         val lastMessage = messages.lastOrNull()
@@ -377,7 +379,16 @@ internal class DeckFeedProjector {
         var hits = 0
         var misses = 0
 
+        val queued = pending.filterNot { prompt -> messages.any { it.id == prompt.id } }.groupBy { it.anchor }
+        fun appendPending(items: List<dev.omalauncher.voice.QueuedPrompt>) {
+            for (p in items) {
+                val label = (p.displayText ?: p.text).trim().ifBlank { p.attachments.joinToString { it.displayName } }
+                val msg = Message(p.id, Role.USER, listOf(TextPart(p.id, label)), createdAt = p.queuedAtMs)
+                out += DeckFeedItem.UserTurn("u-${p.id}", msg, emptyList(), emptyList(), label, out.isNotEmpty(), pending = p)
+            }
+        }
         for (msgIndex in messages.indices) {
+            if (msgIndex > 0) queued[messages[msgIndex - 1].id]?.let(::appendPending)
             val msg = messages[msgIndex]
             liveIds += msg.id
             val topGap = msgIndex > 0
@@ -517,6 +528,9 @@ internal class DeckFeedProjector {
             }
         }
 
+        if (queued.isNotEmpty()) {
+            appendPending(pending.filter { (it.anchor !in liveIds || it.anchor == lastMessage?.id) && it.id !in liveIds })
+        }
         if (sliceCache.size > liveIds.size) {
             val it = sliceCache.keys.iterator()
             while (it.hasNext()) {

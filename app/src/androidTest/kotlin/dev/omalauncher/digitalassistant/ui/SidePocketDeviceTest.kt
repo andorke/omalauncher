@@ -207,6 +207,21 @@ class SidePocketDeviceTest {
         }
     }
 
+    private class HeldFrame(val seconds: Float) {
+        private val buffer = java.util.concurrent.ArrayBlockingQueue<Bitmap>(1)
+
+        fun capture(window: android.view.Window) {
+            val view = window.decorView
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(window, bitmap, { result ->
+                check(result == android.view.PixelCopy.SUCCESS) { "PixelCopy failed: $result" }
+                buffer.offer(bitmap)
+            }, view.handler)
+        }
+
+        fun await() = checkNotNull(buffer.poll(5, java.util.concurrent.TimeUnit.SECONDS)) { "No frame at $seconds" }
+    }
+
     private fun withAssistantStage(
         tab: AgentTab? = null,
         region: VisTouchRegion = VisTouchRegion { _, _ -> },
@@ -214,6 +229,7 @@ class SidePocketDeviceTest {
         stage: AssistantStageState = AssistantStageState(),
         liveSession: (() -> PetrCall)? = null,
         ending: androidx.compose.runtime.MutableState<PetrFarewell?>? = null,
+        exitTime: androidx.compose.runtime.State<HeldFrame?>? = null,
         afterExit: () -> Unit = {},
         onDismiss: (PetrFarewell?) -> Unit = { ending?.value = it },
         check: (AssistantController, Speaker) -> Unit,
@@ -234,8 +250,19 @@ class SidePocketDeviceTest {
                 val live = liveSession?.invoke()
                 activity.setContent {
                     OmalauncherExpressiveTheme(assistant = live != null || ending != null) {
+                        val sideContent = androidx.compose.ui.graphics.rememberGraphicsLayer()
                         val exit = ending?.value
-                        if (exit != null) {
+                        val frame = exitTime?.value
+                        if (exit != null && frame != null) {
+                            val view = androidx.compose.ui.platform.LocalView.current
+                            PetrFarewellFrame(exit) { frame.seconds }
+                            androidx.compose.runtime.DisposableEffect(frame) {
+                                val copy = Runnable { frame.capture(activity.window) }
+                                view.viewTreeObserver.registerFrameCommitCallback(copy)
+                                view.invalidate()
+                                onDispose { view.viewTreeObserver.unregisterFrameCommitCallback(copy) }
+                            }
+                        } else if (exit != null) {
                             PetrFarewellLayer(exit, afterExit)
                         } else if (live?.surface == CallSurface.Full) {
                             PetrCallScreen(live, false, region, runtime, stage.physics)
@@ -261,6 +288,7 @@ class SidePocketDeviceTest {
                             onFinishListening = {}, onEditListening = {}, onSaveListening = {},
                             onApprove = { _, _ -> }, onChoiceSelected = {}, onSendQueuedNow = {}, onRemoveQueued = {},
                             onResumeQueue = {}, onOpenSettings = {}, onDismissOverlay = onDismiss,
+                            sideContent = sideContent,
                             activeTab = tab ?: runtime.agentHub.activeTab,
                             live = live,
                             onCallHidden = { ending?.value = it },
@@ -305,7 +333,20 @@ class SidePocketDeviceTest {
 
     @Test fun fullCallFoldsIntoTheCurrentAssistant() = livePockets(false, fold = true)
 
-    private fun livePockets(crowns: Boolean, docks: Boolean = false, fold: Boolean = false) {
+    @Test fun arrivalFollowsEarlySpeech() = livePockets(false, entry = "speech")
+
+    @Test fun arrivalFromLeftLandsOnHead() = livePockets(false, entry = "left")
+
+    @Test fun arrivalFromRightFollowsSpeech() = livePockets(false, entry = "right")
+
+    @Test fun dragInterruptsArrival() = livePockets(false, entry = "drag")
+
+    @Test fun closingInterruptsArrival() = livePockets(false, entry = "close")
+
+    @Test fun hidingEitherSideRetainsTheLastFrameAndLeavesTheCallRunning() =
+        livePockets(false, entry = "retreat")
+
+    private fun livePockets(crowns: Boolean, docks: Boolean = false, fold: Boolean = false, entry: String? = null) {
         val inst = InstrumentationRegistry.getInstrumentation()
         org.junit.Assume.assumeTrue(android.os.Build.HARDWARE == "ranchu" && InstrumentationRegistry.getArguments().getString("petrLive") == "true")
         val app = inst.targetContext.applicationContext as App
@@ -353,17 +394,162 @@ class SidePocketDeviceTest {
         try {
             val stage = AssistantStageState()
             val hiding = androidx.compose.runtime.mutableStateOf<PetrFarewell?>(null)
+            val exitTime = androidx.compose.runtime.mutableStateOf<HeldFrame?>(null)
             val region = VisTouchRegion { _, _ -> }
             val insets = android.service.voice.VoiceInteractionSession.Insets()
             fun passesTouches() = region.applyTo(insets) && insets.touchableRegion.isEmpty
             withAssistantStage(liveSession = {
                 call = session.value
                 call.start()
+                if (entry == "left" || entry == "right") {
+                    call.left = entry == "left"
+                    call.surface = CallSurface.Side
+                }
                 call
-            }, stage = stage, region = region, ending = hiding, afterExit = { hiding.value = null }) { _, _ ->
+            }, stage = stage, region = region, ending = hiding, exitTime = exitTime, afterExit = { hiding.value = null }) { _, _ ->
                 val end = SystemClock.uptimeMillis() + 20000
                 while (!call.ready && !call.closed && SystemClock.uptimeMillis() < end) SystemClock.sleep(40)
                 assertTrue("Call startup, closed=" + call.closed, call.ready)
+                if (entry != null) {
+                    val arrival = call.pause.arrival
+                    fun waitForFrame(test: () -> Boolean) {
+                        val until = SystemClock.uptimeMillis() + 4500
+                        do {
+                            var ok = false
+                            inst.runOnMainSync { ok = test() }
+                            if (ok) return
+                            SystemClock.sleep(16)
+                        } while (SystemClock.uptimeMillis() < until)
+                        fail("Entry $entry at ${arrival.time}, active=${arrival.active}, ${call.surface}")
+                    }
+                    if (entry == "retreat") {
+                        for (surface in listOf(CallSurface.Pocket, CallSurface.Side)) for (left in listOf(false, true)) {
+                            inst.runOnMainSync {
+                                call.left = left
+                                call.surface = surface
+                                call.background = true
+                                call.backgroundAllowed = { false }
+                            }
+                            waitForFrame { call.pause.headCell > 0f && !arrival.active }
+                            SystemClock.sleep(790)
+                            inst.runOnMainSync {
+                                call.toggleMiniDeck()
+                                call.showScreens()
+                                call.back()
+                                assertFalse(call.screensOpen)
+                                assertTrue(call.miniDeck)
+                                call.typeInDeck(true)
+                                if (call.typing) {
+                                    call.back()
+                                    assertFalse(call.typing)
+                                    assertTrue(call.miniDeck)
+                                }
+                                call.back()
+                                assertFalse(call.miniDeck)
+                                call.hide()
+                                assertEquals(surface, call.surface)
+                                assertTrue(hiding.value == null)
+                                call.backgroundAllowed = { true }
+                                call.background = true
+                                if (surface == CallSurface.Pocket) {
+                                    exitTime.value = HeldFrame(0f)
+                                    call.hide()
+                                } else call.back()
+                                assertEquals(CallSurface.Hidden, call.surface)
+                                call.back()
+                                assertEquals(CallSurface.Hidden, call.surface)
+                            }
+                            val exit = checkNotNull(hiding.value) { "Missing exit for $surface, left=$left" }
+                            assertTrue(exit.side && exit.left == left && exit.neck != null && !exit.panel.isEmpty)
+                            assertTrue(passesTouches() && !call.closed)
+                            if (surface == CallSurface.Pocket) {
+                                assertNotNull(exit.controls)
+                                checkPanelTravel(exit, exitTime)
+                                inst.runOnMainSync {
+                                    hiding.value = null
+                                    exitTime.value = null
+                                }
+                            } else assertNull(exit.controls)
+                            waitForFrame { hiding.value == null }
+                            assertTrue(passesTouches() && !call.closed && call.ready)
+                        }
+                        for (edge in listOf(DockEdge.Right, DockEdge.Left)) {
+                            inst.runOnMainSync {
+                                call.left = edge == DockEdge.Left
+                                call.minimize()
+                            }
+                            waitForFrame { call.pause.headCell > 0f }
+                            SystemClock.sleep(650)
+                            swipeAway(call, edge) { waitForFrame { call.pause.releaseRoot != null } }
+                            waitForFrame { hiding.value != null }
+                            val exit = checkNotNull(hiding.value)
+                            assertNotNull(exit.released)
+                            assertNull(exit.controls)
+                            assertTrue(passesTouches() && !call.closed && call.surface == CallSurface.Hidden)
+                            waitForFrame { hiding.value == null }
+                        }
+                        inst.runOnMainSync { call.minimize() }
+                        waitForFrame { call.pause.headCell > 0f && call.hidePanel != null }
+                        inst.runOnMainSync {
+                            val size = call.pause.viewport
+                            call.pause.viewport = androidx.compose.ui.geometry.Size(size.height, size.width)
+                            call.hide()
+                            assertNotNull(hiding.value)
+                        }
+                        val until = SystemClock.uptimeMillis() + 1500
+                        waitForFrame { hiding.value == null }
+                        assertTrue("Old window still animating", SystemClock.uptimeMillis() <= until)
+                        inst.runOnMainSync {
+                            call.minimize()
+                            call.lostWindow()
+                            assertEquals(CallSurface.Hidden, call.surface)
+                            assertNull(hiding.value)
+                            assertFalse(call.closed)
+                            call.backgroundAllowed = { false }
+                            call.lostWindow()
+                            assertTrue(call.closed)
+                        }
+                        return@withAssistantStage
+                    }
+                    waitForFrame { arrival.airborne && call.pause.headCell > 0f }
+                    when (entry) {
+                        "drag" -> {
+                            val start = SystemClock.uptimeMillis()
+                            val x = call.pause.headX
+                            val y = call.pause.headY
+                            touch(start, MotionEvent.ACTION_DOWN, x, y)
+                            repeat(5) { touch(start, MotionEvent.ACTION_MOVE, x, y - 28f * (it + 1)) }
+                            waitForFrame { stage.physics.dragging && !arrival.active }
+                            touch(start, MotionEvent.ACTION_UP, x, y - 140f)
+                            assertFalse(call.closed)
+                        }
+                        "close" -> {
+                            inst.runOnMainSync { call.hangUp() }
+                            waitForFrame { !arrival.active }
+                            assertEquals(1, finishes)
+                        }
+                        else -> {
+                            val edge = when (entry) {
+                                "left" -> DockEdge.Left
+                                "right" -> DockEdge.Right
+                                else -> DockEdge.Bottom
+                            }
+                            assertEquals(edge, arrival.edge)
+                            if (entry != "left") inst.runOnMainSync {
+                                emit(JSONObject().put("type", "input_audio_buffer.speech_started"))
+                            }
+                            waitForFrame { arrival.time > 1.25f }
+                            assertTrue(arrival.airborne)
+                            shot("arrival", 0)
+                            waitForFrame { !arrival.active }
+                            assertTrue(arrival.time >= arrival.contact)
+                            assertEquals(edge, arrival.edge)
+                            assertFalse(call.closed)
+                            shot("landed", 0)
+                        }
+                    }
+                    return@withAssistantStage
+                }
                 if (fold) {
                     verifyFold(call, stage.physics)
                     return@withAssistantStage
@@ -451,7 +637,17 @@ class SidePocketDeviceTest {
                                 assertTrue(call.pause.amount > .75f)
                             }
                         }
-                        SystemClock.sleep(2130)
+                        if (posesEnabled) {
+                            SystemClock.sleep(2130)
+                        } else {
+                            val idleBy = SystemClock.uptimeMillis() + 4500
+                            var resting = false
+                            while (!resting && SystemClock.uptimeMillis() < idleBy) {
+                                inst.runOnMainSync { resting = call.pause.target != null && call.pause.amount > .75f }
+                                if (!resting) SystemClock.sleep(32)
+                            }
+                            assertTrue("Idle pose on $edge", resting)
+                        }
                         shot("rest-$edge")
                         if (posesEnabled) {
                             val poses = mutableSetOf<PausePose>()
@@ -504,8 +700,6 @@ class SidePocketDeviceTest {
                                 assertTrue("Muted on $edge", call.muted && call.pause.target == null)
                                 call.mute()
                             }
-                        } else {
-                            inst.runOnMainSync { assertTrue("Idle pose on $edge", call.pause.target != null) }
                         }
                         val automation = inst.deckAutomation
                         if (posesEnabled) {
@@ -641,12 +835,13 @@ class SidePocketDeviceTest {
                         val closedBy = SystemClock.uptimeMillis() + 3500
                         while (call.typing && SystemClock.uptimeMillis() < closedBy) SystemClock.sleep(40)
                         inst.runOnMainSync { assertTrue("Back leaves chat $edge", !call.typing && call.miniDeck) }
+                        assertFalse("Keyboard action restored on $edge", keyboardBounds().isEmpty)
                         inst.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                         val returnedBy = SystemClock.uptimeMillis() + 3500
                         while (call.miniDeck && SystemClock.uptimeMillis() < returnedBy) SystemClock.sleep(40)
                         inst.runOnMainSync {
                             assertEquals("Черновик", tab.assistantDraft)
-                            assertTrue(!call.closed && !call.miniDeck)
+                            assertTrue("Second Back on $edge, closed=${call.closed}, mini=${call.miniDeck}, surface=${call.surface}", !call.closed && !call.miniDeck)
                         }
                         SystemClock.sleep(600)
                         if (edge == DockEdge.Bottom && !posesEnabled) {
@@ -763,7 +958,8 @@ class SidePocketDeviceTest {
                 SystemClock.sleep(12)
             } while (SystemClock.uptimeMillis() < end)
             fail("$name " + call.surface + " drag=" + physics.dragging + " flight=" + physics.flyingToDock +
-                " morph=" + physics.bottomMorph.progress + " anchor=" + physics.anchorWall)
+                " morph=" + physics.bottomMorph.progress + " anchor=" + physics.anchorWall +
+                " head=" + physics.hx + " aim=" + physics.tx + " finger=" + physics.fingerX + " width=" + w)
         }
         fun down(): Long {
             val at = SystemClock.uptimeMillis()
@@ -927,7 +1123,55 @@ class SidePocketDeviceTest {
         assertTrue(call.closed)
     }
 
-    private fun swipeAway(call: PetrCall, edge: DockEdge) {
+    private fun checkPanelTravel(exit: PetrFarewell, clock: androidx.compose.runtime.MutableState<HeldFrame?>) {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val bounds = exit.panel.getBounds()
+        val width = exit.viewport.width
+        val depth = if (exit.left) bounds.right else width - bounds.left
+        val duration = sideDuration(depth, width)
+        fun frame(step: Int): Bitmap {
+            if (step == 0) return checkNotNull(clock.value).await()
+            val request = HeldFrame(duration * step / 4f)
+            inst.runOnMainSync { clock.value = request }
+            return request.await()
+        }
+        val start = frame(0)
+        try {
+            for (step in 1..4) {
+                val shot = frame(step)
+                try {
+                    val shift = sideRetreat(width, bounds, exit.left, duration * step / 4f).shift.toInt()
+                    val top = bounds.center.y.toInt()
+                    val bottom = (bounds.bottom - bounds.height * .096f).toInt()
+                    var ink = 0
+                    var matched = 0
+                    var fill = 0
+                    for (y in top until bottom step 3) for (x in 0 until shot.width step 3) {
+                        val from = if (step == 4) x else x - shift
+                        if (from !in 0 until start.width || from < bounds.left || from > bounds.right) continue
+                        val source = start.getPixel(from, y)
+                        val target = shot.getPixel(x, y)
+                        val original = android.graphics.Color.green(source)
+                        val current = android.graphics.Color.green(target)
+                        if (original < 4 && current < 4 && android.graphics.Color.alpha(target) > 240) fill++
+                        if (original > 85) {
+                            ink++
+                            if (current > 55) matched++
+                        }
+                    }
+                    if (step < 4) assertTrue("No panel at $step, left=${exit.left}", fill > 60)
+                    if (step <= 2) assertTrue("Controls at $step, left=${exit.left}, $matched/$ink", ink > 4 && matched * 2 > ink)
+                    if (step == 4) assertTrue("Panel remained, left=${exit.left}", fill < 60)
+                } finally {
+                    shot.recycle()
+                }
+            }
+        } finally {
+            start.recycle()
+        }
+    }
+
+    private fun swipeAway(call: PetrCall, edge: DockEdge, beforeRelease: () -> Unit = {}) {
         val inst = InstrumentationRegistry.getInstrumentation()
         val metrics = inst.targetContext.resources.displayMetrics
         val x = call.pause.headX
@@ -940,7 +1184,8 @@ class SidePocketDeviceTest {
         val dy = if (edge == DockEdge.Bottom) 70f * metrics.density else 0f
         val start = SystemClock.uptimeMillis()
         for (frame in 0..10) {
-            val at = start + frame * 32L
+            if (frame == 10) beforeRelease()
+            val at = maxOf(start + frame * 32L, SystemClock.uptimeMillis())
             SystemClock.sleep((at - SystemClock.uptimeMillis()).coerceAtLeast(0))
             val action = when (frame) {
                 0 -> MotionEvent.ACTION_DOWN
@@ -1013,6 +1258,19 @@ class SidePocketDeviceTest {
                 val insets = VoiceInteractionSession.Insets()
                 assertTrue(region.applyTo(insets) && insets.touchableRegion.isEmpty)
             }
+            for (mode in listOf(PresentationMode.Dialog, PresentationMode.Working, PresentationMode.Speaking,
+                PresentationMode.Approval, PresentationMode.Idle, PresentationMode.Stealth)) {
+                val edge = if (mode.ordinal % 2 == 0) DockEdge.Bottom else DockEdge.Left
+                inst.runOnMainSync {
+                    controller.onSystemActivate(ActivationTrigger.VoiceWake)
+                    controller.onDockChanged(edge, .45f)
+                    controller.setMode(mode)
+                    ending.value = null
+                }
+                SystemClock.sleep(720)
+                assertEquals(mode, controller.state.value.mode)
+                close(edge)
+            }
             activate(DockEdge.Right)
             inst.runOnMainSync { controller.onOutsideTouch() }
             SystemClock.sleep(300)
@@ -1080,6 +1338,60 @@ class SidePocketDeviceTest {
         }
     }
 
+    @Test fun resizeNormalDeckWhileFullKeepsTheOriginalSize() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        org.junit.Assume.assumeTrue(android.os.Build.HARDWARE == "ranchu" && InstrumentationRegistry.getArguments().getString("petrLive") == "true")
+        val app = inst.targetContext.applicationContext as App
+        lateinit var runtime: dev.omalauncher.Runtime
+        inst.runOnMainSync { runtime = app.runtime }
+        org.junit.Assume.assumeFalse(runtime.bootstrap.rootfsReady)
+        val activity = inst.startActivitySync(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val original = dev.omalauncher.ui.LauncherStyle.style
+        val grid = runtime.widgets.layout
+        val size = grid.deckSize
+        val screen = grid.screen
+        val strings = activity.resources
+        try {
+            inst.runOnMainSync {
+                if (!runtime.launcherReady) runtime.finishWelcome()
+                runtime.style.update { original.with(dev.omalauncher.theme.Style.APPEARANCE, "nothing")
+                    .with(dev.omalauncher.theme.Style.AGENT_DECK, "on") }
+            }
+            val label = strings.getString(R.string.deck_resize)
+            controlBounds(label)
+            shot("resize-before", 600)
+            val initial = controlBounds(label).centerY()
+            press(label, hold = true)
+            press("−")
+            SystemClock.sleep(420)
+            val resized = checkNotNull(grid.deckSize)
+            assertEquals(resized, dev.omalauncher.widgets.WidgetLayout(app).deckSize)
+            shot("resize-steps", 580)
+            inst.deckAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            SystemClock.sleep(1000)
+            val smaller = controlBounds(label).centerY()
+            assertTrue(smaller < initial)
+            press(strings.getString(R.string.deck_expand))
+            shot("resize-full", 1800)
+            if (android.os.Build.VERSION.SDK_INT >= 33) inst.deckAutomation.clearCache()
+            press(strings.getString(R.string.deck_collapse))
+            SystemClock.sleep(880)
+            if (android.os.Build.VERSION.SDK_INT >= 33) inst.deckAutomation.clearCache()
+            assertEquals(smaller, controlBounds(label).centerY())
+            press(label, hold = true)
+            press(strings.getString(R.string.deck_reset))
+            SystemClock.sleep(420)
+            assertEquals(initial, controlBounds(label).centerY())
+            assertTrue(grid.deckSize == null)
+        } finally {
+            inst.runOnMainSync {
+                grid.resizeDeck(screen, size, emptyList())
+                runtime.style.update { original }
+                activity.finish()
+            }
+        }
+    }
+
     @Test fun taskControlsOnLauncherHome() {
         val inst = InstrumentationRegistry.getInstrumentation()
         org.junit.Assume.assumeTrue(android.os.Build.HARDWARE == "ranchu" && InstrumentationRegistry.getArguments().getString("petrLive") == "true")
@@ -1139,6 +1451,13 @@ class SidePocketDeviceTest {
             inst.runOnMainSync { assertEquals("Toggle by title", !notifications, tasks.uiState.settings.notificationsEnabled) }
             tap(R.string.device_control_back)
             press(task)
+            tap(R.string.deck_explain)
+            controlBounds(strings.getString(R.string.trace_export))
+            tap(R.string.trace_export)
+            controlBounds(strings.getString(R.string.trace_explain))
+            inst.deckAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+            controlBounds(strings.getString(R.string.trace_export))
+            tap(R.string.files_cancel)
             tap(R.string.assistant_tasks_action_pause)
             controlBounds(strings.getString(R.string.assistant_tasks_action_resume))
             inst.runOnMainSync { assertEquals(dev.omalauncher.assistant.TaskStatus.Paused, tasks.uiState.tasks[id]?.status) }
@@ -2073,6 +2392,47 @@ class SidePocketDeviceTest {
         } finally {
             photo.delete()
             second.delete()
+        }
+    }
+
+    @Test fun listeningAndWorkShareTheCallExpressionsInEveryPocket() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val stage = AssistantStageState()
+        val face = stage.physics.face
+        fun await(emotion: GooseEmotion, condition: () -> Boolean) {
+            val until = SystemClock.uptimeMillis() + 5000
+            do {
+                var ready = false
+                inst.runOnMainSync { ready = face.emotion == emotion && condition() }
+                if (ready) return
+                SystemClock.sleep(24)
+            } while (SystemClock.uptimeMillis() < until)
+            fail("Expected $emotion, got " + face.emotion)
+        }
+        withAssistantStage(stage = stage) { controller, _ ->
+            for (edge in listOf(DockEdge.Bottom, DockEdge.Right, DockEdge.Left)) {
+                inst.runOnMainSync {
+                    controller.setMode(PresentationMode.Dialog)
+                    controller.onSystemActivate(ActivationTrigger.VoiceWake)
+                    controller.onDockChanged(edge, .5f)
+                    controller.updateVoiceInput(0f, "")
+                }
+                await(GooseEmotion.Listen) { face.turn > .95f }
+                shot("assistant-idle-$edge", 2550)
+                inst.runOnMainSync { controller.updateVoiceInput(.75f, "") }
+                await(GooseEmotion.Listen) { face.listeningNod > .25f }
+                shot("assistant-heard-$edge", 650)
+                inst.runOnMainSync { controller.updateVoiceInput(.62f, "Покажи список задач") }
+                shot("assistant-words-$edge", 520)
+                inst.runOnMainSync {
+                    controller.endVoiceInput()
+                    controller.setMode(PresentationMode.Working)
+                }
+                await(GooseEmotion.Work) { face.turn < .06f }
+                shot("assistant-work-$edge", 280)
+                inst.runOnMainSync { controller.setMode(PresentationMode.Approval) }
+                await(GooseEmotion.Suspicious) { face.tilt > .18f }
+            }
         }
     }
 

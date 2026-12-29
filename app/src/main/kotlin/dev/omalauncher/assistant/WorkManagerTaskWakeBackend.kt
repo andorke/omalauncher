@@ -26,16 +26,27 @@ import java.util.concurrent.TimeUnit
 class WorkManagerTaskWakeBackend(
     private val context: Context,
 ) : TaskWakeBackend {
+    private val trace by lazy { TaskTrace.open(context.noBackupFilesDir) }
+
+    private fun observe(operation: androidx.work.Operation, ref: TraceRef) {
+        val result = operation.result
+        result.addListener({
+            trace.mark(if (runCatching { result.get() }.isSuccess) TraceKind.Enqueued else TraceKind.ScheduleFailed, ref)
+        }, java.util.concurrent.Executor { it.run() })
+    }
+
     override fun schedulePeriodic(intervalMs: Long) {
         val minutes = (intervalMs / 60_000L).coerceAtLeast(15L)
         val request =
             PeriodicWorkRequestBuilder<AssistantWakeWorker>(minutes, TimeUnit.MINUTES)
                 .build()
-        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        val ref = TraceRef(source = TraceSource.Background, attempt = request.id.toString())
+        trace.mark(TraceKind.Scheduled, ref, TimeUnit.MINUTES.toMillis(minutes))
+        observe(WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             PERIODIC_WORK_NAME,
             ExistingPeriodicWorkPolicy.KEEP,
             request,
-        )
+        ), ref)
     }
 
     override fun requestCoalescedEvaluation(reason: String) {
@@ -43,11 +54,13 @@ class WorkManagerTaskWakeBackend(
             OneTimeWorkRequestBuilder<AssistantWakeWorker>()
                 .setInitialDelay(COALESCE_DELAY_SECONDS, TimeUnit.SECONDS)
                 .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
+        val ref = TraceRef(source = TraceSource.Background, attempt = request.id.toString())
+        trace.mark(TraceKind.Scheduled, ref, TimeUnit.SECONDS.toMillis(COALESCE_DELAY_SECONDS))
+        observe(WorkManager.getInstance(context).enqueueUniqueWork(
             COALESCED_WORK_NAME,
             ExistingWorkPolicy.KEEP,
             request,
-        )
+        ), ref)
     }
 
     override fun scheduleRetry(retry: BackgroundRetry) {
@@ -62,9 +75,11 @@ class WorkManagerTaskWakeBackend(
             .setInitialDelay((retry.atMs - System.currentTimeMillis()).coerceAtLeast(0L), TimeUnit.MILLISECONDS)
             .addTag(RETRY_TAG)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
+        val ref = TraceRef(source = TraceSource.Background, task = retry.taskId, version = retry.revision, attempt = request.id.toString())
+        trace.mark(TraceKind.Retry, ref, retry.atMs - System.currentTimeMillis())
+        observe(WorkManager.getInstance(context).enqueueUniqueWork(
             "${RETRY_TAG}_${retry.taskId}_${retry.revision}", ExistingWorkPolicy.KEEP, request,
-        )
+        ), ref)
     }
 
     override fun scheduleOneShotAt(
@@ -78,19 +93,22 @@ class WorkManagerTaskWakeBackend(
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .setInputData(input)
                 .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
+        val ref = TraceRef(source = TraceSource.Background, task = taskId, attempt = request.id.toString())
+        trace.mark(TraceKind.Scheduled, ref, delayMs)
+        observe(WorkManager.getInstance(context).enqueueUniqueWork(
             oneShotWorkName(taskId),
             ExistingWorkPolicy.REPLACE,
             request,
-        )
+        ), ref)
         runCatching {
-            val am = context.getSystemService(AlarmManager::class.java) ?: return@runCatching
+            val am = checkNotNull(context.getSystemService(AlarmManager::class.java))
             am.setAndAllowWhileIdle(
                 AlarmManager.RTC_WAKEUP,
                 triggerAtMs.coerceAtLeast(System.currentTimeMillis()),
-                alarmPendingIntent(context, taskId),
+                alarmPendingIntent(context, taskId, ref.attempt),
             )
-        }
+            trace.mark(TraceKind.Alarm, ref)
+        }.onFailure { trace.mark(TraceKind.AlarmFailed, ref) }
     }
 
     override fun cancelOneShot(taskId: String) {
@@ -126,15 +144,19 @@ class WorkManagerTaskWakeBackend(
 
         internal fun alarmRequestCode(taskId: String): Int = ALARM_REQUEST_BASE + (taskId.hashCode() and 0x7FFF)
 
+        internal const val KEY_WAKE_ID = "task_wake_id"
+
         internal fun alarmPendingIntent(
             context: Context,
             taskId: String,
+            wakeId: String? = null,
         ): PendingIntent {
             val intent =
                 Intent(context, ScheduledAlarmReceiver::class.java).apply {
                     action = ACTION_SCHEDULED_ALARM
                     data = Uri.parse("omalauncher://scheduled-alarm/$taskId")
                     putExtra(KEY_TASK_ID, taskId)
+                    putExtra(KEY_WAKE_ID, wakeId)
                 }
             return PendingIntent.getBroadcast(
                 context,
@@ -155,6 +177,7 @@ class ScheduledAlarmReceiver : BroadcastReceiver() {
         if (intent?.action != WorkManagerTaskWakeBackend.ACTION_SCHEDULED_ALARM) return
         val taskId = intent.getStringExtra(WorkManagerTaskWakeBackend.KEY_TASK_ID)
         val runtime = (context.applicationContext as? App)?.runtime ?: return
+        val wakeId = intent.getStringExtra(WorkManagerTaskWakeBackend.KEY_WAKE_ID) ?: java.util.UUID.randomUUID().toString()
         val pending = goAsync()
         val wakeLock =
             if (context.declares(Manifest.permission.WAKE_LOCK)) {
@@ -169,7 +192,7 @@ class ScheduledAlarmReceiver : BroadcastReceiver() {
             } else {
                 null
             }
-        runtime.onScheduledAlarmFired(taskId) {
+        runtime.onScheduledAlarmFired(taskId, wakeId) {
             runCatching {
                 if (wakeLock?.isHeld == true) wakeLock.release()
             }
@@ -196,7 +219,8 @@ class AssistantWakeWorker(
                 inputData.getLong(WorkManagerTaskWakeBackend.KEY_RETRY_AT, -1L),
             )
         }
-        val result = runtime.runAssistantBackgroundTick(retry)
+        runtime.taskTrace.mark(TraceKind.WorkManager, TraceRef(source = TraceSource.Background, task = retry?.taskId, version = retry?.revision ?: 0L, attempt = id.toString()))
+        val result = runtime.runAssistantBackgroundTick(retry, id.toString())
         if (retry != null && runAttemptCount < 2 && result is BackgroundTickOutcome.Deferred &&
             result.reason in setOf("network_unavailable", "linux_unavailable", "user_agent_busy", "active_background_limit", "next_check_not_due")
         ) return Result.retry()
@@ -211,7 +235,8 @@ class ScheduledTaskWakeWorker(
     override suspend fun doWork(): Result {
         val runtime = (applicationContext as? App)?.runtime ?: return Result.success()
         val taskId = inputData.getString(WorkManagerTaskWakeBackend.KEY_TASK_ID)
-        runtime.evaluateScheduledTasks(triggerTaskId = taskId)
+        runtime.taskTrace.mark(TraceKind.WorkManager, TraceRef(source = TraceSource.Background, task = taskId, attempt = id.toString()))
+        runtime.evaluateScheduledTasks(triggerTaskId = taskId, wakeId = id.toString())
         return Result.success()
     }
 }

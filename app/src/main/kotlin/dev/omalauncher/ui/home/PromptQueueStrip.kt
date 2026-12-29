@@ -1,122 +1,129 @@
 package dev.omalauncher.ui.home
 
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.key
-import dev.omalauncher.ui.LocalReduceMotion
-import dev.omalauncher.ui.LocalNothingSurfaceColors
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.ai.elements.core.model.Message
 import dev.omalauncher.R
-import dev.omalauncher.ui.MonoCode
+import dev.omalauncher.Runtime
+import dev.omalauncher.ui.LocalReduceMotion
+import dev.omalauncher.voice.AgentHub
+import dev.omalauncher.voice.AgentTab
+import dev.omalauncher.voice.QueueState
 import dev.omalauncher.voice.QueuedPrompt
 
-@Composable
-internal fun PromptQueueStrip(
-    items: List<QueuedPrompt>,
-    paused: Boolean,
-    onRemove: (String) -> Unit,
-    onEdit: ((String) -> Unit)?,
-    onSendNow: (String) -> Unit,
-    onResume: () -> Unit,
-    modifier: Modifier = Modifier,
+internal class QueueActions(
+    val tab: AgentTab,
+    private val hub: AgentHub,
+    private val runtime: Runtime?,
+    private val window: DeckWindowActions?,
 ) {
-    if (items.isEmpty()) return
-    val scheme = MaterialTheme.colorScheme
-    val colors = LocalNothingSurfaceColors.current
-    val reduced = LocalReduceMotion.current
-    val shape = RoundedCornerShape(DeckBubbleShape.OUTER_DP.dp)
-    val remove = stringResource(R.string.home_remove)
-    Column(
-        modifier.fillMaxWidth().padding(bottom = 6.dp)
-            .clip(shape).background(colors.cardFill).border(1.dp, colors.border, shape)
-            .then(if (reduced) Modifier else Modifier.animateContentSize(spring(dampingRatio = .9f, stiffness = 520f)))
-            .heightIn(max = 206.dp).verticalScroll(rememberScrollState()).padding(ChatStyle.padding),
-        verticalArrangement = Arrangement.spacedBy(ChatStyle.gap),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            BasicText(
-                stringResource(if (paused) R.string.deck_queue_paused else R.string.deck_queue_title, items.size),
-                Modifier.weight(1f), style = ChatStyle.title,
-            )
-            if (paused) ChatAction(stringResource(R.string.deck_queue_resume), onResume)
+    private fun current(p: QueuedPrompt) = hub.activeTab === tab && window?.canAct?.invoke(tab) != false &&
+        p in tab.queue && p.delivery != QueueState.Sending
+
+    fun canEdit(p: QueuedPrompt): Boolean {
+        if (!current(p) || runtime == null || p.guarded || p.admission != null) return false
+        val draft = if (window == null) tab.draft else tab.assistantDraft
+        val store = if (window == null) tab.attachmentStore else tab.assistantStore
+        return draft.isBlank() && store?.items.isNullOrEmpty() && (store?.loadingCount ?: 0) == 0
+    }
+
+    fun edit(p: QueuedPrompt) {
+        if (!canEdit(p) || runtime == null) return
+        val item = hub.takeQueuedForEdit(p.id, tab.bin) ?: return
+        if (window == null) {
+            tab.draft = item.displayText ?: item.text
+            runtime.deckAttachments(tab).items.addAll(item.attachments)
+        } else {
+            tab.assistantDraft = item.displayText ?: item.text
+            runtime.assistantAttachments(tab).items.addAll(item.attachments)
         }
-        for (item in items.take(3)) key(item.id) {
-            val label = item.displayText?.trim().orEmpty().ifEmpty { item.text.trim() }.ifEmpty {
-                item.attachments.joinToString(", ") { it.displayName }
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Column(
-                    Modifier.weight(1f)
-                        .then(if (onEdit == null) Modifier else Modifier.clickable(role = Role.Button) { onEdit(item.id) })
-                        .heightIn(min = 48.dp),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    BasicText(label, style = ChatStyle.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (item.attachments.isNotEmpty()) BasicText("+${item.attachments.size}", style = ChatStyle.caption)
-                }
-                ChatAction(stringResource(R.string.deck_queue_send_now), { onSendNow(item.id) })
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription = remove }
-                        .clickable(role = Role.Button) { onRemove(item.id) },
-                    contentAlignment = Alignment.Center,
-                ) { QueueRemoveGlyph(scheme.onSurfaceVariant) }
-            }
-        }
-        if (items.size > 3) {
-            BasicText(
-                "+${items.size - 3}",
-                style = MonoCode.copy(color = scheme.onSurfaceVariant, fontSize = 10.5.sp),
-            )
-        }
+    }
+
+    fun remove(p: QueuedPrompt) {
+        if (current(p)) hub.removeQueued(p.id, tab.bin)
+    }
+
+    fun send(p: QueuedPrompt) {
+        if (!current(p)) return
+        if (tab.queuePaused) hub.resumeQueue(tab.bin) else hub.sendQueuedNow(p.id, tab.bin)
     }
 }
 
 @Composable
-private fun QueueRemoveGlyph(color: Color) {
-    Canvas(Modifier.size(9.dp)) {
-        val w = size.width
-        val s = 1.5.dp.toPx()
-        drawLine(color, Offset(0f, 0f), Offset(w, w), s, StrokeCap.Round)
-        drawLine(color, Offset(w, 0f), Offset(0f, w), s, StrokeCap.Round)
+internal fun QueueBubble(
+    item: DeckFeedItem.UserTurn,
+    actions: QueueActions,
+    normal: (Message) -> Unit,
+    bubble: @Composable ((Message) -> Unit) -> Unit,
+) {
+    val p = item.pending
+    val wasQueued = remember(item.key) { p != null }
+    if (!wasQueued && p == null) {
+        bubble(normal)
+        return
+    }
+    val reduced = LocalReduceMotion.current
+    var menu by remember(item.key) { mutableStateOf(false) }
+    val opacity = animateFloatAsState(if (p == null) 1f else .68f, if (reduced) snap() else tween(200), label = "queue")
+    Column(
+        Modifier.fillMaxWidth().then(if (reduced) Modifier else Modifier.animateContentSize(tween(190))),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Box(Modifier.graphicsLayer { alpha = opacity.value }) {
+            bubble { if (p == null) normal(it) else if (p.delivery != QueueState.Sending) menu = true }
+        }
+        if (p == null) return@Column
+        val tab = actions.tab
+        val paused = tab.queuePaused
+        val canSend = p.delivery == QueueState.Queued && (paused || tab.canCorrect && !p.guarded && tab.modelChange == null)
+        val label = when (p.delivery) {
+            QueueState.Waiting, QueueState.Sending -> R.string.deck_sending
+            QueueState.Unknown -> R.string.deck_uncertain
+            QueueState.Refused -> R.string.deck_rejected
+            QueueState.Queued -> if (canSend) R.string.deck_wait else R.string.deck_then
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+            Box(Modifier.weight(1f, fill = false)) {
+                Text(stringResource(label), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clip(CircleShape).clickable(enabled = p.delivery != QueueState.Sending,
+                        role = Role.Button) { menu = true }.defaultMinSize(48.dp, 48.dp).wrapContentHeight().padding(horizontal = 10.dp))
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (actions.canEdit(p)) DropdownMenuItem(text = { Text(stringResource(R.string.home_edit)) },
+                        onClick = { menu = false; actions.edit(p) })
+                    DropdownMenuItem(text = { Text(stringResource(R.string.home_remove)) },
+                        onClick = { menu = false; actions.remove(p) })
+                }
+            }
+            if (canSend) {
+                val hint = stringResource(if (paused) R.string.deck_queue_resume else R.string.deck_steer)
+                Row(Modifier.clip(CircleShape).clickable(role = Role.Button, onClickLabel = hint) { actions.send(p) }
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(if (paused) R.string.deck_queue_resume else R.string.voice_send),
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (!paused) QueueSendIcon(MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
     }
 }
 

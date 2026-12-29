@@ -100,14 +100,19 @@ class CallContinuityDeviceTest {
         }
     }
 
-    private fun host(scope: CoroutineScope, cwd: String, socket: String) = object : CallHost {
-            override val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", cwd)), launcher = { spec, _, listener ->
+    private fun host(scope: CoroutineScope, cwd: String, socket: String, engine: String = "agy") = object : CallHost {
+            private val spec = when (engine) {
+                "agy" -> AgentTabSpec("agy", "AGY", "acp", cwd)
+                "codex" -> AgentTabSpec("codex", "Codex", "APP-SRV", cwd)
+                else -> error("Unsupported test agent")
+            }
+            override val hub = AgentHub(listOf(spec), launcher = { spec, _, listener ->
                 RemoteSession(scope, requireNotNull(spec.call), socket, listener)
             })
             override val loaded = true
             override val connected = true
             override fun sync() = Unit
-            override fun unavailable(bin: String?) = if (bin == "agy") null else "no_originating_agent"
+            override fun unavailable(bin: String?) = if (bin == engine) null else "no_originating_agent"
             override suspend fun prepare(bin: String) = true
         }
 
@@ -116,7 +121,7 @@ class CallContinuityDeviceTest {
         val socket = requireNotNull(args.getString("petrSocket"))
         val cwd = requireNotNull(args.getString("petrWorkspace"))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        val agent = withContext(Dispatchers.Main) { host(scope, cwd, socket) }
+        val agent = withContext(Dispatchers.Main) { host(scope, cwd, socket, args.getString("petrEngine") ?: "agy") }
         val runtime = withContext(Dispatchers.Main) { app.runtime.also { it.start() } }
         val activity = runner.startActivitySync(app.packageManager.getLaunchIntentForPackage(app.packageName)!!)
         val agents = withContext(Dispatchers.Main) { CallAgent(app, runtime, agent) }
@@ -154,6 +159,25 @@ class CallContinuityDeviceTest {
                 assertTrue(ended[ids[2]]?.finding?.contains("56") == true)
                 assertEquals(4, runtime.assistantTasks.uiState.runs.count { it.taskId in ids && !it.isActive })
                 assertTrue(tab.transcript.isEmpty())
+                withContext(Dispatchers.IO) {
+                    for ((i, id) in ids.withIndex()) {
+                        val report = runtime.taskTrace.read(task = id)
+                        val stages = report.rows.map { it.kind.name }
+                        assertEquals(stages.toString(), 1, stages.count { it == "Registered" })
+                        if (i == 3) {
+                            assertEquals(stages.toString(), 1, stages.count { it == "Cancelled" })
+                            assertFalse("Sent" in stages)
+                        } else {
+                            for (stage in listOf("Slot", "Ready", "Sent", "FirstEvent", "Verified", "Saved"))
+                                assertEquals(stages.toString(), 1, stages.count { it == stage })
+                            assertTrue(stages.toString(), (if (i < 2) "Preparing" else "Reused") in stages)
+                            assertTrue(report.summary().getBoolean("verified"))
+                            assertTrue(report.summary().getBoolean("result_saved"))
+                        }
+                        if (i > 1) assertTrue(stages.toString(), "WaitingSlot" in stages)
+                        if (i == 2) assertTrue(stages.toString(), "Correction" in stages)
+                    }
+                }
             }
         } finally {
             runner.runOnMainSync {

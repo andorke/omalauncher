@@ -355,7 +355,7 @@ private fun AssistantPromptBar(
     }
     val ime = WindowInsets.ime
     val density = LocalDensity.current
-    fun submit() {
+    fun submit(correction: dev.omalauncher.voice.QueueTarget? = null) {
         if (!ready || listening && !bridge.isListening) return
         if (listening) {
             bridge.finishListening()
@@ -368,7 +368,7 @@ private fun AssistantPromptBar(
         if (!current() || text != tab.assistantDraft || store.loadingCount > 0) return
         val before = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }?.id
         val queued = tab.busy || tab.queue.isNotEmpty() || tab.approvals.isNotEmpty()
-        bridge.submitEditor(text) {
+        bridge.submitEditor(text, correction) {
             if (!current() || queued) return@submitEditor
             val last = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }
             if (!reduced && last != null && last.id != before && text.isNotBlank()) motion?.accepted(tab.chat, last.id)
@@ -423,7 +423,7 @@ private fun AssistantPromptBar(
         attachStore = store,
         canAttach = tab != null && runtime.bootstrap.rootfsReady,
         inputEnabled = canFocus,
-        canEditQueue = { current() },
+        onCorrect = { if (current()) submit(it) },
         attachSheetOpen = attach,
         onAttach = { if (current() && runtime.bootstrap.rootfsReady) attach = true else setup() },
     )

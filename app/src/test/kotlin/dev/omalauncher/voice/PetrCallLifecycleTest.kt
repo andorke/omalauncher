@@ -1590,6 +1590,19 @@ class PetrCallLifecycleTest {
         assertEquals(1, prompts.size)
     }
 
+    @Test fun readyBeforeAttachDoesNotDropOrDuplicateTheFirstPrompt() {
+        val link = Fake()
+        val work = CallWork(task = "inspect", valid = { true }, question = {}, complete = {})
+        val recorded = mutableListOf<dev.omalauncher.assistant.TraceKind>()
+        work.progress = { recorded += it }
+        work.receive(listOf(LinkEvent.Ready))
+        assertTrue(recorded.none { it == dev.omalauncher.assistant.TraceKind.Sent })
+        work.attach(link)
+        work.receive(listOf(LinkEvent.Ready))
+        assertEquals(listOf("inspect"), link.prompts)
+        assertEquals(1, recorded.count { it == dev.omalauncher.assistant.TraceKind.Sent })
+    }
+
     private class Fake : AgentSessionHandle {
         var steering = false
         override fun sendSteer(text: String) = steering

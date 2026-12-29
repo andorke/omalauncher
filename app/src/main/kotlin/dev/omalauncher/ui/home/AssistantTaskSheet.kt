@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -446,6 +447,12 @@ private fun TaskDetails(
             task.blockDetail?.takeIf { it.isNotBlank() }?.let { BasicText(it, style = TaskCaption) }
         }
         notice?.let { BasicText(stringResource(it), style = TaskCaption.copy(color = scheme.error)) }
+        val owner = coordinator.uiState.ownerGeneration
+        key(id, owner, task.revision) {
+            TaskTraceView(task = id) {
+                coordinator.uiState.tasks[id]?.revision == task.revision && coordinator.uiState.ownerGeneration == owner
+            }
+        }
         if (active) {
             if (screen != null) TaskButton(watchLabel(screen), onClick = onWatch)
             TaskButton(stringResource(R.string.device_control_stop), stop = true) {

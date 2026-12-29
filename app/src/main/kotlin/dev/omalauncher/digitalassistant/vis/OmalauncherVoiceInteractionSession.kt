@@ -194,6 +194,7 @@ internal class OmalauncherVoiceInteractionSession(
         decor?.viewTreeObserver?.addOnWindowFocusChangeListener { host.requestLayout() }
         return host.createView(decorView = decor) {
             if (deckActivity != null) return@createView
+            val sideContent = androidx.compose.ui.graphics.rememberGraphicsLayer()
             farewell?.let { exit ->
                 dev.omalauncher.ui.OmalauncherExpressiveTheme(assistant = true) {
                     PetrFarewellLayer(exit) {
@@ -218,7 +219,7 @@ internal class OmalauncherVoiceInteractionSession(
                                 touchRegion, runtime, stageState.physics)
                             AssistantScreenPreview(stageState, dev.omalauncher.ui.LocalReduceMotion.current)
                         }
-                        else -> AssistantContent(activeBridge, active)
+                        else -> AssistantContent(activeBridge, sideContent, active)
                     }
                 }
                 return@createView
@@ -239,7 +240,7 @@ internal class OmalauncherVoiceInteractionSession(
                     }
                 }
                 if (directDeck) LaunchedEffect(activeBridge.locked) { if (!activeBridge.locked) openDeck() }
-                androidx.compose.runtime.key(stageState) { AssistantContent(activeBridge) }
+                androidx.compose.runtime.key(stageState) { AssistantContent(activeBridge, sideContent) }
             }
         }
     }
@@ -380,8 +381,12 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     @Composable
-    private fun AssistantContent(activeBridge: AssistantAgentBridge, live: PetrCall? = null) {
+    private fun AssistantContent(
+        activeBridge: AssistantAgentBridge, sideContent: androidx.compose.ui.graphics.layer.GraphicsLayer,
+        live: PetrCall? = null,
+    ) {
         GooseAssistantStage(
+            sideContent = sideContent,
             controller = controller,
             runtime = runtime,
             touchRegion = touchRegion,
@@ -392,7 +397,7 @@ internal class OmalauncherVoiceInteractionSession(
             onAskPrompt = { text, accepted ->
                 if (live == null || live.typing && live.originTab === runtime.agentHub.activeTab) {
                     activeBridge.attach()
-                    activeBridge.submitEditor(text, accepted)
+                    activeBridge.submitEditor(text, accepted = accepted)
                 }
             },
             onStartListening = activeBridge::startVoiceCapture,
@@ -427,7 +432,8 @@ internal class OmalauncherVoiceInteractionSession(
             stageState = stageState,
             live = live,
             onCallHidden = { exit ->
-                if (windowShown && !closing && live === call && live?.surface == CallSurface.Hidden) {
+                if (windowShown && !closing && live === call && live?.surface == CallSurface.Hidden &&
+                    context.voiceUnlocked() && !activeBridge.locked) {
                     hideKeyboard()
                     farewell = exit
                 }
@@ -841,11 +847,9 @@ internal class OmalauncherVoiceInteractionSession(
     override fun onTaskFinished(intent: Intent, taskId: Int) = handleSystemNavigation()
 
     override fun onBackPressed() {
+        if (farewell != null) return
         call?.let {
-            if (it.typing) it.typeInDeck(false)
-            else if (it.screensOpen) it.screensOpen = false
-            else if (it.miniDeck) it.toggleMiniDeck()
-            else if (it.surface == CallSurface.Side) it.hide() else it.minimize()
+            it.back()
             return
         }
         val dispatcher = deckActivity?.onBackPressedDispatcher ?: composeHost?.onBackPressedDispatcher

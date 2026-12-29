@@ -46,7 +46,7 @@ internal fun AgentQuestionBubble(
     var answer by rememberSaveable(title, choices) { mutableStateOf("") }
     ChatCard(shape, modifier, fill, border) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            BasicText(typedReply(title, arrived), style = ChatStyle.body)
+            ReplyText(title, arrived, style = ChatStyle.body)
             if (inlineAnswer && choices.isEmpty()) {
                 ResponseField(answer, { answer = it }, stringResource(R.string.device_control_reply_hint))
             }

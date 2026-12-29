@@ -1,5 +1,9 @@
 package dev.omalauncher.voice.live
 
+import dev.omalauncher.assistant.TraceKind
+import dev.omalauncher.assistant.TraceRef
+import dev.omalauncher.assistant.TraceReport
+
 import android.Manifest
 import android.content.Context
 import android.os.SystemClock
@@ -26,7 +30,20 @@ import java.util.Base64
 import java.util.UUID
 
 internal enum class CallSurface { Tide, Full, Side, Pocket, Hidden }
-internal val taskOperations = setOf("create", "update", "status", "pause", "resume", "cancel", "answer", "amend", "repeat")
+internal suspend fun readTaskExplanation(
+    id: String,
+    allowed: () -> Boolean,
+    load: suspend () -> TraceReport,
+): String {
+    if (id.isBlank() || !allowed()) return "unknown_task"
+    val report = load()
+    val result = withContext(Dispatchers.Default) { report.summary() }
+    if (!allowed()) return "unknown_task"
+    return result.put("status", if (result.has("last")) "observed" else "no_evidence")
+        .put("task_id", id).toString()
+}
+
+internal val taskOperations = setOf("create", "update", "status", "explain", "pause", "resume", "cancel", "answer", "amend", "repeat")
 
 internal data class CallAction(
     val id: String,
@@ -229,6 +246,10 @@ internal class PetrCall(
     private var surprisedUntil = 0L
     val surprised get() = SystemClock.elapsedRealtime() < surprisedUntil
     private val diagnostics = CallDiagnostics()
+    private val commandRefs = mutableMapOf<String, TraceRef>()
+    private fun attempt() = TraceRef(call = token, attempt = "$token/$inputTurns", owner = owner)
+    private fun record(kind: TraceKind, ref: TraceRef = attempt(), value: Long = 0L) =
+        runtime.taskTrace.mark(kind, ref, value)
     private var stepNumber = 0
     private var firstPacket = false
     private var incomplete = false
@@ -237,6 +258,23 @@ internal class PetrCall(
         val elapsed = SystemClock.elapsedRealtime() - started
         val heard = runCatching { audio.heardMs }.getOrDefault(0L)
         if (!diagnostics.record(elapsed, cause, inputTurns, serial, stepNumber, heard, speaker, muted, surface, task, value)) return
+        val stage = when (cause) {
+            "commit" -> TraceKind.Accepted
+            "created" -> TraceKind.Generating
+            "packet" -> TraceKind.Packet
+            "played" -> TraceKind.Playing
+            "report-ready" -> TraceKind.WaitingPause
+            "report-behind-question" -> TraceKind.WaitingOwner
+            "question-played" -> TraceKind.QuestionPlayed
+            "report", "report-retry" -> TraceKind.Grouped
+            "transport-error", "socket-closed" -> TraceKind.Disconnected
+            else -> null
+        }
+        if (stage != null) {
+            val linked = if (task > 0) delivery.snapshot().getOrNull(task - 1)?.id else null
+            val response = if (stage in setOf(TraceKind.Accepted, TraceKind.WaitingPause, TraceKind.WaitingOwner)) 0 else serial
+            record(stage, attempt().copy(task = linked, reply = response))
+        }
         if (dev.omalauncher.BuildConfig.DEBUG) {
             android.util.Log.d("PetrTurns", "call=$started t=$elapsed turn=$inputTurns reply=$serial step=$stepNumber " +
                 "$cause task=$task value=$value speaker=$speaker muted=$muted heardMs=$heard")
@@ -259,6 +297,13 @@ internal class PetrCall(
     }
 
     private fun finishPlayback(heard: Boolean, cut: Boolean, byVoice: Boolean = false) {
+        if (firstPacket || activeReports.isNotEmpty() || questionInFlight != null) {
+            record(when {
+                !heard -> TraceKind.Silent
+                cut -> TraceKind.Interrupted
+                else -> TraceKind.Drained
+            }, attempt().copy(reply = serial), runCatching { audio.heardMs.toLong() }.getOrDefault(0L))
+        }
         if (heard) overlap.finished(spokenText)
         if (heard && !cut) journal.spoken("petr:$serial", spokenText)
         questionInFlight?.takeIf { it === pending }?.let {
@@ -331,6 +376,7 @@ internal class PetrCall(
         typing = value && miniDeck && !closed && originTab != null && originTab === hub.activeTab
     }
     var openDeck: (() -> Unit)? = null
+    internal var hidePanel: (() -> Unit)? = null
     var screensOpen by mutableStateOf(false)
     var surface: CallSurface
         get() = if (screensOpen) CallSurface.Pocket else panel
@@ -734,9 +780,20 @@ internal class PetrCall(
             }
             "response.function_call_arguments.done" -> if (!turns.announcing && turns.accepts(data.optString("response_id"))) {
                 val id = data.getString("call_id")
-                if (!processed.add(id)) return
+                if (!processed.add(id)) {
+                    commandRefs[id]?.let { record(TraceKind.Duplicate, it) }
+                    return
+                }
+                commandRefs[id] = attempt().copy(command = "$token/$id", reply = serial)
                 val args = runCatching { JSONObject(data.getString("arguments")) }.getOrNull()
                 val request = args?.let { parseCallAction(id, data.optString("name"), it) }
+                record(when {
+                    request == null -> TraceKind.Invalid
+                    request.operation == "status" || request.tool == "memory_read" || request.operation == "explain" -> TraceKind.Read
+                    request.operation == "update" -> TraceKind.Correction
+                    request.tool == "delegate_task" -> TraceKind.Command
+                    else -> TraceKind.Local
+                }, commandRefs.getValue(id))
                 when {
                     request == null -> trace("tool-error")
                     request.tool == "delegate_task" -> trace("delegate-" + request.operation, taskIndex(request.taskId))
@@ -777,6 +834,14 @@ internal class PetrCall(
                         if (value == "answer_sent" || value == "amended") decisionTurn = inputTurns
                         result(id, value, value != "answer_sent" && value != "inactive")
                     }
+                    request.tool == "delegate_task" && request.operation == "explain" -> {
+                        val task = request.taskId.orEmpty()
+                        val turn = inputTurns
+                        scope.launch {
+                            val value = explainTask(task)
+                            if (valid()) result(id, value, turn == inputTurns && !turns.speaking)
+                        }
+                    }
                     request.tool == "delegate_task" && request.operation == "status" -> {
                         val task = request.taskId.orEmpty()
                         val respond = turns.firstStatus(task)
@@ -793,8 +858,10 @@ internal class PetrCall(
                     request.tool == "delegate_task" && phoneFallback == true -> result(id, "no_originating_agent")
                     request.tool == "delegate_task" && (origin == null || origin.tab.bin !in setOf("agy", "codex") ||
                         !origin.current(hub)) -> result(id, "no_originating_agent")
-                    request.tool == "delegate_task" && request.operation == "create" && requested.containsKey(request.value) ->
+                    request.tool == "delegate_task" && request.operation == "create" && requested.containsKey(request.value) -> {
+                        record(TraceKind.Duplicate, commandRefs.getValue(id).copy(task = requested[request.value]))
                         result(id, taskStatus(requested[request.value]), false)
+                    }
                     request.tool == "delegate_task" && host.unavailable(origin?.tab?.bin) != null ->
                         result(id, host.unavailable(origin?.tab?.bin) ?: "unavailable")
                     request.tool == "delegate_task" && request.operation == "create" && (agents.full || origin?.canDelegate(hub) != true) -> result(id, "busy")
@@ -809,7 +876,10 @@ internal class PetrCall(
                     return stop(true)
                 }
                 if (turns.acceptsAudio(id, firstPacket) && response.optString("status", "completed") != "completed") incomplete = true
+                val direct = turns.accepts(id) && !turns.announcing && inputTurns > 0 && !incomplete && firstPacket &&
+                    commandRefs.values.none { it.reply == serial }
                 if (!turns.done(id)) return
+                if (direct) record(TraceKind.AnswerOnly, attempt().copy(reply = serial))
                 trace(if (incomplete) "done-partial" else "done")
                 pump()
             }
@@ -860,6 +930,7 @@ internal class PetrCall(
                 waitingReports.remove(id)
                 unheardReports.remove(id)
                 activeReports.add(id)
+                record(TraceKind.Grouped, attempt().copy(task = id, reply = serial))
             }
             statusReports.clear()
         }
@@ -875,6 +946,7 @@ internal class PetrCall(
                 question.present()?.let(engine::send)
                 create.getJSONObject("response").put("instructions", question.instructions())
                 trace("ask", taskIndex(question.taskId))
+                record(TraceKind.Asked, attempt().copy(task = question.taskId, reply = serial))
             } else {
                 if (unheardReports.isNotEmpty()) {
                     retrying = true
@@ -893,7 +965,9 @@ internal class PetrCall(
             }
         }
         trace("create")
-        engine.send(create)
+        engine.sendResponse(create)?.let { accepted ->
+            record(if (accepted) TraceKind.VoiceSent else TraceKind.VoiceRejected, attempt().copy(reply = serial))
+        }
     }
 
     private fun result(id: String, value: String, respond: Boolean = true) {
@@ -901,10 +975,19 @@ internal class PetrCall(
         when (value) {
             "failed", "busy", "unavailable", "denied", "inactive", "no_originating_agent",
             "linux_stopped", "linux_not_installed" -> {
+                commandRefs[id]?.let { ref ->
+                    record(when (value) {
+                        "linux_stopped", "linux_not_installed" -> TraceKind.NoLinux
+                        "inactive" -> TraceKind.Stale
+                        "failed" -> TraceKind.Failed
+                        else -> TraceKind.Declined
+                    }, ref)
+                }
                 trace("tool-" + value)
                 reaction(GooseEmotion.Error)
             }
             "unknown_task", "stopped_outcome_unknown" -> {
+                commandRefs[id]?.let { record(TraceKind.Unknown, it) }
                 trace("tool-" + value)
                 showActivity(R.string.petr_status_unverified, 2400)
             }
@@ -1041,6 +1124,22 @@ internal class PetrCall(
         return agents.history(tab).control(id, request.operation)
     }
 
+    private suspend fun explainTask(id: String): String {
+        val target = origin ?: return "unknown_task"
+        val coordinator = runtime.assistantTasks
+        val snapshot = coordinator.uiState
+        val version = snapshot.tasks[id]?.revision ?: return "unknown_task"
+        val run = snapshot.runs.lastOrNull { it.taskId == id } ?: return "unknown_task"
+        fun allowed(): Boolean {
+            val current = coordinator.uiState
+            return valid() && context.voiceUnlocked() && origin === target && target.current(hub) &&
+                current.ownerGeneration == snapshot.ownerGeneration && run.ownerGeneration == current.ownerGeneration &&
+                current.tasks[id]?.revision == version && current.runs.lastOrNull { it.taskId == id }?.runId == run.runId &&
+                (id in jobs || id in reports || profile.shareDeck && id in agents.history(target.tab).ids)
+        }
+        return readTaskExplanation(id, ::allowed) { withContext(Dispatchers.IO) { runtime.taskTrace.read(task = id) } }
+    }
+
     private fun taskStatus(id: String?): String {
         if (id == null || origin?.current(hub) != true) return "unknown_task"
         reports[id]?.let { return it.message(id).toString() }
@@ -1089,6 +1188,7 @@ internal class PetrCall(
         }
         if (!target.canDelegate(hub) || agents.full) return "busy"
         val id = UUID.randomUUID().toString()
+        commandRefs[request.id]?.let { record(TraceKind.Command, it.copy(task = id)) }
         val job = agent?.start(request.value, { q ->
             if (valid()) ask(SpokenQuestion(id, q))
             else jobs[id]?.cancel()
@@ -1176,13 +1276,27 @@ internal class PetrCall(
         surface = CallSurface.Side
     }
 
+    fun back() {
+        if (closed || surface == CallSurface.Hidden) return
+        when {
+            typing -> typeInDeck(false)
+            screensOpen -> screensOpen = false
+            miniDeck -> toggleMiniDeck()
+            surface == CallSurface.Side -> hide()
+            else -> minimize()
+        }
+    }
+
+    private fun canHide() = background && backgroundAllowed?.invoke() != false
+
     fun hide() {
-        if (background && backgroundAllowed?.invoke() != false) surface = CallSurface.Hidden
+        if (closed || surface == CallSurface.Hidden || !canHide()) return
+        val hideVisiblePanel = hidePanel
+        if (hideVisiblePanel == null) surface = CallSurface.Hidden else hideVisiblePanel()
     }
 
     fun lostWindow() {
-        hide()
-        if (surface != CallSurface.Hidden) stop()
+        if (canHide()) surface = CallSurface.Hidden else stop()
     }
 
     var ending: dev.omalauncher.digitalassistant.ui.CrownCatch? = null
@@ -1197,10 +1311,12 @@ internal class PetrCall(
 
     fun stop(failed: Boolean = false) {
         if (closed) return
+        pause.arrival.cancel()
         if (firstPacket || activeReports.isNotEmpty()) finishPlayback(firstPacket && audio.audibleStart, audio.playing || turns.responding || incomplete)
         for (id in waitingReports.keys) trace("report-pending", taskIndex(id))
         for (id in jobs.keys) trace("task-at-hangup", taskIndex(id))
         trace(if (failed) "failure" else "end")
+        record(TraceKind.VoiceClosed)
         closed = true
         diagnostics.finish(context.noBackupFilesDir, token, dev.omalauncher.BuildConfig.VERSION_CODE, android.os.Build.VERSION.SDK_INT)
         invalidateScreen()
@@ -1209,6 +1325,7 @@ internal class PetrCall(
         audible = false
         pending = null
         openDeck = null
+        hidePanel = null
         backgroundAllowed = null
         overlap.clear {}
         waitingReports.clear()
@@ -1240,7 +1357,10 @@ internal class PetrCall(
             store.revision == owner && origin?.current(hub) == true
         for (job in atHangup) {
             val id = job.id
+            val handoff = TraceRef(call = token, task = id)
+            val sink = runtime.taskTrace
             val continues = detached && job.detach { report ->
+                sink.mark(TraceKind.LateResult, handoff)
                 ledger.result(id, report.state, afterCall = true)
                 timeline.action("result:$id", report.receipt(app))
                 results += report.receipt(app)
@@ -1250,6 +1370,7 @@ internal class PetrCall(
                     target.complete(CallSummary.combine(results), remaining > 0)
                 }
             }
+            sink.mark(if (continues) TraceKind.Detached else TraceKind.DetachDenied, handoff)
             if (!continues) {
                 remaining--
                 job.cancel()

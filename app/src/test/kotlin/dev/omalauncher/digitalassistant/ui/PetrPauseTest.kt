@@ -1,6 +1,7 @@
 package dev.omalauncher.digitalassistant.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import dev.omalauncher.voice.live.CallTurns
 import kotlin.math.*
 import kotlin.random.Random
@@ -8,6 +9,65 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PetrPauseTest {
+    @Test fun panelMovesByItsVisibleDepthEvenIfTheContourExtendsPastTheScreen() {
+        for (width in listOf(390f, 960f)) for (depth in listOf(48f, 102f, 290f)) {
+            val right = Rect(width - depth, 250f, width + 15f, 490f)
+            val left = Rect(-15f, 250f, depth, 490f)
+            var last = 0f
+            for (ms in listOf(0, 90, 177, 251, 345, 385, 760)) {
+                val a = sideRetreat(width, right, false, ms / 1000f)
+                val b = sideRetreat(width, left, true, ms / 1000f)
+                assertEquals(-a.shift, b.shift, .001f)
+                assertTrue(a.shift in last..depth)
+                when (ms) {
+                    0 -> assertEquals(0f, a.shift, 0f)
+                    177 -> assertTrue(a.shift / depth in .43f.. .52f)
+                    385, 760 -> assertEquals(depth, a.shift, .001f)
+                    else -> assertTrue(a.shift > 0f && a.shift < depth)
+                }
+                last = a.shift
+            }
+        }
+    }
+
+    @Test fun panelListensBetweenSamplesAndLetsTheAnswerSettle() {
+        var time = 0L
+        val pause = PetrPause(Random(5)) { time }
+        assertFalse(pause.followAssistant(true, .02f, false))
+        assertTrue(pause.followAssistant(true, .61f, false))
+        time += 150
+        assertTrue(pause.followAssistant(true, 0f, false))
+        time += 70
+        assertFalse(pause.followAssistant(true, 0f, false))
+        pause.followAssistant(true, .4f, false)
+        assertFalse(pause.followAssistant(false, .7f, true))
+        assertFalse(pause.followAssistant(true, 0f, false))
+        time += 3999
+        repeat(130) { pause.step(.03f, true, false) }
+        assertEquals(0f, pause.amount)
+        time++
+        pause.step(.03f, true, false)
+        assertTrue(pause.amount > 0f)
+    }
+
+    @Test fun faceFollowsThePanelWithoutACall() {
+        val face = PetrExpression()
+        val pause = PetrPause()
+        fun show(emotion: GooseEmotion, frames: Int) {
+            repeat(frames) { face.step(emotion, .016f, false, false, false, 1f, pause = pause) }
+        }
+        show(GooseEmotion.Listen, 30)
+        assertTrue(face.turn > .95f)
+        show(GooseEmotion.Think, 25)
+        assertTrue(face.thought > .90f && face.turn < .05f)
+        show(GooseEmotion.Work, 20)
+        assertTrue(face.sent > .8f)
+        show(GooseEmotion.Done, 30)
+        assertTrue(face.pride > .95f)
+        show(GooseEmotion.Error, 30)
+        assertTrue(face.alert > .95f && face.crownTilt > .6f)
+    }
+
     @Test fun catchingAnIdlePoseKeepsTheHeadUnderTheFingerAsTheNeckUnfolds() {
         for (dir in listOf(-1f, 1f)) for (pose in PausePose.entries) {
             val pause = PetrPause().apply { width = 320f }

@@ -183,6 +183,12 @@ internal class BeakWave(private val panel: androidx.compose.ui.graphics.Path? = 
         return speech.bill
     }
 
+    fun inputBounds(): Rect? {
+        val root = stage?.takeIf { it.isAttached } ?: return null
+        val slot = listeningLane?.takeIf { it.isAttached } ?: return null
+        return root.localBoundingBoxOf(slot).takeUnless { it.isEmpty }
+    }
+
     private fun laneBounds(scope: DrawScope, y: Float): Rect? {
         val live = source as? PetrCall
         if (live?.surface == CallSurface.Full || (fold?.wave ?: 0f) > 0f) {
@@ -213,7 +219,7 @@ internal class BeakWave(private val panel: androidx.compose.ui.graphics.Path? = 
 
     fun draw(
         scope: DrawScope, x: Float, y: Float, dir: Float, cell: Float, cosR: Float, sinR: Float,
-        beak: Color, crown: Color, signal: Color,
+        beak: Color, crown: Color, signal: Color, listening: Float,
     ) {
         if (source == null) return
         val middle = if (reply) crown else signal
@@ -235,7 +241,7 @@ internal class BeakWave(private val panel: androidx.compose.ui.graphics.Path? = 
             transit != null && transit.wave > 0f -> transit.wave
             transit != null -> transit.arrival
             call -> 1f
-            else -> ease(extent)
+            else -> ease(extent) * (1f - ease(listening * 1.65f))
         }
         val length = if (clear) callWaveLength(room, d) * ratio else 0f
         laneVisible = length >= 48f * d && extent > .92f

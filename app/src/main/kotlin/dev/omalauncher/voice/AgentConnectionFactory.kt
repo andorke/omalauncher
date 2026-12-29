@@ -192,6 +192,8 @@ class AgentConnectionFactory(
             override fun sendEffort(effort: String?): Boolean =
                 runCatching { link.setEffort(effort) }.getOrDefault(false)
 
+            override fun correct(id: String, text: String) = link.correct(id, text)
+
             override fun sendSteer(text: String): Boolean =
                 runCatching { link.steer(text) }.getOrDefault(false)
 

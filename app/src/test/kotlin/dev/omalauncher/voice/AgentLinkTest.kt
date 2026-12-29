@@ -648,6 +648,75 @@ class AgentLinkTest {
         assertEquals(PlanStepStatus.InProgress, codexPlan.steps[1].status)
     }
 
+    @Test fun agyDrainsBothRequestsExactlyOnceEvenWhenTheCorrectionFails() {
+        for (first in listOf(true, false)) for (reject in listOf(true, false)) {
+            val link = AcpLink(write, "agy acp")
+            link.open(null)
+            link.read("""{"id":1,"result":{"protocolVersion":1}}""")
+            link.read("""{"id":2,"result":{"sessionId":"sid"}}""")
+            link.prompt("task")
+            val a = written.last().getInt("id")
+            assertTrue(link.correct("q", "LIME"))
+            assertFalse(link.correct("q2", "BLUE"))
+            assertEquals("sid", written.last().getJSONObject("params").getString("sessionId"))
+            val b = written.last().getInt("id")
+            val ok = """"result":{"stopReason":"end_turn"}"""
+            val edit = if (reject) """"error":{"message":"no"}""" else ok
+            val replies = listOf("""{"id":$a,$ok}""", """{"id":$b,$edit}""")
+            val early = link.read(replies[if (first) 0 else 1])
+            assertTrue(early.none { it is LinkEvent.Done })
+            val all = early + link.read(replies[if (first) 1 else 0])
+            assertEquals(LinkEvent.Done(), all.filterIsInstance<LinkEvent.Done>().single())
+            assertEquals(LinkEvent.Correction("q", if (reject) CorrectionResult.Refused else CorrectionResult.Accepted),
+                all.filterIsInstance<LinkEvent.Correction>().single())
+        }
+    }
+
+    @Test fun codexCorrectionRequiresTheRightTurnAndBothConfirmationsInEitherOrder() {
+        for (echoFirst in listOf(false, true)) {
+            val out = mutableListOf<String>()
+            val link = CodexLink({ out += it })
+            link.open(null)
+            link.read("""{"id":1,"result":{}}""")
+            link.read("""{"id":2,"result":{"thread":{"id":"t"}}}""")
+            link.prompt("first")
+            fun requestId() = org.json.JSONObject(out.last()).getInt("id")
+            link.read("""{"id":${requestId()},"result":{"turn":{"id":"live"}}}""")
+            assertTrue(link.correct("q1", "second"))
+            assertFalse(link.correct("q2", "second"))
+            val ack = """{"id":${requestId()},"result":{"turnId":"live"}}"""
+            fun echo(turn: String) = """{"method":"item/completed","params":{"threadId":"t","turnId":"$turn","item":{"type":"userMessage","content":[{"type":"text","text":"second"}]}}}"""
+            assertTrue(link.read(echo("old")).none { it is LinkEvent.Correction })
+            val (a, b) = if (echoFirst) echo("live") to ack else ack to echo("live")
+            assertTrue(link.read(a).none { it is LinkEvent.Correction })
+            assertEquals(listOf(LinkEvent.Correction("q1", CorrectionResult.Accepted)), link.read(b).filterIsInstance<LinkEvent.Correction>())
+            assertTrue(link.read(echo("live")).none { it is LinkEvent.Correction })
+            assertFalse(out.any { "turn/interrupt" in it })
+        }
+    }
+
+    @Test fun missingCorrectionReceiptCannotKeepTheNextCodexTurnWaiting() {
+        val out = mutableListOf<String>()
+        val link = CodexLink({ out += it })
+        fun lastId() = org.json.JSONObject(out.last()).getInt("id")
+        link.open(null)
+        link.read("""{"id":1,"result":{}}""")
+        link.read("""{"id":2,"result":{"thread":{"id":"t"}}}""")
+        link.prompt("first")
+        link.read("""{"id":${lastId()},"result":{"turn":{"id":"a"}}}""")
+        assertTrue(link.correct("one", "second"))
+        val late = lastId()
+        val end = link.read("""{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"a","status":"completed"}}}""")
+        assertEquals(LinkEvent.Correction("one", CorrectionResult.Unknown), end.first())
+        assertTrue(end.last() is LinkEvent.Done)
+        link.prompt("next")
+        assertEquals("turn/start", org.json.JSONObject(out.last()).getString("method"))
+        link.read("""{"id":${lastId()},"result":{"turn":{"id":"b"}}}""")
+        assertTrue(link.correct("two", "second"))
+        assertTrue(link.read("""{"id":$late,"result":{"turnId":"a"}}""").isEmpty())
+        assertFalse(link.correct("three", "third"))
+    }
+
     @Test fun codexSteersActiveTurnAndClaudeAcpDecline() {
         val out = mutableListOf<String>()
         val codex = CodexLink({ out += it })

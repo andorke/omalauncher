@@ -133,7 +133,7 @@ internal class PetrExpression(private val random: Random = Random.Default, muted
 
     fun step(
         base: GooseEmotion, dt: Float, allowIdle: Boolean, reduced: Boolean, flying: Boolean, landing: Float,
-        attentive: Boolean = false, level: Float = 0f, live: PetrCall? = null,
+        attentive: Boolean = false, level: Float = 0f, live: PetrCall? = null, pause: PetrPause? = live?.pause,
     ) {
         microphone(live?.muted == true, dt, reduced || !liveFrame || live == null)
         liveFrame = live != null
@@ -162,31 +162,32 @@ internal class PetrExpression(private val random: Random = Random.Default, muted
         thought += ((if (base == GooseEmotion.Think && !reduced) 1f else 0f) - thought) * follow
         val gesture = if (reduced) 0f else sin(clock * 2.45f)
         val incline = if (reduced) 0f else sin(clock * 1.65f)
-        val listening = live != null && !live.muted && !live.closed && !flying &&
-            (base == GooseEmotion.Listen || base == GooseEmotion.Wake) && (!live.working || attentive)
+        val listening = live?.muted != true && live?.closed != true && !flying &&
+            (base == GooseEmotion.Listen || base == GooseEmotion.Wake) && (live?.working != true || attentive)
         listen(dt, listening, attentive && listening, reduced)
-        val nod = if (live == null) attention * (.5f + .5f * gesture) else listeningNod
-        val submitted = !reduced && live?.status == R.string.petr_call_submitted
+        val nod = listeningNod
+        val submitted = !reduced && (live?.status == R.string.petr_call_submitted ||
+            live == null && (base == GooseEmotion.Work || base == GooseEmotion.Think) && age < .68f)
         sentAge = if (submitted) sentAge + dt else 0f
         val uncertain = live?.status == R.string.petr_status_unverified && !attentive && base == GooseEmotion.Listen
         val sigh = if (base == GooseEmotion.Error && !reduced) sin(PI.toFloat() * (time / .9f).coerceIn(0f, 1f)) else 0f
         courier = if (reduced) 1f else .5f + .5f * cos(clock * 4.5f)
         val target = GooseFacePainter.emotionNeckChoreography(
-            base, if (reduced) 0f else if (live != null && base == GooseEmotion.Done) time * .52f else clock, 1f, 1f, if (reduced) 0f else level, compact = false, inBlackBg = true,
+            base, if (reduced) 0f else if (base == GooseEmotion.Done) time * .52f else clock, 1f, 1f, if (reduced) 0f else level, compact = false, inBlackBg = true,
         )
         fun approach(from: Float, to: Float) = from + (to - from) * follow
         neck = EmotionNeckChoreography(
             approach(neck.headDx, target.headDx + 1.15f * turn + .8f * attention),
-            approach(neck.headDy, target.headDy + .65f * nod + (if (live != null) .85f * sigh else 0f)),
+            approach(neck.headDy, target.headDy + .65f * nod + .85f * sigh),
             approach(neck.pitchRad, target.pitchRad),
             approach(neck.midDx, target.midDx - attention * .9f),
             approach(neck.midDy, target.midDy + .6f * nod),
         )
         surprise = approach(surprise, if (!reduced && live?.surprised == true) 1f else 0f)
         sent = approach(sent, if (submitted) 1f else 0f)
-        pride = approach(pride, if (!reduced && live != null && base == GooseEmotion.Done) 1f else 0f)
+        pride = approach(pride, if (!reduced && base == GooseEmotion.Done) 1f else 0f)
         crownTilt = approach(crownTilt, when (base) {
-            GooseEmotion.Error -> if (live != null) .78f * sigh else if (reduced) 0f else sin(time * 11f) * .85f
+            GooseEmotion.Error -> .78f * sigh
             GooseEmotion.Sleep -> 1.25f
             GooseEmotion.Cool -> -.95f
             GooseEmotion.Think -> -.78f + .36f * gesture
@@ -196,9 +197,9 @@ internal class PetrExpression(private val random: Random = Random.Default, muted
         })
         crownRise = approach(crownRise, when (base) {
             GooseEmotion.Shock -> 1.4f - sin(time * 12f) * .35f
-            GooseEmotion.Error -> if (live != null) -.34f * sigh else 1.1f - sin(time * 10f) * .35f
+            GooseEmotion.Error -> -.34f * sigh
             GooseEmotion.Rage -> .7f - sin(time * 20f) * .3f
-            GooseEmotion.Done -> if (live != null) sin(PI.toFloat() * time.coerceAtMost(1f)) else abs(sin(time * 7.2f - .45f)) * 1.2f
+            GooseEmotion.Done -> sin(PI.toFloat() * time.coerceAtMost(1f))
             GooseEmotion.Think -> .55f + .42f * gesture
             GooseEmotion.Listen -> if (uncertain) 0f else .36f * attention
             else -> 0f
@@ -231,37 +232,25 @@ internal class PetrExpression(private val random: Random = Random.Default, muted
                 !reduced && landing < .14f -> pose(0f, happy = 1f)
                 live != null && surprise > .05f -> pose(1.1f, -.21f, -.12f, pitch = -.2f * surprise)
                 uncertain -> pose(.48f, .32f, -.08f, lid = -.26f)
-                live != null && base == GooseEmotion.Listen -> {
-                    val nest = live.pause.weight[PausePose.Nest.ordinal]
-                    val close = live.pause.weight[PausePose.Close.ordinal]
-                    pose(1f - .98f * nest - close * (.24f + .18f * gesture), .06f * incline - .06f * close,
-                        .03f + .1f * nod, pitch = .026f * incline - .188f * turn + .14f * nod)
-                }
-                live != null && base == GooseEmotion.Think ->
-                    pose(.88f, .32f * cos(orbitAngle), -.23f + .12f * sin(orbitAngle), pitch = -.07f * incline)
-                live != null && base == GooseEmotion.Work ->
-                    pose(.76f, .28f * (1f - courier), .32f - .28f * courier, pitch = .1f * (1f - courier), lid = .14f)
-                live != null && base == GooseEmotion.Error ->
-                    pose(.78f * (1f - 1.5f * sigh).coerceAtLeast(0f), y = .18f, bill = .12f * sigh, pitch = .23f * sigh)
-                live != null && base == GooseEmotion.Done -> pose(.25f, .16f, pitch = -.24f, happy = 1f)
-                live != null && base == GooseEmotion.Suspicious -> pose(.84f, .19f, .12f, pitch = .27f, lid = -.18f)
-                live != null && base == GooseEmotion.Speak -> pose(.91f, .14f, pitch = -.16f * level, happy = .3f)
                 else -> when (base) {
                     GooseEmotion.Sleep -> pose(0f)
                     GooseEmotion.Wake -> pose(if (!reduced && (age in .05f..0.12f || age in .24f..0.3f)) 0f else 1.08f, .2f, .12f)
-                    GooseEmotion.Listen -> pose(
-                        1f + .08f * attention, .17f + .08f * incline, .08f + .1f * nod,
-                        pitch = .045f + .09f * incline + .08f * nod, lid = -.09f * attention,
-                    )
-                    GooseEmotion.Think -> pose(
-                        .85f + .08f * gesture, .24f * gesture, -.24f,
-                        pitch = -.035f - .06f * incline, lid = -.16f + .07f * gesture,
-                    )
-                    GooseEmotion.Work -> pose(.68f, .21f * sin(time * 3f), .2f, lid = .16f)
-                    GooseEmotion.Suspicious -> pose(.74f, .21f, .18f, pitch = -.09f, lid = -.33f)
-                    GooseEmotion.Speak -> pose(.83f, .15f, happy = .3f)
-                    GooseEmotion.Done, GooseEmotion.Love -> pose(0f, happy = 1f, pitch = .14f * sin(6f * time.coerceAtMost(.52f)))
-                    GooseEmotion.Error -> pose(1.1f, y = -.07f, bill = if (time < .38f) .78f else .08f, lid = -.17f)
+                    GooseEmotion.Listen -> {
+                        val nest = pause?.weight?.get(PausePose.Nest.ordinal) ?: 0f
+                        val close = pause?.weight?.get(PausePose.Close.ordinal) ?: 0f
+                        pose(1f - .98f * nest - close * (.24f + .18f * gesture), .06f * incline - .06f * close,
+                            .03f + .1f * nod, pitch = .026f * incline - .188f * turn + .14f * nod)
+                    }
+                    GooseEmotion.Think ->
+                        pose(.88f, .32f * cos(orbitAngle), -.23f + .12f * sin(orbitAngle), pitch = -.07f * incline)
+                    GooseEmotion.Work ->
+                        pose(.76f, .28f * (1f - courier), .32f - .28f * courier, pitch = .1f * (1f - courier), lid = .14f)
+                    GooseEmotion.Error ->
+                        pose(.78f * (1f - 1.5f * sigh).coerceAtLeast(0f), y = .18f, bill = .12f * sigh, pitch = .23f * sigh)
+                    GooseEmotion.Done -> pose(.25f, .16f, pitch = -.24f, happy = 1f)
+                    GooseEmotion.Suspicious -> pose(.84f, .19f, .12f, pitch = .27f, lid = -.18f)
+                    GooseEmotion.Speak -> pose(.91f, .14f, pitch = -.16f * level, happy = .3f)
+                    GooseEmotion.Love -> pose(0f, happy = 1f, pitch = .14f * sin(6f * time.coerceAtMost(.52f)))
                     GooseEmotion.Shock -> pose(1.06f, .08f, .21f, .34f)
                     GooseEmotion.Rage -> pose(.64f, .18f, bill = .55f, lid = .43f)
                     GooseEmotion.Party -> pose(1f, .27f * cos(8f * time), -.24f * sin(8f * time), .34f)

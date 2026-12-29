@@ -4,6 +4,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+internal fun DeckAttachment.available() = when (this) {
+    is DeckAttachment.Image -> hostFile.canRead()
+    is DeckAttachment.FileItem -> hostFile.canRead()
+    is DeckAttachment.PastedText -> true
+}
+
+enum class CorrectionResult { Accepted, Refused, Unknown }
+
+enum class QueueState { Queued, Waiting, Sending, Refused, Unknown }
+
+data class QueueTarget(val generation: Long, val conversation: Long, val session: String?, val turn: Long)
+
 data class QueuedPrompt(
     val id: String,
     val text: String,
@@ -15,6 +27,10 @@ data class QueuedPrompt(
     val guarded: Boolean = false,
     val replyVoice: Engines? = null,
     val admission: (() -> Boolean)? = null,
+    val delivery: QueueState = QueueState.Queued,
+    val target: QueueTarget? = null,
+    val anchor: String? = null,
+    val order: Long = 0L,
 )
 
 enum class QueueDispatch { SendNow, Enqueue }
@@ -54,13 +70,20 @@ internal fun encodeQueue(items: List<QueuedPrompt>): String {
         item.replyVoice?.let { o.put("output", it.output.name).put("language", it.language) }
         if (item.guarded) o.put("voiceGuard", 1)
         item.displayText?.let { o.put("display", it) }
+        o.put("delivery", item.delivery.name).put("anchor", item.anchor).put("order", item.order)
+        item.target?.let { target ->
+            o.put("target", JSONObject().put("generation", target.generation).put("conversation", target.conversation)
+                .put("session", target.session).put("turn", target.turn))
+        }
         arr.put(o)
     }
-    return arr.toString()
+    return dev.omalauncher.upgrade.Versioned.write(1, arr)
 }
 
 internal fun decodeQueue(json: String): List<QueuedPrompt> {
-    val arr = runCatching { JSONArray(json) }.getOrNull() ?: return emptyList()
+    val arr = runCatching {
+        dev.omalauncher.upgrade.Versioned.read(json, 1) { _, data -> data } as? JSONArray
+    }.getOrNull() ?: return emptyList()
     val out = ArrayList<QueuedPrompt>(arr.length())
     for (i in 0 until arr.length()) {
         val o = arr.optJSONObject(i) ?: continue
@@ -87,6 +110,17 @@ internal fun decodeQueue(json: String): List<QueuedPrompt> {
         out +=
             QueuedPrompt(
                 id = id,
+                delivery = when (o.optString("delivery")) {
+                    "", "Queued" -> QueueState.Queued
+                    "Waiting", "Refused" -> QueueState.Refused
+                    else -> QueueState.Unknown
+                },
+                anchor = o.optString("anchor").ifBlank { null },
+                order = o.optLong("order"),
+                target = o.optJSONObject("target")?.let {
+                    QueueTarget(it.optLong("generation"), it.optLong("conversation"),
+                        it.optString("session").ifBlank { null }, it.optLong("turn"))
+                },
                 text = o.optString("text"),
                 attachments = atts,
                 displayText = if (o.has("display")) o.optString("display") else null,

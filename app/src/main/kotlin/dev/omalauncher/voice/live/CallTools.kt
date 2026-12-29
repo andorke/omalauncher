@@ -1,5 +1,7 @@
 package dev.omalauncher.voice.live
 
+import dev.omalauncher.assistant.TraceKind
+
 import dev.omalauncher.linux.PhoneBridge
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.taskDeviceClient
@@ -59,7 +61,10 @@ internal class CallTools(
         fun reject(reason: String) = PhoneBridge.Answer.Raw(
             JSONObject().put("jsonrpc", "2.0").put("id", data.opt("id"))
                 .put("error", JSONObject().put("code", -32000).put("message", reason)).toString())
-        if (display && device?.available != true) return@withLock reject("virtual_display_unavailable")
+        if (display && device?.available != true) {
+            if (data.optString("method") == "tools/call") work.progress?.invoke(TraceKind.ScreenFailed)
+            return@withLock reject("virtual_display_unavailable")
+        }
         val params = data.optJSONObject("params")
         val tool = params?.optString("name").orEmpty()
         if (data.optString("method") == "tools/call") {
@@ -96,19 +101,24 @@ internal class CallTools(
             val request = listOf(client, "0", data.toString())
             if (!display) return@withLock withContext(Dispatchers.IO) { phone(request) }
             val reply = withContext(Dispatchers.IO) { PhoneBridge.handleDeviceMcp(device, request) }
-            if (data.optString("method") == "tools/call" && (tool == "device_start" || tool == "device_finish")) {
+            if (data.optString("method") == "tools/call") {
                 val result = callDeviceResult(data.opt("id"), reply.text)
-                if (tool == "device_start" && result != null) {
+                if (result == null || result.optString("status") in setOf("error", "failed", "denied")) {
+                    work.progress?.invoke(TraceKind.ScreenFailed)
+                } else if (tool == "device_start") {
                     screen = (result.opt("session_id") as? String)?.takeIf { it.isNotBlank() }
                     screenVersion = work.version
+                    work.progress?.invoke(if (screen == null) TraceKind.ScreenFailed else TraceKind.ScreenReady)
                     if (screen == null) {
                         device?.handleMcpClose(client)
                         return@withLock reject("unknown_display")
                     }
-                } else if (tool == "device_finish" && result?.opt("status") == "ok" && result.opt("session_id") == screen) {
+                } else if (tool == "device_finish" && result.opt("status") == "ok" && result.opt("session_id") == screen) {
                     screen?.let { work.screenFinished(it, screenVersion, result) }
+                    work.progress?.invoke(TraceKind.ScreenClosed)
                     screen = null
-                }
+                } else if (tool == "device_finish") work.progress?.invoke(TraceKind.ScreenFailed)
+                else work.progress?.invoke(TraceKind.ScreenReturned)
             }
             if (reply.text.contains("stopped_by_user")) stopped = true
             reply
@@ -124,6 +134,7 @@ internal class CallTools(
     suspend fun close() = gate.withLock {
         stopped = true
         device?.handleMcpClose(client)
+        if (screen != null) work.progress?.invoke(TraceKind.ScreenClosed)
         screen = null
     }
 }

@@ -496,6 +496,17 @@ class PetrCallDeviceTest {
                 val stamp = requireNotNull(host.hub.activeTab?.transcript?.lastOrNull()?.call)
                 assertEquals(CallPlayback.AfterCall, stamp.tasks.single().playback)
                 assertEquals("partial", stamp.tasks.single().outcome)
+                val trace = app.runtime.taskTrace
+                val export = withContext(Dispatchers.IO) { trace.read(task = first.taskId).export() }
+                val events = export.getJSONArray("events")
+                val kinds = (0 until events.length()).map { events.getJSONObject(it).getString("event") }
+                assertTrue(kinds.toString(), "Registered" in kinds && "Sent" in kinds && "FirstEvent" in kinds)
+                assertTrue(kinds.toString(), "Detached" in kinds && "Partial" in kinds && "Saved" in kinds)
+                assertFalse(export.toString().contains("Saturday"))
+                assertFalse(export.getBoolean("verified"))
+                val again = withContext(Dispatchers.IO) { trace.read(task = first.taskId).summary() }
+                assertEquals(export.getBoolean("result_saved"), again.getBoolean("result_saved"))
+                assertEquals(3, prompts.size)
             } finally {
                 tasks.deleteTask(first.taskId, forgetSuppression = true)
             }

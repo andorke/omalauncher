@@ -413,7 +413,7 @@ class AgentHubTest {
     }
 
     private fun queueHub(
-        dir: java.io.File,
+        dir: java.io.File?,
         sessions: MutableMap<String, FakeSession>,
     ) = AgentHub(
         initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
@@ -651,33 +651,113 @@ class AgentHubTest {
         }
     }
 
-    @Test fun sendNowSteersWhenSupportedOtherwiseCancelsAndJumpsQueue() {
+    @Test fun refusalDoesNotCancelOrMoveUnrelatedWork() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {
             val sessions = mutableMapOf<String, FakeSession>()
             val hub = queueHub(dir, sessions)
-            hub.sendPrompt("A")
-            hub.sendPrompt("B")
-            hub.sendPrompt("C")
-            val s = sessions["agy"]!!
+            listOf("A", "B", "C").forEach { hub.sendPrompt(it) }
+            val s = sessions.getValue("agy")
             val tab = hub.tab("agy")!!
-            val cId = tab.queue.first { it.text == "C" }.id
-            hub.sendQueuedNow(cId)
-            assertEquals(1, s.cancelled)
-            assertEquals(listOf("C", "B"), tab.queue.map { it.text })
-            s.emit(listOf(LinkEvent.Done(cancelled = true)))
-            assertEquals(listOf("A", "C"), s.prompts)
-
-            s.steerAccepts = true
-            val bId = tab.queue.first { it.text == "B" }.id
-            hub.sendQueuedNow(bId)
-            assertEquals(listOf("B"), s.steered)
-            assertTrue(tab.queue.isEmpty())
-            assertEquals(1, tab.turns)
-            assertTrue(tab.chat.state.messages.any { it.text == "B" })
+            val c = tab.queue.last().id
+            hub.sendQueuedNow(c)
+            assertEquals(0, s.cancelled)
+            assertEquals(listOf("B", "C"), tab.queue.map { it.text })
+            assertFalse(tab.chat.state.messages.any { it.text == "C" })
+            s.emit(listOf(LinkEvent.Done()))
+            assertEquals(listOf("A", "B"), s.prompts)
+            assertEquals(c, tab.queue.single().id)
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun confirmedCorrectionKeepsItsMessageIdAndExplicitCancelIsNeverSent() {
+        lateinit var fake: FakeSession
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "Antigravity", "ACP", "/root")),
+            launcher = { spec, _, listener ->
+                fake = FakeSession(spec.bin)
+                fake.steerAccepts = true
+                fake.emit = listener
+                listener(listOf(LinkEvent.Ready))
+                fake
+            },
+            postMain = { it() },
+        )
+        hub.sendPrompt("one")
+        val tab = hub.tab("agy")!!
+        hub.sendPrompt("two")
+        val id = tab.queue.single().id
+        hub.sendQueuedNow(id)
+        hub.sendQueuedNow(id)
+        assertEquals(listOf("two"), fake.steered)
+        assertTrue(tab.chat.state.messages.none { it.text == "two" })
+        val ack = LinkEvent.Correction(id, CorrectionResult.Accepted)
+        fake.emit(listOf(ack, ack))
+        assertEquals(1, tab.transcript.count { it.promptId == id })
+        assertTrue(tab.queue.isEmpty())
+        assertEquals(0, fake.cancelled)
+        assertEquals(1, tab.turns)
+    }
+
+    @Test fun lostReceiptAndLateAcceptanceDoNotReplayOrCancelEitherTurn() {
+        for (bin in listOf("agy", "codex")) {
+            lateinit var session: FakeSession
+            val hub = AgentHub(
+                initialSpecs = listOf(AgentTabSpec(bin, bin, "ACP", "/work")),
+                launcher = { spec, _, listener ->
+                    session = FakeSession(spec.bin)
+                    session.steerAccepts = true
+                    session.emit = listener
+                    listener(listOf(LinkEvent.Ready))
+                    session
+                },
+                postMain = { it() },
+            )
+            hub.sendPrompt("first")
+            val tab = hub.tab(bin)!!
+            val body = "цель ".repeat(1200)
+            hub.sendPrompt(body)
+            val id = tab.queue.single().id
+            hub.sendQueuedNow(id)
+            assertEquals(QueueState.Sending, tab.queue.single().delivery)
+            hub.sendPrompt("next")
+            session.emit(listOf(LinkEvent.Done()))
+            session.emit(listOf(LinkEvent.Correction(id, CorrectionResult.Accepted)))
+            assertEquals(listOf(body.trim()), session.steered)
+            assertEquals(listOf("first", "next"), session.prompts)
+            assertEquals(QueueState.Unknown, tab.queue.single().delivery)
+            assertEquals(0, session.cancelled)
+            assertFalse(tab.transcript.any { it.promptId == id })
+            hub.sendQueuedNow(id)
+            assertEquals(1, session.steered.size)
+        }
+    }
+
+    @Test fun revokedAdmissionRefusesCorrectionWhileOriginalWorkContinues() {
+        lateinit var session: FakeSession
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "AGY", "ACP", "/work")),
+            launcher = { spec, _, listener ->
+                session = FakeSession(spec.bin)
+                session.emit = listener
+                session.steerAccepts = true
+                listener(listOf(LinkEvent.Ready))
+                session
+            },
+            postMain = { it() },
+        )
+        var allowed = true
+        hub.sendPrompt("first")
+        hub.sendPrompt("second", admission = { allowed })
+        val tab = hub.activeTab!!
+        allowed = false
+        hub.sendQueuedNow(tab.queue.single().id)
+        assertEquals(QueueState.Refused, tab.queue.single().delivery)
+        assertTrue(session.steered.isEmpty())
+        assertEquals(listOf("first"), session.prompts)
+        assertEquals(0, session.cancelled)
     }
 
     @Test fun removeAndEditQueuedPrompts() {
@@ -699,29 +779,32 @@ class AgentHubTest {
         }
     }
 
-    @Test fun steerFailedAfterIdleDrainsInsteadOfDeadlocking() {
-        val dir = kotlin.io.path.createTempDirectory().toFile()
-        try {
-            val sessions = mutableMapOf<String, FakeSession>()
-            val hub = queueHub(dir, sessions)
-            hub.sendPrompt("A")
-            hub.sendPrompt("B")
-            val s = sessions["agy"]!!
-            val tab = hub.tab("agy")!!
-            s.steerAccepts = true
-            hub.sendQueuedNow(tab.queue.first().id)
-            assertTrue(tab.queue.isEmpty())
-            s.emit(listOf(LinkEvent.Done()))
-            assertFalse(tab.busy)
-            s.emit(listOf(LinkEvent.SteerFailed("B")))
-            assertEquals(listOf("A", "B"), s.prompts)
-            assertTrue(tab.queue.isEmpty())
-        } finally {
-            dir.deleteRecursively()
-        }
+    @Test fun receiptsBelongToAnIdAndOnlyTheOriginalTurn() {
+        val sessions = mutableMapOf<String, FakeSession>()
+        val hub = queueHub(null, sessions)
+        listOf("A", "same", "same").forEach { hub.sendPrompt(it) }
+        val s = sessions.getValue("agy")
+        val tab = hub.tab("agy")!!
+        val (a, b) = tab.queue.toList()
+        s.steerAccepts = true
+        for (id in listOf(a.id, a.id, b.id)) hub.sendQueuedNow(id)
+        assertEquals(1, s.steered.size)
+        assertEquals(2, tab.queue.size)
+        assertNull(hub.takeQueuedForEdit(a.id))
+        assertFalse(tab.chat.state.messages.any { it.text == "same" })
+        s.emit(listOf(LinkEvent.Correction(a.id, CorrectionResult.Accepted)))
+        assertEquals(2, s.steered.size)
+        assertEquals(1, tab.turns)
+        assertEquals(a.id, tab.chat.state.messages.single { it.text == "same" }.id)
+        s.emit(listOf(LinkEvent.Done()))
+        s.emit(listOf(LinkEvent.Correction(b.id, CorrectionResult.Accepted)))
+        assertEquals(listOf("A"), s.prompts)
+        assertEquals(QueueState.Unknown, tab.queue.single().delivery)
+        assertEquals(1, tab.chat.state.messages.count { it.text == "same" })
+        assertEquals(0, s.cancelled)
     }
 
-    @Test fun waitsForProxyBeforeStartingAgentAndSendsPromptWhenReady() = runBlocking {
+        @Test fun waitsForProxyBeforeStartingAgentAndSendsPromptWhenReady() = runBlocking {
         val gate = CompletableDeferred<ProxyReadiness>()
         val sessions = mutableMapOf<String, FakeSession>()
         val hub =

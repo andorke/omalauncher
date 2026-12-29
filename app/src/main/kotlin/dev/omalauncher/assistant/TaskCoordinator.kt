@@ -111,6 +111,7 @@ class TaskCoordinator(
     private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
     private val onCallStopped: (String) -> Unit = {},
 ) {
+    internal var tracing: TaskTrace? = null
     private val runMutex = Mutex()
     private val cancelledRuns = ConcurrentHashMap<String, String>()
 
@@ -247,6 +248,9 @@ class TaskCoordinator(
                     ownerGeneration = nextGen,
                 ) to recovered
             }
+        if (result is StoreUpdateResult.Applied) {
+            recovered.forEach { tracing?.mark(TraceKind.Recovered, it.ref()) }
+        }
         syncUiState(result)
         return recovered
     }
@@ -406,7 +410,9 @@ class TaskCoordinator(
                 presentations = updatePresentationForTask(state.presentations, updated, now)) to updatedRun
         }
         syncUiState(result)
-        return (result as? StoreUpdateResult.Applied)?.value
+        val saved = (result as? StoreUpdateResult.Applied)?.value
+        if (saved == null) tracing?.mark(TraceKind.Stale, claimed.ref())
+        return saved
     }
 
     fun createManualTask(
@@ -1128,10 +1134,13 @@ class TaskCoordinator(
         env: EnvironmentAvailability,
         systemNotificationsAllowed: Boolean,
         retry: BackgroundRetry? = null,
+        wakeId: String? = null,
         onNotify: (NotificationDecision.Deliver) -> Unit = {},
     ): BackgroundTickOutcome =
         runMutex.withLock {
             val now = clock()
+            val attempt = TraceRef(source = TraceSource.Background, attempt = wakeId ?: java.util.UUID.randomUUID().toString(), task = retry?.taskId, version = retry?.revision ?: 0L)
+            tracing?.mark(TraceKind.Wake, attempt)
             markExpiredDeadlines(now)
             val state = store.snapshot()
             val selection = if (retry == null) {
@@ -1139,12 +1148,19 @@ class TaskCoordinator(
             } else {
                 val task = state.tasks[retry.taskId]
                 if (task == null || TaskSchedulePolicy.pendingRetry(task) != retry) {
+                    tracing?.mark(TraceKind.Stale, attempt)
                     return@withLock BackgroundTickOutcome.Deferred("stale_retry")
                 }
                 TaskSchedulePolicy.evaluateTask(state, task, env, now)
             }
             when (selection) {
                 is BackgroundEligibility.Deferred -> {
+                    tracing?.mark(selection.traceKind(state.settings.backgroundEnabled), attempt)
+                    if (retry != null) {
+                        val due = state.tasks[retry.taskId]?.nextCheckAtMs
+                        if (due == null || due <= now) tracing?.mark(TraceKind.NoDeadline, attempt)
+                        else tracing?.mark(TraceKind.Retry, attempt, due - now)
+                    }
                     if (retry == null && selection.blockReason in setOf(
                             TaskBlockReason.LINUX_UNAVAILABLE, TaskBlockReason.NETWORK_UNAVAILABLE, TaskBlockReason.EXECUTOR_UNVERIFIED,
                         )
@@ -1164,7 +1180,11 @@ class TaskCoordinator(
                         }
                     val claimed =
                         claimRun(task.taskId, RunOrigin.BACKGROUND_FOLLOW_THROUGH, selection.agentBin, task.revision)
-                            ?: return@withLock BackgroundTickOutcome.Deferred("claim_failed")
+                            ?: run {
+                                tracing?.mark(TraceKind.Declined, attempt.copy(task = task.taskId, version = task.revision))
+                                return@withLock BackgroundTickOutcome.Deferred("claim_failed")
+                            }
+                    tracing?.mark(TraceKind.Slot, claimed.ref().copy(attempt = attempt.attempt))
                     val exec = executeClaimedRun(task, claimed, selection.agentBin, selection.agentVersion, profile)
                     val updatedState = store.snapshot()
                     val updatedTask = updatedState.tasks[task.taskId] ?: task
@@ -1178,6 +1198,7 @@ class TaskCoordinator(
                             nowMs = clock(),
                             zoneId = zoneIdProvider(),
                         )
+                    tracing?.mark(decision.traceKind(), claimed.ref().copy(result = updatedTask.result?.resultRevision ?: 0L))
                     if (decision is NotificationDecision.Deliver) {
                         recordNotificationSent(decision.taskId, decision.resultRevision, clock())
                         onNotify(decision)
@@ -1234,6 +1255,7 @@ class TaskCoordinator(
         agentVersion: String?,
         profile: TaskExecutionProfile,
     ): TaskRunExecutionOutcome {
+        tracing?.mark(TraceKind.Preparing, claimed.ref())
         markRunRunning(claimed.runId)
         val snapshotText = buildPermittedContextSnapshot(initialTask)
         val sandboxDir = File(File(sandboxBaseDir, "sandbox"), "${initialTask.taskId}-${claimed.runId}").apply { mkdirs() }
@@ -1589,7 +1611,58 @@ class TaskCoordinator(
             is TaskRunExecutionOutcome.Blocked -> outcome.accounting
         }
 
+    private fun TaskRun.ref() = TraceRef(task = taskId, run = runId, version = taskRevision, owner = ownerGeneration)
+
     private fun syncUiState(result: StoreUpdateResult<*>) {
+        val trace = tracing
+        if (trace != null && result is StoreUpdateResult.Applied) {
+            val next = result.state
+            if (next.runs !== uiState.runs) {
+                val prior = uiState.runs.associateBy { it.runId }
+                for (run in next.runs) {
+                    val previous = prior[run.runId]
+                    if (previous == run) continue
+                    val task = next.tasks[run.taskId]
+                    val ref = run.ref().copy(result = task?.result?.resultRevision ?: 0L)
+                    if (previous == null) trace.mark(TraceKind.Registered, ref)
+                    if (run.isActive) {
+                        if (task?.status == TaskStatus.NeedsInput) trace.mark(TraceKind.WaitingOwner, ref)
+                        if (previous != null && previous.taskRevision != run.taskRevision) trace.mark(TraceKind.Correction, ref)
+                        continue
+                    }
+                    val kind = when (run.status) {
+                        TaskRunStatus.CANCELLED -> TraceKind.Cancelled
+                        TaskRunStatus.PARTIAL -> TraceKind.Partial
+                        TaskRunStatus.INTERRUPTED -> TraceKind.Unconfirmed
+                        TaskRunStatus.FAILED -> TraceKind.Failed
+                        else -> when {
+                            run.verificationPassed -> TraceKind.Verified
+                            task?.result == null -> TraceKind.Empty
+                            else -> TraceKind.Unconfirmed
+                        }
+                    }
+                    trace.mark(kind, ref)
+                    if (task?.result != null && task.result != uiState.tasks[run.taskId]?.result) trace.mark(TraceKind.Saved, ref)
+                }
+                trace.maintain(next.runs.filter { it.isActive }.mapTo(mutableSetOf()) { it.taskId })
+            }
+            if (next.tasks !== uiState.tasks) for ((id, task) in next.tasks) {
+                val old = uiState.tasks[id]
+                if (old == task) continue
+                val ref = TraceRef(task = id, version = task.revision)
+                if (old == null) trace.mark(TraceKind.Accepted, ref.copy(attempt = id))
+                if (task.nextCheckAtMs != old?.nextCheckAtMs) {
+                    if (task.nextCheckAtMs != null) trace.mark(TraceKind.Retry, ref, task.nextCheckAtMs - clock())
+                    else trace.mark(TraceKind.NoDeadline, ref)
+                }
+                if (task.blockReason != old?.blockReason) when (task.blockReason) {
+                    TaskBlockReason.NETWORK_UNAVAILABLE -> trace.mark(TraceKind.NoNetwork, ref)
+                    TaskBlockReason.LINUX_UNAVAILABLE -> trace.mark(TraceKind.NoLinux, ref)
+                    TaskBlockReason.LIMIT_EXCEEDED -> trace.mark(TraceKind.Limited, ref)
+                    else -> Unit
+                }
+            }
+        }
         when (result) {
             is StoreUpdateResult.Applied -> uiState = result.state
             is StoreUpdateResult.ReadOnlyFutureVersion -> uiState = result.state

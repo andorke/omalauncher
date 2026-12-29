@@ -1,5 +1,10 @@
 package dev.omalauncher.voice
 
+import dev.omalauncher.assistant.TraceKind
+import dev.omalauncher.assistant.TraceRef
+import dev.omalauncher.assistant.TraceSource
+import dev.omalauncher.assistant.TaskTrace
+
 import dev.omalauncher.voice.live.persisted
 import dev.omalauncher.voice.live.readEntry
 import android.content.Context
@@ -185,6 +190,8 @@ interface AgentSessionHandle {
     fun sendEffort(effort: String?): Boolean = false
 
     fun sendSteer(text: String): Boolean = false
+
+    fun correct(id: String, text: String): Boolean = sendSteer(text)
 
     fun close()
 }
@@ -395,6 +402,12 @@ class AgentTab(
     val approvals = mutableStateListOf<VoiceSession.Approval>()
 
     val queue = mutableStateListOf<QueuedPrompt>()
+    internal val canCorrect get() = turns > 0 && !guarded && bin in setOf("agy", "codex")
+    internal val target get() = QueueTarget(generation, conversationGeneration, sessionId, totalTurns.toLong())
+    internal fun matches(item: QueuedPrompt): Boolean {
+        val saved = item.target ?: return false
+        return turns > 0 && saved.copy(session = saved.session ?: sessionId) == target
+    }
 
     var queuePaused by mutableStateOf(false)
         internal set
@@ -524,6 +537,7 @@ class AgentHub(
     }
 
     var listener: AgentHubListener? = null
+    internal var taskTrace: TaskTrace? = null
     var onTranscriptSaved: ((bin: String, sessionId: String?) -> Unit)? = null
     var onUserTurnCompleted: ((bin: String) -> Unit)? = null
 
@@ -695,23 +709,34 @@ class AgentHub(
         replyVoice: Engines? = null,
         admission: (() -> Boolean)? = null,
         guarded: Boolean = false,
+        promptId: String? = null,
+        correction: QueueTarget? = null,
     ): Boolean {
-        if (admission?.invoke() == false) return false
+        val requestId = promptId ?: "q${java.util.UUID.randomUUID()}"
+        val where = TraceRef(source = TraceSource.Deck, attempt = requestId)
+        if (!fromQueue) taskTrace?.mark(TraceKind.Accepted, where)
+        fun denied(): Boolean {
+            taskTrace?.mark(TraceKind.Declined, where)
+            return false
+        }
+        if (correction != null && tab(bin)?.let { it.canCorrect && !guarded && it.modelChange == null && !it.queuePaused && it.target == correction } != true) return denied()
+        if (admission?.invoke() == false) return denied()
         val effectivePrompt =
             if (attachments.isNotEmpty()) {
                 formatPromptWithAttachments(text, attachments)
             } else {
                 text.trim()
             }
-        if (effectivePrompt.isEmpty() || !canLaunch() || (guarded && !voiceGuardSupported(bin))) return false
+        if (effectivePrompt.isEmpty() || !canLaunch() || (guarded && !voiceGuardSupported(bin))) return denied()
         if (!fromQueue) {
             val existing = tab(bin)
             if (existing != null &&
-                resolveQueueDispatch(existing.busy || existing.modelChange != null, existing.approvals.isNotEmpty(), existing.queue.isNotEmpty() && !existing.queuePaused) == QueueDispatch.Enqueue
+                resolveQueueDispatch(existing.busy || existing.modelChange != null, existing.approvals.isNotEmpty(), existing.queue.any { it.delivery == QueueState.Queued } && !existing.queuePaused) == QueueDispatch.Enqueue
             ) {
                 existing.queue +=
                     QueuedPrompt(
-                        id = "q${System.nanoTime()}",
+                        id = requestId,
+                        anchor = existing.chat.state.messages.lastOrNull()?.id,
                         text = text,
                         attachments = attachments,
                         displayText = displayText,
@@ -722,14 +747,15 @@ class AgentHub(
                         replyVoice = replyVoice,
                         admission = admission,
                     )
-                saveQueue(existing)
+                if (correction == null) taskTrace?.mark(TraceKind.Queued, where)
+                if (correction == null) saveQueue(existing) else sendQueuedNow(existing.queue.last().id, bin)
                 return true
             }
         }
         if (!proxyFastReady(bin)) {
-            val t = tab(bin) ?: return false
+            val t = tab(bin) ?: return denied()
             if (t.handle == null) loadPersistedIfEmpty(t)
-            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission)
+            recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission, promptId)
             t.phase = VoiceSession.Phase.Starting
             t.gooseState = GooseState.Starting
             t.proxyWaitJob?.cancel()
@@ -745,19 +771,20 @@ class AgentHub(
                             ProxyReadiness.Unavailable(e.message ?: "proxy error")
                         }
                     postMain {
-                        finishProxyWait(t, waitJob, effectivePrompt, readiness)
+                        finishProxyWait(t, waitJob, effectivePrompt, readiness, where)
                     }
                 }
             t.proxyWaitJob = waitJob
             return true
         }
-        val t = ensureStarted(bin) ?: return false
-        val h = t.handle ?: return false
-        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission)
+        val t = ensureStarted(bin) ?: return denied()
+        val h = t.handle ?: return denied()
+        recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission, promptId)
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
         h.guardVoiceTurn(t.guarded)
         h.sendPrompt(effectivePrompt)
+        taskTrace?.mark(TraceKind.Sent, where)
         return true
     }
 
@@ -771,6 +798,7 @@ class AgentHub(
         guarded: Boolean,
         replyVoice: Engines?,
         admission: (() -> Boolean)?,
+        promptId: String?,
     ) {
         t.replyVoice = replyVoice
         t.admission = admission
@@ -802,13 +830,13 @@ class AgentHub(
         for (entry in allEntries) t.transcript += entry
         val shown = (displayText ?: text).trim()
         if (shown.isNotEmpty()) {
-            t.transcript += VoiceSession.Entry("you", shown)
+            t.transcript += VoiceSession.Entry("you", shown, promptId = promptId)
             if (t.sessionTitle.isNullOrBlank()) t.sessionTitle = shown.take(52)
         } else if (t.sessionTitle.isNullOrBlank() && attachments.isNotEmpty()) {
             t.sessionTitle = attachments.first().displayName.take(52)
         }
         val imgs = extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
-        t.chat.onUserPrompt(shown, imgs, attachments, model = t.model)
+        t.chat.onUserPrompt(shown, imgs, attachments, model = t.model, promptId = promptId)
         saveTranscript(t)
         saveSession(t, busy = true)
         t.statusDetail = shown.ifEmpty { attachments.firstOrNull()?.displayName.orEmpty() }.take(64)
@@ -819,20 +847,27 @@ class AgentHub(
         job: Job,
         effectivePrompt: String,
         readiness: ProxyReadiness,
+        ref: TraceRef,
     ) {
-        if (t.proxyWaitJob !== job) return
+        if (t.proxyWaitJob !== job) {
+            taskTrace?.mark(TraceKind.Stale, ref)
+            return
+        }
         t.proxyWaitJob = null
         if (t.admission?.invoke() == false) {
+            taskTrace?.mark(TraceKind.Expired, ref)
             failProxyWait(t, "Voice request expired")
             return
         }
         if (readiness is ProxyReadiness.Unavailable) {
+            taskTrace?.mark(TraceKind.NoNetwork, ref)
             failProxyWait(t, readiness.reason)
             return
         }
         val started = startAgent(t.bin)
         val handle = started?.handle
         if (handle == null) {
+            taskTrace?.mark(TraceKind.NoLinux, ref)
             failProxyWait(t, "failed to start ${t.label}")
             return
         }
@@ -840,6 +875,7 @@ class AgentHub(
         t.gooseState = GooseState.Thinking
         handle.guardVoiceTurn(t.guarded)
         handle.sendPrompt(effectivePrompt)
+        taskTrace?.mark(TraceKind.Sent, ref)
     }
 
     private fun failProxyWait(
@@ -919,7 +955,7 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         val idx = t.queue.indexOfFirst { it.id == id }
-        if (idx < 0) return
+        if (idx < 0 || t.queue[idx].delivery == QueueState.Sending) return
         val removed = t.queue.removeAt(idx)
         saveQueue(t)
         val owned =
@@ -939,7 +975,7 @@ class AgentHub(
     ): QueuedPrompt? {
         val t = tab(bin) ?: return null
         val idx = t.queue.indexOfFirst { it.id == id }
-        if (idx < 0) return null
+        if (idx < 0 || t.queue[idx].delivery == QueueState.Sending) return null
         val item = t.queue.removeAt(idx)
         saveQueue(t)
         return item
@@ -951,46 +987,86 @@ class AgentHub(
         drainNext(t)
     }
 
-    fun sendQueuedNow(
-        id: String,
-        bin: String = activeBin,
-    ) {
+    private var correctionOrder = 0L
+
+    fun sendQueuedNow(id: String, bin: String = activeBin) {
         val t = tab(bin) ?: return
-        val idx = t.queue.indexOfFirst { it.id == id }
-        if (idx < 0) return
-        if (t.modelChange != null) return
+        val idx = t.queue.indexOfFirst { it.id == id && it.delivery == QueueState.Queued }
+        if (idx < 0 || t.queuePaused) return
         val item = t.queue[idx]
-        if (item.admission?.invoke() == false) {
-            removeQueued(id, bin)
+        if (!t.busy) {
+            if (t.approvals.isEmpty() && t.modelChange == null) drainNext(t)
             return
         }
-        t.queuePaused = false
-        if (!t.busy && t.approvals.isEmpty()) {
-            t.queue.removeAt(idx)
-            t.queue.add(0, item)
-            drainNext(t)
-            return
-        }
-        val steerText = if (item.attachments.isNotEmpty()) formatPromptWithAttachments(item.text, item.attachments) else item.text.trim()
-        if (!item.guarded && !t.guarded && t.approvals.isEmpty() && steerText.isNotEmpty() && t.handle?.sendSteer(steerText) == true) {
-            t.queue.removeAt(idx)
-            saveQueue(t)
-            if (t.hasReplyText()) {
-                flushReply(t)
-                t.keptEarly = true
+        if (!t.canCorrect || item.guarded || t.modelChange != null) return
+        taskTrace?.mark(TraceKind.Correction, TraceRef(source = TraceSource.Deck, attempt = id))
+        t.queue[idx] = item.copy(delivery = QueueState.Waiting, target = t.target, order = ++correctionOrder)
+        saveQueue(t)
+        dispatchCorrection(t)
+    }
+
+    private fun dispatchCorrection(t: AgentTab) {
+        if (t.queuePaused || !t.canCorrect || t.approvals.isNotEmpty() || t.modelChange != null ||
+            t.queue.any { it.delivery == QueueState.Sending } || t.proxyWaitJob != null) return
+        val entry = t.queue.filter { it.delivery == QueueState.Waiting }.minByOrNull { it.order } ?: return
+        val idx = t.queue.indexOf(entry)
+        val sending = entry.copy(delivery = QueueState.Sending)
+        t.queue[idx] = sending
+        saveQueue(t) { written ->
+            if (tab(t.bin) !== t || sending !in t.queue) return@saveQueue
+            val ok = written && t.matches(sending) && t.canCorrect && !t.queuePaused &&
+                t.modelChange == null && t.approvals.isEmpty() && sending.admission?.invoke() != false &&
+                sending.attachments.all { it.available() }
+            val text = if (sending.attachments.isEmpty()) sending.text.trim() else formatPromptWithAttachments(sending.text, sending.attachments)
+            if (ok && text.isNotBlank()) {
+                val sent = runCatching { t.handle?.correct(sending.id, text) == true }.getOrNull()
+                if (sent == true) return@saveQueue
+                if (sent == null) return@saveQueue settleCorrection(t, sending.id, CorrectionResult.Unknown)
             }
+            settleCorrection(t, sending.id, CorrectionResult.Refused)
+            dispatchCorrection(t)
+        }
+    }
+
+    private fun settleCorrection(t: AgentTab, id: String, result: CorrectionResult) {
+        val idx = t.queue.indexOfFirst { it.id == id && it.delivery == QueueState.Sending }
+        if (idx < 0) return
+        val item = t.queue[idx]
+        taskTrace?.mark(when (result) {
+            CorrectionResult.Accepted -> if (t.matches(item)) TraceKind.Confirmed else TraceKind.Stale
+            CorrectionResult.Unknown -> TraceKind.Unknown
+            CorrectionResult.Refused -> TraceKind.Refused
+        }, TraceRef(source = TraceSource.Deck, attempt = id))
+        if (result == CorrectionResult.Accepted && t.matches(item)) {
+            t.queue.removeAt(idx)
+            flushPendingText(t)
             for (entry in item.extraEntries + toTranscriptEntries(item.attachments)) t.transcript += entry
             val shown = (item.displayText ?: item.text).trim()
-            if (shown.isNotEmpty()) t.transcript += VoiceSession.Entry("you", shown)
+            t.transcript += VoiceSession.Entry("you", shown, promptId = id)
             val imgs = item.extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
-            t.chat.onUserPrompt(shown, imgs, item.attachments, model = t.model)
+            t.chat.onUserPrompt(shown, imgs, item.attachments, now = item.queuedAtMs, promptId = id, correction = true)
             saveTranscript(t)
-            return
+        } else {
+            t.queue[idx] = item.copy(delivery = if (result == CorrectionResult.Refused) QueueState.Refused else QueueState.Unknown)
         }
-        t.queue.removeAt(idx)
-        t.queue.add(0, item)
         saveQueue(t)
-        cancel(bin)
+    }
+
+    private fun endCorrections(t: AgentTab) {
+        var changed = false
+        for (i in t.queue.indices) {
+            val item = t.queue[i]
+            val delivery = when (item.delivery) {
+                QueueState.Waiting -> QueueState.Refused
+                QueueState.Sending -> QueueState.Unknown
+                else -> continue
+            }
+            t.queue[i] = item.copy(delivery = delivery)
+            taskTrace?.mark(if (delivery == QueueState.Unknown) TraceKind.Unknown else TraceKind.Refused,
+                TraceRef(source = TraceSource.Deck, attempt = item.id))
+            changed = true
+        }
+        if (changed) saveQueue(t)
     }
 
     private var nextModelRequest = 0L
@@ -1025,15 +1101,26 @@ class AgentHub(
     }
 
     private fun drainNext(t: AgentTab) {
+        dispatchCorrection(t)
         t.modelChange?.let {
             dispatchModelChange(t, it)
             return
         }
         if (t.queuePaused || t.busy || t.approvals.isNotEmpty() || t.queue.isEmpty()) return
-        while (t.queue.firstOrNull()?.admission?.invoke() == false) t.queue.removeAt(0)
-        if (t.queue.isEmpty()) return saveQueue(t)
-        val next = t.queue.removeAt(0)
-        saveQueue(t)
+        val idx = t.queue.indexOfFirst { it.delivery == QueueState.Queued }
+        if (idx < 0) return
+        val next = t.queue.removeAt(idx)
+        if (next.admission?.invoke() == false) {
+            taskTrace?.mark(TraceKind.Expired, TraceRef(source = TraceSource.Deck, attempt = next.id))
+            saveQueue(t)
+            return drainNext(t)
+        }
+        if (!next.attachments.all { it.available() }) {
+            taskTrace?.mark(TraceKind.Refused, TraceRef(source = TraceSource.Deck, attempt = next.id))
+            t.queue.add(idx, next.copy(delivery = QueueState.Refused))
+            saveQueue(t)
+            return drainNext(t)
+        }
         val sent =
             sendPrompt(
                 text = next.text,
@@ -1043,6 +1130,7 @@ class AgentHub(
                 extraEntries = next.extraEntries,
                 attachments = next.attachments,
                 fromQueue = true,
+                promptId = next.id,
                 guarded = next.guarded,
                 replyVoice = next.replyVoice,
                 admission = next.admission,
@@ -1050,17 +1138,20 @@ class AgentHub(
         if (sent) {
             t.gooseActions.tryEmit(GooseAction.QueuePickup)
         } else {
-            t.queue.add(0, next)
+            t.queue.add(idx, next)
             t.queuePaused = true
-            saveQueue(t)
         }
+        saveQueue(t)
     }
 
-    private fun saveQueue(t: AgentTab) {
-        val dir = storageDir ?: return
+    private fun saveQueue(t: AgentTab, done: ((Boolean) -> Unit)? = null) {
+        val dir = storageDir ?: run { done?.invoke(true); return }
         val payload = encodeQueue(t.queue.toList())
         val target = File(dir, "queue-${t.bin}.json")
-        files.execute { writeAtomic(target, payload) }
+        files.execute {
+            val success = writeAtomic(target, payload)
+            if (done != null) postMain { done(success) }
+        }
     }
 
     fun cancel(bin: String = activeBin) {
@@ -1095,6 +1186,7 @@ class AgentHub(
         notifyDeviceCancel: Boolean,
     ) {
         val t = tab(bin) ?: return
+        endCorrections(t)
         if (notifyDeviceCancel && (t.turns > 0 || t.bin == activeBin)) onCancelDeviceControl()
         t.proxyWaitJob?.cancel()
         t.proxyWaitJob = null
@@ -1223,6 +1315,8 @@ class AgentHub(
         if (lines != null) {
             t.transcript.clear()
             t.transcript.addAll(lines)
+            val delivered = lines.mapNotNull { it.promptId }.toSet()
+            t.queue.removeAll { it.id in delivered }
             t.chat.hydrateFromTranscript(lines)
             saveTranscript(t)
         }
@@ -1231,17 +1325,20 @@ class AgentHub(
 
     internal fun recordCall(tab: AgentTab, entry: VoiceSession.Entry, update: Boolean) {
         val stamp = entry.call ?: return
-        if (tab(tab.bin) !== tab) return
+        val ref = TraceRef(call = stamp.id)
+        fun skipped() { taskTrace?.mark(TraceKind.DeckSkipped, ref) }
+        if (tab(tab.bin) !== tab) return skipped()
         val index = tab.transcript.indexOfFirst { it.call?.id == stamp.id }
         if (update) {
-            if (index < 0 || tab.transcript[index].call?.pending != true) return
-            if (!tab.chat.recordCall(stamp.id, entry.text, true)) return
+            if (index < 0 || tab.transcript[index].call?.pending != true) return skipped()
+            if (!tab.chat.recordCall(stamp.id, entry.text, true)) return skipped()
             tab.transcript[index] = entry
         } else {
-            if (index >= 0 || !tab.chat.recordCall(stamp.id, entry.text, false)) return
+            if (index >= 0 || !tab.chat.recordCall(stamp.id, entry.text, false)) return skipped()
             tab.transcript += entry
         }
-        saveTranscript(tab, notify = false)
+        taskTrace?.mark(TraceKind.Published, ref)
+        saveTranscript(tab, notify = false, call = stamp.id)
     }
 
     fun appendNote(
@@ -1301,6 +1398,7 @@ class AgentHub(
         t: AgentTab,
         notifyDeviceCancel: Boolean = true,
     ) {
+        endCorrections(t)
         t.chat.clearConfirmations()
         if (t.modelChange != null && t.queue.isNotEmpty()) t.queuePaused = true
         t.resetModelChoice()
@@ -1470,6 +1568,7 @@ class AgentHub(
                 }
                 is LinkEvent.Done -> {
                     flushPendingText(t)
+                    endCorrections(t)
                     val prompted = t.turns > 0
                     t.turns = (t.turns - 1).coerceAtLeast(0)
                     val had = t.hasReplyText() || t.keptEarly || t.transcript.lastOrNull()?.who == "image"
@@ -1517,13 +1616,8 @@ class AgentHub(
                         drainNext(t)
                     }
                 }
-                is LinkEvent.SteerFailed -> {
-                    t.queue.add(0, QueuedPrompt(id = "q${System.nanoTime()}", text = e.text, queuedAtMs = System.currentTimeMillis()))
-                    saveQueue(t)
-                    if (!t.busy && t.approvals.isEmpty() && !t.queuePaused) {
-                        drainNext(t)
-                    }
-                }
+                is LinkEvent.SteerFailed -> Unit
+                is LinkEvent.Correction -> settleCorrection(t, e.id, e.result)
                 is LinkEvent.Retrying -> {
                     t.notice = e.error
                     markRetrying(t)
@@ -1543,6 +1637,7 @@ class AgentHub(
                 }
             }
         }
+        dispatchCorrection(t)
     }
 
     private fun markRetrying(tab: AgentTab) {
@@ -1769,13 +1864,14 @@ class AgentHub(
         }
     }
 
-    private fun saveTranscript(t: AgentTab, notify: Boolean = true) {
+    private fun saveTranscript(t: AgentTab, notify: Boolean = true, call: String? = null) {
         val dir = storageDir ?: return
         val snapshot = t.transcript.takeLast(200)
         val target = File(dir, "transcript-${t.bin}.json")
         files.execute {
             val payload = JSONArray(snapshot.map { it.persisted() }).toString()
-            writeAtomic(target, payload)
+            val saved = writeAtomic(target, payload)
+            if (call != null) taskTrace?.mark(if (saved) TraceKind.DeckSaved else TraceKind.DeckWriteFailed, TraceRef(call = call))
         }
         if (notify) onTranscriptSaved?.invoke(t.bin, t.sessionId)
     }
@@ -1927,14 +2023,12 @@ class AgentHub(
     private fun writeAtomic(
         file: File,
         text: String,
-    ) {
-        runCatching {
+    ): Boolean = runCatching {
             file.parentFile?.mkdirs()
             val tmp = File(file.path + ".tmp")
             tmp.writeText(text)
             tmp.renameTo(file)
-        }
-    }
+        }.getOrDefault(false)
 
     companion object {
         private const val TAG = "agent-hub"

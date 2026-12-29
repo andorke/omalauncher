@@ -269,10 +269,14 @@ class AgentChatProjection(
         attachments: List<DeckAttachment> = emptyList(),
         now: Long = clock(),
         model: String? = null,
+        promptId: String? = null,
+        correction: Boolean = false,
     ) {
-        clearConfirmations()
-        resetReply()
-        if (activeAssistantId != null) finishActive(now, error = null, markRunningAsError = false)
+        if (!correction) {
+            clearConfirmations()
+            resetReply()
+            if (activeAssistantId != null) finishActive(now, error = null, markRunningAsError = false)
+        }
         val seenUrls = HashSet<String>()
         val parts =
             buildList {
@@ -296,7 +300,11 @@ class AgentChatProjection(
                 }
                 if (text.isNotBlank()) add(TextPart(nextId("p"), text))
             }
-        val userMsg = Message(nextId("u"), Role.USER, parts, createdAt = now)
+        val userMsg = Message(promptId ?: nextId("u"), Role.USER, parts, createdAt = now)
+        if (correction) {
+            state = state.copy(messages = state.messages + userMsg)
+            return
+        }
         val assistantId = nextId("a")
         if (model != null) messageModels[assistantId] = model
         val assistantMsg = Message(assistantId, Role.ASSISTANT, emptyList(), createdAt = now + 1)

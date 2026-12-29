@@ -4,6 +4,9 @@ import android.graphics.Path
 import android.graphics.PathMeasure
 import android.os.SystemClock
 import dev.omalauncher.digitalassistant.physics.NeckSample
+import dev.omalauncher.digitalassistant.physics.PerimeterSample
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.geometry.Size
 import kotlin.math.*
 import kotlin.random.Random
 
@@ -47,7 +50,14 @@ internal class PetrPause(
     var quietInk = 0f
     var neck: Array<LedPoints>? = null
     var neckCell = 0f
+    var releaseRoot: PerimeterSample? = null
+    var lagX = 0f
+    var lagY = 0f
+    var edgeInset = 0f
+    var viewport = Size.Unspecified
+    var controls: GraphicsLayer? = null
     val crown = ListeningCrown()
+    val arrival = CrownArrival()
 
     fun snapshot() = neck?.let { points -> PetrNeck(Array(points.size) { points[it].snapshot() }, neckCell) }
 
@@ -55,6 +65,21 @@ internal class PetrPause(
         target = null
         quiet = 0f
         wait = 1.5f
+    }
+
+    private var heardUntil = 0L
+    private var wasSpeaking = false
+
+    fun followAssistant(listening: Boolean, amplitude: Float, speaking: Boolean): Boolean {
+        if (wasSpeaking && !speaking) replyEnded()
+        wasSpeaking = speaking
+        if (!listening) {
+            heardUntil = 0L
+            return false
+        }
+        val time = now()
+        if (amplitude >= .12f) heardUntil = time + 190L
+        return time < heardUntil
     }
 
     fun replyEnded() {
@@ -71,6 +96,7 @@ internal class PetrPause(
 
     fun step(dt: Float, eligible: Boolean, reduced: Boolean, welcome: Boolean = false) {
         if (reduced) {
+            arrival.cancel()
             crown.reset()
             clearPose()
             return

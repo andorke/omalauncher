@@ -96,6 +96,16 @@ class WidgetLayout(
     context: Context,
 ) {
     private val prefs = context.getSharedPreferences("widget_grid", Context.MODE_PRIVATE)
+    private val deckSizes = mutableStateMapOf<Screen, Cell>()
+    internal val deckSize get() = deckSizes[screen]
+
+    internal fun resizeDeck(target: Screen, size: Cell?, placed: List<Pair<HomeItem, Cell>>) {
+        if (screen != target) return
+        if (size == null) deckSizes.remove(target) else deckSizes[target] = size
+        for ((item, cell) in placed) set(item.key, cell, target)
+        save()
+    }
+
     private val cellsOf = Screen.entries.associateWith { mutableStateMapOf<String, Cell>() }
     private val pagesOf = Screen.entries.associateWith { java.util.concurrent.ConcurrentHashMap<String, Int>() }
 
@@ -117,6 +127,7 @@ class WidgetLayout(
     }
 
     fun reset(screen: Screen) {
+        deckSizes.remove(screen)
         cellsOf.getValue(screen).clear()
         pagesOf.getValue(screen).clear()
         pageStamp++
@@ -139,7 +150,7 @@ class WidgetLayout(
     val columns get() = columnsOf(screen)
 
     init {
-        (Versioned.read(prefs.getString(LAYOUT, null), VERSION) as? JSONObject)?.let { data ->
+        readLayout(prefs.getString(LAYOUT, null))?.let { data ->
             mainColumns = savedColumns(data, Screen.MAIN)
             for ((screen, c) in columnsBy) c.intValue = savedColumns(data, screen)
             load(data)
@@ -161,6 +172,7 @@ class WidgetLayout(
         // The main screen's keys are "cells" and "pages", as saved before there were two screens.
         for (screen in Screen.entries) {
             val suffix = suffix(screen)
+            readDeckSize(data, screen)?.let { deckSizes[screen] = it }
             data.optJSONObject("cells$suffix")?.mapEntries { _, c -> Cell(c.getInt("x"), c.getInt("y"), c.getInt("w"), c.getInt("h")) }?.let(cellsOf.getValue(screen)::putAll)
             data.optJSONObject("pages$suffix")?.let { p -> for (k in p.keys()) pagesOf.getValue(screen)[k] = p.optInt(k, 1) }
         }
@@ -312,7 +324,7 @@ class WidgetLayout(
         rows: Int,
     ): Cell? {
         // Shortcuts always show as 1x1, whatever an old saved cell says.
-        val others = items.mapNotNull { other -> if (other.key == item.key) null else cells[other.key]?.let { if (other.resizable || other is NativeWidgetItem) it else it.copy(w = 1, h = 1) } } + if (item is NativeWidgetItem) nativeReserved[item.page].orEmpty() else emptyList()
+        val others = items.mapNotNull { other -> if (other.key == item.key) null else cells[other.key]?.let { if (other.resizable || other is NativeWidgetItem) it else it.copy(w = 1, h = 1) } } + nativeReserved[item.page].orEmpty()
         val (pw, ph) = item.size ?: (cols / 2 to 3)
         if (item is NativeWidgetItem && (pw > cols || ph > rows)) return null
         val w = pw.coerceIn(1, cols)
@@ -366,6 +378,7 @@ class WidgetLayout(
         for ((screen, c) in columnsBy) data.put("columns${suffix(screen)}", c.intValue)
         for (screen in Screen.entries) {
             val suffix = suffix(screen)
+            writeDeckSize(data, screen, deckSizes[screen])
             val json = JSONObject()
             for ((name, c) in cellsOf.getValue(screen)) json.put(name, JSONObject().put("x", c.x).put("y", c.y).put("w", c.w).put("h", c.h))
             data.put("cells$suffix", json).put("pages$suffix", JSONObject(pagesOf.getValue(screen) as Map<*, *>))
@@ -378,7 +391,24 @@ class WidgetLayout(
 
     private companion object {
         const val LAYOUT = "layout"
-        const val VERSION = 1
         const val PORTRAIT_ROWS = "portrait_rows_"
     }
+}
+
+private const val VERSION = 2
+
+internal fun readLayout(raw: String?) = Versioned.read(raw, VERSION) { _, data -> data } as? JSONObject
+
+internal fun readDeckSize(data: JSONObject, screen: Screen): Cell? {
+    val size = data.optJSONObject("deck_${screen.key}") ?: return null
+    val x = size.optInt("x", -1)
+    val width = size.optInt("w")
+    val height = size.optInt("h")
+    if (x !in 0..127 || width !in 1..128 || height !in 1..512 || x + width > 128) return null
+    return Cell(x, 0, width, height)
+}
+
+internal fun writeDeckSize(data: JSONObject, screen: Screen, cell: Cell?) {
+    val key = "deck_${screen.key}"
+    if (cell == null) data.remove(key) else data.put(key, JSONObject().put("x", cell.x).put("w", cell.w).put("h", cell.h))
 }

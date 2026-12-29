@@ -62,6 +62,7 @@ class VoiceSession(
         val text: String,
         val model: String? = null,
         val call: dev.omalauncher.voice.live.CallStamp? = null,
+        val promptId: String? = null,
     )
 
     data class Approval(
@@ -546,12 +547,13 @@ class VoiceSession(
         options: VoiceOptions = AssistantVoice.options(context),
         admission: (() -> Boolean)? = null,
         displayText: String? = null,
+        correction: QueueTarget? = null,
     ): Boolean {
         val source = if (target != null) VoiceSource.Assistant else VoiceSource.Voice
         val ticket = admission ?: if (spoken && options.checks(source)) {
             { context.voiceUnlocked() && AssistantVoice.options(context) == options }
         } else null
-        if (ticket?.invoke() == false) return false
+        if (ticket?.invoke() == false || correction != null && approvals.isNotEmpty()) return false
         val said = text.trim()
         if (said.isEmpty() && (approvals.isNotEmpty() || if (target != null) files.isEmpty() else attached.isEmpty())) return false
         if (target != null) {
@@ -608,6 +610,7 @@ class VoiceSession(
             val message = withAttachments(said, parts)
             val payload = about?.let { "${it.prompt}\n\n$message" } ?: message
             val accepted = hub.sendPrompt(
+                correction = correction,
                 text = notedMessage(payload),
                 speakReplies = !typing && !hushed,
                 replyVoice = options.engines(source).let { it.copy(language = it.locale(speaker.locale).toLanguageTag()) },
@@ -1147,7 +1150,7 @@ class VoiceSession(
                     for (path in e.images) keepImage(path)
                 }
                 is LinkEvent.PlanUpdate -> Unit
-                is LinkEvent.SteerFailed -> Unit
+                is LinkEvent.SteerFailed, is LinkEvent.Correction -> Unit
                 is LinkEvent.Ask -> {
                     heardBack = true
                     val protected = link?.guarded == true

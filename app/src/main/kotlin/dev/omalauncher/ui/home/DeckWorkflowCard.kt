@@ -195,8 +195,8 @@ internal fun DeckWorkflowStepperCard(
             ) {
                 val preview = activeStep?.detail?.takeIf { it.isNotBlank() } ?: activeStep?.label.orEmpty()
                 if (preview.isNotEmpty()) {
-                    BasicText(
-                        typedReply(preview, seenSteps.add(activeStep?.id ?: steps.first().id)),
+                    ReplyText(
+                        preview, seenSteps.add(activeStep?.id ?: steps.first().id),
                         style = ChatStyle.caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -266,8 +266,8 @@ private fun PlanStepRow(
     ) {
         PlanStepBadge(index = index, status = step.status, pulseState = pulseState)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            BasicText(
-                typedReply(step.label, arrived),
+            ReplyText(
+                step.label, arrived,
                 style =
                     Mono.copy(
                         color = labelColor,
@@ -292,8 +292,8 @@ private fun PlanStepRow(
                     ) + fadeOut(tween(100)),
             ) {
                 if (!detail.isNullOrBlank()) {
-                    BasicText(
-                        typedReply(detail, arrived),
+                    ReplyText(
+                        detail, arrived,
                         style = MonoCode.copy(color = scheme.primary, fontSize = 10.sp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

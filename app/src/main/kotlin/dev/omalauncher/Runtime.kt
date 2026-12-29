@@ -1,5 +1,9 @@
 package dev.omalauncher
 
+import dev.omalauncher.assistant.TraceKind
+import dev.omalauncher.assistant.TraceRef
+import dev.omalauncher.assistant.TaskTrace
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.ActivityManager
@@ -205,6 +209,8 @@ class Runtime(
 
     val speaker = Speaker(context)
 
+    internal val taskTrace by lazy { TaskTrace.open(context.noBackupFilesDir) }
+
     private val agentHubLazy: Lazy<AgentHub> =
         lazy {
             AgentHub.create(
@@ -219,6 +225,7 @@ class Runtime(
                 mascotNameProvider = { style.style[Style.MASCOT_NAME] },
                 sharedFacts = { liveStore.sharedFacts },
             ).also { hub ->
+                hub.taskTrace = taskTrace
                 hub.onTranscriptSaved = { _, _ ->
                     if (assistantTasksLazy.isInitialized()) {
                         assistantTasks.onEventTrigger("transcript_updated", linux)
@@ -260,7 +267,7 @@ class Runtime(
                         environmentProvider = ::currentAssistantEnvironment,
                     ),
                 )
-            val runner = TaskRunner(artifacts, transport)
+            val runner = TaskRunner(artifacts, transport).also { it.tracing = taskTrace }
             val wake = TaskWakeScheduler(WorkManagerTaskWakeBackend(context))
             TaskCoordinator(
                 store = taskStore,
@@ -273,7 +280,9 @@ class Runtime(
                 sandboxBaseDir = dir,
                 onCallStopped = { id -> scope.launch(Dispatchers.Main.immediate) { liveAgent.stop(id) } },
             ).also { coordinator ->
+                coordinator.tracing = taskTrace
                 coordinator.recoverAfterCrash()
+                taskTrace.maintain(coordinator.uiState.runs.filter { it.isActive }.mapTo(mutableSetOf()) { it.taskId })
             }
         }
     val assistantTasks: TaskCoordinator by assistantTasksLazy
@@ -1082,16 +1091,25 @@ class Runtime(
         InstantActivity.startInstantly(context, Intent(context, FilesActivity::class.java).putExtra(FilesActivity.EXTRA_PATH, path))
     }
 
-    private fun notifyTask(decision: dev.omalauncher.assistant.NotificationDecision.Deliver) =
-        context.postNotification(
+    private fun notifyTask(decision: dev.omalauncher.assistant.NotificationDecision.Deliver): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val posted = context.postNotification(
             "assistant_tasks", context.getString(R.string.assistant_tasks_title), decision.title, decision.summary,
             dev.omalauncher.assistant.TaskResultActivity.intent(context, decision.taskId, decision.resultRevision),
         )
+        taskTrace.mark(when {
+            posted -> TraceKind.Posted
+            manager?.areNotificationsEnabled() != true -> TraceKind.PermissionDenied
+            manager.getNotificationChannel("assistant_tasks")?.importance == NotificationManager.IMPORTANCE_NONE -> TraceKind.ChannelBlocked
+            else -> TraceKind.PostFailed
+        }, TraceRef(task = decision.taskId, result = decision.resultRevision))
+        return posted
+    }
 
-    suspend fun runAssistantBackgroundTick(retry: BackgroundRetry? = null): BackgroundTickOutcome {
+    suspend fun runAssistantBackgroundTick(retry: BackgroundRetry? = null, wakeId: String? = null): BackgroundTickOutcome {
         val env = currentAssistantEnvironment()
         val notificationsAllowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
-        return assistantTasks.evaluateBackgroundTick(env, notificationsAllowed, retry) { decision ->
+        return assistantTasks.evaluateBackgroundTick(env, notificationsAllowed, retry, wakeId) { decision ->
             notifyTask(decision)
         }
     }
@@ -1100,19 +1118,20 @@ class Runtime(
 
     fun onScheduledAlarmFired(
         taskId: String?,
+        wakeId: String? = null,
         onDone: () -> Unit,
     ) {
         scope.launch {
             try {
                 start()
-                evaluateScheduledTasks(triggerTaskId = taskId)
+                evaluateScheduledTasks(triggerTaskId = taskId, wakeId = wakeId)
             } finally {
                 onDone()
             }
         }
     }
 
-    suspend fun evaluateScheduledTasks(triggerTaskId: String? = null) {
+    suspend fun evaluateScheduledTasks(triggerTaskId: String? = null, wakeId: String? = null) {
         val locked = isDeviceLocked()
         val hasDueDeviceTask =
             locked &&
@@ -1127,6 +1146,17 @@ class Runtime(
                     canRunDeviceWhileLocked = canRunLockedDevice,
                 )
             }
+        if (wakeId != null) {
+            val ref = TraceRef(task = triggerTaskId, attempt = wakeId, source = dev.omalauncher.assistant.TraceSource.Background)
+            taskTrace.mark(TraceKind.Wake, ref)
+            if (actions.isEmpty()) taskTrace.mark(TraceKind.Stale, ref)
+            for (action in actions) when (action) {
+                is ScheduledDispatchAction.NotifyWaitingUnlock ->
+                    taskTrace.mark(TraceKind.Deferred, ref.copy(task = action.task.taskId, version = action.task.revision))
+                is ScheduledDispatchAction.DispatchNow ->
+                    taskTrace.mark(TraceKind.Slot, ref.copy(task = action.task.taskId, version = action.task.revision))
+            }
+        }
         if (actions.isEmpty()) return
         if (locked && actions.any { it is ScheduledDispatchAction.DispatchNow }) {
             acquireScheduledDispatchWakeLock()

@@ -970,6 +970,7 @@ internal fun AgentDeckView(
                                 LocalOpenUiReducedMotion provides reducedMotion,
                             ) {
                                 AgentTabFeed(
+                                    runtime = runtime,
                                     tab = tab,
                                     hub = hub,
                                     scrollController = tabScrollController,
@@ -3351,6 +3352,7 @@ internal fun AgentTabFeed(
     onOpenCall: (String) -> Unit = {},
     imeOverlapPx: () -> Int = { 0 },
     resizePx: (() -> Int)? = null,
+    runtime: Runtime? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -3361,7 +3363,7 @@ internal fun AgentTabFeed(
             !hasInstalledAgent -> DeckSurfaceState.NoAgents
             chatState.inputRequests.isNotEmpty() -> DeckSurfaceState.AwaitingInput
             tab.approvals.isNotEmpty() -> DeckSurfaceState.AwaitingApproval
-            chatState.messages.isEmpty() && !tab.busy -> DeckSurfaceState.Empty(tab.bin)
+            chatState.messages.isEmpty() && tab.queue.isEmpty() && !tab.busy -> DeckSurfaceState.Empty(tab.bin)
             else -> DeckSurfaceState.Conversing(active = tab.busy)
         }
 
@@ -3524,6 +3526,7 @@ internal fun AgentTabFeed(
             }
         } else {
             CleanConversation(
+                queue = QueueActions(tab, hub, runtime, windowActions),
                 openCall = onOpenCall,
                 windowActions = windowActions,
                 tabBin = tab.bin,
@@ -3636,6 +3639,7 @@ private fun Modifier.revealStep(reveal: HistoryReveal): Modifier =
 
 @Composable
 private fun CleanConversation(
+    queue: QueueActions,
     openCall: (String) -> Unit,
     windowActions: DeckWindowActions?,
     tabBin: String,
@@ -3686,6 +3690,7 @@ private fun CleanConversation(
     val hasIme by remember(imeOverlapPx) { derivedStateOf { imeOverlapPx() > 0 } }
     val feedSnapshot =
         projector.project(
+            pending = queue.tab.queue.toList(),
             state = state,
             tabBusy = tabBusy,
             hasPendingApprovalOrInput = hasPendingApprovalOrInput,
@@ -3954,13 +3959,15 @@ private fun CleanConversation(
                     }
                     when (item) {
                         is DeckFeedItem.UserTurn -> {
-                            DeckUserBubble(
-                                item = item,
-                                textModifier = arrival?.destination() ?: Modifier,
-                                resolveImageFile = actions.resolveImageFile,
-                                onExpandGallery = actions.onExpandGallery,
-                                onMessageLongPress = actions.onMessageLongPress,
-                            )
+                            QueueBubble(item, queue, actions.onMessageLongPress) { longPress ->
+                                DeckUserBubble(
+                                    item = item,
+                                    textModifier = arrival?.destination() ?: Modifier,
+                                    resolveImageFile = actions.resolveImageFile,
+                                    onExpandGallery = actions.onExpandGallery,
+                                    onMessageLongPress = longPress,
+                                )
+                            }
                         }
                         is DeckFeedItem.SystemNote -> {
                             DeckSystemNoteRow(
@@ -4231,7 +4238,7 @@ internal fun DeckInterimNoteCard(
     ChatCard(shape, modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(ChatStyle.gap)) {
             BasicText(stringResource(R.string.deck_interim_note), style = ChatStyle.caption)
-            BasicText(typedReply(text, arrived), style = ChatStyle.body)
+            ReplyText(text, arrived, style = ChatStyle.body)
         }
     }
 }

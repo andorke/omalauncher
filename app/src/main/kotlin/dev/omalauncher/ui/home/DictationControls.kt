@@ -10,6 +10,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -59,7 +63,13 @@ internal fun InputControl(
     onHold: () -> Unit,
     onRelease: () -> Unit,
     onCancel: () -> Unit,
+    correction: Pair<dev.omalauncher.voice.AgentTab, dev.omalauncher.voice.QueueTarget>? = null,
+    onCorrect: (dev.omalauncher.voice.QueueTarget) -> Unit = {},
 ) {
+    val liveTarget by rememberUpdatedState(correction)
+    val correct by rememberUpdatedState(onCorrect)
+    var armed by remember { mutableStateOf(false) }
+    val steerLabel = stringResource(R.string.deck_steer)
     val tap by rememberUpdatedState(onTap)
     val hold by rememberUpdatedState(onHold)
     val release by rememberUpdatedState(onRelease)
@@ -95,16 +105,21 @@ internal fun InputControl(
         if (reduced) snap() else tween(195, easing = FastOutSlowInEasing),
         label = "sendReady",
     )
+    val lift = animateFloatAsState(if (armed) 1.12f else 1f, if (reduced) snap() else tween(130), label = "steer")
     val palette = remember(accent, foreground) { sendPalette(accent, foreground) }
     val path = remember { Path() }
     Canvas(
         Modifier
             .size(PromptBarHeight)
+            .graphicsLayer { scaleX = lift.value; scaleY = lift.value }
             .semantics {
                 contentDescription = label
                 role = Role.Button
                 if (!enabled) disabled()
                 onClick { activate() }
+                if (enabled && correction != null) onLongClick(steerLabel) {
+                    if (correction != liveTarget) false else { correct(correction.second); true }
+                }
             }
             .keyActivated({ activate() }, null, ring = true)
             .onGloballyPositioned { bounds[0] = it }
@@ -113,6 +128,7 @@ internal fun InputControl(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val atDown = current
+                    val intent = liveTarget
                     val origin = bounds[0]?.takeIf { it.isAttached }?.localToWindow(down.position) ?: return@awaitEachGesture
                     down.consume()
                     if (!available || down.uptimeMillis - lastSend[0] < timeout) return@awaitEachGesture
@@ -134,6 +150,25 @@ internal fun InputControl(
                     if (!available || current != atDown) return@awaitEachGesture
                     if (short != null) {
                         if (short) activate()
+                        return@awaitEachGesture
+                    }
+                    if (atDown == InputAction.Queue && intent != null) {
+                        armed = true
+                        try {
+                            while (true) {
+                                val p = awaitPointerEvent().changes.singleOrNull() ?: break
+                                if (p.id != down.id || p.isConsumed || !available || current != atDown || intent != liveTarget ||
+                                    p.position.x !in 0f..size.width.toFloat() || p.position.y !in 0f..size.height.toFloat()) break
+                                p.consume()
+                                if (!p.pressed) {
+                                    lastSend[0] = p.uptimeMillis
+                                    correct(intent.second)
+                                    break
+                                }
+                            }
+                        } finally {
+                            armed = false
+                        }
                         return@awaitEachGesture
                     }
                     if (atDown != InputAction.Mic) return@awaitEachGesture

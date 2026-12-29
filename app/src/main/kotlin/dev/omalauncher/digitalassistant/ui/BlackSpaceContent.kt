@@ -131,7 +131,6 @@ import dev.omalauncher.ui.home.DeckTurnHeaderMode
 import dev.omalauncher.ui.home.AgentQuestionBubble
 import dev.omalauncher.ui.home.ChevronDownGlyph
 import dev.omalauncher.ui.home.DeckBubbleShape
-import dev.omalauncher.ui.home.PromptQueueStrip
 import dev.omalauncher.Runtime
 import dev.omalauncher.ui.LocalReduceMotion
 import androidx.compose.foundation.layout.Spacer
@@ -182,11 +181,12 @@ internal fun SidePocketContent(
     onApprove: (allow: Boolean, always: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     voiceLane: Modifier = Modifier,
+    voiceHint: Modifier = Modifier,
 ) {
     val isRight = state.dock == DockEdge.Right
     val align = if (isRight) Alignment.End else Alignment.Start
     if (state.mode == PresentationMode.Listening) {
-        VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier.width(186.dp), voiceLane)
+        VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier.width(186.dp), voiceLane, voiceHint)
         return
     }
     val isWorking = state.mode == PresentationMode.Working || state.content.deviceControlBanner?.active == true
@@ -228,7 +228,7 @@ internal fun SidePocketContent(
             }
         }
         if (state.mode == PresentationMode.Listening) {
-            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
+            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane, voiceHint)
             return@Column
         }
         CompactPromptComposerRow(
@@ -254,6 +254,7 @@ private fun VoiceInputPanel(
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
     lane: Modifier,
+    hint: Modifier,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val transcript = state.content.liveTranscript.trim()
@@ -273,7 +274,7 @@ private fun VoiceInputPanel(
         val content = Modifier.weight(1f, fill = false).fillMaxWidth()
         VoiceTranscript(
             state, spoken, onType,
-            if (side) content.height(114.dp) else content,
+            (if (side) content.height(114.dp) else content).then(if (spoken.isEmpty()) hint else Modifier),
             if (side) lane else Modifier.absolutePadding(left = 12.dp, right = PrilivMotion.BOTTOM_RAIL_DP.dp).then(lane),
         )
         ListeningActions(onType, onStop, onFinish, side, canSend = spoken.any(Char::isLetterOrDigit))
@@ -472,9 +473,10 @@ internal fun BottomBlackSpaceContent(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
     voiceLane: Modifier = Modifier,
+    voiceHint: Modifier = Modifier,
 ) {
     if (state.mode == PresentationMode.Listening) {
-        VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier, voiceLane)
+        VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, modifier, voiceLane, voiceHint)
         return
     }
     val tab = history.tab
@@ -518,13 +520,10 @@ internal fun BottomBlackSpaceContent(
                     controls = { AssistantScreensButton(runtime.deviceControl, onShowScreens) },
                 )
             }
-            if (state.content.queuedPrompts.isNotEmpty()) {
-                AssistantQueue(runtime, history, state, onSendQueuedNow, onRemoveQueued, onResumeQueue)
-            }
         }
 
         if (state.mode == PresentationMode.Listening) {
-            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane)
+            VoiceInputPanel(state, onEditVoice, onFinishListening, onStop, Modifier.heightIn(max = 200.dp), voiceLane, voiceHint)
             return@Column
         }
         Column(Modifier.onSizeChanged { onComposerHeightChanged(it.height) }) {
@@ -781,34 +780,6 @@ private fun ApprovalBubbleCard(
     } else {
         AgentApprovalBubble(approval.title, approval.detail, shape, approval.allowAlways, onApprove)
     }
-}
-
-@Composable
-private fun AssistantQueue(
-    runtime: Runtime,
-    history: AssistantHistory,
-    state: AssistantOverlayState,
-    send: (String) -> Unit,
-    remove: (String) -> Unit,
-    resume: () -> Unit,
-) {
-    val tab = history.tab
-    PromptQueueStrip(
-        items = state.content.queuedPrompts,
-        paused = state.content.queuePaused,
-        onRemove = remove,
-        onEdit = if (tab == null || tab.assistantDraft.isNotBlank() || tab.assistantStore?.items?.isNotEmpty() == true) null else { id ->
-            if (runtime.agentHub.activeTab === tab) {
-                runtime.agentHub.takeQueuedForEdit(id, tab.bin)?.let { item ->
-                    history.dictation.cancel()
-                    tab.assistantDraft = item.displayText ?: item.text
-                    runtime.assistantAttachments(tab).items.addAll(item.attachments)
-                }
-            }
-        },
-        onSendNow = send,
-        onResume = resume,
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

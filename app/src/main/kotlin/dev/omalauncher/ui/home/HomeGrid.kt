@@ -43,6 +43,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.animation.core.animateRectAsState
+import androidx.compose.ui.unit.toRect
+import androidx.compose.ui.unit.roundToIntRect
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -105,7 +112,7 @@ private class Grid(
     portraitRows: Int? = null,
     used: Int = 0,
     val per: Int = 1,
-    val splitDeck: Boolean = false,
+    val reservation: Cell? = null,
 ) {
     val height = height
 
@@ -189,18 +196,19 @@ private fun WidgetLayout.placed(
 ): List<Pair<HomeItem, Cell>> {
     val owner = owner(items)?.key
     val fitted = items.mapNotNull { item -> if (item.key == owner) item to Cell(0, 0, g.cols, g.rows) else cell(item.key)?.let { item to g.fit(it, item) } }
-    return if (g.splitDeck && owner == null) fitSplitDeck(fitted, g.cols, g.rows) else fitted
+    return if (g.reservation != null && owner == null) fitSplitDeck(fitted, g.cols, g.rows, g.reservation) else fitted
 }
 
 internal fun fitSplitDeck(
     fitted: List<Pair<HomeItem, Cell>>,
     cols: Int,
     rows: Int,
+    reserved: Cell? = null,
 ): List<Pair<HomeItem, Cell>> {
     val result = mutableListOf<Pair<HomeItem, Cell>>()
-    fun free(cell: Cell) = result.none { (_, used) -> used.overlaps(cell) }
+    fun free(cell: Cell) = reserved?.overlaps(cell) != true && result.none { (_, used) -> used.overlaps(cell) }
     val (icons, widgets) = fitted.partition { (item, _) -> item is Folder || item is Shortcut }
-    for (group in listOf(icons, widgets)) {
+    for (group in if (reserved == null) listOf(icons, widgets) else listOf(widgets.sortedByDescending { it.second.w * it.second.h }, icons)) {
         val displaced = mutableListOf<Pair<HomeItem, Cell>>()
         for (entry in group) {
             if (free(entry.second)) result += entry else displaced += entry
@@ -423,27 +431,32 @@ internal fun HomeGrid(
             remember(grid, constraints.maxWidth) {
                 if (per == 1) grid else Grid(constraints.maxWidth, height, gap, pad, cols, turned, if (turned) layout.portraitRows(windowSize) else null, grid.rows)
             }
-        val splitFolderRows = 2
-        val minDeckPx = with(density) { 210.dp.roundToPx() }
-        val splitFolderH = (splitFolderRows * (grid.cellW * 1.02f).roundToInt() + gap).coerceIn(1, ((height - pad.top - pad.bottom - minDeckPx).coerceAtLeast(1)))
-        val splitGridTop = (height - pad.bottom - splitFolderH).coerceAtLeast(pad.top + minDeckPx + gap)
-        val deckGridPad = pad.copy(top = splitGridTop)
-        val deckGrid =
-            remember(width, height, gap, deckGridPad, cols, turned, per, deckPage) {
-                if (deckPage == null || per != 1 || turned) {
-                    null
-                } else {
-                    Grid(width, height, gap, deckGridPad, cols, false, null, splitFolderRows, per, splitDeck = true)
-                }
-            }
-        val splitDeckHeight = (splitGridTop - gap - pad.top).coerceAtLeast(minDeckPx)
+        val minDeckPx = with(density) { (210.dp * density.fontScale.coerceIn(1f, 1.4f)).roundToPx() }
+        val minWidth = with(density) { (324.dp * density.fontScale.coerceIn(1f, 1.18f)).roundToPx() }
         val fullDeckHeight = (height - pad.bottom - pad.top).coerceAtLeast(minDeckPx)
-        val baseDeckHeight =
-            when (deckMode) {
-                AgentDeckMode.Split -> splitDeckHeight
-                AgentDeckMode.Full -> fullDeckHeight
-            }
+        val limits = DeckLimits(cols, grid.rows,
+            kotlin.math.ceil((minWidth + gap) / grid.cellW).toInt().coerceIn(1, cols),
+            kotlin.math.ceil((minDeckPx + gap) / grid.cellH).toInt().coerceIn(1, grid.rows))
+        val screen = layout.screen
+        val preferred = limits.clamp(layout.deckSize ?: limits.auto)
+        val neighbors = if (deckPage != null && !turned && per == 1) itemsOn(deckPage) else emptyList()
+        val fitted = layout.placed(neighbors, grid)
+        val normal = remember(limits, preferred, fitted) {
+            var frame = preferred
+            while (frame.h > limits.minHeight &&
+                fitSplitDeck(fitted, cols, grid.rows, frame).size < fitted.size) frame = frame.copy(h = frame.h - 1)
+            frame
+        }
+        val deckGrid = remember(grid, normal, deckPage, turned, per) {
+            if (deckPage == null || per != 1 || turned) null
+            else Grid(width, height, gap, pad, cols, false, null, grid.rows, per, reservation = normal)
+        }
+        val preview = remember(deckGrid, screen, deckMode, locked, fitted) { mutableStateOf<Cell?>(null) }
         val reduceMotion = LocalReduceMotion.current
+        val animatedFrame by animateRectAsState(grid.rect(preview.value ?: normal).toRect(),
+            if (reduceMotion) snap() else tween(175), label = "deckBounds")
+        val resting = animatedFrame.roundToIntRect()
+        val splitDeckHeight = resting.height.coerceAtLeast(minDeckPx)
         val deckExpandProgress =
             animateFloatAsState(
                 targetValue = if (deckMode == AgentDeckMode.Full) 1f else 0f,
@@ -467,23 +480,23 @@ internal fun HomeGrid(
         val deckHeightProvider = { deckHeightForIme(imeBottomPx()) }
         val deckImeOverlapPx = { computeDeckImeOverlapPx(animatedDeckHeightPx(), deckHeightProvider()) }
         val deckResizePx = { (measuredDeckHeight - animatedDeckHeightPx()).coerceAtLeast(0) }
+        fun deckFrame(): IntRect {
+            val p = deckExpandProgress.value.coerceIn(0f, 1f)
+            val left = (resting.left + (pad.left - resting.left) * p).roundToInt()
+            val right = (resting.right + (width - pad.right - resting.right) * p).roundToInt()
+            return IntRect(left, pad.top, right.coerceAtLeast(left + 1), pad.top + deckHeightProvider())
+        }
         val deckRectProvider: (() -> IntRect)? =
             if (deckPage != null && deckSlot != null && deckGrid != null) {
-                { IntRect(pad.left, pad.top, (width - pad.right).coerceAtLeast(pad.left + 1), pad.top + deckHeightProvider()) }
+                { deckFrame() }
             } else {
                 null
             }
         val latestDeck by rememberUpdatedState(Triple(deckPage, deckGrid, deckRectProvider))
         if (!turned) SideEffect { layout.setPortraitRows(windowSize, grid.rows) }
-        LaunchedEffect(deckPage, deckSlot != null, deckGrid != null, baseDeckHeight, grid.cellH, grid.rows, grid.cols, grid.pad.top, pad.top) {
-            layout.nativeReserved =
-                if (deckPage != null && deckSlot != null && deckGrid != null) {
-                    val bottom = pad.top + baseDeckHeight
-                    val rows = kotlin.math.ceil((bottom - grid.pad.top) / grid.cellH).toInt().coerceIn(0, grid.rows)
-                    mapOf(deckPage to listOf(Cell(0, 0, grid.cols, rows)))
-                } else {
-                    emptyMap()
-                }
+        SideEffect {
+            layout.nativeReserved = if (deckPage != null && deckSlot != null && deckGrid != null)
+                mapOf(deckPage to listOf(normal)) else emptyMap()
         }
         SideEffect {
             layout.geometry = Triple(grid.cellW, grid.cellH, gap)
@@ -592,7 +605,7 @@ internal fun HomeGrid(
                                 val (s, grids, _) = current
                                 val (dPage, dGrid, _) = latestDeck
                                 val over = pagesAt(pager.targetPage, s)
-                                val g = if (item is NativeWidgetItem) gridFor(over, grids) else gridFor(over, grids, dPage, dGrid)
+                                val g = gridFor(over, grids, dPage, dGrid)
                                 val side = g.side(position)
                                 val at = g.local(position, side)
                                 val page = over.getOrNull(side)
@@ -619,7 +632,7 @@ internal fun HomeGrid(
                                         } else {
                                             val x = g.colLine(at - hold).coerceIn(0, (g.cols - cell.w).coerceAtLeast(0))
                                             val y = g.rowLine(at - hold).coerceIn(0, (g.rows - cell.h).coerceAtLeast(0))
-                                            Cell(x, y, cell.w, cell.h).takeIf { n -> others.none { it.second.overlaps(n) } && (item !is NativeWidgetItem || layout.nativeReserved[page].orEmpty().none { it.overlaps(n) }) }
+                                            Cell(x, y, cell.w, cell.h).takeIf { n -> others.none { it.second.overlaps(n) } && layout.nativeReserved[page].orEmpty().none { it.overlaps(n) } }
                                         }
                                 }
                             }
@@ -815,11 +828,7 @@ internal fun HomeGrid(
                         val (dPage, dGrid, dRectProvider) = latestDeck
                         val dRect = dRectProvider?.invoke()
                         val shown = pagesAt(pager.currentPage, slots)
-                        val baseGrid = gridFor(shown, grids)
-                        val baseSide = baseGrid.side(start)
-                        val nativeHit = shown.getOrNull(baseSide)?.let { p -> placedOn(p, baseGrid).any { (i, c) -> i is NativeWidgetItem && baseGrid.rect(i, c).has(baseGrid.local(start, baseSide)) } } == true
-                        val nativeSelected = shown.any { p -> itemsOn(p).any { it.key == sel && it is NativeWidgetItem } }
-                        val g = if (nativeHit || nativeSelected) baseGrid else gridFor(shown, grids, dPage, dGrid)
+                        val g = gridFor(shown, grids, dPage, dGrid)
                         val side = g.side(start)
                         val page = shown.getOrElse(side) { shown[0] }
                         val at = g.local(start, side)
@@ -842,7 +851,7 @@ internal fun HomeGrid(
                                 } ?: edges
                                 when {
                                     allowedEdges.any -> {
-                                        val others = placed.filter { it.first.key != item.key }.map { it.second } + if (item is NativeWidgetItem) layout.nativeReserved[shown[selSide]].orEmpty() else emptyList()
+                                        val others = placed.filter { it.first.key != item.key }.map { it.second } + layout.nativeReserved[shown[selSide]].orEmpty()
                                         trackUntilUp(down.id) { position ->
                                             val minW = item.minSize.first.coerceAtMost(g.cols)
                                             val minH = item.minSize.second
@@ -941,6 +950,7 @@ internal fun HomeGrid(
                                         Box(
                                             Modifier
                                                 .fillMaxSize()
+                                                .then(if (isDeckHere && keepFullDeckBox) Modifier.clearAndSetSemantics {} else Modifier)
                                                 .graphicsLayer {
                                                     if (isDeckHere) {
                                                         compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -952,13 +962,27 @@ internal fun HomeGrid(
                                         }
                                     }
                                     if (isDeckHere) {
-                                        val deckW = (width - pad.left - pad.right).coerceAtLeast(1)
+                                        val frame = deckFrame()
                                         Box(
-                                            Modifier
-                                                .offset { IntOffset(pad.left, pad.top) }
-                                                .size(with(density) { deckW.toDp() }, with(density) { measuredDeckHeight.toDp() }),
+                                            Modifier.absoluteOffset { IntOffset(frame.left, pad.top) }
+                                                .size(with(density) { frame.width.toDp() }, with(density) { measuredDeckHeight.toDp() }),
                                         ) {
                                             deckSlot(Modifier.fillMaxSize(), deckImeOverlapPx, deckResizePx)
+                                        }
+                                        if (!keepFullDeckBox && !locked && selected == null && !overlayActive &&
+                                            slot == pager.currentPage && arrange.carry == null && imeBottomPx() == 0) {
+                                            val placed = layout.placed(neighbors, g)
+                                            if (placed.size == neighbors.size) androidx.compose.runtime.key(screen, page) {
+                                                DeckEditor(frame, limits, normal, placed.map { it.second }, grid.cellW, grid.cellH,
+                                                    preview = { preview.value = it }) { size ->
+                                                    val target = size ?: limits.auto
+                                                    val fresh = latestItemsOn(page)
+                                                    if (fresh == neighbors && layout.placed(fresh, g) == placed &&
+                                                        placed.none { it.second.overlaps(target) } && !lockedNow && slot == pager.currentPage) {
+                                                        layout.resizeDeck(screen, size, placed)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1118,12 +1142,6 @@ private fun TiledPage(
             val handle = with(density) { 14.dp.roundToPx() }
             if (sel.resizable) {
                 Canvas(Modifier.fillMaxSize().zIndex(2f)) {
-                    drawRect(
-                        Palette.accent,
-                        topLeft = Offset(r.left.toFloat(), r.top.toFloat()),
-                        size = androidx.compose.ui.geometry.Size(r.width.toFloat(), r.height.toFloat()),
-                        style = Stroke(3.dp.toPx()),
-                    )
                     val native = sel as? NativeWidgetItem
                     val horizontal = native?.dimensions?.let { if (grid.turned) it.vertical else it.horizontal } ?: true
                     val vertical = native?.dimensions?.let { if (grid.turned) it.horizontal else it.vertical } ?: true
@@ -1133,10 +1151,7 @@ private fun TiledPage(
                         if (horizontal) Offset(r.left.toFloat(), r.center.y.toFloat()) else null,
                         if (horizontal) Offset(r.right.toFloat(), r.center.y.toFloat()) else null,
                     )
-                    for (p in handles) {
-                        drawCircle(Palette.background, handle / 2f + 2.dp.toPx(), p)
-                        drawCircle(Palette.accent, handle / 2f, p)
-                    }
+                    selectionHandles(r, handles, Palette.accent, Palette.background)
                 }
                 // Android honours at most 200dp of back gesture exclusion per edge.
                 val zoneW = with(density) { 48.dp.roundToPx() }

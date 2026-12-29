@@ -276,6 +276,7 @@ internal fun PromptBar(
         preferDeck: Boolean,
         guarded: Boolean,
         admission: (() -> Boolean)?,
+        correction: dev.omalauncher.voice.QueueTarget?,
     ) {
         if (admission?.invoke() == false) return
         val widget = state.editWidgetName?.let { name ->
@@ -292,7 +293,7 @@ internal fun PromptBar(
             }
             if (draftOwner != null && (activeTab !== draftOwner || attachStore.discarded)) return
             val stagedAttachments = if (draftOwner != null) attachStore.items.toList() else emptyList()
-            val willQueue = activeTab.modelChange != null || activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.isNotEmpty() && !activeTab.queuePaused)
+            val willQueue = activeTab.modelChange != null || activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.any { item -> item.delivery == dev.omalauncher.voice.QueueState.Queued } && !activeTab.queuePaused)
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
             }
@@ -300,7 +301,7 @@ internal fun PromptBar(
             val accepted = runtime.agentHub.sendPrompt(
                 body, speakReplies = false, bin = activeTab.bin,
                 displayText = if (widget == null) null else p,
-                attachments = stagedAttachments, guarded = guarded, admission = admission,
+                attachments = stagedAttachments, guarded = guarded, admission = admission, correction = correction,
             )
             if (!accepted) {
                 updatePrompt(p)
@@ -341,6 +342,7 @@ internal fun PromptBar(
         prompt: String,
         preferDeck: Boolean = false,
         guarded: Boolean = false,
+        correction: dev.omalauncher.voice.QueueTarget? = null,
         admission: (() -> Boolean)? = null,
     ) {
         val p = prompt.trim()
@@ -361,7 +363,7 @@ internal fun PromptBar(
             if (tab === runtime.agentHub.activeTab && tab?.chat?.epoch == epoch && original == promptText() &&
                 transaction == state.editWidgetName && attachStore.items == attachments && !attachStore.discarded &&
                 hostView.isAttachedToWindow && hostView.hasWindowFocus()
-            ) dispatchReadyPrompt(p, preferDeck, guarded, admission)
+            ) dispatchReadyPrompt(p, preferDeck, guarded, admission, correction)
         }
         if (!canSend) {
             if (runtime.bootstrap.rootfsReady && runtime.linuxStopped) {
@@ -378,7 +380,7 @@ internal fun PromptBar(
             runtime.runWhenLinuxReady { dispatchAfterStart() }
             return
         }
-        dispatchReadyPrompt(p, preferDeck, guarded, admission)
+        dispatchReadyPrompt(p, preferDeck, guarded, admission, correction)
     }
 
     fun launchCamera() {
@@ -706,6 +708,10 @@ internal fun PromptBar(
             }
         },
         onSubmit = { submitInput() },
+        onCorrect = { target -> if (state.editWidgetName == null && draftOwner === runtime.agentHub.activeTab) {
+            editor.cancel()
+            send(promptText(), correction = target)
+        } },
         onStop = { runtime.agentHub.activeTab?.let { runtime.agentHub.cancel(it.bin) } },
         enter = drawer()?.enterHint() ?: stringResource(R.string.prompt_enter_ask),
         drawerKey = { drawerKey(it) },
@@ -835,7 +841,7 @@ internal fun PromptBar(
     sending: Boolean = false,
     launcher: LauncherState? = null,
     deckDirect: Boolean = true,
-    canEditQueue: () -> Boolean = { true },
+    onCorrect: ((dev.omalauncher.voice.QueueTarget) -> Unit)? = null,
     inputEnabled: Boolean = true,
     dictation: DictationEdit? = null,
     enter: String = stringResource(R.string.prompt_enter_ask),
@@ -892,7 +898,7 @@ internal fun PromptBar(
         val hasSend = resolvePromptCanSend(text, attachCount, listening, enter)
         val activeDeckTab = runtime.agentHub.activeTab.takeIf { deckDirect }
         val deckBusy = activeDeckTab?.let { it.busy && it.approvals.isEmpty() } == true
-        val deckQueues = activeDeckTab?.let { it.busy || it.approvals.isNotEmpty() || (it.queue.isNotEmpty() && !it.queuePaused) } == true
+        val deckQueues = activeDeckTab?.let { it.busy || it.approvals.isNotEmpty() || (it.queue.any { item -> item.delivery == dev.omalauncher.voice.QueueState.Queued } && !it.queuePaused) } == true
         val orbMode = resolveComposerOrbMode(hasSend, listening, if (hasSend) deckQueues else deckBusy)
         val activeCall = activeDeckCall()
         val call = activeCall.takeIf { deckDirect }
@@ -924,6 +930,10 @@ internal fun PromptBar(
                         InputAction.StopJob -> onStop()
                     }
                 },
+                correction = activeDeckTab?.takeIf { action == InputAction.Queue && !listening &&
+                    it.canCorrect && !it.queuePaused && it.approvals.isEmpty() && it.modelChange == null && onCorrect != null
+                }?.let { it to it.target },
+                onCorrect = { onCorrect?.invoke(it) },
                 onHold = { onMic(true) },
                 onRelease = { onEnd() },
                 onCancel = { onCancel() },
@@ -960,24 +970,6 @@ internal fun PromptBar(
             } else {
                 ComposerClearButton(text.isNotEmpty() && !listening, activeAccent, onClick = onClear)
             }
-        }
-        val queueTab = if (deckDirect) runtime.agentHub.activeTab else null
-        if (queueTab != null) {
-            PromptQueueStrip(
-                items = queueTab.queue.toList(),
-                paused = queueTab.queuePaused,
-                onRemove = { if (canEditQueue()) runtime.agentHub.removeQueued(it, queueTab.bin) },
-                onEdit = { id ->
-                    if (canEditQueue()) runtime.agentHub.takeQueuedForEdit(id, queueTab.bin)?.let { item ->
-                        onEdit(TextFieldValue(item.text, TextRange(item.text.length)))
-                        attachStore.items.addAll(item.attachments)
-                        focus.requestFocus()
-                        keyboard?.show()
-                    }
-                },
-                onSendNow = { if (canEditQueue()) runtime.agentHub.sendQueuedNow(it, queueTab.bin) },
-                onResume = { if (canEditQueue()) runtime.agentHub.resumeQueue(queueTab.bin) },
-            )
         }
         if (deckDirect) {
             ComposerAttachmentTray(
