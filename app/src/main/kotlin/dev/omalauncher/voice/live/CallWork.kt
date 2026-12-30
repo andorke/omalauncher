@@ -56,6 +56,8 @@ internal class CallWork(
         private set
     var progress: ((TraceKind) -> Unit)? = null
     private var observed = false
+    private var reporting = false
+    private var reportSince = 0L
     var onFinish: ((CallOutcome) -> Boolean)? = null
     var onStop: (() -> Unit)? = null
     var onPause: ((Boolean) -> Unit)? = null
@@ -66,7 +68,14 @@ internal class CallWork(
 
     private val operationLimit get() = if (sequence == null) 100 else CallSequence.MAX_OPERATIONS
 
-    fun available() = !ended && !paused && next == null && valid()
+    fun available() = !ended && !paused && !reporting && next == null && valid()
+
+    fun expireReport(now: Long = System.nanoTime()) {
+        if (reporting && !ended && now - reportSince >= 15_000_000_000L) {
+            progress?.invoke(TraceKind.ReportTimeout)
+            cancel("report_timeout")
+        }
+    }
 
     fun beginOperation(tool: String): Boolean {
         if (!sent || !available() || inOperation || !canWork || ++operations > operationLimit) return false
@@ -101,7 +110,7 @@ internal class CallWork(
             cancel()
             return if (unknown) "stopped_outcome_unknown" else "cancelled"
         }
-        if (inOperation || pending != null || sequence != null) return "busy"
+        if (reporting || inOperation || pending != null || sequence != null) return "busy"
         return when (op) {
             "pause" -> {
                 paused = true
@@ -173,8 +182,15 @@ internal class CallWork(
                 observed = true
                 progress?.invoke(TraceKind.FirstEvent)
             }
+            if (reporting && (event is LinkEvent.Step || event is LinkEvent.Ask || event is LinkEvent.Question)) {
+                if (event is LinkEvent.Ask) connection.sendAnswer(event.id, false, false, null)
+                if (event is LinkEvent.Question) connection.sendQuestionAnswer(event.id, null)
+                progress?.invoke(TraceKind.ReportRejected)
+                return cancel("report_rejected")
+            }
             when (event) {
                 is LinkEvent.Step -> {
+                    progress?.invoke(TraceKind.Step)
                     step = event.act.verb.name
                     onStep?.invoke(revision)
                     output.clear()
@@ -203,13 +219,33 @@ internal class CallWork(
                 }
                 is LinkEvent.Done -> {
                     val ok = sent && canWork && event.error == null && !event.cancelled
-                    if (ok && next == null && sequenceReply(output.toString())) continue
+                    if (ok && !reporting && next == null && sequenceReply(output.toString())) continue
                     if (ok && next != null) {
                         next = null
                         sent = false
                         if (!paused) dispatch()
                     } else {
                         val answer = if (ok) parseReport(output.toString(), task) else null
+                        if (!ok) {
+                            progress?.invoke(TraceKind.AgentError)
+                            return finish(reason = if (event.cancelled) "agent_cancelled" else "agent_failed")
+                        }
+                        if (answer == null && screenStep == null) {
+                            val empty = output.isBlank()
+                            progress?.invoke(if (empty) TraceKind.ReportMissing else TraceKind.ReportInvalid)
+                            if (!reporting && isolatedTools && !inOperation && available() && sequence == null) {
+                                reporting = true
+                                reportSince = System.nanoTime()
+                                output.clear()
+                                if (connection.requestCallReport()) {
+                                    progress?.invoke(TraceKind.ReportRequested)
+                                    continue
+                                }
+                            }
+                            return finish(reason = if (empty) "missing_report" else "invalid_report")
+                        }
+                        if (answer?.status == "unconfirmed") progress?.invoke(TraceKind.AgentUnconfirmed)
+                        if (answer?.status == "question" && reporting) return finish(reason = "invalid_report")
                         if (answer?.status == "question" && answer.text != null) {
                             followUp = true
                             output.clear()
@@ -359,6 +395,11 @@ internal class CallWork(
 
     fun cancel(reason: String? = null) {
         if (ended) return
+        when (reason) {
+            "agent_failed" -> progress?.invoke(TraceKind.AgentDisconnected)
+            "agent_unavailable" -> progress?.invoke(TraceKind.AgentUnavailable)
+            "task_timeout" -> progress?.invoke(TraceKind.AgentTimeout)
+        }
         pending?.let(::decline)
         handle?.sendCancel()
         finish(reason = reason)
@@ -413,11 +454,12 @@ internal class CallWork(
             if (!envelope.matches(json)) return null
             val obj = runCatching { JSONObject(json) }.getOrNull() ?: return null
             val status = obj.opt("status") as? String ?: return null
+            if (status !in setOf("done", "submitted", "failed", "unconfirmed", "question")) return null
             val summary = (obj.opt("summary") as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             if (summary.trimEnd('.', '!', '?').equals(task.trim().trimEnd('.', '!', '?'), ignoreCase = true)) return null
             if (status == "done" && acknowledgement.matches(summary)) return null
             if (status == "question") return if (CallSequence.safePhrase(summary, 640)) Report(status, summary) else null
-            val detail = spoken(summary, task)
+            val detail = spoken(summary.replace("\r\n", " ").replace('\n', ' '), task)
             if (status == "done" && detail == null && !privateDetail.containsMatchIn(summary)) return null
             return Report(status, detail)
         }

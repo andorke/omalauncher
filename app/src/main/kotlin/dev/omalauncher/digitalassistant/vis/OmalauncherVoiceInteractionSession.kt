@@ -62,6 +62,8 @@ import dev.omalauncher.ui.Mono
 import dev.omalauncher.ui.LocalNothingSurfaceColors
 import androidx.compose.material3.MaterialTheme
 import dev.omalauncher.voice.live.PetrCall
+import dev.omalauncher.voice.live.OpenAiVoice
+import dev.omalauncher.voice.live.RealtimeVoiceEngine
 import dev.omalauncher.voice.live.CallSurface
 import dev.omalauncher.voice.live.mayCall
 import dev.omalauncher.digitalassistant.ui.PetrCallScreen
@@ -130,6 +132,7 @@ internal class OmalauncherVoiceInteractionSession(
     @get:androidx.annotation.VisibleForTesting
     internal var call by mutableStateOf<PetrCall?>(null)
         private set
+    internal val callDiagnostics get() = call?.diagnostics
     private var notice: CallNotice? = null
     private var farewell by mutableStateOf<PetrFarewell?>(null)
     internal var directDeck = false
@@ -151,13 +154,18 @@ internal class OmalauncherVoiceInteractionSession(
     private val screenOffReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                    endCall()
-                    cleanupActiveResources()
-                    hide()
-                }
+                if (intent.action == Intent.ACTION_SCREEN_OFF) hideForLock()
             }
         }
+
+    private fun hideForLock() {
+        farewell = null
+        deckReturn = null
+        clearObservation()
+        call?.lostWindow()
+        cleanupActiveResources()
+        hide()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -285,7 +293,9 @@ internal class OmalauncherVoiceInteractionSession(
     private var deckActivity by mutableStateOf<AssistantDeckActivity?>(null)
     @get:androidx.annotation.VisibleForTesting
     internal val showingDeck get() = deckActivity != null
-    private var deckReturn: Pair<CallSurface, Boolean>? = null
+    private data class DeckReturn(val request: Long, val surface: CallSurface, val screens: Boolean)
+    private var returnSeq = 0L
+    private var deckReturn: DeckReturn? = null
     private val deckRequest = DeckLaunch()
     private val expireRequest = Runnable { cancelDeckRequest() }
 
@@ -338,25 +348,34 @@ internal class OmalauncherVoiceInteractionSession(
         active.showScreens()
         val activity = deckActivity
         if (activity != null) closeDeck(activity)
-        else if (!windowShown) {
-            deckReturn = active.surface to true
-            OmalauncherVoiceInteractionService.current()?.restoreCall(active.token)
-        }
+        else if (!windowShown) restorePanel(active)
+    }
+
+    private fun restorePanel(active: PetrCall) {
+        val owner = OmalauncherVoiceInteractionService.current() ?: return
+        val ticket = DeckReturn(++returnSeq, active.surface, active.screensOpen)
+        deckReturn = ticket
+        owner.restoreCall(active.token, ticket.request)
+    }
+
+    private fun staleCallRequest(args: Bundle?): Boolean {
+        val token = args?.getString(OmalauncherVoiceInteractionService.EXTRA_CALL)
+        if (!token.isNullOrEmpty() && token != call?.token) return true
+        return args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_RETURN) == true &&
+            (token.isNullOrEmpty() || args.getLong(OmalauncherVoiceInteractionService.EXTRA_RETURN) != deckReturn?.request)
     }
 
     internal fun closeDeck(activity: AssistantDeckActivity) {
         if (deckActivity !== activity) return
         val live = call
         if (live != null && !closing) {
-            if (!windowShown) deckReturn = live.surface to live.screensOpen
+            if (!context.voiceUnlocked()) return hideForLock()
             deckActivity = null
             bridge?.detach()
             activity.closeWindow()
             directDeck = false
             controller.onSessionHidden()
-            if (!context.mayCall()) live.stop() else if (!windowShown) {
-                OmalauncherVoiceInteractionService.current()?.restoreCall(live.token)
-            }
+            if (!context.mayCall()) live.stop() else if (!windowShown) restorePanel(live)
             return
         }
         val wasShown = windowShown
@@ -464,7 +483,8 @@ internal class OmalauncherVoiceInteractionSession(
         if (!active.locked) openDeck()
     }
 
-    private fun startCall(expanded: Boolean) {
+    @androidx.annotation.VisibleForTesting
+    internal fun startCall(expanded: Boolean, engine: RealtimeVoiceEngine) {
         returnToDeck = false
         runtime.start()
         bridge?.stopListening()
@@ -473,16 +493,21 @@ internal class OmalauncherVoiceInteractionSession(
         screenContext.clear()
         if (runtime.agents.loaded) runtime.agentHub.syncInstalled(runtime.voice.voiceAgents)
         val owner = OmalauncherVoiceInteractionService.current()
-        val active = PetrCall(service.applicationContext.withAssistantLanguage(), runtime) { failed ->
+        val active = PetrCall(service.applicationContext.withAssistantLanguage(), runtime, engine) { failed ->
             val finished = call
             clearObservation()
-            farewell = null
+            val leaving = farewell.takeIf { finished?.surface == CallSurface.Hidden && !failed &&
+                windowShown && !closing && !returnToDeck && controller.state.value.prefs.voiceCall &&
+                context.voiceUnlocked() && deckActivity == null && !runtime.deviceControl.viewerVisible.value }
+            farewell = leaving
             notice?.close()
             notice = null
             call = null
             owner?.callSession = null
             deckReturn = null
+            cancelDeckRequest()
             touchRegion.clear()
+            if (leaving != null) return@PetrCall
             if (deckActivity != null) {
                 bridge?.attach()
                 return@PetrCall
@@ -542,6 +567,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
+        if (staleCallRequest(args)) return
         val requested = args?.getString(OmalauncherVoiceInteractionService.EXTRA_CALL_OBSERVATION)
         if (requested != null) {
             observation?.takeIf { it.id == requested && it.owner === call }?.prepared = true
@@ -586,8 +612,12 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
-        farewell = null
         super.onShow(args, showFlags)
+        if (staleCallRequest(args)) {
+            if (!windowShown) hide()
+            return
+        }
+        if (call != null && !context.voiceUnlocked()) return hideForLock()
         if (args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_CALL_OBSERVATION) == true) return
         if (deckActivity != null) {
             if (!context.voiceUnlocked()) cleanupActiveResources()
@@ -596,13 +626,9 @@ internal class OmalauncherVoiceInteractionSession(
         }
         val expanded = args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_CALL) == true
         val local = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LOCAL_DECK) == true
-        val token = args?.getString(OmalauncherVoiceInteractionService.EXTRA_CALL)
-        if (!token.isNullOrEmpty() && token != call?.token) {
-            if (!windowShown) hide()
-            return
-        }
+        if (call == null || systemEntry(args)) farewell = null
         call?.let { live ->
-            if (!context.voiceUnlocked() || local) {
+            if (local) {
                 endCall()
                 return
             }
@@ -612,11 +638,11 @@ internal class OmalauncherVoiceInteractionSession(
             configureHostWindow()
             composeHost?.onShow()
             shownAtUptimeMs = SystemClock.uptimeMillis()
-            val restore = deckReturn.takeIf { expanded && args.getBoolean("restorePetr") }
+            val restore = deckReturn.takeIf { args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_RETURN) == true }
             deckReturn = null
             when {
-                restore?.second == true && runtime.deviceControl.sessionsState.value.hasActiveSession -> live.showScreens()
-                restore != null -> live.surface = restore.first
+                restore?.screens == true && runtime.deviceControl.sessionsState.value.hasActiveSession -> live.showScreens()
+                restore != null -> live.surface = restore.surface
                 expanded -> live.surface = CallSurface.Full
                 live.surface == CallSurface.Hidden -> live.surface = CallSurface.Tide
             }
@@ -661,7 +687,7 @@ internal class OmalauncherVoiceInteractionSession(
             closing = false
             composeHost?.onShow()
             watchFirstFrame()
-            startCall(expanded)
+            startCall(expanded, OpenAiVoice())
             if (!expanded) {
                 watchActivityChanges()
                 invoked(call, showFlags)
@@ -985,7 +1011,7 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     private fun cleanupActiveResources() {
-        closing = true
+        closing = call == null
         directDeck = false
         windowShown = false
         cancelDeckRequest()
@@ -1000,7 +1026,7 @@ internal class OmalauncherVoiceInteractionSession(
         hideKeyboard()
         if (WakeListening.visible === wakeReceiver) WakeListening.visible = null
         bridge?.stopListening()
-        WakeListening.resume()
+        if (call == null) WakeListening.resume()
         runtime.speaker.stop()
         screenContext.clear()
         bridge?.onSessionHidden()

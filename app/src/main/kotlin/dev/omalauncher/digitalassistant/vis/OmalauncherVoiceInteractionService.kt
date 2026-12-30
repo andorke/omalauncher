@@ -28,8 +28,8 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
         true
     }.getOrDefault(false)
 
-    internal fun restoreCall(token: String) = runCatching {
-        showSession(Bundle().apply { putString(EXTRA_CALL, token); putBoolean("restorePetr", true) }, 0)
+    internal fun restoreCall(token: String, request: Long) = runCatching {
+        showSession(Bundle().apply { putString(EXTRA_CALL, token); putLong(EXTRA_RETURN, request) }, 0)
     }
 
     internal var deckSession: OmalauncherVoiceInteractionSession? = null
@@ -98,6 +98,7 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
         internal const val EXTRA_CALL_OBSERVATION = "dev.omalauncher.extra.CALL_OBSERVATION"
         internal const val EXTRA_LOCAL_DECK = "dev.omalauncher.extra.LOCAL_DECK"
         internal const val EXTRA_CALL = "dev.omalauncher.extra.PETR_CALL"
+        internal const val EXTRA_RETURN = "dev.omalauncher.extra.PETR_RETURN"
         internal const val EXTRA_LAUNCHER_SCREENS = "dev.omalauncher.extra.LAUNCHER_SCREENS"
 
         private val readyState = MutableStateFlow<OmalauncherVoiceInteractionService?>(null)

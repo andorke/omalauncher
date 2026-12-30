@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">Vérifier le virement</string>
     <string name="deck_steer">Envoyer à la tâche en cours après cette étape</string>
     <string name="deck_wait">En attente</string>
-    <string name="deck_sending">Vérification de la remise</string>
-    <string name="deck_uncertain">Remise non confirmée</string>
-    <string name="deck_rejected">Refusé</string>
-    <string name="deck_then">Après la réponse</string>
+    <string name="deck_waiting_to_send">En attente d’envoi</string>
+    <string name="deck_sending">Envoi…</string>
+    <string name="deck_sent_waiting">Envoyé · en attente de réponse</string>
+    <string name="deck_uncertain">Impossible de savoir si l’agent a reçu le message</string>
+    <string name="deck_rejected">Envoi à l’agent impossible</string>
+    <string name="deck_then">Envoi après la réponse</string>
     <string name="deck_resize">Redimensionner le chat</string>
     <string name="deck_reset">Taille initiale</string>
     <string name="deck_blocked">Espace occupé</string>

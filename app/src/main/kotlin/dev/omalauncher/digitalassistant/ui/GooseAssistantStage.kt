@@ -268,7 +268,12 @@ internal class GooseStagePhysics {
     var fixedViewport = 0f
     var fixedDensity = 0f
 
+    fun startRipple(density: Float) {
+        ripple.trigger(originS = sRoot, amplitudePx = 15f * density)
+    }
+
     fun resetCallPose() {
+        ripple.stop()
         fullFrame = null
         beakWave.fold = null
         dismissing = false
@@ -819,13 +824,7 @@ internal fun GooseAssistantStage(
                 motionImpulse++
                 if (!reduceMotion) {
                     phys.neckMotion.play(NeckTrick.Periscope)
-                    if (state.prefs.activationRipple) {
-                        phys.ripple.trigger(
-                            originS = phys.sRoot,
-                            amplitudePx = 15f * d,
-                            durationSec = ActivationRipple.DEFAULT_DURATION_SEC,
-                        )
-                    }
+                    if (state.prefs.activationRipple && (live == null || state.isSideDocked)) phys.startRipple(d)
                     phys.impactWave = 12f * d
                     phys.beakPulse = 0.76f
                     phys.catchSec = 0f
@@ -1418,10 +1417,11 @@ internal fun GooseAssistantStage(
                 }
                 val occupied = reading || live?.screensOpen == true || cur.inputRequested ||
                     live == null && cur.imeOpenInHostApp
+                val wasArriving = arrival?.active == true
                 arrival?.frame(now, cur.dock, widthPx, heightPx, d,
                     !curReduce && !occupied && !latestRail && !kbOpen && !neckInFlight &&
                         !phys.dismissing && source == null && !cur.dismissRequested)
-                if (arrival?.airborne == true) ledScratch.corners = cornerRadiiProvider()
+                if (!wasArriving && arrival?.active == true && !arrival.side && cur.prefs.activationRipple) phys.startRipple(d)
                 val hasRoom = source?.active != true && !occupied && !latestRail && !cur.sideMinimized && !kbOpen &&
                     !neckInFlight && !phys.dismissing && span >= 234f * d && room >= 135f * d
                 val busy = if (live == null) !listening || playing else live.closed || live.muted || live.audible ||

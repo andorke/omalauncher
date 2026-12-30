@@ -9,7 +9,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class CallDiagnostics {
+internal class CallDiagnostics(private val activeId: String? = null) {
     private val events = ArrayDeque<Point>()
     private var dropped = 0
 
@@ -27,6 +27,7 @@ internal class CallDiagnostics {
             }
     }
 
+    @Synchronized
     fun record(
         ms: Long, event: String, turn: Long, reply: Int, step: Int,
         played: Long, speaker: Boolean, muted: Boolean, surface: CallSurface,
@@ -41,9 +42,11 @@ internal class CallDiagnostics {
         return true
     }
 
+    @Synchronized
+    private fun capture() = events.toList() to dropped
+
     fun finish(root: File, id: String, build: Int, sdk: Int): kotlinx.coroutines.Job {
-        val snapshot = events.toList()
-        val omitted = dropped
+        val (snapshot, omitted) = capture()
         return scope.launch {
             runCatching {
                 val data = JSONObject().put("build", build).put("sdk", sdk).put("model", REALTIME_MODEL)
@@ -55,14 +58,16 @@ internal class CallDiagnostics {
 
     companion object {
         const val LIMIT = 384
+        private const val HISTORY = 8
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         private val allowed = setOf(
-            "start", "connected", "ready", "greeting", "vad-start", "vad-confirmed", "vad-noise", "vad-stop",
+            "start", "connected", "ready", "locked", "unlocked", "greeting", "vad-start", "vad-confirmed", "vad-noise", "vad-stop",
             "commit-ignored", "commit", "create", "created", "packet", "played", "cut", "drained", "flush-ms",
             "barge-in", "cancel-speech", "cancel-greeting", "cancel-route", "cancel-overflow", "done", "done-partial", "ask", "question",
             "function", "function-silent", "step", "report", "report-retry", "report-unheard", "result",
+            "overlap-weak", "speech-sustained", "speech-distinct",
             "overlap-held", "overlap-owner", "overlap-echo", "overlap-unclear", "overlap-cleared",
-            "queued", "started", "mute", "unmute", "route", "route-error", "end", "failure",
+            "queued", "started", "agent-loading", "tool-final", "tool-duplicate", "mute", "unmute", "route", "route-error", "end", "failure",
             "server-error", "server-busy", "auth-error", "connect-error", "transport-error", "audio-error",
             "malformed-event", "model-error", "timeout", "socket-closed", "memory_save", "memory_read",
             "phone_action", "wait_for_user", "tool-error", "tool-failed", "tool-busy", "tool-unavailable",
@@ -85,7 +90,7 @@ internal class CallDiagnostics {
             folder.mkdirs()
             val target = File(folder, "$id.json")
             Versioned.writeFile(target, 1, data)
-            files(root).filterNot { it == target }.drop(7).forEach { it.delete() }
+            files(root).filterNot { it == target }.drop(HISTORY - 1).forEach { it.delete() }
         }
 
         fun exportTask(root: File, task: String?, choice: String?): String? {
@@ -96,18 +101,40 @@ internal class CallDiagnostics {
                 .put("task_diagnostics", report.export()).toString(2)
         }
 
-        @Synchronized
-        fun export(root: File, stamp: CallStamp?, includeJournal: Boolean): String? {
-            val file = if (stamp == null) files(root).firstOrNull()
-                else files(root).firstOrNull { it.nameWithoutExtension == stamp.id }
-            val stored = file?.takeIf { it.length() in 1..160_000 }?.let {
+        fun snapshot(root: File, active: CallDiagnostics? = null): JSONObject {
+            val calls = JSONArray()
+            val ids = mutableListOf<String>()
+            var unavailable = 0
+            active?.activeId?.let { id ->
+                val (points, omitted) = active.capture()
+                ids.add(id)
+                calls.put(JSONObject().put("call", ids.size).put("active", true).put("model", REALTIME_MODEL)
+                    .put("dropped", omitted).put("events", JSONArray(points.map { it.encode() })))
+            }
+            val files = synchronized(this) { files(root).filterNot { it.nameWithoutExtension in ids }.take(HISTORY) }
+            for (file in files) {
+                val data = timeline(file)
+                if (data == null) {
+                    unavailable++
+                    continue
+                }
+                ids.add(file.nameWithoutExtension)
+                calls.put(data.put("call", ids.size).put("active", false))
+            }
+            val tasks = dev.omalauncher.assistant.TaskTrace.open(root).read()
+            return JSONObject().put("schema", 1).put("journal_included", false)
+                .put("calls", calls).put("unavailable_calls", unavailable)
+                .put("task_diagnostics", tasks.timeline(ids))
+        }
+
+        private fun timeline(file: File): JSONObject? {
+            val stored = file.takeIf { it.length() in 1..160_000 }?.let {
                 runCatching { Versioned.readFile(it, 1) }.getOrNull()
             }
-            if (stamp == null && stored == null) return null
             val result = JSONObject().put("schema", 1)
             val timeline = JSONArray()
             stored?.let { data ->
-                val rows = data.optJSONArray("events") ?: return@let
+                val rows = data.optJSONArray("events") ?: return null
                 result.put("build", data.optInt("build")).put("sdk", data.optInt("sdk"))
                     .put("dropped", data.optInt("dropped"))
                 val model = data.optString("model")
@@ -122,8 +149,15 @@ internal class CallDiagnostics {
                         row.optInt("task"), row.optLong("value"),
                     ).encode())
                 }
-            }
-            result.put("trace_available", timeline.length() > 0).put("events", timeline)
+            } ?: return null
+            return result.put("trace_available", timeline.length() > 0).put("events", timeline)
+        }
+
+        @Synchronized
+        fun export(root: File, stamp: CallStamp?, includeJournal: Boolean): String? {
+            val file = files(root).firstOrNull { stamp == null || it.nameWithoutExtension == stamp.id }
+            val result = file?.let(::timeline) ?: if (stamp == null) return null else
+                JSONObject().put("schema", 1).put("trace_available", false).put("events", JSONArray())
             if (stamp != null) {
                 result.put("pending", stamp.pending)
                 result.put("journal_available", stamp.journal.any { it.kind != "end" })

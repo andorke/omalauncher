@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">振込内容を確認</string>
     <string name="deck_steer">この手順の後に現在のタスクへ送信</string>
     <string name="deck_wait">待機中</string>
-    <string name="deck_sending">配信を確認中</string>
-    <string name="deck_uncertain">配信未確認</string>
-    <string name="deck_rejected">未受理</string>
-    <string name="deck_then">返信後</string>
+    <string name="deck_waiting_to_send">送信待ち</string>
+    <string name="deck_sending">送信中…</string>
+    <string name="deck_sent_waiting">送信済み · 返信待ち</string>
+    <string name="deck_uncertain">エージェントが受信したか確認できません</string>
+    <string name="deck_rejected">エージェントに送信できませんでした</string>
+    <string name="deck_then">返信後に送信します</string>
     <string name="deck_resize">チャットのサイズを変更</string>
     <string name="deck_reset">元のサイズ</string>
     <string name="deck_blocked">使用中の領域</string>

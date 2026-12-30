@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">Periksa transfer</string>
     <string name="deck_steer">Kirim ke tugas aktif setelah langkah ini</string>
     <string name="deck_wait">Dalam antrean</string>
-    <string name="deck_sending">Memeriksa pengiriman</string>
-    <string name="deck_uncertain">Pengiriman belum pasti</string>
-    <string name="deck_rejected">Ditolak</string>
-    <string name="deck_then">Setelah balasan</string>
+    <string name="deck_waiting_to_send">Menunggu dikirim</string>
+    <string name="deck_sending">Mengirim…</string>
+    <string name="deck_sent_waiting">Terkirim · menunggu balasan</string>
+    <string name="deck_uncertain">Belum jelas apakah agen menerima pesan</string>
+    <string name="deck_rejected">Pesan gagal disampaikan ke agen</string>
+    <string name="deck_then">Akan dikirim setelah balasan</string>
     <string name="deck_resize">Ubah ukuran obrolan</string>
     <string name="deck_reset">Ukuran awal</string>
     <string name="deck_blocked">Ruang terisi</string>

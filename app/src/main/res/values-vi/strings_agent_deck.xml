@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">Kiểm tra giao dịch</string>
     <string name="deck_steer">Gửi vào tác vụ hiện tại sau bước này</string>
     <string name="deck_wait">Đang đợi</string>
-    <string name="deck_sending">Đang kiểm tra gửi</string>
-    <string name="deck_uncertain">Chưa xác nhận gửi</string>
-    <string name="deck_rejected">Bị từ chối</string>
-    <string name="deck_then">Sau phản hồi</string>
+    <string name="deck_waiting_to_send">Đang chờ gửi</string>
+    <string name="deck_sending">Đang gửi…</string>
+    <string name="deck_sent_waiting">Đã gửi · đang chờ trả lời</string>
+    <string name="deck_uncertain">Chưa rõ tác nhân đã nhận tin nhắn chưa</string>
+    <string name="deck_rejected">Không thể gửi cho tác nhân</string>
+    <string name="deck_then">Sẽ gửi sau khi có phản hồi</string>
     <string name="deck_resize">Đổi cỡ trò chuyện</string>
     <string name="deck_reset">Cỡ ban đầu</string>
     <string name="deck_blocked">Đã có mục khác</string>

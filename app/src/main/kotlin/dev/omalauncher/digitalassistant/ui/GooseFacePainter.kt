@@ -136,7 +136,6 @@ internal class LedPoints(capacity: Int) {
 
 class LedDotScratch {
     internal val crownWave by lazy(LazyThreadSafetyMode.NONE) { CrownWave() }
-    internal var corners = dev.omalauncher.digitalassistant.physics.ScreenCornerRadii.uniform(0f)
     internal val pauseNeck by lazy(LazyThreadSafetyMode.NONE) { PauseNeck() }
     internal val buckets = Array(9) { LedPoints(64) }
     internal val faceBuckets = Array(9) { LedPoints(48) }
@@ -738,8 +737,18 @@ object GooseFacePainter {
         }
         val gold = expression.ink(ColorCrown).toArgb()
         listeningCrown?.draw(canvas, paint, gold, entrance)
-        if (flying != null) scratch.crownWave.draw(flying, canvas, scratch.lastPanel.asAndroidPath(),
-            listeningCrown?.xy ?: flying.home, listeningCrown?.diameter ?: faceDot, gold, dir)
+        if (pause != null) {
+            val visible = pause.visibleCrown
+            visible.clear()
+            if (flying != null) {
+                scratch.crownWave.draw(flying, canvas, scratch.lastPanel.asAndroidPath(),
+                    listeningCrown?.xy ?: flying.home, listeningCrown?.diameter ?: faceDot, gold, dir, visible)
+            } else if (listeningCrown != null) {
+                val xy = if (entrance != null && entrance.time < CrownArrival.LIFT) entrance.home else listeningCrown.xy
+                val r = listeningCrown.diameter * .5f
+                for (i in 0 until listeningCrown.count) visible.add(xy[i * 2], xy[i * 2 + 1], r, gold)
+            }
+        }
         withTransform({
             translate(hx, hy)
             rotate(rotRad * 180f / PI.toFloat(), Offset.Zero)

@@ -69,6 +69,8 @@ sealed interface LinkEvent {
         val steps: List<PlanStep>,
     ) : LinkEvent
 
+    data class CorrectionSent(val id: String) : LinkEvent
+
     data class Correction(val id: String, val result: CorrectionResult) : LinkEvent
 
     data class SteerFailed(
@@ -608,6 +610,8 @@ abstract class RpcLink(
     write: (String) -> Unit,
     private val jsonrpc: Boolean,
 ) : AgentLink(write) {
+    internal var writeCorrection: (id: String, line: String) -> Unit = { _, line -> write(line) }
+
     private class PendingCall(
         val then: (JSONObject?, JSONObject?) -> List<LinkEvent>,
         var cancelDeadline: (() -> Unit)? = null,
@@ -687,6 +691,7 @@ abstract class RpcLink(
         method: String,
         params: JSONObject,
         timeoutMs: Long? = null,
+        correctionId: String? = null,
         then: (JSONObject?, JSONObject?) -> List<LinkEvent>,
     ) {
         val id = ++nextId
@@ -699,7 +704,7 @@ abstract class RpcLink(
                 onRequestTimeout?.invoke(method)
             })
         }
-        send(json("id" to id, "method" to method, "params" to params))
+        send(json("id" to id, "method" to method, "params" to params), correctionId)
     }
 
     protected fun notify(
@@ -712,7 +717,10 @@ abstract class RpcLink(
         result: JSONObject,
     ) = send(json("id" to id, "result" to result))
 
-    private fun send(message: JSONObject) = write((if (jsonrpc) message.put("jsonrpc", "2.0") else message).toString())
+    private fun send(message: JSONObject, correctionId: String? = null) {
+        val line = (if (jsonrpc) message.put("jsonrpc", "2.0") else message).toString()
+        if (correctionId == null) write(line) else writeCorrection(correctionId, line)
+    }
 }
 
 internal fun RpcLink.watchRequests(main: Handler, onTimeout: (String) -> Unit) {
@@ -971,7 +979,8 @@ class AcpLink(
 
     private fun sendPart(said: String, id: String?) {
         outstanding++
-        call("session/prompt", json("sessionId" to session, "prompt" to JSONArray().put(json("type" to "text", "text" to said)))) { result, error ->
+        call("session/prompt", json("sessionId" to session, "prompt" to JSONArray().put(json("type" to "text", "text" to said))),
+            correctionId = id) { result, error ->
             val stop = result?.optString("stopReason")
             val incomplete = fastCall && stop != "end_turn" && stop != "cancelled"
             val done = LinkEvent.Done(error = error?.let(::reason) ?: if (incomplete) "incomplete" else null, cancelled = stop == "cancelled")
@@ -1376,6 +1385,7 @@ class CodexLink(
             "turn/steer",
             json("threadId" to th, "input" to JSONArray().put(json("type" to "text", "text" to text)), "expectedTurnId" to active),
             if (ephemeral) REQUEST_TIMEOUT_MS else null,
+            correctionId = id,
         ) { result, error ->
             if (id != null && id != correctionId) return@call emptyList()
             steering = false

@@ -236,6 +236,20 @@ In debug builds you can launch guest commands with
 - [AGENTS.md](AGENTS.md): working on the code, as a person or a coding agent:
   build and test, the rules for changes, commit style
 
+### Диагностика звонков и дел Петра
+
+На разблокированном устройстве с Foss и авторизованным ADB выполните команду с серийным номером из `adb devices`.
+
+```sh
+python3 scripts/petr-diagnostics.py --serial SERIAL --output /tmp/petr-snapshot.json
+```
+
+Без `--output` команда пишет JSON в stdout. Для файла укажите новый путь вне Git.
+Снимок включает текущий звонок, до восьми последних завершённых и общий журнал дел.
+Поле `call` связывает события внутри одного снимка. Нумерация начинается заново
+при следующей выгрузке. Текст разговора, задачи, звук и изображения не передаются.
+Доступ есть у Android shell, в том числе у программ, которым делегированы его права.
+
 ### Локальная сборка GigaEdge
 
 Обычная сборка работает без GigaEdge. Для личной сборки нужны macOS arm64, JDK 17, Android NDK 28.0.13004108, `uv`, Git LFS, `rg` и два локальных репозитория. Подготовь зависимости из раздела Building, затем используй GigaEdge SDK `9186e92d` и GigaEdge Models `fdcd38c` с загруженными файлами LFS.

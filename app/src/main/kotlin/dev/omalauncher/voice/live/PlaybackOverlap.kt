@@ -36,7 +36,7 @@ internal class PlaybackOverlap(private val now: () -> Long) {
         if (spoken.isEmpty()) return false
         return pending.values.any { input ->
             val heard = words(input.transcript.orEmpty())
-            input.duringPlayback && heard.isNotEmpty() && " $heard " !in " $spoken "
+            input.duringPlayback && heard.isNotEmpty() && !matchesPlayback(heard, spoken, streaming = true)
         }
     }
 
@@ -56,9 +56,9 @@ internal class PlaybackOverlap(private val now: () -> Long) {
             if (text == null && now() - maxOf(lastEnd, input.time) < 1600L) return false
             val heard = words(text.orEmpty())
             val decision = when {
-                heard.isEmpty() && input.duringPlayback -> Decision.Unclear
-                heard.isNotEmpty() && (heard == reference ||
-                    ' ' in heard && " $heard " in " $reference ") -> Decision.Echo
+                heard.isEmpty() -> Decision.Unclear
+                !input.duringPlayback && ' ' !in heard && heard != reference -> Decision.Owner
+                matchesPlayback(heard, reference, streaming = false) -> Decision.Echo
                 else -> Decision.Owner
             }
             pending.remove(id)
@@ -73,6 +73,20 @@ internal class PlaybackOverlap(private val now: () -> Long) {
         pending.clear()
         reference = ""
         lastEnd = -1
+    }
+
+    private fun matchesPlayback(heard: String, spoken: String, streaming: Boolean): Boolean {
+        if (spoken.isEmpty()) return false
+        if (" $heard " in " $spoken ") return true
+        if (!streaming) return false
+        var start = maxOf(0, spoken.length - heard.length + 1)
+        while (start < spoken.length) {
+            if ((start == 0 || spoken[start - 1] == ' ') && heard.regionMatches(0, spoken, start, spoken.length - start)) {
+                return true
+            }
+            start++
+        }
+        return false
     }
 
     private fun words(text: String) = separators.replace(text.lowercase().replace('\u0451', '\u0435'), " ").trim()

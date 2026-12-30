@@ -41,15 +41,7 @@ internal fun liveProxy(home: File): Proxy? {
 
 internal fun event(name: String) = JSONObject().put("type", name)
 
-internal fun liveConfiguration(
-    memory: String, localTime: String, deck: String = "", rules: String = "", phoneFallback: Boolean = false,
-    displayName: String = "",
-): JSONObject {
-    val pcm = event("audio/pcm").put("rate", 24000)
-    val input = JSONObject().put("format", pcm)
-        .put("turn_detection", event("semantic_vad").put("interrupt_response", false).put("create_response", false))
-        .put("transcription", JSONObject().put("model", "gpt-transcribe").put("language", "ru"))
-    val output = JSONObject().put("format", pcm).put("voice", "cedar")
+private fun liveTools(phoneFallback: Boolean, locked: Boolean): JSONArray {
     val tools = JSONArray()
     fun tool(name: String, description: String, field: String? = null, choices: List<String>? = null) {
         val props = JSONObject()
@@ -82,10 +74,30 @@ internal fun liveConfiguration(
             .put("parameters", event("object").put("properties", props).put("required", required).put("additionalProperties", false)))
     }
     tool("wait_for_user", "Remain silent when there is no clear request or speech addressed to you. No other action or message.")
+    if (locked) return tools
     if (phoneFallback) tool("phone_action", "Read battery or volume, turn the flashlight on or off, request a media action or list local Omalauncher tasks via tasks_list. Never use tasks_list for an external app.", "action", phoneActions.keys.toList())
     tool("delegate_task", "Default for every request to act, check, compare, research or diagnose. The originating agent selects its own tools. For create supply one self-contained task including all outcomes, source, constraints and prohibitions. For update supply task_id and full revised goal in task, retaining unchanged constraints. For answer supply task_id, question_id and answer (exact option or free text). Use amend with the original task_id, question_id and corrected answer only to change a specific queued choice. For an explicit repeat of the pending question use repeat with task_id and question_id only. Use status, pause, resume or cancel only for a matching task_id from this call or a linked earlier call. External status checks are new read-only goals. Never send transcripts or secrets.")
     tool("memory_read", "Use scope=owner for the owner's full shared rules and personal references, deck for this chat or calls for prior call summaries. Optional query searches visible text by substring. Page 0 is newest. Increase page while older is true. For long messages use message_id and next_offset as offset without a page. Use scope=facts for saved facts, tasks for work from earlier calls here. Read the actual finding and updated time.")
     tool("memory_save", "Only on explicit request. Save a fact with fact, replace with previous plus fact, or forget with previous only. Previous must exactly match a current saved fact.")
+    return tools
+}
+
+internal fun lockedCallConfiguration() = event("session.update").put("session", event("realtime")
+    .put("instructions", "Continue this voice conversation in natural, concise Russian. The phone is locked. " +
+        "Use only what the caller says, no private context or actions. If something requires access, ask the caller " +
+        "to unlock and ask again. Never claim an action happened. Call wait_for_user silently unless addressed.")
+    .put("tools", liveTools(phoneFallback = false, locked = true)))
+
+internal fun liveConfiguration(
+    memory: String, localTime: String, deck: String = "", rules: String = "", phoneFallback: Boolean = false,
+    displayName: String = "",
+): JSONObject {
+    val pcm = event("audio/pcm").put("rate", 24000)
+    val input = JSONObject().put("format", pcm)
+        .put("turn_detection", event("semantic_vad").put("interrupt_response", false).put("create_response", false))
+        .put("transcription", JSONObject().put("model", "gpt-transcribe").put("language", "ru"))
+    val output = JSONObject().put("format", pcm).put("voice", "cedar")
+    val tools = liveTools(phoneFallback, locked = false)
     val name = displayName.trim().ifBlank { dev.omalauncher.voice.DEFAULT_MASCOT_NAME }
     val instructions = """
         Listening
@@ -147,6 +159,8 @@ internal fun liveConfiguration(
         Started, queued and answer_sent mean work continues. Progress is silent. Do not poll, narrate steps, repeat the task or retry failures.
         Keep chatting about other things. Report results once in a natural pause. After interruption, follow the owner's new request. Do not restart a spoken report unless asked.
         Finished means verified. Submitted means accepted and still pending. Partial confirms one step. Unconfirmed means unknown, not failure.
+        For an unconfirmed outcome explain what is missing in everyday Russian. Never repeat the original action.
+        On an explicit request to verify an uncertain outcome, delegate a read-only check of the matching external state, with no writes or resubmission. A cached status alone cannot verify the external effect.
         For details_withheld say the verified stage and that the details are hidden. If no finding was verified, say what remains unknown, never just "done".
         Failed means a verified rejection or blocker. Stopping work never proves an external order was cancelled.
         A timeout or lost response never authorizes another submission. Only request status when asked. Recheck existing actions by reading only.

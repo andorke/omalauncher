@@ -1,6 +1,9 @@
 package dev.omalauncher.voice
 
 import dev.omalauncher.voice.live.*
+import dev.omalauncher.assistant.TaskTrace
+import dev.omalauncher.assistant.TraceRef
+import dev.omalauncher.assistant.TraceKind
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -17,6 +20,51 @@ class CallContinuityTest {
         assertFalse(delivery.played(id, true, false))
         val receipt = CallStamp(id, false, "ignored", delivery.snapshot())
         assertEquals(CallPlayback.AfterCall, CallStamp.decode(receipt.encode())!!.tasks.single().playback)
+    }
+
+    @Test fun snapshotLinksLateWorkAndKeepsUnrelatedTasksWithoutPrivateFields() = runBlocking {
+        val root = kotlin.io.path.createTempDirectory("petr-snapshot").toFile()
+        try {
+            val empty = CallDiagnostics.snapshot(root)
+            assertEquals(0, empty.getJSONArray("calls").length())
+            assertEquals(0, empty.getJSONObject("task_diagnostics").getJSONArray("events").length())
+            val trace = TaskTrace.open(root)
+            val call = TraceRef(call = id, task = "private-task", run = "private-run")
+            trace.mark(TraceKind.Sent, call)
+            CallDiagnostics().apply {
+                record(33, "end", 1, 0, 0, 0, false, false, CallSurface.Side)
+                finish(root, id, 42, 37).join()
+            }
+            CallDiagnostics().finish(root, "other-call", 43, 37).join()
+            root.resolve("call-diagnostics/bad.json").writeText("private error")
+            trace.mark(TraceKind.Verified, call.copy(call = null))
+            trace.mark(TraceKind.Saved, TraceRef(task = "private-other"))
+            val snapshot = CallDiagnostics.snapshot(root)
+            val calls = snapshot.getJSONArray("calls")
+            assertEquals(2, calls.length())
+            assertEquals(1, snapshot.getInt("unavailable_calls"))
+            val number = (0 until calls.length()).map { calls.getJSONObject(it) }.single { it.getInt("build") == 42 }.getInt("call")
+            val tasks = snapshot.getJSONObject("task_diagnostics").getJSONArray("events")
+            assertEquals(3, tasks.length())
+            assertEquals(number, tasks.getJSONObject(0).getInt("call"))
+            assertEquals(tasks.getJSONObject(0).getInt("task"), tasks.getJSONObject(1).getInt("task"))
+            assertEquals("Verified", tasks.getJSONObject(1).getString("event"))
+            assertFalse(tasks.getJSONObject(2).has("call"))
+            val active = CallDiagnostics("active-call")
+            active.record(42, "connected", 1, 0, 0, 0, false, false, CallSurface.Side)
+            val live = CallDiagnostics.snapshot(root, active)
+            assertFalse(live.toString().contains("active-call"))
+            val current = live.getJSONArray("calls").getJSONObject(0)
+            assertTrue(current.getBoolean("active"))
+            assertEquals("connected", current.getJSONArray("events").getJSONObject(0).getString("event"))
+            assertFalse(snapshot.getBoolean("journal_included"))
+            for (secret in listOf(id, "private", "other-call", "journal_available", "playback", "transcript")) {
+                assertFalse(snapshot.toString().contains(secret))
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+        Unit
     }
 
     @Test fun exportOnlyContainsAllowedEventsAndExplicitlySelectedExcerpts() = runBlocking {

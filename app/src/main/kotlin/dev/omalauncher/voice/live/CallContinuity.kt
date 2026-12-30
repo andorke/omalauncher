@@ -105,7 +105,7 @@ internal class CallHistory(
                 if (ref.outcome == CallState.Submitted.wire) CallState.Submitted else CallState.Partial, observation,
             ).message(ref.id)
             run.status == TaskRunStatus.FAILED -> CallOutcome(CallState.Failed, task.blockDetail?.let { safeData(it, 240) }).message(ref.id)
-            else -> CallOutcome(CallState.Unconfirmed).message(ref.id)
+            else -> CallOutcome(CallState.Unconfirmed, task.blockDetail?.let { safeData(it, 640) }?.takeIf { it.isNotBlank() }).message(ref.id)
         }
         if (run.decisions.isNotEmpty()) {
             val outstanding = run.decisions.filter { it.stage == DecisionStage.Unconfirmed || it.stage == DecisionStage.Failed }

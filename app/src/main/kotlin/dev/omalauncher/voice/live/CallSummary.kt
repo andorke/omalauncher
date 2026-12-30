@@ -54,7 +54,13 @@ internal class CallSummary(private val now: () -> Long = System::currentTimeMill
         fun combine(results: List<String>): String {
             val parts = results.filter { it.isNotBlank() }.distinct().takeLast(2)
             val both = parts.joinToString(" ")
-            return if (both.length <= 180) both else parts.last()
+            if (both.length <= 180) return both
+            val last = parts.last()
+            if (last.length <= 180) return last
+            val prefix = last.take(179)
+            val boundary = prefix.lastIndexOf(". ").takeIf { it > 0 }?.plus(1)
+                ?: prefix.lastIndexOf(' ').takeIf { it > 0 } ?: prefix.length
+            return prefix.take(boundary).dropLastWhile(Char::isHighSurrogate).trimEnd('.', ' ') + "…"
         }
 
         private val weekdays = listOf("понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье")
@@ -65,14 +71,13 @@ internal class CallSummary(private val now: () -> Long = System::currentTimeMill
         private val operations = Regex("""(?iu)отправ|созда[нл]|удал[еёи]|напоминание|опла[тч]|записа[лн]|выпол[н]|отмени|перен[её]с|sent|paid|deleted|booked|scheduled""")
         private val number = Regex("""\d+""")
         private val word = Regex("""[\p{L}\d]+""")
-        private val decimalPoint = Regex("""(?<=\d)\.(?=\d)""")
         private fun unsafe(value: String) = risky.containsMatchIn(value)
 
         fun safeSentence(candidate: String, originals: List<String>, agentResult: Boolean = false): String? {
             val text = candidate.trim()
-            if (text.isEmpty() || text.length > 180 || unsafe(text)) return null
-            val sentences = if (agentResult) decimalPoint.replace(text, "") else text
-            if (sentences.count { it == '!' || it == '?' || it == '.' } > 2) return null
+            val limit = if (agentResult) 640 else 180
+            if (text.isEmpty() || text.length > limit || unsafe(text)) return null
+            if (!agentResult && text.count { it == '!' || it == '?' || it == '.' } > 2) return null
             val clean = text.lowercase().trimEnd('.', '!', '?')
             for (input in originals) {
                 val original = input.trim().lowercase().trimEnd('.', '!', '?')

@@ -313,6 +313,8 @@ internal class CallAgent(
                             link.assign(work)
                             var state = TaskStatus.Waiting
                             while (!work.ended && accepted()) {
+                                work.expireReport()
+                                if (work.ended) break
                                 val next = when {
                                     work.paused -> TaskStatus.Paused
                                     work.waiting -> TaskStatus.NeedsInput

@@ -148,6 +148,43 @@ class PetrCallLifecycleTest {
         assertFalse(gate.matches("normal"))
     }
 
+    @Test fun aWordOfTheCurrentReplyCannotStartAnotherTurnAfterPlaybackDrains() {
+        val gate = PlaybackOverlap { 0 }
+        gate.listen("fragment", true)
+        gate.hold("fragment")
+        gate.transcribed("fragment", "Среду!")
+        val output = "Он придёт в среду."
+        assertFalse(gate.distinctFrom(output))
+        gate.finished(output)
+        val decisions = mutableListOf<PlaybackOverlap.Decision>()
+        assertTrue(gate.drain { _, choice, _ -> decisions.add(choice) })
+        assertEquals(listOf(PlaybackOverlap.Decision.Echo), decisions)
+    }
+
+    @Test fun aPartialWordIsNotProofOfAnInterruptionButACorrectionStillIs() {
+        val gate = PlaybackOverlap { 0 }
+        gate.listen("fragment", true)
+        gate.hold("fragment")
+        gate.transcribed("fragment", "в среду")
+        assertFalse(gate.distinctFrom("Он придёт в сре"))
+        assertFalse(gate.distinctFrom("Он придёт в среду"))
+        gate.listen("correction", true)
+        gate.hold("correction")
+        gate.transcribed("correction", "В пятницу")
+        assertTrue(gate.distinctFrom("Он придёт в среду"))
+    }
+
+    @Test fun anIndependentShortAnswerAfterTheQuestionCanRepeatOneOfItsOptions() {
+        val gate = PlaybackOverlap { 0 }
+        gate.finished("Выбрать среду или пятницу?")
+        gate.listen("answer", false)
+        gate.hold("answer")
+        gate.transcribed("answer", "Пятницу!")
+        val decisions = mutableListOf<PlaybackOverlap.Decision>()
+        assertTrue(gate.drain { _, choice, _ -> decisions.add(choice) })
+        assertEquals(listOf(PlaybackOverlap.Decision.Owner), decisions)
+    }
+
     @Test fun failedOrMissingOverlapDoesNotLoopOrHoldTheNextQuestionForever() {
         var clock = 0L
         val gate = PlaybackOverlap { clock }
@@ -509,9 +546,11 @@ class PetrCallLifecycleTest {
         val gate = CallInput {}
         val speech = ByteArray(960) { if (it % 2 == 0) 0 else (18 * kotlin.math.sin(it * .035)).toInt().toByte() }
         repeat(22) { gate.offer(speech, correlated = true) }
-        assertTrue(gate.recentVoice(true))
+        assertTrue(gate.recentVoice(false))
+        assertFalse(gate.recentVoice(true))
         assertFalse(gate.sustainedSpeech())
         repeat(8) { gate.offer(speech) }
+        assertTrue(gate.recentVoice(true))
         assertFalse(gate.sustainedSpeech())
         gate.offer(speech)
         assertTrue(gate.sustainedSpeech())
@@ -689,6 +728,91 @@ class PetrCallLifecycleTest {
         assertEquals("На рейсах Север и Восток осталось 37 целых коробок.", CallWork.parseFinding(answer, task))
         assertNull(CallWork.parseFinding(answer.replace("Север", "пароль"), task))
         assertNull(CallWork.parseFinding(answer.replace("Север", "дословная цитата целого запроса пользователя"), task))
+    }
+
+    @Test fun aLongVerifiedFindingSurvivesTheShortCallSummary() {
+        val detail = "В списке осталось семь задач. Две ждут ответа продавца. " +
+            "По трём нужна дата, ещё по двум нужно уточнить ответственного. " +
+            "Проверил также архив и последние изменения. Новых сообщений там нет."
+        val raw = json("status" to "done", "summary" to detail).toString()
+        assertTrue(detail.length > 180)
+        assertEquals(detail, CallWork.parseFinding(raw, "inspect"))
+        assertTrue(CallSummary.combine(listOf(detail)).length <= 180)
+        assertNull(CallWork.parseFinding(raw.replace("архив", "пароль"), "inspect"))
+        assertNull(CallWork.parseFinding(raw.replace("архив", "123456789"), "inspect"))
+    }
+
+    @Test fun sevenStepsAndAnUnreadableReportAskOnlyForTheFindingOnce() {
+        val agent = Fake()
+        val reports = mutableListOf<CallOutcome>()
+        val stages = mutableListOf<String>()
+        val work = CallWork(task = "inspect", valid = { true }, question = { fail() }, complete = reports::add)
+        work.progress = { stages.add(it.name) }
+        work.isolatedTools = true
+        work.attach(agent)
+        work.receive(listOf(LinkEvent.Ready))
+        repeat(7) { work.receive(listOf(LinkEvent.Step(Act(Act.Verb.Read)))) }
+        work.receive(listOf(LinkEvent.Text("plain text instead of the expected record"), LinkEvent.Done()))
+        assertEquals(1, agent.reports)
+        assertEquals(7, stages.count { it == "Step" })
+        assertTrue(reports.isEmpty())
+        assertFalse(work.beginOperation("phone"))
+        assertEquals("busy", work.control("update", "different goal"))
+        assertTrue(work.detach(reports::add))
+        work.receive(listOf(LinkEvent.Text("""{"status":"done","summary":"Осталось четыре задачи."}"""),
+            LinkEvent.Done(), LinkEvent.Done()))
+        assertEquals(listOf("inspect"), agent.prompts)
+        assertEquals("Осталось четыре задачи.", reports.single().finding)
+        assertEquals(1, agent.reports)
+    }
+
+    @Test fun reportRecoveryDoesNotReplayWorkAfterFailureOrUncertainty() {
+        for (finish in listOf(
+            listOf(LinkEvent.Done(error = "network")),
+            listOf(LinkEvent.Done(cancelled = true)),
+            listOf(LinkEvent.Text("""{"status":"unconfirmed","summary":"Нет подтверждения изменения."}"""), LinkEvent.Done()),
+            listOf(LinkEvent.Failed("connection lost")),
+        )) {
+            val agent = Fake()
+            val work = CallWork(task = "check", valid = { true }, question = { fail() }, complete = {})
+            work.isolatedTools = true
+            work.attach(agent)
+            work.receive(listOf(LinkEvent.Ready, LinkEvent.Step(Act(Act.Verb.Run))) + finish)
+            assertTrue(work.ended)
+            assertEquals(0, agent.reports)
+            assertEquals(CallState.Unconfirmed, work.outcome.state)
+            assertEquals(listOf("check"), agent.prompts)
+        }
+    }
+
+    @Test fun theReportDeadlineClosesOnlyTheUnfinishedTask() {
+        val agent = Fake()
+        val work = CallWork(task = "inspect", valid = { true }, question = { fail() }, complete = {})
+        work.isolatedTools = true
+        work.attach(agent)
+        work.receive(listOf(LinkEvent.Ready, LinkEvent.Done()))
+        work.expireReport(System.nanoTime() + 16_000_000_000L)
+        work.receive(listOf(LinkEvent.Text("""{"status":"done","summary":"Late answer."}"""), LinkEvent.Done()))
+        assertTrue(agent.cancelled)
+        assertEquals(1, agent.reports)
+        assertEquals(CallState.Unconfirmed, work.outcome.state)
+        assertEquals("report_timeout", work.outcome.reason)
+    }
+
+    @Test fun recoveryEndsOnSecondBadResultUnexpectedToolOrCancellation() {
+        for (last in listOf(LinkEvent.Done(), LinkEvent.Step(Act(Act.Verb.Run)), null)) {
+            val agent = Fake()
+            val work = CallWork(task = "read", valid = { true }, question = { fail() }, complete = {})
+            work.isolatedTools = true
+            work.attach(agent)
+            work.receive(listOf(LinkEvent.Ready, LinkEvent.Step(Act(Act.Verb.Read)), LinkEvent.Done()))
+            assertEquals(1, agent.reports)
+            if (last == null) work.control("cancel") else work.receive(listOf(last))
+            assertTrue(work.ended)
+            assertEquals(if (last == null) CallState.Cancelled else CallState.Unconfirmed, work.outcome.state)
+            assertEquals(1, agent.reports)
+            assertEquals(listOf("read"), agent.prompts)
+        }
     }
 
     @Test fun twentyAgentStepsStaySilentUntilOneDetachedResult() {
@@ -1331,6 +1455,15 @@ class PetrCallLifecycleTest {
         assertEquals("df8c833770756d77", promptDigest(VOICE_PROMPT))
     }
 
+    @Test fun multilineDelegationPreservesConstraintsAndRejectsAnUnsafeLine() {
+        fun task(goal: String) = parseCallAction("a", "delegate_task", JSONObject().put("task", goal))?.value
+        assertEquals("Read the list.\nDo not change anything.", task("Read the list.\r\nDo not change anything."))
+        assertNull(task("Review\npassword=1234\nKeep"))
+        assertNull(task("Review\n\u202eKeep"))
+        assertNull(task("Review\n\u0000Keep"))
+        assertNull(task("Review\n" + "я".repeat(640)))
+    }
+
     @Test fun callKeepsToolsButExcludesDeckRendererAndProtectsUncertainty() {
         val sent = mutableListOf<JSONObject>()
         val link = CallAgentConfig("codex", "/work", folder.newFolder(), folder.newFolder()).link { sent += JSONObject(it) }
@@ -1604,6 +1737,8 @@ class PetrCallLifecycleTest {
     }
 
     private class Fake : AgentSessionHandle {
+        var reports = 0
+        override fun requestCallReport(): Boolean { reports++; return true }
         var steering = false
         override fun sendSteer(text: String) = steering
         var guarded = false

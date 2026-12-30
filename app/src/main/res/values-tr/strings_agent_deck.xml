@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">Transferi gözden geçir</string>
     <string name="deck_steer">Bu adımdan sonra mevcut göreve gönder</string>
     <string name="deck_wait">Sırada</string>
-    <string name="deck_sending">Teslimat denetleniyor</string>
-    <string name="deck_uncertain">Teslimat doğrulanmadı</string>
-    <string name="deck_rejected">Kabul edilmedi</string>
-    <string name="deck_then">Yanıttan sonra</string>
+    <string name="deck_waiting_to_send">Gönderilmeyi bekliyor</string>
+    <string name="deck_sending">Gönderiliyor…</string>
+    <string name="deck_sent_waiting">Gönderildi · yanıt bekleniyor</string>
+    <string name="deck_uncertain">Mesajın ajana ulaşıp ulaşmadığı bilinmiyor</string>
+    <string name="deck_rejected">Mesaj ajana iletilemedi</string>
+    <string name="deck_then">Yanıttan sonra gönderilecek</string>
     <string name="deck_resize">Sohbeti boyutlandır</string>
     <string name="deck_reset">İlk boyut</string>
     <string name="deck_blocked">Alan dolu</string>

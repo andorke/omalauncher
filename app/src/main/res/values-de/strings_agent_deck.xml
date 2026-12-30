@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">überweisung prüfen</string>
     <string name="deck_steer">nach dem Schritt an die aktuelle Aufgabe senden</string>
     <string name="deck_wait">in der Warteschlange</string>
-    <string name="deck_sending">Zustellung wird geprüft</string>
-    <string name="deck_uncertain">Zustellung unklar</string>
-    <string name="deck_rejected">nicht angenommen</string>
-    <string name="deck_then">nach der Antwort</string>
+    <string name="deck_waiting_to_send">wartet auf Versand</string>
+    <string name="deck_sending">wird gesendet…</string>
+    <string name="deck_sent_waiting">gesendet · warte auf Antwort</string>
+    <string name="deck_uncertain">unklar, ob die Nachricht beim Agenten ankam</string>
+    <string name="deck_rejected">Nachricht konnte nicht übermittelt werden</string>
+    <string name="deck_then">wird nach der Antwort gesendet</string>
     <string name="deck_resize">Chatgröße ändern</string>
     <string name="deck_reset">Standardgröße</string>
     <string name="deck_blocked">Platz belegt</string>

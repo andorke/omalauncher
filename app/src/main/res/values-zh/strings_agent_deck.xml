@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">核对转账</string>
     <string name="deck_steer">此步骤后发送到当前任务</string>
     <string name="deck_wait">排队中</string>
-    <string name="deck_sending">正在检查投递</string>
-    <string name="deck_uncertain">投递未确认</string>
-    <string name="deck_rejected">未接受</string>
-    <string name="deck_then">回复后</string>
+    <string name="deck_waiting_to_send">等待发送</string>
+    <string name="deck_sending">正在发送…</string>
+    <string name="deck_sent_waiting">已发送 · 等待回复</string>
+    <string name="deck_uncertain">不确定智能体是否已收到消息</string>
+    <string name="deck_rejected">未能发送给智能体</string>
+    <string name="deck_then">收到回复后发送</string>
     <string name="deck_resize">调整聊天大小</string>
     <string name="deck_reset">默认大小</string>
     <string name="deck_blocked">空间已占用</string>

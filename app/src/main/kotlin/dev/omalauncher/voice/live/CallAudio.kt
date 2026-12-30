@@ -16,7 +16,13 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.os.Build
 import dev.omalauncher.voice.PlaybackEnvelope
-import dev.omalauncher.voice.voiceUnlocked
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
@@ -24,6 +30,8 @@ import kotlin.concurrent.withLock
 import kotlin.concurrent.thread
 
 internal fun fitsPlaybackBuffer(end: Long, heard: Long) = end - heard <= 24_000L * 120
+
+private val audioStartup = Mutex()
 
 internal class CallAudio(
     private val context: Context,
@@ -85,7 +93,7 @@ internal class CallAudio(
         itemId = ""
         onset = Long.MAX_VALUE
     }
-    val playing get() = synchronized(this) { (track?.playbackHeadPosition?.toLong() ?: 0L) < received }
+    val playing get() = running && synchronized(this) { (track?.playbackHeadPosition?.toLong() ?: 0L) < received }
     @Volatile private var muted = false
     @Volatile private var captureEpoch = 0
     private val capture = ReentrantLock()
@@ -98,15 +106,34 @@ internal class CallAudio(
     @Volatile var level = 0f
         private set
 
+    suspend fun start(allowed: () -> Boolean): Boolean = audioStartup.withLock {
+        try {
+            val speaker = withContext(Dispatchers.IO) { prepare() }
+            val recorder = checkNotNull(mic)
+            while (!muted) {
+                val generation = captureEpoch
+                withContext(Dispatchers.IO) { record(recorder) }
+                if (generation == captureEpoch) break
+                withContext(Dispatchers.IO) { recorder.stop() }
+            }
+            check(allowed())
+            activate(recorder, checkNotNull(track))
+            speaker
+        } catch (failure: Throwable) {
+            withContext(NonCancellable + Dispatchers.IO) { close() }
+            throw failure
+        }
+    }
+
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    @Synchronized
-    fun start() {
-        check(context.voiceUnlocked() && manager.mode != AudioManager.MODE_IN_CALL)
-        check(manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    private suspend fun prepare(): Boolean {
+        check(context.mayCall() && manager.mode != AudioManager.MODE_IN_CALL)
         previousMode = manager.mode
         previousSpeaker = manager.isSpeakerphoneOn
+        check(manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         focused = true
+        currentCoroutineContext().ensureActive()
         manager.mode = AudioManager.MODE_IN_COMMUNICATION
         val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(24000)
         val output = AudioTrack.Builder().setAudioAttributes(attrs)
@@ -114,23 +141,30 @@ internal class CallAudio(
             .setBufferSizeInBytes(maxOf(4800, AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)))
             .setTransferMode(AudioTrack.MODE_STREAM).build()
         track = output
+        currentCoroutineContext().ensureActive()
         val input = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
             .setAudioFormat(format.setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
             .setBufferSizeInBytes(maxOf(5760, AudioRecord.getMinBufferSize(24000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT))).build()
         mic = input
+        currentCoroutineContext().ensureActive()
         if (AcousticEchoCanceler.isAvailable()) {
             aec = runCatching { AcousticEchoCanceler.create(input.audioSessionId) }.getOrNull()
             aec?.enabled = true
         }
         output.play()
-        if (!muted) {
-            input.startRecording()
-            check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-        }
-        running = true
         manager.registerAudioDeviceCallback(devices, Handler(Looper.getMainLooper()))
         registered = true
-        updateOutput()
+        return readOutput() ?: false
+    }
+
+    private fun record(recorder: AudioRecord) {
+        check(context.mayCall())
+        recorder.startRecording()
+        check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+    }
+
+    private fun activate(input: AudioRecord, output: AudioTrack) {
+        running = true
         worker {
             val bytes = ByteArray(960)
             while (running) {
@@ -143,7 +177,7 @@ internal class CallAudio(
                 if (!running) break
                 capture.withLock {
                     if (generation == captureEpoch && !muted && running) {
-                        check(n > 0 && context.voiceUnlocked())
+                        check(n > 0)
                         val correlated = n == bytes.size && echo.filter(bytes, output.playbackHeadPosition.toLong())
                         this.input.offer(if (n == bytes.size) bytes else bytes.copyOf(n), correlated)
                     }
@@ -170,18 +204,15 @@ internal class CallAudio(
             input.mute(value)
             if (running) {
                 val recorder = checkNotNull(mic)
-                if (value) recorder.stop() else {
-                    check(context.mayCall())
-                    recorder.startRecording()
-                    check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                }
+                if (value) recorder.stop() else record(recorder)
             }
             recording.signalAll()
         }
     }
 
-    fun updateOutput(): Boolean? {
-        if (!running) return null
+    fun updateOutput() = if (running) readOutput() else null
+
+    private fun readOutput(): Boolean? {
         val communication = if (Build.VERSION.SDK_INT >= 31) manager.communicationDevice else null
         val output = communication ?: track?.routedDevice ?: return null
         routingId = when (output.type) {
@@ -325,12 +356,14 @@ internal class CallInput(private val send: (ByteArray) -> Unit) {
     private companion object {
         const val NEAR_LEVEL = 112
         const val REQUIRED_FRAMES = 9
+        const val VOICE_MASK = (1 shl 10) - 1
         const val SPEECH_MASK = (1 shl 12) - 1
         const val RECENT_MASK = (1 shl 4) - 1
     }
 
     private val lead = ArrayDeque<ByteArray>()
     private var window = 0
+    private var uncorrelated = 0
     private var independent = 0
     private var echoInFrame = false
     private var samples = 0
@@ -346,6 +379,7 @@ internal class CallInput(private val send: (ByteArray) -> Unit) {
         independent = 0
         echoInFrame = false
         window = 0
+        uncorrelated = 0
         samples = 0
         energy = 0
         voiceAge = Int.MAX_VALUE
@@ -366,12 +400,15 @@ internal class CallInput(private val send: (ByteArray) -> Unit) {
             if (++samples < 480) continue
             val near = !echoInFrame && energy >= samples * NEAR_LEVEL
             independent = ((independent shl 1) and SPEECH_MASK) or if (near) 1 else 0
-            echoInFrame = false
             val voiced = energy >= samples * 48
-            window = ((window shl 1) and 1023) or if (voiced) 1 else 0
+            uncorrelated = ((uncorrelated shl 1) and VOICE_MASK) or if (voiced && !echoInFrame) 1 else 0
+            echoInFrame = false
+            window = ((window shl 1) and VOICE_MASK) or if (voiced) 1 else 0
             val frames = window.countOneBits()
             if (voiced && frames >= 4) voiceAge = 0 else if (voiceAge < 24_000) voiceAge += samples
-            if (voiced && frames >= 6) overlapAge = 0 else if (overlapAge < 24_000) overlapAge += samples
+            if (uncorrelated and 1 != 0 && frames >= 6 && uncorrelated.countOneBits() >= 4) {
+                overlapAge = 0
+            } else if (overlapAge < 24_000) overlapAge += samples
             energy = 0
             samples = 0
         }

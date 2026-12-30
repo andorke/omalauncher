@@ -18,7 +18,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.ai.elements.core.model.Message
 import dev.omalauncher.R
@@ -36,7 +39,7 @@ internal class QueueActions(
     private val window: DeckWindowActions?,
 ) {
     private fun current(p: QueuedPrompt) = hub.activeTab === tab && window?.canAct?.invoke(tab) != false &&
-        p in tab.queue && p.delivery != QueueState.Sending
+        p in tab.queue && !p.delivery.inFlight
 
     fun canEdit(p: QueuedPrompt): Boolean {
         if (!current(p) || runtime == null || p.guarded || p.admission != null) return false
@@ -88,14 +91,16 @@ internal fun QueueBubble(
         horizontalAlignment = Alignment.End,
     ) {
         Box(Modifier.graphicsLayer { alpha = opacity.value }) {
-            bubble { if (p == null) normal(it) else if (p.delivery != QueueState.Sending) menu = true }
+            bubble { if (p == null) normal(it) else if (!p.delivery.inFlight) menu = true }
         }
         if (p == null) return@Column
         val tab = actions.tab
         val paused = tab.queuePaused
         val canSend = p.delivery == QueueState.Queued && (paused || tab.canCorrect && !p.guarded && tab.modelChange == null)
         val label = when (p.delivery) {
-            QueueState.Waiting, QueueState.Sending -> R.string.deck_sending
+            QueueState.Waiting -> R.string.deck_waiting_to_send
+            QueueState.Sending -> R.string.deck_sending
+            QueueState.Sent -> R.string.deck_sent_waiting
             QueueState.Unknown -> R.string.deck_uncertain
             QueueState.Refused -> R.string.deck_rejected
             QueueState.Queued -> if (canSend) R.string.deck_wait else R.string.deck_then
@@ -104,9 +109,9 @@ internal fun QueueBubble(
             Box(Modifier.weight(1f, fill = false)) {
                 Text(stringResource(label), style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.clip(CircleShape).clickable(enabled = p.delivery != QueueState.Sending,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.clip(CircleShape).clickable(enabled = !p.delivery.inFlight,
                         role = Role.Button) { menu = true }.defaultMinSize(48.dp, 48.dp).wrapContentHeight().padding(horizontal = 10.dp))
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenu(expanded = menu && !p.delivery.inFlight, onDismissRequest = { menu = false }) {
                     if (actions.canEdit(p)) DropdownMenuItem(text = { Text(stringResource(R.string.home_edit)) },
                         onClick = { menu = false; actions.edit(p) })
                     DropdownMenuItem(text = { Text(stringResource(R.string.home_remove)) },

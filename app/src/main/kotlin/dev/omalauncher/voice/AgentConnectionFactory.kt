@@ -53,20 +53,24 @@ class AgentConnectionFactory(
             if (dispatchOnMain) main.post(notify) else notify()
         }
 
-        val write: (String) -> Unit = { line ->
+        fun writeLine(line: String, correctionId: String? = null) {
             writer.execute {
                 if (closed.get()) return@execute
                 val p = processRef.get() ?: return@execute
                 runCatching {
                     p.outputStream.write((line + "\n").toByteArray())
                     p.outputStream.flush()
+                }.onSuccess {
+                    if (correctionId != null) deliver(listOf(LinkEvent.CorrectionSent(correctionId)))
                 }.onFailure {
                     if (call == null) Log.w(TAG, "write failed for $bin", it)
                     connectionFailed(p, it.message ?: "agent input closed")
                 }
             }
         }
+        val write: (String) -> Unit = { writeLine(it) }
         val link = if (call != null) call.link(prompt, write) else voiceLink(bin, write, prompt, deviceControl = deviceControlAvailable) ?: return null
+        if (link is RpcLink) link.writeCorrection = { id, line -> writeLine(line, id) }
         link.guarded = call != null
         val command = commandOverride ?: link.command(resume, effort)
         val processBuilder =
@@ -156,6 +160,12 @@ class AgentConnectionFactory(
             override fun sendCallReply(answer: String) = send(answer, reply = true)
 
             override fun sendCallStep(step: String) = send(step, reply = true, sequence = true)
+
+            override fun requestCallReport(): Boolean {
+                if (closed.get() || call == null) return false
+                return runCatching { link.prompt(call.reportRequest()) }
+                    .onFailure { connectionFailed(processRef.get(), "agent report failed") }.isSuccess
+            }
 
             private fun send(text: String, reply: Boolean, sequence: Boolean = false) {
                 val facts = if (bin == "agy" || bin == "codex") sharedFacts() else ""

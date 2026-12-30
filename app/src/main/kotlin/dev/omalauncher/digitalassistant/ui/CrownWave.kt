@@ -5,6 +5,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.ui.CrownArrival.Companion.ease
 import dev.omalauncher.digitalassistant.ui.CrownArrival.Companion.fraction
@@ -17,6 +19,9 @@ internal class CrownWave {
     private val launch = FloatArray(26)
     private val paintDot = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fog = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private val rimPoints = arrayOfNulls<LedPoints>(6 * 4 * 24)
+    private val horizontalFade = FloatArray(7) { bell(it.toFloat(), 3f) }
     private val colors =
         intArrayOf(
             0x55c4ff,
@@ -60,6 +65,25 @@ internal class CrownWave {
     private fun mix(a: Float, b: Float, q: Float) = a + (b - a) * q
 
     private fun bell(t: Float, w: Float) = exp(-t * t / (w * w))
+
+    private fun rimDot(x: Float, y: Float, r: Float, tint: Int, alpha: Float) {
+        if (alpha < .009f) return
+        val opacity = (sqrt(alpha) * 24f).roundToInt().coerceIn(1, 24)
+        val size = ((r - .8f) / .31f).roundToInt().coerceIn(0, 3)
+        val index = (tint * 4 + size) * 24 + opacity - 1
+        val points = rimPoints[index] ?: LedPoints(12).also { rimPoints[index] = it }
+        points.add(x, y)
+    }
+
+    private fun drawRim(c: Canvas) {
+        for (i in rimPoints.indices) {
+            val points = rimPoints[i] ?: continue
+            val opacity = (i % 24 + 1) / 24f
+            val color = colors[i / 96] or ((opacity * opacity * 255f).roundToInt() shl 24)
+            points.draw(c, rimPaint, Color(color), 1.6f + .62f * (i / 24 % 4))
+            points.clear()
+        }
+    }
 
     private fun dot(c: Canvas, x: Float, y: Float, r: Float, k: Int, p: Float) {
         if (p < .009f || r <= 0f) return
@@ -108,7 +132,7 @@ internal class CrownWave {
         for (i in 0..count) {
             val u = i / count.toFloat()
             val lag = head - u
-            if (lag < -.104f) continue
+            if (lag < -.104f) break
             val v =
                 .56f +
                     .26f * sin(u * 13f - 5f * t + offset) +
@@ -133,10 +157,11 @@ internal class CrownWave {
             }
             for (j in 0..10) {
                 val z = j * 4.55f + 2.2f
+                val power = .77f * s * bell(z, radius * .79f)
+                if (power < .009f) break
                 val pulse = .82f + .18f * cos(10f * u - 9f * t + j * .22f)
-                val fig = s * pulse * bell(z, radius * .79f)
                 val r = (1.61f - .078f * j) * (.95f + .12f * v)
-                dot(c, wall + dir * z, ay, r, tint, .77f * fig)
+                rimDot(wall + dir * z, ay, r, tint, power * pulse)
             }
         }
         val span = if (left) top else width - top
@@ -157,12 +182,14 @@ internal class CrownWave {
                 bloom(c, x, ay, 56f, 52f, far, .22f * p)
                 bloom(c, x, ay, 34f, 19f, near, .29f * p)
             }
-            for (j in 0..6) dot(c, x, ay + j * 4.41f, 1.42f, far, p * .71f * bell(j.toFloat(), 3f))
+            for (j in horizontalFade.indices) rimDot(x, ay + j * 4.41f, 1.42f, far, p * .71f * horizontalFade[j])
         }
     }
 
     private fun island(
         c: Canvas,
+        visible: VisibleCrown,
+        d: Float,
         x: Float,
         y: Float,
         rotation: Float,
@@ -172,6 +199,7 @@ internal class CrownWave {
         alpha: Float,
     ) {
         if (alpha < .001f || halfX <= 0f || halfY <= 0f) return
+        visible.pad = CrownPad(Offset(x * d, y * d), halfX * d, halfY * d, rotation, alpha)
         val r = halfY * .95f
         c.save()
         c.translate(x, y)
@@ -201,6 +229,7 @@ internal class CrownWave {
         side: Int,
         diameter: Float,
         xy: FloatArray,
+        visible: VisibleCrown,
     ) {
 
         val sx = launch[12] / d
@@ -243,13 +272,14 @@ internal class CrownWave {
             c.clipRect(0f, 0f, width, min(a.height / d - 32f, rimY + 44f))
             edges(c, t, topX, rimY, -1, 4, peak)
             edges(c, t - .023f, topX, rimY, 1, 2, peak)
+            drawRim(c)
             c.restore()
         }
         if (assemblyProgress > 0f && shape > 0f) {
             val f = assemblyProgress * (1f + .067f * bell(t - 1.47f, .097f)) * shape
             val halfX = size * 3.50f * f * (scale + .06f * spreadIn)
             val halfY = size * 2.44f * f * stretch * (1f - .06f * spreadIn)
-            island(c, tx, ty, ang, halfX, halfY, spreadIn, 1f)
+            island(c, visible, d, tx, ty, ang, halfX, halfY, spreadIn, 1f)
         }
         val before = ease(t, .001f, .14f)
         if (t < .424f) {
@@ -259,6 +289,8 @@ internal class CrownWave {
             val halfY = pitch * 2.52f * pad * (1f + .085f * bell(t - .128f, .093f)) * (1f - opening)
             island(
                 c,
+                visible,
+                d,
                 springX,
                 springY,
                 tilt,
@@ -268,6 +300,10 @@ internal class CrownWave {
                 1f - ease(t, .311f, .403f),
             )
         }
+        val cosAngle = cos(ang)
+        val sinAngle = sin(ang)
+        val cosTilt = cos(tilt)
+        val sinTilt = sin(tilt)
         for (n in 0..12) {
             val j = cols[n]
             val r = rows[n]
@@ -286,19 +322,22 @@ internal class CrownWave {
             val oy = launch[2 * n + 1] / d - sy
             val px = b * pitch * (1f - .13f * bell(t - .074f, .07f))
             val py = (1 - r) * pitch * (1f + .18f * bell(t - .09f, .07f))
-            val gx = springX + mix(ox, px * cos(tilt) - py * sin(tilt), before)
-            val gy = springY + mix(oy, px * sin(tilt) + py * cos(tilt), before)
+            val gx = springX + mix(ox, px * cosTilt - py * sinTilt, before)
+            val gy = springY + mix(oy, px * sinTilt + py * cosTilt, before)
             val u = b * size * scale
             val v = (1 - r) * size * stretch
-            val hx = mix(tx + u * cos(ang) - v * sin(ang), xy[2 * n] / d, converge)
-            val hy = mix(ty + u * sin(ang) + v * cos(ang), xy[2 * n + 1] / d, converge)
+            val hx = tx + mix(u * cosAngle - v * sinAngle, xy[2 * n] / d - ex, converge)
+            val hy = ty + mix(u * sinAngle + v * cosAngle, xy[2 * n + 1] / d - ey, converge)
             val destY = rimY + 24f * (part - .5f)
             val upper = 34f + f * 17f
             val hit = .555f + lag
             val bend = 1.021f + .087f * part
             val assembly = 1.347f + .162f * f
             fun position(at: Float, buff: FloatArray) {
-                if (at < depart) {
+                if (at >= assembly) {
+                    buff[0] = hx
+                    buff[1] = hy
+                } else if (at < depart) {
                     buff[0] = gx
                     buff[1] = gy
                 } else if (at < hit) {
@@ -318,7 +357,7 @@ internal class CrownWave {
                             upper,
                         )
                 } else {
-                    val l = fraction(at, bend, assembly)
+                    val l = CrownArrival.joinProgress(fraction(at, bend, assembly))
                     buff[0] = cubic(l, wall, wall, hx + hand * (67f + 17f * f), hx)
                     buff[1] = cubic(l, upper, upper - 27f, hy - 85f + f * 75f, hy)
                 }
@@ -369,7 +408,9 @@ internal class CrownWave {
                 bloom(c, point[0], point[1], 20f, 20f, tint, inside * .53f * peak)
                 bloom(c, point[0], point[1], 8f, 8f, 7, inside * .39f)
             }
-            dot(c, point[0], point[1], core, if (t < .68f || gold > .16f) 7 else tint, .995f)
+            val ink = if (t < .68f || gold > .16f) 7 else tint
+            visible.add(point[0] * d, point[1] * d, core * d, colors[ink] or 0xff000000.toInt())
+            dot(c, point[0], point[1], core, ink, .995f)
         }
     }
 
@@ -381,6 +422,7 @@ internal class CrownWave {
         diameter: Float,
         gold: Int,
         dir: Float,
+        visible: VisibleCrown,
     ) {
         val scale = a.maxPitch / 16.32f
         if (owner !== a) {
@@ -398,7 +440,7 @@ internal class CrownWave {
             }
         canvas.save()
         canvas.scale(scale, scale)
-        slide(canvas, panel, a, a.time - CrownArrival.LIFT, scale, dir, side, diameter, xy)
+        slide(canvas, panel, a, a.time - CrownArrival.LIFT, scale, dir, side, diameter, xy, visible)
         canvas.restore()
     }
 }

@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as mixColor
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -66,15 +69,21 @@ internal class PetrFarewell(
     val quietInk: Float = 0f,
     val released: ReleasedNeck? = null, val controls: GraphicsLayer? = null,
     val viewport: Size = Size.Unspecified,
+    val handoff: CrownHandoff? = null,
 )
+
+private fun Path.copyForExit() = Path().also { copy ->
+    copy.addPath(this)
+    copy.fillType = fillType
+}
 
 internal fun PetrPause.farewell(kind: CrownCatch, side: Boolean, left: Boolean, panel: Path, wave: Path? = null) =
     PetrFarewell(kind, side, side && left, Offset(headX, headY), headCell, headAngle,
-        Path().apply { addPath(panel) }, snapshot(), facing, turn, quietInk,
+        panel.copyForExit(), snapshot(), facing, turn, quietInk,
         releaseRoot?.let { root ->
-            ReleasedNeck(root, lagX, lagY, edgeInset, wave?.takeUnless { it.isEmpty }?.let { Path().apply { addPath(it) } })
+            ReleasedNeck(root, lagX, lagY, edgeInset, wave?.takeUnless { it.isEmpty }?.copyForExit())
         },
-        controls.takeIf { side && releaseRoot == null }, viewport)
+        controls.takeIf { side && releaseRoot == null }, viewport, visibleCrown.snapshot())
 
 internal data class CrownSite(val at: Offset, val sign: Float, val cell: Float)
 
@@ -209,9 +218,11 @@ internal fun PetrFarewellFrame(exit: PetrFarewell, modifier: Modifier = Modifier
         val crown = screen(frame.crown)
         val radius = exit.cell + (u - exit.cell) * smooth(t, .03f, .7f)
         val center = crown + Offset(sign * sin(frame.rotation), -cos(frame.rotation)) * radius
+        val handoff = exit.handoff
+        val joined = handoff?.progress(elapsed) ?: 1f
         scratch.liquid.wave.apply {
             reset()
-            addOval(Rect(center, radius * 5.4f))
+            if (joined >= 1f) addOval(Rect(center, radius * 5.4f))
         }
         val leavingPanel = leaving < 1f
         val released = exit.released?.takeIf { leavingPanel }
@@ -258,13 +269,45 @@ internal fun PetrFarewellFrame(exit: PetrFarewell, modifier: Modifier = Modifier
                 translate(drop.x, drop.y) { drawLayer(layer) }
             }
         }
-        withTransform({
-            translate(crown.x, crown.y)
-            scale(sign, 1f, Offset.Zero)
-            rotate(frame.rotation * 57.29578f, Offset.Zero)
-        }) {
-            drawCrownDots(radius, t, exit.catch.contact, face)
+        if (handoff != null && joined < 1f) {
+            drawReturningCrown(handoff, joined, center, radius, sign * frame.rotation, exit.facing, colors.deckFill, face)
+        } else {
+            withTransform({
+                translate(crown.x, crown.y)
+                scale(sign, 1f, Offset.Zero)
+                rotate(frame.rotation * 57.29578f, Offset.Zero)
+            }) {
+                drawCrownDots(radius, t, exit.catch.contact, face)
+            }
         }
+    }
+}
+
+private fun DrawScope.drawReturningCrown(
+    handoff: CrownHandoff, q: Float, center: Offset, cell: Float, angle: Float, facing: Float, fill: Color, face: PetrExpression,
+) {
+    val pad = handoff.pad
+    val start = pad?.center ?: handoff.points[6].at
+    val at = lerp(start, center, q)
+    val growth = if (pad == null) smooth(q, .52f, 1f) else q
+    val w = (pad?.halfWidth ?: 0f) * (1f - growth) + cell * 5.4f * growth
+    val h = (pad?.halfHeight ?: 0f) * (1f - growth) + cell * 5.4f * growth
+    val alpha = (pad?.opacity ?: 0f) * (1f - growth) + growth
+    if (alpha > 0f) withTransform({ rotate((pad?.tilt ?: 0f) * (1f - growth) * 57.29578f, at) }) {
+        drawRoundRect(fill, at - Offset(w, h), Size(2f * w, 2f * h), CornerRadius(min(w, h)), alpha = alpha)
+    }
+    val gold = face.ink(Color(0xFFFFD04A))
+    val dx = Offset(cos(angle), sin(angle)) * cell
+    val dy = Offset(-dx.y, dx.x)
+    var i = 0
+    for (x in -2..2) for (y in 0..if (x % 2 == 0) 2 else 1) {
+        val original = handoff.points[i]
+        val pos = handoff.position(i++, center + dx * (facing * x) + dy * (1f - y), q)
+        val color = mixColor(Color(original.color), gold, q)
+        val r = original.radius * (1f - q) + cell * .422f * q
+        if (pad == null) drawCircle(fill, r * 1.48f, pos, (1f - alpha) * smooth(q, 0f, .14f))
+        drawCircle(color, r * 1.92f, pos, .13f * q)
+        drawCircle(color, r, pos)
     }
 }
 

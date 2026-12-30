@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">Revisar transferência</string>
     <string name="deck_steer">Enviar à tarefa atual após esta etapa</string>
     <string name="deck_wait">Na fila</string>
-    <string name="deck_sending">Verificando entrega</string>
-    <string name="deck_uncertain">Entrega não confirmada</string>
-    <string name="deck_rejected">Não aceito</string>
-    <string name="deck_then">Após a resposta</string>
+    <string name="deck_waiting_to_send">Aguardando envio</string>
+    <string name="deck_sending">Enviando…</string>
+    <string name="deck_sent_waiting">Enviado · aguardando resposta</string>
+    <string name="deck_uncertain">Não se sabe se o agente recebeu a mensagem</string>
+    <string name="deck_rejected">Não foi possível enviar ao agente</string>
+    <string name="deck_then">Será enviado após a resposta</string>
     <string name="deck_resize">Redimensionar conversa</string>
     <string name="deck_reset">Tamanho original</string>
     <string name="deck_blocked">Espaço ocupado</string>

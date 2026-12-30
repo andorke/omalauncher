@@ -1,8 +1,10 @@
 package dev.omalauncher.voice
 
+import android.app.NotificationManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
 import android.system.Os
@@ -10,6 +12,11 @@ import android.system.OsConstants
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
 import dev.omalauncher.system.devicecontrol.DisplayMode
+import dev.omalauncher.digitalassistant.state.DockEdge
+import dev.omalauncher.digitalassistant.ui.FAREWELL_SECONDS
+import dev.omalauncher.digitalassistant.ui.swipeGooseAway
+import dev.omalauncher.digitalassistant.vis.AssistantDeckActivity
+import dev.omalauncher.digitalassistant.vis.CallCard
 import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
 import dev.omalauncher.digitalassistant.vis.ScreenRequest
 import kotlinx.coroutines.*
@@ -30,6 +37,31 @@ class PetrCallDeviceTest {
     @Before fun optIn() {
         assumeTrue(Build.HARDWARE == "ranchu" && InstrumentationRegistry.getArguments().getString("petrLive") == "true")
         runner.runOnMainSync { app.runtime.start() }
+    }
+
+    @Test fun appUidCannotReadTheShellSnapshot() {
+        val uri = android.net.Uri.parse("content://${app.packageName}.diagnostics/v1/snapshot")
+        val provider = app.packageManager.resolveContentProvider(requireNotNull(uri.authority), 0)
+        assumeTrue(provider != null)
+        assertEquals(android.Manifest.permission.DUMP, requireNotNull(provider).readPermission)
+        val error = runCatching { app.contentResolver.openInputStream(uri)?.close() }.exceptionOrNull()
+        assertTrue(error is SecurityException)
+    }
+
+    @Test fun shellReadsTheRunningCallWithoutItsJournal() = replayCall(assistant = true) { call, _, _ ->
+        val uri = "content://${app.packageName}.diagnostics/v1/snapshot"
+        assumeTrue(app.packageManager.resolveContentProvider("${app.packageName}.diagnostics", 0) != null)
+        val data = withContext(Dispatchers.IO) {
+            val pipe = runner.uiAutomation.executeShellCommand("content read --uri $uri")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(pipe).bufferedReader().use { it.readText() }
+        }
+        val value = JSONObject(data)
+        val current = value.getJSONArray("calls").getJSONObject(0)
+        assertTrue(current.getBoolean("active"))
+        assertTrue(current.getJSONArray("events").length() > 0)
+        assertFalse(value.getBoolean("journal_included"))
+        assertFalse(current.has("journal"))
+        assertFalse(data.contains(call.token))
     }
 
     @Test fun callResultsOnAndroidPreserveTheStageWithoutDisclosingOrderDetails() {
@@ -215,10 +247,223 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun lockKeepsTheSameConversationUntilNotificationHangup() = replayCall(assistant = true) { call, emit, sent ->
+        val service = requireNotNull(OmalauncherVoiceInteractionService.current())
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val audio = app.getSystemService(AudioManager::class.java)
+        fun recording() = audio.activeRecordingConfigurations.any { !it.isClientSilenced }
+        fun tools() = sent.last { it.optString("type") == "session.update" }.getJSONObject("session").getJSONArray("tools")
+        fun notice() = manager.activeNotifications.singleOrNull { it.id == CallCard.ID }?.notification
+        suspend fun until(step: String, test: () -> Boolean) {
+            assertTrue(step, withTimeoutOrNull(8000) { while (!test()) delay(40); true } == true)
+        }
+        suspend fun shell(command: String) = withContext(Dispatchers.IO) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
+            Unit
+        }
+        suspend fun unlock() {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            until("unlock") { app.voiceUnlocked() }
+        }
+        suspend fun lock() {
+            shell("input keyevent KEYCODE_SLEEP")
+            until("lock") { !app.voiceUnlocked() }
+            until("hide and restrict") { call.closed || call.surface == CallSurface.Hidden && tools().length() == 1 }
+            delay(600)
+            assertFalse(call.closed)
+            assertSame(call, service.callSession?.call)
+            assertEquals(CallSurface.Hidden, call.surface)
+            assertNotNull(notice())
+        }
+        assertTrue(call.background)
+        until("call notification") { notice() != null }
+        try {
+            lock()
+            if (call.turns.greeting && call.turns.responding) {
+                val greeting = JSONObject().put("id", "greeting")
+                emit(event("response.created").put("response", greeting))
+                emit(event("response.done").put("response", greeting))
+            }
+            val requests = sent.count { it.optString("type") == "response.create" }
+            call.word(emit, "locked", true)
+            until("new reply while locked") { sent.count { it.optString("type") == "response.create" } > requests }
+            assertEquals(1, tools().length())
+            assertEquals("wait_for_user", tools().getJSONObject(0).getString("name"))
+            assertTrue(recording())
+            val reply = JSONObject().put("id", "continuation")
+            emit(event("response.created").put("response", reply))
+            emit(event("response.output_audio.delta").put("response_id", "continuation").put("item_id", "voice")
+                .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(48000) { 40 })))
+            until("sound while locked") { call.audio.heardMs >= 120 }
+            emit(event("response.function_call_arguments.done").put("name", "memory_read").put("arguments", "{}")
+                .put("response_id", "continuation").put("call_id", "late"))
+            val output = sent.spokenItems().map { it.getJSONObject("item") }.single { it.optString("call_id") == "late" }
+            assertEquals("denied", output.getString("output"))
+            emit(event("response.done").put("response", reply))
+            val mute = requireNotNull(notice()).actions.single { it.getIcon().resId == dev.omalauncher.R.drawable.ic_petr_mic }
+            mute.actionIntent.send()
+            until("mute") { call.muted && !recording() }
+            call.mute()
+            assertTrue(call.muted)
+            requireNotNull(notice()).contentIntent.send()
+            delay(180)
+            assertEquals(CallSurface.Hidden, call.surface)
+            unlock()
+            until("restore tools") { tools().length() > 1 }
+            assertEquals(CallSurface.Hidden, call.surface)
+            requireNotNull(notice()).contentIntent.send()
+            until("reopen") { call.surface == CallSurface.Full }
+            assertSame(call, service.callSession?.call)
+            assertTrue(call.muted)
+            call.mute()
+            assertFalse(call.muted)
+            until("unmute") { recording() }
+            call.surface = CallSurface.Side
+            lock()
+            assertFalse(call.muted)
+            requireNotNull(notice()).actions.single { it.getIcon().resId != dev.omalauncher.R.drawable.ic_petr_mic }
+                .actionIntent.send()
+            until("hang up") { call.closed && notice() == null }
+            assertNull(service.callSession)
+            assertEquals(1, sent.count { it.optString("type") == "session.update" && it.getJSONObject("session").has("audio") })
+        } finally {
+            unlock()
+        }
+    }
+
+    @Test fun losingTheCallNotificationWhileHiddenStopsRecording() = replayCall { call, _, _ ->
+        var available = true
+        call.background = true
+        call.backgroundAllowed = { available }
+        call.lostWindow()
+        assertFalse(call.closed)
+        available = false
+        withTimeout(3000) { while (!call.closed) delay(50) }
+    }
+
+    @Test fun withoutTheCallNotificationTheMicrophoneCannotContinueInBackground() = replayCall { call, _, _ ->
+        call.lostWindow()
+        assertTrue(call.closed)
+    }
+
+    @Test fun bottomHangupDoesNotBlankTheApplication() = panelExit(CallSurface.Tide)
+
+    @Test fun hangupDoesNotReopenAFullCallOnALateReturn() = replayCall(assistant = true, panel = CallSurface.Full) { call, _, _ ->
+        val service = requireNotNull(OmalauncherVoiceInteractionService.current())
+        val view = requireNotNull(service.callSession?.window?.window?.decorView)
+        withTimeout(6000) { while (!view.isShown || call.surface != CallSurface.Full) delay(30) }
+        call.hangUp()
+        service.restoreCall(call.token, 1L)
+        withTimeout(5000) { while (view.isShown) delay(30) }
+        delay(300)
+        assertFalse(view.isShown)
+        assertNull(service.callSession)
+    }
+
+    @Test fun sideHangupDoesNotBlankTheApplication() = panelExit(CallSurface.Pocket)
+
+    @Test fun swipeDownKeepsTheAppVisibleDuringTheCall() = panelExit(CallSurface.Tide, DockEdge.Bottom)
+
+    @Test fun swipeLeftKeepsTheAppVisibleDuringTheCall() = panelExit(CallSurface.Side, DockEdge.Left)
+
+    @Test fun swipeRightKeepsTheAppVisibleDuringTheCall() = panelExit(CallSurface.Pocket, DockEdge.Right)
+
+    @Test fun swipeLeftPocketKeepsTheAppVisibleDuringTheCall() = panelExit(CallSurface.Pocket, DockEdge.Left)
+
+    @Test fun swipeRightSideKeepsTheAppVisibleDuringTheCall() = panelExit(CallSurface.Side, DockEdge.Right)
+
+    private fun panelExit(surface: CallSurface, swipe: DockEdge? = null) = replayCall(
+        assistant = true, panel = surface, left = swipe == DockEdge.Left,
+    ) { call, _, _ ->
+        val session = requireNotNull(OmalauncherVoiceInteractionService.current()?.callSession)
+        val window = requireNotNull(session.window?.window)
+        val view = window.decorView
+        assertTrue(withTimeoutOrNull(6000) {
+            while (!view.isShown || call.surface != surface || call.pause.headCell == 0f) delay(25)
+            true
+        } == true)
+        delay(400)
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var frames = 0
+        var opaque = 0
+        val listener = android.view.ViewTreeObserver.OnDrawListener {
+            val image = Bitmap.createBitmap(12, 24, Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(window, image, { status ->
+                if (status == android.view.PixelCopy.SUCCESS) {
+                    frames++
+                    if ((2..9).all { x -> (3..17).all { y -> Color.alpha(image.getPixel(x, y)) > 240 } }) opaque++
+                }
+                image.recycle()
+            }, handler)
+        }
+        val observer = view.viewTreeObserver
+        observer.addOnDrawListener(listener)
+        try {
+            if (swipe != null) {
+                assertTrue(call.background && call.ready)
+                val startX = call.pause.headX
+                withContext(Dispatchers.IO) { swipeGooseAway(call, swipe) }
+                assertEquals("Swipe $swipe from $startX in $surface", CallSurface.Hidden, call.surface)
+                delay((FAREWELL_SECONDS * 1000).toLong() + 100)
+                assertTrue(call.ready && call.background && !call.closed)
+                assertSame(call, session.call)
+                assertEquals(CallSurface.Hidden, call.surface)
+            } else {
+                if (surface == CallSurface.Pocket) {
+                    OmalauncherVoiceInteractionService.current()?.restoreCall(call.token, 1L)
+                    delay(500)
+                }
+                call.hangUp()
+                assertTrue(call.closed)
+                assertTrue(withTimeoutOrNull(5000) { while (view.isShown) delay(30); true } == true)
+                delay(100)
+                assertEquals(surface, call.surface)
+            }
+            assertEquals("surface=$surface swipe=$swipe frames=$frames", 0, opaque)
+            assertTrue("frames=$frames", frames >= 3)
+        } finally {
+            if (observer.isAlive) observer.removeOnDrawListener(listener)
+        }
+        if (swipe != null) {
+            requireNotNull(OmalauncherVoiceInteractionService.current()).showCall(call.token)
+            withTimeout(6000) { while (!view.isShown || call.surface != CallSurface.Full) delay(30) }
+            assertSame(call, session.call)
+            assertTrue(call.ready && !call.closed)
+        }
+    }
+
+    @Test fun audioSetupLeavesTheMainThreadFreeForMute() = replayCall(beforeReady = { call, acknowledge ->
+        acknowledge()
+        assertFalse("Opening audio blocked the UI", call.ready)
+        call.mute()
+        acknowledge()
+        assertFalse(call.ready)
+    }) { call, _, _ ->
+        assertTrue(call.ready && call.muted)
+        call.mute()
+        assertFalse(call.closed || call.muted)
+    }
+
+    @Test fun hangupDuringAudioSetupCannotReopenTheCall() {
+        replayCall(beforeReady = { call, acknowledge ->
+            acknowledge()
+            call.stop()
+            acknowledge()
+        }) { call, _, _ ->
+            assertTrue(call.closed && !call.ready)
+        }
+        replayCall { call, _, _ -> assertTrue(call.ready && !call.closed) }
+    }
+
     private fun replayCall(
         shareDeck: Boolean = false,
         rulesHome: File = app.runtime.proot.home,
         host: CallHost? = null,
+        assistant: Boolean = false,
+        panel: CallSurface? = null,
+        left: Boolean = false,
+        beforeReady: ((PetrCall, () -> Unit) -> Unit)? = null,
         scenario: suspend (PetrCall, (JSONObject) -> Unit, List<JSONObject>) -> Unit,
     ) = runBlocking {
         val store = app.runtime.liveStore
@@ -227,11 +472,13 @@ class PetrCallDeviceTest {
         val activity = runner.startActivitySync(app.packageManager.getLaunchIntentForPackage(app.packageName)!!)
         val sent = mutableListOf<JSONObject>()
         lateinit var emit: (JSONObject) -> Unit
+        val configured = CompletableDeferred<JSONObject>()
         val transport = object : RealtimeVoiceEngine {
             override fun connect(profile: LiveProfile, home: File, event: (JSONObject) -> Unit, failure: () -> Unit) {
                 emit = event
                 for (type in listOf("session.created", "session.updated")) {
-                    event(JSONObject().put("type", type).put("session", JSONObject().put("model", REALTIME_MODEL)))
+                    val message = JSONObject().put("type", type).put("session", JSONObject().put("model", REALTIME_MODEL))
+                    if (type == "session.updated" && beforeReady != null) configured.complete(message) else event(message)
                 }
             }
             override fun send(message: JSONObject) { sent.add(message) }
@@ -240,13 +487,43 @@ class PetrCallDeviceTest {
         }
         store.save(original.copy(key = "instrumentation", shareDeck = shareDeck))
         try {
+            var deck: AssistantDeckActivity? = null
+            val session = if (assistant) {
+                val monitor = runner.addMonitor(AssistantDeckActivity::class.java.name, null, false)
+                try {
+                    val service = withTimeout(15_000) {
+                        while (OmalauncherVoiceInteractionService.current() == null) delay(50)
+                        requireNotNull(OmalauncherVoiceInteractionService.current())
+                    }
+                    runner.runOnMainSync { service.openLocalDeck() }
+                    val hostActivity = runner.waitForMonitorWithTimeout(monitor, 12_000) as AssistantDeckActivity
+                    runner.waitForIdleSync()
+                    deck = hostActivity
+                    requireNotNull(hostActivity.owner)
+                } finally {
+                    runner.removeMonitor(monitor)
+                }
+            } else null
             withContext(Dispatchers.Main) {
                 val agents = if (host == null) app.runtime.liveAgent else CallAgent(app, app.runtime, host)
-                val call = PetrCall(app, app.runtime, transport, rulesHome, agents) {}
+                val call = if (session != null) {
+                    session.startCall(false, transport)
+                    requireNotNull(session.call).also {
+                        if (panel != null) {
+                            it.left = left
+                            it.surface = panel
+                            session.closeDeck(requireNotNull(deck))
+                        }
+                    }
+                } else PetrCall(app, app.runtime, transport, rulesHome, agents) {}
                 try {
-                    call.start()
+                    if (session == null) call.start()
+                    if (beforeReady != null) {
+                        val update = withTimeout(8000) { configured.await() }
+                        beforeReady(call) { emit(update) }
+                    }
                     withTimeout(8000) { while (!call.ready && !call.closed) delay(50) }
-                    assertTrue(call.ready)
+                    if (beforeReady == null) assertTrue(call.ready)
                     scenario(call, emit, sent)
                 } finally {
                     call.stop()
@@ -397,6 +674,132 @@ class PetrCallDeviceTest {
         if (commit) {
             emit(event("input_audio_buffer.speech_stopped").put("item_id", id))
             emit(event("input_audio_buffer.committed").put("item_id", id))
+        }
+    }
+
+    @Test fun cancelledResponseNeverStartsAnActionEvenWithCompleteArguments() = replayCall { call, emit, sent ->
+        call.word(emit, "one", true)
+        withTimeout(4000) { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+        val reply = JSONObject().put("id", "cancelled")
+        emit(event("response.created").put("response", reply))
+        emit(event("response.function_call_arguments.done").put("response_id", "cancelled")
+            .put("call_id", "discarded").put("name", "delegate_task")
+            .put("arguments", """{"task":"Check open items"}"""))
+        emit(event("response.done").put("response", reply.put("status", "cancelled")))
+        delay(300)
+        assertFalse(sent.spokenItems().any { it.optJSONObject("item")?.optString("call_id") == "discarded" })
+        assertFalse(call.working)
+    }
+
+    @Test fun agentCanRecoverDuringTheSameCall() = startingAgent(loadedInitially = true)
+
+    @Test fun oneEarlyRequestWaitsForTheOriginToLoad() = startingAgent(loadedInitially = false)
+
+    @Test fun stoppingWhileTabsLoadDoesNotLaunchTheTaskLater() = startingAgent(loadedInitially = false, stop = true)
+
+    @Test fun hiddenSevenStepTaskCanFinishAfterHangupWithoutReexecution() =
+        startingAgent(loadedInitially = true, repair = true)
+
+    private fun startingAgent(loadedInitially: Boolean, stop: Boolean = false, repair: Boolean = false) {
+        var requests = 0
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        lateinit var finish: (List<LinkEvent>) -> Unit
+        val host = object : CallHost {
+            override val hub = AgentHub(listOf(
+                AgentTabSpec("agy", "AGY", "acp", "/work"), AgentTabSpec("codex", "Codex", "codex", "/other"),
+            ), launcher = { spec, _, emit ->
+                started += spec.bin
+                finish = emit
+                emit(listOf(LinkEvent.Ready))
+                object : AgentSessionHandle {
+                    override fun sendPrompt(text: String) { prompts += text }
+                    override fun requestCallReport(): Boolean { requests++; return true }
+                    override fun sendCancel() = Unit
+                    override fun close() = Unit
+                    override fun sendQuestionAnswer(id: String, answer: String?) = fail()
+                    override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                }
+            })
+            private val loading = androidx.compose.runtime.mutableStateOf(loadedInitially)
+            override var loaded: Boolean
+                get() = loading.value
+                set(value) { loading.value = value }
+            override var connected = false
+            override fun sync() = Unit
+            override fun unavailable(bin: String?) = if (!connected) "linux_not_installed" else null
+            override suspend fun prepare(bin: String) = connected
+        }
+        replayCall(host = host) { call, emit, sent ->
+            if (loadedInitially) {
+                assertEquals("agy", call.originTab?.bin)
+                host.hub.selectTab("codex")
+                host.connected = true
+            }
+            if (repair) call.surface = CallSurface.Hidden
+            call.word(emit, "early", true)
+            withTimeout(4000) { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+            val reply = JSONObject().put("id", "work")
+            emit(event("response.created").put("response", reply))
+            val goal = "Check open items\nCount them."
+            val args = JSONObject().put("operation", "create").put("task", goal).toString()
+            if (!loadedInitially) {
+                val tool = event("response.function_call_arguments.done").put("response_id", "work")
+                    .put("call_id", "start").put("name", "delegate_task").put("arguments", args)
+                emit(tool)
+                emit(tool)
+            }
+            val item = event("function_call").put("call_id", "start").put("name", "delegate_task")
+                .put("arguments", args).put("status", "completed")
+            reply.put("status", "completed").put("output", org.json.JSONArray().put(item))
+            emit(event("response.done").put("response", reply))
+            emit(event("response.done").put("response", reply))
+            if (!loadedInitially) {
+                delay(120)
+                if (stop) call.hangUp()
+                host.hub.selectTab("codex")
+                host.connected = true
+                host.loaded = true
+                if (stop) {
+                    delay(300)
+                    assertTrue(prompts.isEmpty())
+                    assertTrue(started.isEmpty())
+                    return@replayCall
+                }
+            }
+            fun output() = sent.spokenItems().map { it.getJSONObject("item") }.singleOrNull { it.optString("call_id") == "start" }
+            withTimeout(4000) { while (output() == null) delay(20) }
+            val result = requireNotNull(output()).getString("output")
+            assertTrue(result, result.startsWith("{"))
+            val id = JSONObject(result).getString("task_id")
+            val tasks = app.runtime.assistantTasks
+            try {
+                withTimeout(4000) { while (prompts.isEmpty()) delay(20) }
+                assertEquals(listOf("agy"), started)
+                assertEquals(listOf(goal), prompts)
+                if (repair) {
+                    repeat(7) { finish(listOf(LinkEvent.Step(Act(Act.Verb.Read)))) }
+                    finish(listOf(LinkEvent.Text("Output without a report"), LinkEvent.Done()))
+                    assertEquals(1, requests)
+                    assertTrue(tasks.uiState.runs.single { it.taskId == id }.isActive)
+                    call.hangUp()
+                    call.hangUp()
+                }
+                finish(listOf(LinkEvent.Text("""{"status":"done","summary":"Two items are open."}"""), LinkEvent.Done()))
+                withTimeout(4000) { while (tasks.uiState.runs.single { it.taskId == id }.isActive) delay(20) }
+                assertEquals("SUCCEEDED", tasks.uiState.runs.single { it.taskId == id }.status.name)
+                assertEquals(listOf(goal), prompts)
+                if (repair) {
+                    val receipt = requireNotNull(host.hub.tab("agy")).transcript.single { it.call != null }
+                    assertEquals(CallPlayback.AfterCall, receipt.call!!.tasks.single().playback)
+                    assertTrue("Two items are open." in receipt.text)
+                    val trace = withContext(Dispatchers.IO) { app.runtime.taskTrace.read(task = id).export().toString() }
+                    assertTrue("ReportInvalid" in trace && "ReportRequested" in trace && "Verified" in trace)
+                    assertFalse("Output without a report" in trace)
+                }
+            } finally {
+                tasks.deleteTask(id, forgetSuppression = true)
+            }
         }
     }
 
@@ -649,6 +1052,34 @@ class PetrCallDeviceTest {
         assertEquals(1, count("response.create"))
         assertEquals(0, count("response.cancel"))
         assertFalse(call.closed)
+    }
+
+    @Test fun reflectedSpeakerAudioCannotInterruptEvenWhenTheTranscriberInventsWords() = replayCall { call, emit, sent ->
+        call.word(emit, "owner", true)
+        val reply = JSONObject().put("id", "active")
+        emit(event("response.created").put("response", reply))
+        emit(event("response.output_audio.delta").put("response_id", "active").put("item_id", "voice")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(96000) { 40 })))
+        emit(event("response.output_audio_transcript.delta").put("response_id", "active").put("delta", "Проверяю расписание."))
+        withTimeout(2000) { while (!call.audible) delay(20) }
+        val returned = ByteArray(960) { if (it % 2 == 0) 0 else (18 * kotlin.math.sin(it * .035)).toInt().toByte() }
+        repeat(15) { call.input.offer(returned, correlated = true) }
+        for (type in listOf("speech_started", "speech_stopped", "committed")) {
+            emit(event("input_audio_buffer.$type").put("item_id", "reflected"))
+        }
+        emit(event("conversation.item.added").put("item", JSONObject().put("role", "user").put("id", "reflected")))
+        emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "reflected")
+            .put("transcript", "Проверил список"))
+        assertTrue(call.audio.playing)
+        assertFalse(sent.any { it.optString("type") in setOf("response.cancel", "conversation.item.truncate") })
+        emit(event("response.done").put("response", reply))
+        withTimeout(4000) { while (call.audio.playing) delay(20) }
+        delay(400)
+        assertEquals(1, sent.count { it.optString("type") == "response.create" })
+        assertEquals(1, sent.count { it.optString("type") == "conversation.item.delete" })
+        call.word(emit, "real-voice", true)
+        emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "real-voice").put("transcript", "Продолжай"))
+        withTimeout(1200) { while (sent.count { it.optString("type") == "response.create" } < 2) delay(20) }
     }
 
     @Test fun aPartlyPlayedQuestionNeedsAnExplicitRepeat() = replayCall { call, emit, sent ->

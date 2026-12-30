@@ -82,6 +82,14 @@ class CallAgentConfig internal constructor(
         append(resultRules)
     }
 
+    internal fun reportRequest(): String = """
+        Report only the outcome of the immediately preceding task, using evidence already obtained in that turn.
+        Do not execute, repeat, resume or check anything. Do not use any tools, files, shell, network or agents.
+        This is a formatting request only. No new goal, permission, answer or decision is provided.
+        If the evidence is missing or inconclusive, use unconfirmed and state the specific gap. Never guess.
+        Do not ask a question or produce a sequence.
+    """.trimIndent() + "\n" + resultRules
+
     internal fun link(prompt: String = CALL_WORK_RULES, write: (String) -> Unit): AgentLink {
         val instructions = if (inbox == null) instruction else buildString {
             appendLine(prompt)

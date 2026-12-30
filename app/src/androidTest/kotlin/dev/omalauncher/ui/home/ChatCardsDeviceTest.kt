@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
 import dev.omalauncher.MainActivity
+import dev.omalauncher.R
 import dev.omalauncher.digitalassistant.state.AssistantApprovalPrompt
 import dev.omalauncher.digitalassistant.state.AssistantChoice
 import dev.omalauncher.digitalassistant.state.AssistantContent
@@ -52,6 +53,8 @@ import dev.omalauncher.voice.AgentTabSpec
 import dev.omalauncher.voice.DeckAttachment
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.PlanStepStatus
+import dev.omalauncher.voice.QueuedPrompt
+import dev.omalauncher.voice.QueueState
 import dev.omalauncher.voice.VoiceSession
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
@@ -571,6 +574,54 @@ class ChatCardsDeviceTest {
             }
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    @Test fun correctionStatusTracksTheSameBubbleUntilTheAgentReplies() {
+        val runner = InstrumentationRegistry.getInstrumentation()
+        val activity = runner.startActivitySync(
+            Intent(runner.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "test", "/root")), launcher = { _, _, _ -> null })
+        val tab = requireNotNull(hub.activeTab)
+        val message = QueuedPrompt("followup", "Объясни по шагам", queuedAtMs = 1)
+        val scroll = DeckScrollController()
+        val automation = runner.uiAutomation
+        fun count(node: AccessibilityNodeInfo?, text: String): Int {
+            node ?: return 0
+            return (if (node.text?.toString() == text) 1 else 0) +
+                (0 until node.childCount).sumOf { count(node.getChild(it), text) }
+        }
+        try {
+            runner.runOnMainSync {
+                tab.queue.add(message)
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        Box(Modifier.widthIn(max = 280.dp).fillMaxSize().padding(vertical = 48.dp)) {
+                            AgentTabFeed(tab, hub, scroll, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
+                        }
+                    }
+                }
+            }
+            for ((phase, label) in listOf(
+                QueueState.Queued to R.string.deck_then,
+                QueueState.Waiting to R.string.deck_waiting_to_send,
+                QueueState.Sending to R.string.deck_sending,
+                QueueState.Sent to R.string.deck_sent_waiting,
+                QueueState.Unknown to R.string.deck_uncertain,
+                QueueState.Refused to R.string.deck_rejected,
+            )) {
+                runner.runOnMainSync { tab.queue[0] = message.copy(delivery = phase) }
+                val text = activity.getString(label)
+                val until = SystemClock.uptimeMillis() + 4000
+                while (count(automation.rootInActiveWindow, text) == 0 && SystemClock.uptimeMillis() < until) SystemClock.sleep(60)
+                val root = automation.rootInActiveWindow
+                assertEquals(phase.name, 1, count(root, text))
+                assertEquals(phase.name, 1, count(root, message.text))
+                assertEquals(phase.name, 0, count(root, activity.getString(R.string.voice_send)))
+            }
+        } finally {
+            runner.runOnMainSync { activity.finish() }
         }
     }
 

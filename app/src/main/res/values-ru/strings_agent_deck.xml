@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">Проверить перевод</string>
     <string name="deck_steer">Отправить в текущую задачу после шага</string>
     <string name="deck_wait">В очереди</string>
-    <string name="deck_sending">Проверяю доставку</string>
-    <string name="deck_uncertain">Доставка не подтверждена</string>
-    <string name="deck_rejected">Не принято</string>
-    <string name="deck_then">После ответа</string>
+    <string name="deck_waiting_to_send">Ждёт отправки</string>
+    <string name="deck_sending">Отправляю…</string>
+    <string name="deck_sent_waiting">Отправлено · жду ответа</string>
+    <string name="deck_uncertain">Неясно, получил ли агент сообщение</string>
+    <string name="deck_rejected">Не удалось передать агенту</string>
+    <string name="deck_then">Отправится после ответа</string>
     <string name="deck_resize">Размер чата</string>
     <string name="deck_reset">Исходный размер</string>
     <string name="deck_blocked">Место занято</string>

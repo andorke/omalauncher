@@ -63,8 +63,14 @@ internal data class CallAction(
 internal fun parseCallAction(id: String, tool: String, args: JSONObject): CallAction? {
     if (id.isBlank() || id.length > 200) return null
     fun only(vararg fields: String) = args.keys().asSequence().all { it in fields }
-    fun text(field: String, limit: Int) = (args.opt(field) as? String)?.trim()?.takeIf {
-        it.isNotBlank() && it.length <= limit && it.none { c -> c.isISOControl() || c in '\u202a'..'\u202e' || c in '\u2066'..'\u2069' }
+    fun text(field: String, limit: Int): String? {
+        val raw = (args.opt(field) as? String)?.trim() ?: return null
+        val value = if (field == "task") raw.replace("\r\n", "\n") else raw
+        return value.takeIf {
+            it.isNotBlank() && it.length <= limit && it.none { c ->
+                c.isISOControl() && !(field == "task" && c == '\n') || c in '\u202a'..'\u202e' || c in '\u2066'..'\u2069'
+            }
+        }
     }
     when (tool) {
         "wait_for_user" -> return if (args.length() == 0) CallAction(id, tool, "") else null
@@ -128,8 +134,10 @@ internal fun parseCallAction(id: String, tool: String, args: JSONObject): CallAc
     }
 }
 
-internal fun Context.mayCall() = voiceUnlocked() && hasPermission(Manifest.permission.RECORD_AUDIO) &&
+private fun Context.callAudioAllowed() = hasPermission(Manifest.permission.RECORD_AUDIO) &&
     !AssistantVoice.options(this).checks(VoiceSource.Assistant)
+
+internal fun Context.mayCall() = voiceUnlocked() && callAudioAllowed()
 
 internal fun callActivity(question: SpokenQuestion?, step: String, working: Boolean, transient: Int): Int = when {
     question != null -> R.string.petr_status_answer
@@ -159,7 +167,7 @@ internal fun callEmotion(
 internal class PetrCall(
     private val context: Context,
     private val runtime: Runtime,
-    @get:androidx.annotation.VisibleForTesting internal val engine: RealtimeVoiceEngine = OpenAiVoice(),
+    @get:androidx.annotation.VisibleForTesting internal val engine: RealtimeVoiceEngine,
     private val rulesHome: java.io.File = runtime.proot.home,
     private val agents: CallAgent = runtime.liveAgent,
     private val finish: (Boolean) -> Unit,
@@ -168,7 +176,7 @@ internal class PetrCall(
     private val host = agents.host
     private val hub = host.hub
     private val delivery = CallDelivery()
-    private var origin by mutableStateOf(if (host.loaded) hub.activeTab?.let(::CallOrigin) else null)
+    private var origin by mutableStateOf(hub.activeTab?.let(::CallOrigin))
     val originTab get() = origin?.takeIf { it.current(hub) }?.tab
     val agentName get() = origin?.tab?.label.orEmpty()
     private val store = runtime.liveStore
@@ -178,10 +186,13 @@ internal class PetrCall(
     internal val audio = CallAudio(context, engine, ::fail) { scope.launch { routeLost() } }
     val started = SystemClock.elapsedRealtime()
     private var lastSpeech = started
+    private var audioRequested = false
     var ready by mutableStateOf(false)
         private set
     private var profile = LiveProfile()
     private val processed = mutableSetOf<String>()
+    private val streamedCalls = linkedMapOf<String, JSONObject>()
+    private var toolsAllowed = false
     private enum class InputItem { Accepted, Overlap, Discard, Settled }
     private val overlap = PlaybackOverlap(SystemClock::elapsedRealtime)
     private val inputItems = mutableMapOf<String, InputItem>()
@@ -213,7 +224,7 @@ internal class PetrCall(
         openingFrame = null
     }
 
-    private fun canShareScreen() = ready && valid() && !screensOpen && surface != CallSurface.Hidden &&
+    private fun canShareScreen() = ready && unlockedSession() && !screensOpen && surface != CallSurface.Hidden &&
         runtime.digitalAssistant.state.value.prefs.attachScreenContext
 
     fun attachScreen(capture: suspend () -> CallScreen?) {
@@ -230,6 +241,7 @@ internal class PetrCall(
     private var displayName = ""
     private var phoneFallback: Boolean? = null
     private var agent: CallAgent.Session? = null
+    private var contextUnlocked = true
     private var lastDeck = ""
     private var lastFacts = ""
     private val sessionTime = ZonedDateTime.now().toString()
@@ -245,7 +257,7 @@ internal class PetrCall(
     private var serial = 0
     private var surprisedUntil = 0L
     val surprised get() = SystemClock.elapsedRealtime() < surprisedUntil
-    private val diagnostics = CallDiagnostics()
+    internal val diagnostics = CallDiagnostics(token)
     private val commandRefs = mutableMapOf<String, TraceRef>()
     private fun attempt() = TraceRef(call = token, attempt = "$token/$inputTurns", owner = owner)
     private fun record(kind: TraceKind, ref: TraceRef = attempt(), value: Long = 0L) =
@@ -452,8 +464,10 @@ internal class PetrCall(
     var duration by mutableStateOf("00:00")
         private set
 
-    private fun valid() = !closed && context.mayCall() && runtime.digitalAssistant.state.value.prefs.voiceCall &&
+    private fun sessionValid() = !closed && context.callAudioAllowed() && runtime.digitalAssistant.state.value.prefs.voiceCall &&
         store.revision == owner && (!profile.shareDeck || origin?.current(hub) != false)
+
+    private fun unlockedSession() = sessionValid() && context.voiceUnlocked()
 
     private fun deck(request: CallAction? = null): String {
         if (!profile.shareDeck) return """{"status":"disabled"}"""
@@ -470,26 +484,43 @@ internal class PetrCall(
 
     private fun prepareAgent() {
         bindOrigin()
-        if (phoneFallback == null && host.loaded) {
-            val bin = origin?.tab?.bin
-            phoneFallback = host.unavailable(bin) != null
-            if (phoneFallback == false) agent = agents.Session(requireNotNull(origin), profile.shareDeck, owner)
+        if (!host.loaded) return
+        val target = origin
+        phoneFallback = target == null || host.unavailable(target.tab.bin) != null
+        if (target != null && phoneFallback == false && agent == null && target.current(hub)) {
+            agent = agents.Session(target, profile.shareDeck, owner)
         }
     }
 
-    private fun refreshContext(first: Boolean = false) {
+    private fun refreshContext(first: Boolean = false, unlocked: Boolean = context.voiceUnlocked()) {
+        if (!unlocked) {
+            if (ready && contextUnlocked) {
+                contextUnlocked = false
+                toolsAllowed = false
+                streamedCalls.clear()
+                invalidateScreen()
+                surface = CallSurface.Hidden
+                trace("locked")
+                lastDeck = ""
+                lastFacts = ""
+                engine.send(lockedCallConfiguration())
+            }
+            return
+        }
         val previous = phoneFallback
         prepareAgent()
         val current = deck()
-        if (!first && previous == phoneFallback && current == lastDeck && lastFacts == profile.facts) return
+        if (!first && contextUnlocked && previous == phoneFallback && current == lastDeck && lastFacts == profile.facts) return
         val config = liveConfiguration(profile.facts, sessionTime, current, rules, phoneFallback == true, displayName)
         if (!first) {
             val session = config.getJSONObject("session")
             val patch = event("realtime").put("instructions", session.getString("instructions"))
-            if (previous != phoneFallback) patch.put("tools", session.getJSONArray("tools"))
+            if (!contextUnlocked || previous != phoneFallback) patch.put("tools", session.getJSONArray("tools"))
             config.put("session", patch)
         }
         engine.send(config)
+        if (!contextUnlocked) trace("unlocked")
+        contextUnlocked = true
         lastDeck = current
         lastFacts = profile.facts
     }
@@ -507,7 +538,7 @@ internal class PetrCall(
         scope.launch {
             runCatching {
                 profile = withContext(Dispatchers.IO) { store.read() }
-                check(profile.key.isNotBlank() && valid())
+                check(profile.key.isNotBlank() && unlockedSession())
                 prepareAgent()
                 if (profile.shareDeck) {
                     rules = withContext(Dispatchers.IO) { ownerPreview(rulesHome, profile.shareDeck) }
@@ -550,26 +581,28 @@ internal class PetrCall(
                     displayedSeconds = seconds
                     duration = "%02d:%02d".format(seconds / 60, seconds % 60)
                 }
+                val unlocked = context.voiceUnlocked()
                 val reason = when {
                     !ready && seconds > 15 -> "timeout"
-                    !valid() -> "session-invalid"
+                    !sessionValid() -> "session-invalid"
+                    !unlocked && (!ready || !background || contextUnlocked && !canHide()) -> "background-lost"
                     dev.omalauncher.voice.Speech.busy() -> "speech-busy"
                     else -> null
                 }
                 if (reason != null) {
                     trace(reason)
-                    stop(!ready)
+                    stop(!ready && unlocked)
                     return@launch
                 }
-                if (phoneFallback == null && host.loaded) {
-                    if (ready) refreshContext() else bindOrigin()
-                }
+                if (ready && (contextUnlocked != unlocked || unlocked && phoneFallback == null && host.loaded)) {
+                    refreshContext(unlocked = unlocked)
+                } else if (!ready && phoneFallback == null && host.loaded) bindOrigin()
                 if (now - lastRouteCheck >= 500) {
                     lastRouteCheck = now
                     audio.updateOutput()?.let { speaker = it }
                     if (background && backgroundAllowed?.invoke() == false) {
                         background = false
-                        if (surface == CallSurface.Hidden) {
+                        if (!unlocked || surface == CallSurface.Hidden) {
                             trace("background-lost")
                             stop()
                             return@launch
@@ -610,13 +643,15 @@ internal class PetrCall(
 
     private fun confirmSpeech() {
         if (muted) return
-        if (turns.candidate != null && turns.probe(audio.input.recentVoice(firstPacket || audio.playing))) {
+        val candidate = turns.candidate
+        if (candidate != null && turns.probe(audio.input.recentVoice(firstPacket || audio.playing || overlap.matches(candidate)))) {
             audio.input.inSpeech = true
             lastSpeech = SystemClock.elapsedRealtime()
             trace("vad-confirmed")
         }
         if (turns.speaking && (firstPacket || turns.canInterrupt) && audio.input.sustainedSpeech()) {
             overlap.claimSpeech()
+            trace("speech-sustained")
             interruptOutput(byVoice = true)
         }
     }
@@ -658,7 +693,102 @@ internal class PetrCall(
         }
     }
 
-    private fun receive(data: JSONObject) {
+    private fun receiveTool(data: JSONObject) {
+        val id = data.optString("call_id").takeIf { it.isNotBlank() && it.length <= 200 } ?: return trace("tool-error")
+        if (!processed.add(id)) {
+            commandRefs[id]?.let { record(TraceKind.Duplicate, it) }
+            return
+        }
+        commandRefs[id] = attempt().copy(command = "$token/$id", reply = serial)
+        val args = runCatching { JSONObject(data.getString("arguments")) }.getOrNull()
+        val request = args?.let { parseCallAction(id, data.optString("name"), it) }
+        record(when {
+            request == null -> TraceKind.Invalid
+            request.operation == "status" || request.tool == "memory_read" || request.operation == "explain" -> TraceKind.Read
+            request.operation == "update" -> TraceKind.Correction
+            request.tool == "delegate_task" -> TraceKind.Command
+            else -> TraceKind.Local
+        }, commandRefs.getValue(id))
+        when {
+            request == null -> trace("tool-error")
+            request.tool == "delegate_task" -> trace("delegate-" + request.operation, taskIndex(request.taskId))
+            else -> trace(request.tool)
+        }
+        when {
+            data.optString("name") == "wait_for_user" -> {
+                turns.silent()
+                result(id, if (request == null) "denied" else "waiting", false)
+            }
+            request == null || !toolsAllowed || !unlockedSession() -> result(id, "denied")
+            request.tool == "memory_read" && request.value == "owner" -> {
+                val turn = inputTurns
+                scope.launch {
+                    val value = lookupOwner(rulesHome, profile.shareDeck, request)
+                    result(id, value, turn == inputTurns && !turns.speaking)
+                }
+            }
+            request.tool == "memory_read" -> {
+                if (request.value != "facts") showActivity(R.string.petr_status_chat, 950)
+                result(id, if (request.value != "facts") deck(request) else safeData(profile.facts, 1200))
+            }
+            request.tool == "delegate_task" && request.operation == "repeat" -> {
+                val question = pending?.takeIf { it.taskId == request.taskId && it.token == request.questionId }
+                if (question != null) {
+                    question.repeatQuestion()
+                    expires = SystemClock.elapsedRealtime() + 120_000L
+                }
+                result(id, if (question != null) "repeating" else "no_pending_question", question == null)
+            }
+            request.tool == "delegate_task" && request.operation in setOf("answer", "amend") -> {
+                val value = when {
+                    muted || turns.speaking || inputTurns <= decisionTurn -> "inactive"
+                    request.operation == "answer" -> answer(request)
+                    else -> jobs[request.taskId]?.amend(request.questionId.orEmpty(), request.value) ?: "unknown_task"
+                }
+                if (value == "answer_sent" || value == "amended") decisionTurn = inputTurns
+                result(id, value, value != "answer_sent" && value != "inactive")
+            }
+            request.tool == "delegate_task" && request.operation == "explain" -> {
+                val task = request.taskId.orEmpty()
+                val turn = inputTurns
+                scope.launch {
+                    val value = explainTask(task)
+                    result(id, value, turn == inputTurns && !turns.speaking)
+                }
+            }
+            request.tool == "delegate_task" && request.operation == "status" -> {
+                val task = request.taskId.orEmpty()
+                val respond = turns.firstStatus(task)
+                val value = taskStatus(task)
+                if (respond && (task in waitingReports || task in unheardReports)) statusReports.add(task)
+                result(id, value, respond)
+            }
+            request.tool == "delegate_task" && request.operation !in setOf("create", "update") ->
+                result(id, control(request))
+            request.tool == "delegate_task" && request.operation == "update" && request.taskId !in jobs -> result(id, "unknown_task")
+            request.tool == "phone_action" && phoneFallback != true -> result(id, "denied")
+            request.tool == "delegate_task" -> routeTask(request)
+            else -> execute(request)
+        }
+    }
+
+    private fun completeTools(response: JSONObject) {
+        val output = response.optJSONArray("output")
+        if (output == null) {
+            if (!response.has("output")) streamedCalls.values.forEach(::receiveTool)
+            return
+        }
+        for (i in 0 until output.length()) {
+            val item = output.optJSONObject(i) ?: continue
+            if (item.optString("type") != "function_call" || item.optString("status", "completed") != "completed") continue
+            val id = item.optString("call_id")
+            if (id in processed) continue
+            if (id !in streamedCalls) trace("tool-final")
+            receiveTool(item)
+        }
+    }
+
+    private suspend fun receive(data: JSONObject) {
         val type = data.optString("type")
         if (type == "session.created" || type == "session.updated") {
             if (!matchesLiveModel(data.optJSONObject("session")?.optString("model").orEmpty())) {
@@ -667,13 +797,16 @@ internal class PetrCall(
             }
         }
         when (type) {
-            "session.created" -> if (!ready && valid()) {
+            "session.created" -> if (!ready && unlockedSession()) {
                 trace("connected")
                 refreshContext(first = true)
             }
-            "session.updated" -> if (!ready && valid()) {
-                audio.start()
-                speaker = audio.updateOutput() ?: false
+            "session.updated" -> if (!audioRequested && unlockedSession()) {
+                audioRequested = true
+                speaker = runCatching { audio.start(::unlockedSession) }.getOrElse {
+                    if (!closed) fail()
+                    return
+                }
                 ready = true
                 trace("ready")
                 if (explicitOpening && !muted && SystemClock.elapsedRealtime() - started < 3000) turns.readyToGreet()
@@ -689,6 +822,7 @@ internal class PetrCall(
                 val id = data.optString("item_id")
                 confirmSpeech()
                 if (turns.candidate == id) {
+                    if (overlap.matches(id) && audio.input.recentVoice(false)) trace("overlap-weak")
                     turns.dismissCandidate()
                     audio.input.forgetVoice()
                     trace("vad-noise")
@@ -736,7 +870,10 @@ internal class PetrCall(
                     InputItem.Accepted -> recordSpeech(id, text)
                     InputItem.Overlap -> {
                         overlap.transcribed(id, text)
-                        if (firstPacket && overlap.distinctFrom(spokenText)) interruptOutput(byVoice = true)
+                        if (firstPacket && overlap.distinctFrom(spokenText)) {
+                            trace("speech-distinct")
+                            interruptOutput(byVoice = true)
+                        }
                         pump()
                     }
                     else -> Unit
@@ -748,6 +885,7 @@ internal class PetrCall(
             "response.output_audio_transcript.done" -> if (turns.acceptsAudio(data.optString("response_id"), firstPacket)) {
                 spokenText = data.optString("transcript").take(4097)
                 if (firstPacket && overlap.distinctFrom(spokenText)) {
+                    trace("speech-distinct")
                     interruptOutput(byVoice = true)
                     pump()
                 }
@@ -779,93 +917,11 @@ internal class PetrCall(
                 }
             }
             "response.function_call_arguments.done" -> if (!turns.announcing && turns.accepts(data.optString("response_id"))) {
-                val id = data.getString("call_id")
-                if (!processed.add(id)) {
-                    commandRefs[id]?.let { record(TraceKind.Duplicate, it) }
-                    return
-                }
-                commandRefs[id] = attempt().copy(command = "$token/$id", reply = serial)
-                val args = runCatching { JSONObject(data.getString("arguments")) }.getOrNull()
-                val request = args?.let { parseCallAction(id, data.optString("name"), it) }
-                record(when {
-                    request == null -> TraceKind.Invalid
-                    request.operation == "status" || request.tool == "memory_read" || request.operation == "explain" -> TraceKind.Read
-                    request.operation == "update" -> TraceKind.Correction
-                    request.tool == "delegate_task" -> TraceKind.Command
-                    else -> TraceKind.Local
-                }, commandRefs.getValue(id))
-                when {
-                    request == null -> trace("tool-error")
-                    request.tool == "delegate_task" -> trace("delegate-" + request.operation, taskIndex(request.taskId))
-                    else -> trace(request.tool)
-                }
-                val origin = origin
-                when {
-                    data.optString("name") == "wait_for_user" -> {
-                        turns.silent()
-                        result(id, if (request == null) "denied" else "waiting", false)
-                    }
-                    request == null || !valid() -> result(id, "denied")
-                    request.tool == "memory_read" && request.value == "owner" -> {
-                        val turn = inputTurns
-                        scope.launch {
-                            val value = lookupOwner(rulesHome, profile.shareDeck, request)
-                            if (valid()) result(id, value, turn == inputTurns && !turns.speaking)
-                        }
-                    }
-                    request.tool == "memory_read" -> {
-                        if (request.value != "facts") showActivity(R.string.petr_status_chat, 950)
-                        result(id, if (request.value != "facts") deck(request) else safeData(profile.facts, 1200))
-                    }
-                    request.tool == "delegate_task" && request.operation == "repeat" -> {
-                        val question = pending?.takeIf { it.taskId == request.taskId && it.token == request.questionId }
-                        if (question != null) {
-                            question.repeatQuestion()
-                            expires = SystemClock.elapsedRealtime() + 120_000L
-                        }
-                        result(id, if (question != null) "repeating" else "no_pending_question", question == null)
-                    }
-                    request.tool == "delegate_task" && request.operation in setOf("answer", "amend") -> {
-                        val value = when {
-                            muted || turns.speaking || inputTurns <= decisionTurn -> "inactive"
-                            request.operation == "answer" -> answer(request)
-                            else -> jobs[request.taskId]?.amend(request.questionId.orEmpty(), request.value) ?: "unknown_task"
-                        }
-                        if (value == "answer_sent" || value == "amended") decisionTurn = inputTurns
-                        result(id, value, value != "answer_sent" && value != "inactive")
-                    }
-                    request.tool == "delegate_task" && request.operation == "explain" -> {
-                        val task = request.taskId.orEmpty()
-                        val turn = inputTurns
-                        scope.launch {
-                            val value = explainTask(task)
-                            if (valid()) result(id, value, turn == inputTurns && !turns.speaking)
-                        }
-                    }
-                    request.tool == "delegate_task" && request.operation == "status" -> {
-                        val task = request.taskId.orEmpty()
-                        val respond = turns.firstStatus(task)
-                        val value = taskStatus(task)
-                        if (respond && (task in waitingReports || task in unheardReports)) statusReports.add(task)
-                        result(id, value, respond)
-                    }
-                    request.tool == "delegate_task" && request.operation !in setOf("create", "update") ->
-                        result(id, control(request))
-                    request.tool == "delegate_task" && request.operation == "update" && request.taskId !in jobs -> result(id, "unknown_task")
-                    request.tool == "phone_action" && phoneFallback != true -> result(id, "denied")
-                    request.currentScreen && (phoneFallback == true || origin == null || host.unavailable(origin.tab.bin) != null) ->
-                        observeWithoutAgent(id)
-                    request.tool == "delegate_task" && phoneFallback == true -> result(id, "no_originating_agent")
-                    request.tool == "delegate_task" && (origin == null || origin.tab.bin !in setOf("agy", "codex") ||
-                        !origin.current(hub)) -> result(id, "no_originating_agent")
-                    request.tool == "delegate_task" && request.operation == "create" && requested.containsKey(request.value) -> {
-                        record(TraceKind.Duplicate, commandRefs.getValue(id).copy(task = requested[request.value]))
-                        result(id, taskStatus(requested[request.value]), false)
-                    }
-                    request.tool == "delegate_task" && host.unavailable(origin?.tab?.bin) != null ->
-                        result(id, host.unavailable(origin?.tab?.bin) ?: "unavailable")
-                    request.tool == "delegate_task" && request.operation == "create" && (agents.full || origin?.canDelegate(hub) != true) -> result(id, "busy")
-                    else -> execute(request)
+                val id = data.optString("call_id")
+                if (!toolsAllowed || !unlockedSession() || data.optString("name") == "wait_for_user") {
+                    receiveTool(data)
+                } else if (id.isNotBlank() && id.length <= 200) {
+                    if (streamedCalls.putIfAbsent(id, data) != null) trace("tool-duplicate")
                 }
             }
             "response.done" -> {
@@ -876,9 +932,11 @@ internal class PetrCall(
                     return stop(true)
                 }
                 if (turns.acceptsAudio(id, firstPacket) && response.optString("status", "completed") != "completed") incomplete = true
+                if (turns.accepts(id) && !turns.announcing && !incomplete) completeTools(response)
                 val direct = turns.accepts(id) && !turns.announcing && inputTurns > 0 && !incomplete && firstPacket &&
                     commandRefs.values.none { it.reply == serial }
                 if (!turns.done(id)) return
+                streamedCalls.clear()
                 if (direct) record(TraceKind.AnswerOnly, attempt().copy(reply = serial))
                 trace(if (incomplete) "done-partial" else "done")
                 pump()
@@ -902,7 +960,7 @@ internal class PetrCall(
     private fun yieldGreeting(): Boolean {
         if (firstPacket || !turns.greeting || !turns.responding) return false
         if (!muted && pending == null && waitingReports.isEmpty() && unheardReports.isEmpty() &&
-            surface != CallSurface.Hidden && !audio.input.recentVoice(false)) return false
+            surface != CallSurface.Hidden && context.voiceUnlocked() && !audio.input.recentVoice(false)) return false
         if (turns.cancelGreeting()) {
             trace("cancel-greeting")
             engine.send(event("response.cancel"))
@@ -915,17 +973,19 @@ internal class PetrCall(
         markPlayback()
         if (firstPacket || questionInFlight != null || activeReports.isNotEmpty()) return
         if (!overlap.drain(::releaseOverlap)) return
+        val unlocked = context.voiceUnlocked()
         val question = pending
-        val notice = question?.needsPresentation ?: (unheardReports.isNotEmpty() || waitingReports.isNotEmpty())
-        if (muted || pending != null || audio.input.recentVoice(false) || surface == CallSurface.Hidden) turns.skipGreeting()
-        if (!turns.takeResponse(audio.playing, notice) || !valid()) return
-        refreshContext()
+        val notice = unlocked && (question?.needsPresentation ?: (unheardReports.isNotEmpty() || waitingReports.isNotEmpty()))
+        if (muted || pending != null || audio.input.recentVoice(false) || !unlocked || surface == CallSurface.Hidden) turns.skipGreeting()
+        if (!turns.takeResponse(audio.playing, notice) || !sessionValid()) return
+        refreshContext(unlocked = unlocked)
         serial++
+        toolsAllowed = unlocked && !turns.announcing
         spokenText = ""
         journal.reserve("petr:$serial")
         incomplete = false
         audio.beginResponse()
-        if (!turns.announcing && statusReports.isNotEmpty()) {
+        if (unlocked && !turns.announcing && statusReports.isNotEmpty()) {
             for (id in statusReports) {
                 waitingReports.remove(id)
                 unheardReports.remove(id)
@@ -970,8 +1030,9 @@ internal class PetrCall(
         }
     }
 
-    private fun result(id: String, value: String, respond: Boolean = true) {
-        if (!valid()) return
+    private fun result(id: String, output: String, respond: Boolean = true) {
+        if (!sessionValid()) return
+        val value = if (output == "waiting" || context.voiceUnlocked()) output else "denied"
         when (value) {
             "failed", "busy", "unavailable", "denied", "inactive", "no_originating_agent",
             "linux_stopped", "linux_not_installed" -> {
@@ -1056,6 +1117,33 @@ internal class PetrCall(
 
     private fun taskIndex(id: String?) = if (id == null) 0 else delivery.snapshot().indexOfFirst { it.id == id } + 1
 
+    private fun routeTask(request: CallAction) {
+        val id = request.id
+        val turn = inputTurns
+        scope.launch {
+            if (!host.loaded) {
+                trace("agent-loading")
+                withTimeoutOrNull(3000L) { androidx.compose.runtime.snapshotFlow { host.loaded }.first { it } }
+            }
+            if (!toolsAllowed || !unlockedSession() || turn != inputTurns) return@launch result(id, "inactive", false)
+            if (agent == null && host.loaded) refreshContext()
+            val target = origin
+            val unavailable = host.unavailable(target?.tab?.bin)
+            val previous = requested[request.value]
+            when {
+                request.operation == "create" && previous != null -> {
+                    record(TraceKind.Duplicate, commandRefs.getValue(id).copy(task = previous))
+                    result(id, taskStatus(previous), false)
+                }
+                request.currentScreen && (target == null || unavailable != null) -> observeWithoutAgent(id)
+                !host.loaded -> result(id, "unavailable")
+                unavailable != null -> result(id, unavailable)
+                target == null || !target.current(hub) -> result(id, "no_originating_agent")
+                else -> execute(request)
+            }
+        }
+    }
+
     private fun execute(request: CallAction) {
         scope.launch {
             val turn = inputTurns
@@ -1070,7 +1158,7 @@ internal class PetrCall(
             feedback = null
             updateWork()
             val value = runCatching {
-                check(valid())
+                check(unlockedSession())
                 when (request.tool) {
                     "phone_action" -> phoneAction(request.value)
                     "memory_save" -> {
@@ -1094,10 +1182,10 @@ internal class PetrCall(
 
     private suspend fun phoneAction(action: String): String {
         if (action == "torch_on" || action == "torch_off") return flashlight.withLock {
-            if (!valid()) return@withLock "denied"
+            if (!unlockedSession()) return@withLock "denied"
             val on = action == "torch_on"
             val verified = withContext(Dispatchers.IO) { runtime.widgets.modes.setTorchAndWait(on) }
-            if (!verified || !valid()) return@withLock "unavailable"
+            if (!verified || !unlockedSession()) return@withLock "unavailable"
             summary.action(context.getString(if (on) R.string.deck_glance_torch_on else R.string.deck_glance_torch_off))
             if (on) "flashlight_on" else "flashlight_off"
         }
@@ -1132,7 +1220,7 @@ internal class PetrCall(
         val run = snapshot.runs.lastOrNull { it.taskId == id } ?: return "unknown_task"
         fun allowed(): Boolean {
             val current = coordinator.uiState
-            return valid() && context.voiceUnlocked() && origin === target && target.current(hub) &&
+            return unlockedSession() && origin === target && target.current(hub) &&
                 current.ownerGeneration == snapshot.ownerGeneration && run.ownerGeneration == current.ownerGeneration &&
                 current.tasks[id]?.revision == version && current.runs.lastOrNull { it.taskId == id }?.runId == run.runId &&
                 (id in jobs || id in reports || profile.shareDeck && id in agents.history(target.tab).ids)
@@ -1190,7 +1278,7 @@ internal class PetrCall(
         val id = UUID.randomUUID().toString()
         commandRefs[request.id]?.let { record(TraceKind.Command, it.copy(task = id)) }
         val job = agent?.start(request.value, { q ->
-            if (valid()) ask(SpokenQuestion(id, q))
+            if (unlockedSession()) ask(SpokenQuestion(id, q))
             else jobs[id]?.cancel()
         }, { completed(id, it) }, id) ?: return "unavailable"
         jobs[id] = job
@@ -1232,8 +1320,7 @@ internal class PetrCall(
         trace("task-" + outcome.state.wire, taskIndex(id))
         journal.action("result:$id", outcome.receipt(context))
         summary.result(outcome.receipt(context))
-        if (outcome.state == CallState.Cancelled) return
-        if (!valid()) return
+        if (outcome.state == CallState.Cancelled || !sessionValid()) return
         when (outcome.state) {
             CallState.Finished -> reaction(GooseEmotion.Done)
             CallState.Submitted -> showActivity(R.string.petr_call_submitted, 1900)
@@ -1249,7 +1336,7 @@ internal class PetrCall(
     }
 
     fun mute() {
-        if (closed) return
+        if (closed || muted && !unlockedSession()) return
         turns.skipGreeting()
         muted = !muted
         trace(if (muted) "mute" else "unmute")
@@ -1296,6 +1383,7 @@ internal class PetrCall(
     }
 
     fun lostWindow() {
+        if (closed) return
         if (canHide()) surface = CallSurface.Hidden else stop()
     }
 
@@ -1333,10 +1421,11 @@ internal class PetrCall(
         unheardReports.clear()
         questions.clear()
         rules = ""
+        streamedCalls.clear()
         lastFacts = ""
         lastDeck = ""
         scope.cancel()
-        runCatching { audio.close() }
+        if (ready) runCatching { audio.close() }
         engine.close()
         WakeListening.resume()
         profile = LiveProfile()

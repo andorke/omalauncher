@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">Verifica bonifico</string>
     <string name="deck_steer">Invia al compito in corso dopo questo passo</string>
     <string name="deck_wait">In coda</string>
-    <string name="deck_sending">Verifico la consegna</string>
-    <string name="deck_uncertain">Consegna non confermata</string>
-    <string name="deck_rejected">Non accettato</string>
-    <string name="deck_then">Dopo la risposta</string>
+    <string name="deck_waiting_to_send">In attesa di invio</string>
+    <string name="deck_sending">Invio…</string>
+    <string name="deck_sent_waiting">Inviato · in attesa di risposta</string>
+    <string name="deck_uncertain">Non è chiaro se l’agente ha ricevuto il messaggio</string>
+    <string name="deck_rejected">Impossibile inviare il messaggio all’agente</string>
+    <string name="deck_then">Verrà inviato dopo la risposta</string>
     <string name="deck_resize">Ridimensiona chat</string>
     <string name="deck_reset">Dimensione iniziale</string>
     <string name="deck_blocked">Spazio occupato</string>

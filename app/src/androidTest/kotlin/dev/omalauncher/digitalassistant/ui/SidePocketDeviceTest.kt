@@ -67,7 +67,41 @@ import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Test
+
+internal fun swipeGooseAway(call: PetrCall, edge: DockEdge, beforeRelease: () -> Unit = {}) {
+    val inst = InstrumentationRegistry.getInstrumentation()
+    val metrics = inst.targetContext.resources.displayMetrics
+    val x = call.pause.headX
+    val y = call.pause.headY
+    val dx = when (edge) {
+        DockEdge.Bottom -> 0f
+        DockEdge.Right -> metrics.widthPixels - 3f - x
+        DockEdge.Left -> 3f - x
+    }
+    val dy = if (edge == DockEdge.Bottom) 70f * metrics.density else 0f
+    val start = SystemClock.uptimeMillis()
+    for (frame in 0..10) {
+        if (frame == 10) beforeRelease()
+        val at = maxOf(start + frame * 32L, SystemClock.uptimeMillis())
+        SystemClock.sleep((at - SystemClock.uptimeMillis()).coerceAtLeast(0))
+        val action = when (frame) {
+            0 -> MotionEvent.ACTION_DOWN
+            10 -> MotionEvent.ACTION_UP
+            else -> MotionEvent.ACTION_MOVE
+        }
+        val ev = MotionEvent.obtain(start, at, action, x + dx * frame / 10f, y + dy * frame / 10f, 0)
+        try {
+            ev.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            check(inst.uiAutomation.injectInputEvent(ev, frame == 10))
+        } finally {
+            ev.recycle()
+        }
+    }
+    val deadline = SystemClock.uptimeMillis() + 1500
+    while (call.surface != CallSurface.Hidden && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(16)
+}
 
 class SidePocketDeviceTest {
     private val strings by lazy {
@@ -228,6 +262,7 @@ class SidePocketDeviceTest {
         submit: (String, () -> Unit) -> Unit = { _, _ -> },
         stage: AssistantStageState = AssistantStageState(),
         liveSession: (() -> PetrCall)? = null,
+        directCallRipple: Boolean? = null,
         ending: androidx.compose.runtime.MutableState<PetrFarewell?>? = null,
         exitTime: androidx.compose.runtime.State<HeldFrame?>? = null,
         afterExit: () -> Unit = {},
@@ -246,7 +281,8 @@ class SidePocketDeviceTest {
         try {
             instrumentation.runOnMainSync {
                 controller.onDockChanged(DockEdge.Bottom)
-                controller.onSystemActivate(ActivationTrigger.VoiceWake)
+                if (directCallRipple == null) controller.onSystemActivate(ActivationTrigger.VoiceWake)
+                else controller.updatePrefs { it.copy(activationRipple = directCallRipple) }
                 val live = liveSession?.invoke()
                 activity.setContent {
                     OmalauncherExpressiveTheme(assistant = live != null || ending != null) {
@@ -333,7 +369,48 @@ class SidePocketDeviceTest {
 
     @Test fun fullCallFoldsIntoTheCurrentAssistant() = livePockets(false, fold = true)
 
+    @Test fun assembledCrownAndPadDescendTogetherOnEveryEdge() {
+        val canvas = android.graphics.Canvas()
+        val panel = android.graphics.Path()
+        val wave = CrownWave()
+        val visible = VisibleCrown()
+        for (edge in DockEdge.entries) {
+            val a = CrownArrival()
+            val x = when (edge) {
+                DockEdge.Bottom -> 925f
+                DockEdge.Left -> 135f
+                DockEdge.Right -> 945f
+            }
+            val y = if (edge == DockEdge.Bottom) 1840f else 1050f
+            fun frame(ms: Int) = a.frame(ms * 1_000_000L, edge, 1080f, 2340f, 2.75f, true)
+            frame(0)
+            for (i in 0..12) {
+                a.home[i * 2] = x + (i - 6) * 4f
+                a.home[i * 2 + 1] = y + (i % 3 - 1) * 12f
+            }
+            val target = a.home.copyOf()
+            for (ms in 2000..2712 step 8) {
+                frame(ms)
+                val shift = (540f - x) * ((ms - 2450) / 210f).coerceIn(0f, 1f)
+                for (i in 0..12) {
+                    target[i * 2] = a.home[i * 2] + shift
+                    target[i * 2 + 1] = a.home[i * 2 + 1] + (ms - 2000) * .1f
+                }
+                visible.clear()
+                wave.draw(a, canvas, panel, target, 11f, android.graphics.Color.YELLOW, 1f, visible)
+                val crown = requireNotNull(visible.snapshot())
+                val pad = requireNotNull(crown.pad)
+                val gap = (crown.points[6].at - pad.center).getDistance()
+                assertTrue("$edge at $ms ms, gap $gap", gap < .01f)
+            }
+        }
+    }
+
     @Test fun arrivalFollowsEarlySpeech() = livePockets(false, entry = "speech")
+
+    @Test fun bottomCallHasAnEdgeWaveWithoutPriorDictation() = livePockets(false, entry = "ripple")
+
+    @Test fun bottomCallRespectsDisabledEdgeWave() = livePockets(false, entry = "rippleOff")
 
     @Test fun arrivalFromLeftLandsOnHead() = livePockets(false, entry = "left")
 
@@ -342,6 +419,12 @@ class SidePocketDeviceTest {
     @Test fun dragInterruptsArrival() = livePockets(false, entry = "drag")
 
     @Test fun closingInterruptsArrival() = livePockets(false, entry = "close")
+
+    @Test fun hideDuringSplitOnRight() = livePockets(false, entry = "split")
+
+    @Test fun hideWhileGatheringOnLeft() = livePockets(false, entry = "gather")
+
+    @Test fun hideWhenDroppingTowardsTheVoice() = livePockets(false, entry = "fall")
 
     @Test fun hidingEitherSideRetainsTheLastFrameAndLeavesTheCallRunning() =
         livePockets(false, entry = "retreat")
@@ -398,11 +481,16 @@ class SidePocketDeviceTest {
             val region = VisTouchRegion { _, _ -> }
             val insets = android.service.voice.VoiceInteractionSession.Insets()
             fun passesTouches() = region.applyTo(insets) && insets.touchableRegion.isEmpty
-            withAssistantStage(liveSession = {
+            val directRipple = when (entry) {
+                "ripple" -> true
+                "rippleOff" -> false
+                else -> null
+            }
+            withAssistantStage(directCallRipple = directRipple, liveSession = {
                 call = session.value
                 call.start()
-                if (entry == "left" || entry == "right") {
-                    call.left = entry == "left"
+                if (entry == "left" || entry == "right" || entry == "split" || entry == "gather") {
+                    call.left = entry == "left" || entry == "gather"
                     call.surface = CallSurface.Side
                 }
                 call
@@ -480,7 +568,7 @@ class SidePocketDeviceTest {
                             }
                             waitForFrame { call.pause.headCell > 0f }
                             SystemClock.sleep(650)
-                            swipeAway(call, edge) { waitForFrame { call.pause.releaseRoot != null } }
+                            swipeGooseAway(call, edge) { waitForFrame { call.pause.releaseRoot != null } }
                             waitForFrame { hiding.value != null }
                             val exit = checkNotNull(hiding.value)
                             assertNotNull(exit.released)
@@ -489,7 +577,9 @@ class SidePocketDeviceTest {
                             waitForFrame { hiding.value == null }
                         }
                         inst.runOnMainSync { call.minimize() }
-                        waitForFrame { call.pause.headCell > 0f && call.hidePanel != null }
+                        waitForFrame {
+                            call.pause.headCell > 0f && call.hidePanel != null && !stage.physics.clip.isEmpty
+                        }
                         inst.runOnMainSync {
                             val size = call.pause.viewport
                             call.pause.viewport = androidx.compose.ui.geometry.Size(size.height, size.width)
@@ -524,9 +614,68 @@ class SidePocketDeviceTest {
                             assertFalse(call.closed)
                         }
                         "close" -> {
-                            inst.runOnMainSync { call.hangUp() }
+                            inst.runOnMainSync {
+                                call.hangUp()
+                                call.hangUp()
+                                val exit = call.pause.farewell(checkNotNull(call.ending), false, false, stage.physics.clip)
+                                assertNotNull(exit.handoff)
+                                hiding.value = exit
+                            }
                             waitForFrame { !arrival.active }
                             assertEquals(1, finishes)
+                        }
+                        "split", "gather", "fall" -> {
+                            if (entry == "fall") inst.runOnMainSync {
+                                emit(JSONObject().put("type", "input_audio_buffer.speech_started"))
+                            }
+                            val at = when (entry) {
+                                "split" -> 1.17f
+                                "gather" -> 1.76f
+                                else -> 2.26f
+                            }
+                            waitForFrame { arrival.time >= at && call.pause.visibleCrown.snapshot() != null }
+                            val first = HeldFrame(0f)
+                            inst.runOnMainSync {
+                                assertTrue(arrival.airborne)
+                                val last = checkNotNull(call.pause.visibleCrown.snapshot())
+                                call.background = true
+                                call.backgroundAllowed = { true }
+                                exitTime.value = first
+                                call.hide()
+                                val exit = checkNotNull(hiding.value)
+                                call.hide()
+                                assertSame(exit, hiding.value)
+                                assertEquals(last.points, exit.handoff?.points)
+                                assertEquals(last.pad, exit.handoff?.pad)
+                                assertTrue(!arrival.active && !call.closed && passesTouches())
+                            }
+                            val handoff = checkNotNull(hiding.value?.handoff)
+                            val pixels = first.await()
+                            try {
+                                val matches = handoff.points.count { point ->
+                                    val pixel = pixels.getPixel(point.at.x.toInt(), point.at.y.toInt())
+                                    (0..2).all { shift ->
+                                        fun channel(color: Int) = color shr (shift * 8) and 255
+                                        kotlin.math.abs(channel(point.color) - channel(pixel)) <= 38
+                                    }
+                                }
+                                assertTrue("First frame $entry shows $matches of 13 dots", matches >= 11)
+                            } finally {
+                                pixels.recycle()
+                            }
+                            for (time in listOf(.25f, .52f)) {
+                                val frame = HeldFrame(time)
+                                inst.runOnMainSync { exitTime.value = frame }
+                                frame.await().recycle()
+                            }
+                            inst.runOnMainSync {
+                                exitTime.value = null
+                                hiding.value = null
+                                call.surface = CallSurface.Tide
+                            }
+                            waitForFrame { call.pause.headCell > 0f && call.hidePanel != null }
+                            assertFalse(arrival.active)
+                            assertEquals(0, finishes)
                         }
                         else -> {
                             val edge = when (entry) {
@@ -535,6 +684,11 @@ class SidePocketDeviceTest {
                                 else -> DockEdge.Bottom
                             }
                             assertEquals(edge, arrival.edge)
+                            if (directRipple != null) {
+                                val ripple = stage.physics.ripple
+                                assertEquals("Activation wave", directRipple, ripple.elapsedSec > 0f)
+                                if (directRipple) assertEquals(15f * arrival.density, ripple.amplitudePx, .01f)
+                            }
                             if (entry != "left") inst.runOnMainSync {
                                 emit(JSONObject().put("type", "input_audio_buffer.speech_started"))
                             }
@@ -864,7 +1018,7 @@ class SidePocketDeviceTest {
                         }
                         if (posesEnabled) {
                             inst.runOnMainSync { call.background = true }
-                            swipeAway(call, edge)
+                            swipeGooseAway(call, edge)
                             inst.runOnMainSync {
                                 assertEquals("Hidden on $edge", CallSurface.Hidden, call.surface)
                                 assertTrue("Touch area on $edge", passesTouches())
@@ -1169,39 +1323,6 @@ class SidePocketDeviceTest {
         } finally {
             start.recycle()
         }
-    }
-
-    private fun swipeAway(call: PetrCall, edge: DockEdge, beforeRelease: () -> Unit = {}) {
-        val inst = InstrumentationRegistry.getInstrumentation()
-        val metrics = inst.targetContext.resources.displayMetrics
-        val x = call.pause.headX
-        val y = call.pause.headY
-        val dx = when (edge) {
-            DockEdge.Bottom -> 0f
-            DockEdge.Right -> metrics.widthPixels - 3f - x
-            DockEdge.Left -> 3f - x
-        }
-        val dy = if (edge == DockEdge.Bottom) 70f * metrics.density else 0f
-        val start = SystemClock.uptimeMillis()
-        for (frame in 0..10) {
-            if (frame == 10) beforeRelease()
-            val at = maxOf(start + frame * 32L, SystemClock.uptimeMillis())
-            SystemClock.sleep((at - SystemClock.uptimeMillis()).coerceAtLeast(0))
-            val action = when (frame) {
-                0 -> MotionEvent.ACTION_DOWN
-                10 -> MotionEvent.ACTION_UP
-                else -> MotionEvent.ACTION_MOVE
-            }
-            val ev = MotionEvent.obtain(start, at, action, x + dx * frame / 10f, y + dy * frame / 10f, 0)
-            try {
-                ev.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
-                check(inst.uiAutomation.injectInputEvent(ev, frame == 10))
-            } finally {
-                ev.recycle()
-            }
-        }
-        val deadline = SystemClock.uptimeMillis() + 1500
-        while (call.surface != CallSurface.Hidden && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(16)
     }
 
     @Test fun dictationReleasesTouchesImmediatelyWhenMotionIsOff() {

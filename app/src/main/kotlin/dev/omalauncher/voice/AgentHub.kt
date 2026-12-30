@@ -170,6 +170,7 @@ interface AgentSessionHandle {
     fun sendPrompt(text: String)
     fun sendCallReply(answer: String) = sendPrompt(answer)
     fun sendCallStep(step: String) = sendCallReply(step)
+    fun requestCallReport(): Boolean = false
 
     fun sendAnswer(
         id: String,
@@ -955,7 +956,7 @@ class AgentHub(
     ) {
         val t = tab(bin) ?: return
         val idx = t.queue.indexOfFirst { it.id == id }
-        if (idx < 0 || t.queue[idx].delivery == QueueState.Sending) return
+        if (idx < 0 || t.queue[idx].delivery.inFlight) return
         val removed = t.queue.removeAt(idx)
         saveQueue(t)
         val owned =
@@ -975,7 +976,7 @@ class AgentHub(
     ): QueuedPrompt? {
         val t = tab(bin) ?: return null
         val idx = t.queue.indexOfFirst { it.id == id }
-        if (idx < 0 || t.queue[idx].delivery == QueueState.Sending) return null
+        if (idx < 0 || t.queue[idx].delivery.inFlight) return null
         val item = t.queue.removeAt(idx)
         saveQueue(t)
         return item
@@ -1007,7 +1008,7 @@ class AgentHub(
 
     private fun dispatchCorrection(t: AgentTab) {
         if (t.queuePaused || !t.canCorrect || t.approvals.isNotEmpty() || t.modelChange != null ||
-            t.queue.any { it.delivery == QueueState.Sending } || t.proxyWaitJob != null) return
+            t.queue.any { it.delivery.inFlight } || t.proxyWaitJob != null) return
         val entry = t.queue.filter { it.delivery == QueueState.Waiting }.minByOrNull { it.order } ?: return
         val idx = t.queue.indexOf(entry)
         val sending = entry.copy(delivery = QueueState.Sending)
@@ -1029,7 +1030,7 @@ class AgentHub(
     }
 
     private fun settleCorrection(t: AgentTab, id: String, result: CorrectionResult) {
-        val idx = t.queue.indexOfFirst { it.id == id && it.delivery == QueueState.Sending }
+        val idx = t.queue.indexOfFirst { it.id == id && it.delivery.inFlight }
         if (idx < 0) return
         val item = t.queue[idx]
         taskTrace?.mark(when (result) {
@@ -1058,7 +1059,7 @@ class AgentHub(
             val item = t.queue[i]
             val delivery = when (item.delivery) {
                 QueueState.Waiting -> QueueState.Refused
-                QueueState.Sending -> QueueState.Unknown
+                QueueState.Sending, QueueState.Sent -> QueueState.Unknown
                 else -> continue
             }
             t.queue[i] = item.copy(delivery = delivery)
@@ -1617,6 +1618,10 @@ class AgentHub(
                     }
                 }
                 is LinkEvent.SteerFailed -> Unit
+                is LinkEvent.CorrectionSent -> {
+                    val idx = t.queue.indexOfFirst { it.id == e.id && it.delivery == QueueState.Sending && t.matches(it) }
+                    if (idx >= 0) t.queue[idx] = t.queue[idx].copy(delivery = QueueState.Sent)
+                }
                 is LinkEvent.Correction -> settleCorrection(t, e.id, e.result)
                 is LinkEvent.Retrying -> {
                     t.notice = e.error

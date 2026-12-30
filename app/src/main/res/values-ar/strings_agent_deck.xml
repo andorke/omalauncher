@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">مراجعة التحويل</string>
     <string name="deck_steer">إرسال إلى المهمة الحالية بعد الخطوة</string>
     <string name="deck_wait">في الانتظار</string>
-    <string name="deck_sending">جارٍ التحقق من التسليم</string>
-    <string name="deck_uncertain">التسليم غير مؤكد</string>
-    <string name="deck_rejected">لم تُقبل</string>
-    <string name="deck_then">بعد الرد</string>
+    <string name="deck_waiting_to_send">بانتظار الإرسال</string>
+    <string name="deck_sending">جارٍ الإرسال…</string>
+    <string name="deck_sent_waiting">تم الإرسال · بانتظار الرد</string>
+    <string name="deck_uncertain">لا نعرف إن كان الوكيل قد تلقى الرسالة</string>
+    <string name="deck_rejected">تعذّر إيصال الرسالة إلى الوكيل</string>
+    <string name="deck_then">ستُرسل بعد الرد</string>
     <string name="deck_resize">تغيير حجم المحادثة</string>
     <string name="deck_reset">الحجم الأصلي</string>
     <string name="deck_blocked">المكان مشغول</string>

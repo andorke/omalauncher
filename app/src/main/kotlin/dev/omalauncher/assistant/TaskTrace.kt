@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 internal enum class TraceKind {
     Accepted, Command, Duplicate, Invalid, Declined, Local, Read, AnswerOnly, Queued, Correction, Confirmed, Refused, Unknown,
     Registered, WaitingSlot, Slot, Preparing, Reused, Ready, Sent, FirstEvent, Step, Returned,
+    AgentDisconnected, AgentUnavailable, AgentTimeout, AgentError, AgentUnconfirmed, ReportMissing, ReportInvalid, ReportRequested, ReportRejected, ReportTimeout,
     ScreenBegin, ScreenReady, ScreenAction, ScreenReturned, ScreenClosed, ScreenFailed,
     Asked, QuestionPlayed, Answered, Applied, Expired, WaitingOwner,
     Verified, Empty, Unconfirmed, Partial, Failed, Cancelled, Stale, Saved, WriteFailed, Recovered,
@@ -274,11 +275,16 @@ internal class TraceReport(val rows: List<TraceRow>, val gap: Boolean, private v
 
     fun export(): JSONObject = encode(true)
 
-    private fun encode(includeEvents: Boolean): JSONObject {
+    fun timeline(calls: List<String>): JSONObject {
         val ids = mutableMapOf<Pair<String, String>, Int>()
+        calls.forEachIndexed { index, id -> ids["call" to id.opaque()] = index + 1 }
+        return JSONObject().put("schema", 1).put("gap", gap).put("events", events(ids))
+    }
+
+    private fun events(ids: MutableMap<Pair<String, String>, Int>): JSONArray {
         val events = JSONArray()
         val origin = mutableMapOf<Long, Long>()
-        if (includeEvents) for ((i, row) in rows.withIndex()) {
+        for ((i, row) in rows.withIndex()) {
             val r = row.ref
             val start = origin.getOrPut(row.process) { row.elapsed }
             val event = JSONObject().put("seq", i + 1).put("event", row.kind.name).put("source", r.source.name)
@@ -298,6 +304,12 @@ internal class TraceReport(val rows: List<TraceRow>, val gap: Boolean, private v
             if (row.value != 0L || row.kind == TraceKind.Scheduled || row.kind == TraceKind.Retry) event.put(if (row.kind in setOf(TraceKind.Scheduled, TraceKind.Retry)) "due_in_ms" else "value", row.value)
             events.put(event)
         }
+        return events
+    }
+
+    private fun encode(includeEvents: Boolean): JSONObject {
+        val ids = mutableMapOf<Pair<String, String>, Int>()
+        val events = if (includeEvents) events(ids) else null
         val delivery = JSONArray()
         fun channel(name: String, expected: TraceKind, success: TraceKind, failures: Set<TraceKind>): JSONObject {
             val c = JSONObject().put("channel", name)

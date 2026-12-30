@@ -9,6 +9,8 @@ class PromptQueueTest {
         val pending = QueuedPrompt("q1", "same", queuedAtMs = 20, target = QueueTarget(4, 8, "chat", 10),
             anchor = "m7", order = 99L, delivery = QueueState.Sending)
         val waiting = pending.copy(id = "q2", delivery = QueueState.Waiting, order = 100L)
+        val sent = pending.copy(delivery = QueueState.Sent)
+        assertEquals(encodeQueue(listOf(pending)), encodeQueue(listOf(sent)))
         val restored = decodeQueue(encodeQueue(listOf(pending, waiting)))
         assertEquals(listOf(pending.copy(delivery = QueueState.Unknown), waiting.copy(delivery = QueueState.Refused)), restored)
     }

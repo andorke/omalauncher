@@ -353,10 +353,12 @@
     <string name="deck_transfer_review">بررسی انتقال</string>
     <string name="deck_steer">ارسال به کار جاری پس از این مرحله</string>
     <string name="deck_wait">در صف</string>
-    <string name="deck_sending">در حال بررسی تحویل</string>
-    <string name="deck_uncertain">تحویل تأیید نشد</string>
-    <string name="deck_rejected">پذیرفته نشد</string>
-    <string name="deck_then">پس از پاسخ</string>
+    <string name="deck_waiting_to_send">در انتظار ارسال</string>
+    <string name="deck_sending">در حال ارسال…</string>
+    <string name="deck_sent_waiting">ارسال شد · منتظر پاسخ</string>
+    <string name="deck_uncertain">مشخص نیست عامل پیام را دریافت کرده باشد</string>
+    <string name="deck_rejected">ارسال پیام به عامل ممکن نشد</string>
+    <string name="deck_then">پس از پاسخ ارسال می‌شود</string>
     <string name="deck_resize">تغییر اندازه گفتگو</string>
     <string name="deck_reset">اندازه اصلی</string>
     <string name="deck_blocked">جا اشغال است</string>

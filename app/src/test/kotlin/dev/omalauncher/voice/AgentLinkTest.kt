@@ -651,6 +651,8 @@ class AgentLinkTest {
     @Test fun agyDrainsBothRequestsExactlyOnceEvenWhenTheCorrectionFails() {
         for (first in listOf(true, false)) for (reject in listOf(true, false)) {
             val link = AcpLink(write, "agy acp")
+            val corrections = mutableListOf<String>()
+            link.writeCorrection = { id, line -> corrections += id; write(line) }
             link.open(null)
             link.read("""{"id":1,"result":{"protocolVersion":1}}""")
             link.read("""{"id":2,"result":{"sessionId":"sid"}}""")
@@ -658,6 +660,7 @@ class AgentLinkTest {
             val a = written.last().getInt("id")
             assertTrue(link.correct("q", "LIME"))
             assertFalse(link.correct("q2", "BLUE"))
+            assertEquals(listOf("q"), corrections)
             assertEquals("sid", written.last().getJSONObject("params").getString("sessionId"))
             val b = written.last().getInt("id")
             val ok = """"result":{"stopReason":"end_turn"}"""
@@ -682,8 +685,11 @@ class AgentLinkTest {
             link.prompt("first")
             fun requestId() = org.json.JSONObject(out.last()).getInt("id")
             link.read("""{"id":${requestId()},"result":{"turn":{"id":"live"}}}""")
+            val corrections = mutableListOf<String>()
+            link.writeCorrection = { id, line -> corrections += id; out += line }
             assertTrue(link.correct("q1", "second"))
             assertFalse(link.correct("q2", "second"))
+            assertEquals(listOf("q1"), corrections)
             val ack = """{"id":${requestId()},"result":{"turnId":"live"}}"""
             fun echo(turn: String) = """{"method":"item/completed","params":{"threadId":"t","turnId":"$turn","item":{"type":"userMessage","content":[{"type":"text","text":"second"}]}}}"""
             assertTrue(link.read(echo("old")).none { it is LinkEvent.Correction })

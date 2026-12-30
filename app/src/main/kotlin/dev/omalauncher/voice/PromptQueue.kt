@@ -12,7 +12,7 @@ internal fun DeckAttachment.available() = when (this) {
 
 enum class CorrectionResult { Accepted, Refused, Unknown }
 
-enum class QueueState { Queued, Waiting, Sending, Refused, Unknown }
+enum class QueueState(val inFlight: Boolean = false) { Queued, Waiting, Sending(true), Sent(true), Refused, Unknown }
 
 data class QueueTarget(val generation: Long, val conversation: Long, val session: String?, val turn: Long)
 
@@ -70,7 +70,7 @@ internal fun encodeQueue(items: List<QueuedPrompt>): String {
         item.replyVoice?.let { o.put("output", it.output.name).put("language", it.language) }
         if (item.guarded) o.put("voiceGuard", 1)
         item.displayText?.let { o.put("display", it) }
-        o.put("delivery", item.delivery.name).put("anchor", item.anchor).put("order", item.order)
+        o.put("delivery", if (item.delivery.inFlight) QueueState.Sending.name else item.delivery.name).put("anchor", item.anchor).put("order", item.order)
         item.target?.let { target ->
             o.put("target", JSONObject().put("generation", target.generation).put("conversation", target.conversation)
                 .put("session", target.session).put("turn", target.turn))

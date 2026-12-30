@@ -1150,7 +1150,7 @@ class VoiceSession(
                     for (path in e.images) keepImage(path)
                 }
                 is LinkEvent.PlanUpdate -> Unit
-                is LinkEvent.SteerFailed, is LinkEvent.Correction -> Unit
+                is LinkEvent.SteerFailed, is LinkEvent.CorrectionSent, is LinkEvent.Correction -> Unit
                 is LinkEvent.Ask -> {
                     heardBack = true
                     val protected = link?.guarded == true

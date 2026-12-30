@@ -58,6 +58,7 @@ internal class PetrPause(
     var controls: GraphicsLayer? = null
     val crown = ListeningCrown()
     val arrival = CrownArrival()
+    val visibleCrown = VisibleCrown()
 
     fun snapshot() = neck?.let { points -> PetrNeck(Array(points.size) { points[it].snapshot() }, neckCell) }
 
@@ -88,6 +89,7 @@ internal class PetrPause(
     }
 
     fun clearPose() {
+        visibleCrown.clear()
         weight.fill(0f)
         velocity.fill(0f)
         amount = 0f
