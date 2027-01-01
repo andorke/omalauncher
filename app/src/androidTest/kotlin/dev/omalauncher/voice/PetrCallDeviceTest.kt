@@ -11,6 +11,21 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
+import dev.omalauncher.assistant.AssistantTask
+import dev.omalauncher.assistant.CompletionCriterion
+import dev.omalauncher.assistant.CompletionCriterionKind
+import dev.omalauncher.assistant.CompletionEvidence
+import dev.omalauncher.assistant.CompletionEvidenceKind
+import dev.omalauncher.assistant.EnvironmentAvailability
+import dev.omalauncher.assistant.FollowChoice
+import dev.omalauncher.assistant.FollowKind
+import dev.omalauncher.assistant.FollowThrough
+import dev.omalauncher.assistant.RunOrigin
+import dev.omalauncher.assistant.TaskLifecycleOrigin
+import dev.omalauncher.assistant.TaskResult
+import dev.omalauncher.assistant.TaskRun
+import dev.omalauncher.assistant.TaskRunStatus
+import dev.omalauncher.assistant.TaskStatus
 import dev.omalauncher.system.devicecontrol.DisplayMode
 import dev.omalauncher.digitalassistant.state.DockEdge
 import dev.omalauncher.digitalassistant.ui.FAREWELL_SECONDS
@@ -27,6 +42,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -364,8 +380,13 @@ class PetrCallDeviceTest {
                 assertTrue(call.ready)
                 assertEquals(CallSurface.Hidden, call.surface)
                 val tools = sent.last { it.optJSONObject("session")?.has("tools") == true }.getJSONObject("session").getJSONArray("tools")
-                assertEquals(1, tools.length())
-                assertEquals("wait_for_user", tools.getJSONObject(0).getString("name"))
+                if (CallLockPolicy.installed.personal) {
+                    assertTrue(tools.toString().contains("memory_read"))
+                    assertTrue(tools.toString().contains("delegate_task"))
+                } else {
+                    assertEquals(1, tools.length())
+                    assertEquals("wait_for_user", tools.getJSONObject(0).getString("name"))
+                }
             }
         } finally {
             power("KEYCODE_WAKEUP")
@@ -381,6 +402,7 @@ class PetrCallDeviceTest {
         val service = requireNotNull(OmalauncherVoiceInteractionService.current())
         val manager = app.getSystemService(NotificationManager::class.java)
         val audio = app.getSystemService(AudioManager::class.java)
+        val personal = CallLockPolicy.installed.personal
         fun recording() = audio.activeRecordingConfigurations.any { !it.isClientSilenced }
         fun tools() = sent.last { it.optJSONObject("session")?.has("tools") == true }.getJSONObject("session").getJSONArray("tools")
         fun notice() = manager.activeNotifications.singleOrNull { it.id == CallCard.ID }?.notification
@@ -399,7 +421,7 @@ class PetrCallDeviceTest {
         suspend fun lock() {
             shell("input keyevent KEYCODE_SLEEP")
             until("lock") { !app.voiceUnlocked() }
-            until("hide and restrict") { call.closed || call.surface == CallSurface.Hidden && tools().length() == 1 }
+            until("screen hidden") { call.closed || call.surface == CallSurface.Hidden && (personal || tools().length() == 1) }
             delay(600)
             assertFalse(call.closed)
             assertSame(call, service.callSession?.call)
@@ -418,7 +440,7 @@ class PetrCallDeviceTest {
             val requests = sent.count { it.optString("type") == "response.create" }
             call.word(emit, "locked", true)
             until("new reply while locked") { sent.count { it.optString("type") == "response.create" } > requests }
-            assertEquals(1, tools().length())
+            assertEquals(personal, tools().toString().contains("memory_read"))
             assertEquals("wait_for_user", tools().getJSONObject(0).getString("name"))
             assertTrue(recording())
             val reply = JSONObject().put("id", "continuation")
@@ -428,13 +450,29 @@ class PetrCallDeviceTest {
             until("sound while locked") { call.audio.heardMs >= 120 }
             emit(event("response.function_call_arguments.done").put("name", "memory_read").put("arguments", "{}")
                 .put("response_id", "continuation").put("call_id", "late"))
-            val output = sent.spokenItems().map { it.getJSONObject("item") }.single { it.optString("call_id") == "late" }
-            assertEquals("denied", output.getString("output"))
-            emit(event("response.done").put("response", reply))
+            fun late() = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == "late" }
+            if (personal) {
+                assertTrue(late().isEmpty())
+                emit(completedToolDone("continuation", functionCallItem("late", "memory_read", "{}")))
+            } else emit(event("response.done").put("response", reply))
+            until("tool result while locked") { late().isNotEmpty() }
+            assertEquals(!personal, late().single().getString("output") == "denied")
             val mute = requireNotNull(notice()).actions.single { it.getIcon().resId == dev.omalauncher.R.drawable.ic_petr_mic }
             mute.actionIntent.send()
             until("mute") { call.muted && !recording() }
-            call.mute()
+            if (personal) {
+                fun micAction() = notice()?.actions?.singleOrNull { it.getIcon().resId == dev.omalauncher.R.drawable.ic_petr_mic }
+                until("unmute published") { micAction()?.let { it.actionIntent != mute.actionIntent } == true }
+                val unmute = requireNotNull(micAction())
+                if (Build.VERSION.SDK_INT >= 31) assertFalse(unmute.isAuthenticationRequired)
+                unmute.actionIntent.send()
+                until("unmute while locked") { !call.muted && recording() }
+                call.mute()
+                assertTrue(call.muted)
+                unmute.actionIntent.send()
+                until("stale unmute refused") { micAction()?.let { it.actionIntent != unmute.actionIntent } == true && !recording() }
+                assertTrue(call.muted)
+            } else call.mute()
             assertTrue(call.muted)
             requireNotNull(notice()).contentIntent.send()
             delay(180)
@@ -791,6 +829,8 @@ class PetrCallDeviceTest {
         rulesHome: File = app.runtime.proot.home,
         host: CallHost? = null,
         assistant: Boolean = false,
+        keyguard: Boolean = false,
+        wakeCommand: String? = null,
         panel: CallSurface? = null,
         left: Boolean = false,
         autoAckTruncate: Boolean = true,
@@ -904,7 +944,7 @@ class PetrCallDeviceTest {
             withContext(Dispatchers.Main) {
                 val agents = if (host == null) app.runtime.liveAgent else CallAgent(app, app.runtime, host)
                 val call = if (session != null) {
-                    session.startCall(false, transport)
+                    session.startCall(false, transport, agents)
                     requireNotNull(session.call).also {
                         if (panel != null) {
                             it.left = left
@@ -912,9 +952,21 @@ class PetrCallDeviceTest {
                             session.closeDeck(requireNotNull(deck))
                         }
                     }
+                } else if (keyguard) {
+                    power("KEYCODE_SLEEP")
+                    withTimeout(6000) { while (app.voiceUnlocked()) delay(40) }
+                    val calls = app.runtime.voiceCalls
+                    if (wakeCommand != null) {
+                        assertTrue(calls.fromWake(wakeCommand, agents.host.hub.activeTab?.let { dev.omalauncher.voice.live.CallOrigin(it) }, transport, agents))
+                        assertFalse(calls.fromWake(wakeCommand, agents.host.hub.activeTab?.let { dev.omalauncher.voice.live.CallOrigin(it) }, transport, agents))
+                    }
+                    val prior = calls.current
+                    calls.start(null, true, transport, agents)
+                    if (prior != null) assertSame(prior, calls.current)
+                    requireNotNull(calls.current)
                 } else PetrCall(app, app.runtime, transport, rulesHome, agents) {}
                 try {
-                    if (session == null) call.start()
+                    if (session == null && !keyguard) call.start()
                     if (beforeReady != null) {
                         val update = withTimeout(8000) { configured.await() }
                         beforeReady(call) {
@@ -923,7 +975,7 @@ class PetrCallDeviceTest {
                             emit(update)
                         }
                     }
-                    withTimeout(8000) { while (!call.ready && !call.closed) delay(50) }
+                    awaitCallStage(call, "audio and session ready") { while (!call.ready && !call.closed) delay(50) }
                     if (beforeReady == null) assertTrue(call.ready)
                     scenario(call, emit, sent)
                 } finally {
@@ -931,9 +983,15 @@ class PetrCallDeviceTest {
                 }
             }
         } finally {
+            if (keyguard) wakeDisplay()
             store.save(original)
             runner.runOnMainSync { activity.finish() }
         }
+    }
+
+    private fun wakeDisplay() {
+        power("KEYCODE_WAKEUP")
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand("wm dismiss-keyguard")).use { it.readBytes() }
     }
 
     @Test fun callAndOriginatingAgentResolveTheSamePersonalReferences() {
@@ -3280,6 +3338,1253 @@ class PetrCallDeviceTest {
             }
         } finally {
             runner.runOnMainSync { call.stop(); activity.finish() }
+        }
+    }
+
+    private fun withCleanProactiveState(block: () -> Unit) {
+        val tasks = app.runtime.assistantTasks
+        val original = tasks.store.snapshot()
+        tasks.store.updateState {
+            it.copy(
+                tasks = emptyMap(),
+                runs = emptyList(),
+                presentations = emptyMap(),
+                suppressedBasisHashes = emptySet(),
+                committedSources = emptyMap(),
+                followThrough = FollowThrough(),
+                settings = it.settings.copy(quietStartHour = 0, quietEndHour = 0),
+            )
+        }
+        tasks.refreshState()
+        try {
+            block()
+        } finally {
+            tasks.store.updateState { original }
+            tasks.refreshState()
+        }
+    }
+
+    private fun seedCallFollowTask(
+        tab: AgentTab,
+        taskId: String,
+        goal: String,
+        status: TaskStatus,
+        result: TaskResult? = null,
+    ) {
+        val tasks = app.runtime.assistantTasks
+        val now = System.currentTimeMillis()
+        val task = AssistantTask(
+            taskId = taskId,
+            origin = TaskLifecycleOrigin.EXPLICIT_REQUEST,
+            basisHash = "voice-follow-$taskId",
+            sourceRefs = emptyList(),
+            title = goal.take(64),
+            goal = goal,
+            criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
+            nextStep = goal,
+            status = status,
+            targetAgentBin = tab.bin,
+            result = result,
+            createdAtMs = now,
+            updatedAtMs = now,
+        )
+        tasks.store.updateState { it.copy(tasks = it.tasks + (taskId to task)) }
+        tasks.refreshState()
+        tab.transcript.add(
+            VoiceSession.Entry(
+                "note",
+                "Call\nSummary",
+                call = CallStamp("prev-$taskId", false, "", listOf(CallTaskRef(taskId, playback = CallPlayback.AfterCall))),
+            ),
+        )
+    }
+
+    private fun enableVoiceSuggestions(chat: String, suggest: String? = null) {
+        val tasks = app.runtime.assistantTasks
+        val read = JSONObject(tasks.preferences(JSONObject("""{"operation":"read"}"""), chat) { true })
+        val patch = JSONObject().put("operation", "set").put("version", read.getLong("version")).put("voice", true)
+        if (suggest != null) patch.put("suggest", suggest)
+        val status = JSONObject(tasks.preferences(patch, chat) { true }).getString("status")
+        assertTrue(status in setOf("applied", "unchanged"))
+    }
+
+    private fun activeCallEvents(call: PetrCall): List<String> = call.diagnostics.eventNames()
+
+    private suspend fun awaitCallStage(call: PetrCall, stage: String, block: suspend () -> Unit) {
+        withTimeoutOrNull(12_000) { block(); true }
+            ?: throw AssertionError("$stage, events=" + activeCallEvents(call).takeLast(28))
+    }
+
+    private fun syntheticProactiveHost(
+        prompts: MutableList<String>,
+        startedBins: MutableList<String>,
+        onEmitter: ((List<LinkEvent>) -> Unit) -> Unit = {},
+    ): Pair<CallHost, () -> Boolean> {
+        var isConnected = true
+        val host = object : CallHost {
+            override val hub = AgentHub(
+                listOf(
+                    AgentTabSpec("agy", "AGY", "acp", "/work"),
+                    AgentTabSpec("codex", "Codex", "codex", "/other"),
+                ),
+                launcher = { spec, _, emit ->
+                    onEmitter(emit)
+                    emit(listOf(LinkEvent.Ready))
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) { startedBins += spec.bin; prompts += text }
+                        override fun sendCancel() = Unit
+                        override fun close() = Unit
+                        override fun sendQuestionAnswer(id: String, answer: String?) = fail()
+                        override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                    }
+                },
+            )
+            override val loaded = true
+            override val connected get() = isConnected
+            override fun sync() = Unit
+            override fun unavailable(bin: String?) = if (!isConnected) "linux_stopped" else null
+            override suspend fun prepare(bin: String) = isConnected
+        }
+        return host to {
+            isConnected = !isConnected
+            isConnected
+        }
+    }
+
+    @Test fun proactiveVoiceSuggestionStaysSilentByDefaultAndNeverSpeaksAtStartup() = withCleanProactiveState {
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        val (host, _) = syntheticProactiveHost(prompts, started)
+        val tab = requireNotNull(host.hub.activeTab)
+        seedCallFollowTask(tab, UUID.randomUUID().toString(), "Подготовить инструкцию", TaskStatus.Candidate)
+
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            call.word(emit, "t1", true)
+            awaitCallStage(call, "event 3422") { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+            voiceReply(emit, "r1", 220, "Привет.")
+            awaitCallStage(call, "event 3424") { while (call.audio.playing || call.turns.responding) delay(20) }
+            delay(2000)
+            assertEquals(1, sent.count { it.optString("type") == "response.create" })
+            assertNull(call.activeSuggestion)
+        }
+
+        enableVoiceSuggestions(tab.followKey)
+        replayCall(shareDeck = true, host = host) { call, _, sent ->
+            delay(2000)
+            assertEquals(0, sent.count { it.optString("type") == "response.create" })
+            assertNull(call.activeSuggestion)
+        }
+        assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun proactiveVoiceDraftAndCheckUseIsolatedReviewAndNeverInvokeCallAgent() = withCleanProactiveState {
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        val (host, _) = syntheticProactiveHost(prompts, started)
+        val tab = requireNotNull(host.hub.activeTab)
+        val draftId = UUID.randomUUID().toString()
+        seedCallFollowTask(tab, draftId, "Подготовить черновик инструкции", TaskStatus.Candidate)
+        enableVoiceSuggestions(tab.followKey)
+
+        var envReady = false
+        var reviewCalls = 0
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+            call.followEnvironment = {
+                EnvironmentAvailability(
+                    linuxReady = envReady,
+                    networkAvailable = true,
+                    userAgentBusy = false,
+                    verifiedBackgroundBin = if (envReady) "codex" else null,
+                    verifiedBackgroundVersion = if (envReady) "0.1.0" else null,
+                    unverifiedReason = if (envReady) null else "no_installed_agent",
+                )
+            }
+            call.followReview = { _, _, item, _, _, allowed ->
+                reviewCalls++
+                assertEquals(FollowKind.Draft, item.kind)
+                assertTrue(allowed())
+                "Черновик инструкции готов."
+            }
+
+            call.word(emit, "hi", true)
+            awaitCallStage(call, "event 3471") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-r", 220, "Привет.")
+            awaitCallStage(call, "event 3473") { while (creates().size < 2) delay(30) }
+            val suggestion = requireNotNull(call.activeSuggestion)
+            val token = suggestion.token
+            assertNotEquals(suggestion.item.key, token)
+            voiceReply(emit, "sug-r", 260, "Подготовить черновик инструкции?")
+            awaitCallStage(call, "event 3478") { while ("suggestion-confirmed" !in activeCallEvents(call) || call.audio.playing) delay(30) }
+
+            call.word(emit, "try-unavail", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "try-unavail").put("transcript", "Да, подготовь"))
+            awaitCallStage(call, "event 3482") { while (creates().size < 3) delay(20) }
+            val decideArgs = JSONObject().put("operation", "decide").put("id", token).put("choice", "open").toString()
+            emitCompletedToolCall(emit, "r-unavail", "c-unavail", "manage_preferences", decideArgs)
+            awaitCallStage(call, "event 3485") { while (outputs("c-unavail").isEmpty()) delay(20) }
+            assertEquals("unavailable", JSONObject(outputs("c-unavail").single().getString("output")).getString("status"))
+            assertNotNull(call.activeSuggestion)
+            assertEquals(0, reviewCalls)
+            assertTrue(prompts.isEmpty())
+            awaitCallStage(call, "event 3490") { while (creates().size < 4) delay(20) }
+            voiceReply(emit, "r-explain", 200, "Linux сейчас недоступен.")
+            awaitCallStage(call, "event 3492") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            envReady = true
+            call.word(emit, "retry-open", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "retry-open").put("transcript", "Да, подготовь черновик"))
+            awaitCallStage(call, "event 3497") { while (creates().size < 5) delay(20) }
+            emitCompletedToolCall(emit, "r-open", "c-open", "manage_preferences", decideArgs)
+            awaitCallStage(call, "event 3499") { while (outputs("c-open").isEmpty()) delay(20) }
+            val startedJson = JSONObject(outputs("c-open").single().getString("output"))
+            assertEquals("started", startedJson.getString("status"))
+            val reviewTaskId = startedJson.getString("task_id")
+            awaitCallStage(call, "event 3503") {
+                while (creates().none { it.optJSONObject("response")?.optString("instructions")?.contains(reviewTaskId) == true }) {
+                    delay(30)
+                }
+            }
+            assertEquals(1, reviewCalls)
+            assertTrue(prompts.isEmpty())
+            assertTrue(started.isEmpty())
+            assertNull(call.activeSuggestion)
+        }
+
+        val checkId = UUID.randomUUID().toString()
+        val (checkHost, _) = syntheticProactiveHost(prompts, started)
+        val checkTab = requireNotNull(checkHost.hub.activeTab)
+        seedCallFollowTask(checkTab, checkId, "Проверить исход заявки", TaskStatus.Blocked)
+        enableVoiceSuggestions(checkTab.followKey)
+        var checkReviewCalls = 0
+        replayCall(shareDeck = true, host = checkHost) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+            call.followEnvironment = {
+                EnvironmentAvailability(
+                    linuxReady = true,
+                    networkAvailable = true,
+                    userAgentBusy = false,
+                    verifiedBackgroundBin = "codex",
+                    verifiedBackgroundVersion = "0.1.0",
+                )
+            }
+            call.followReview = { _, _, item, _, _, _ ->
+                checkReviewCalls++
+                assertEquals(FollowKind.Check, item.kind)
+                null
+            }
+            call.word(emit, "hi-check", true)
+            awaitCallStage(call, "event 3538") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-check-r", 220, "Привет.")
+            awaitCallStage(call, "event 3540") { while (creates().size < 2) delay(30) }
+            val token = requireNotNull(call.activeSuggestion).token
+            voiceReply(emit, "sug-check-r", 260, "Проверить статус заявки?")
+            awaitCallStage(call, "event 3543") { while ("suggestion-confirmed" !in activeCallEvents(call) || call.audio.playing) delay(30) }
+
+            call.word(emit, "yes-check", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "yes-check").put("transcript", "Да, проверь"))
+            awaitCallStage(call, "event 3547") { while (creates().size < 3) delay(20) }
+            val args = JSONObject().put("operation", "decide").put("id", token).put("choice", "open").toString()
+            emitCompletedToolCall(emit, "r-check-open", "c-check-open", "manage_preferences", args)
+            awaitCallStage(call, "event 3550") { while (outputs("c-check-open").isEmpty()) delay(20) }
+            assertEquals("started", JSONObject(outputs("c-check-open").single().getString("output")).getString("status"))
+            awaitCallStage(call, "event 3552") { while ("task-unconfirmed" !in activeCallEvents(call)) delay(30) }
+            assertEquals(1, checkReviewCalls)
+            assertTrue(prompts.isEmpty())
+            assertTrue(started.isEmpty())
+        }
+    }
+
+    @Test fun proactiveVoiceSuggestLaunchesOriginatingCallAgentOnceAndBlocksDuplicateDelegateTask() = withCleanProactiveState {
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        lateinit var finishWorker: (List<LinkEvent>) -> Unit
+        val (host, _) = syntheticProactiveHost(prompts, started) { finishWorker = it }
+        val tab = requireNotNull(host.hub.activeTab)
+        enableVoiceSuggestions(tab.followKey, suggest = "Проверь утренние задачи")
+
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+            host.hub.selectTab("codex")
+            assertEquals("agy", call.originTab?.bin)
+
+            call.word(emit, "hi-sug", true)
+            awaitCallStage(call, "event 3574") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-sug-r", 220, "Привет.")
+            awaitCallStage(call, "event 3576") { while (creates().size < 2) delay(30) }
+            val suggestion = requireNotNull(call.activeSuggestion)
+            assertEquals(FollowKind.Suggest, suggestion.item.kind)
+            val token = suggestion.token
+            voiceReply(emit, "sug-speak", 260, "Проверить утренние задачи?")
+            awaitCallStage(call, "event 3581") { while ("suggestion-confirmed" !in activeCallEvents(call) || call.audio.playing) delay(30) }
+
+            call.word(emit, "yes-sug", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "yes-sug").put("transcript", "Да, давай"))
+            awaitCallStage(call, "event 3585") { while (creates().size < 3) delay(20) }
+            val dupDelegate = functionCallItem("dup-del", "delegate_task", """{"operation":"create","task":"Проверь утренние задачи"}""")
+            val decideOpen = functionCallItem(
+                "dec-open",
+                "manage_preferences",
+                JSONObject().put("operation", "decide").put("id", token).put("choice", "open").toString(),
+            )
+            emit(event("response.created").put("response", JSONObject().put("id", "r-both")))
+            emit(completedToolDone("r-both", dupDelegate, decideOpen))
+
+            awaitCallStage(call, "event 3595") { while (outputs("dec-open").isEmpty() || outputs("dup-del").isEmpty() || prompts.isEmpty()) delay(20) }
+            val decOut = JSONObject(outputs("dec-open").single().getString("output"))
+            assertEquals("started", decOut.getString("status"))
+            assertEquals("duplicate", outputs("dup-del").single().getString("output"))
+            assertEquals(listOf("agy"), started)
+            assertEquals(listOf("Проверь утренние задачи"), prompts)
+            assertNull(call.activeSuggestion)
+
+            finishWorker(listOf(LinkEvent.Text("""{"status":"done","summary":"Две задачи на утро."}"""), LinkEvent.Done()))
+            val taskId = decOut.getString("task_id")
+            awaitCallStage(call, "event 3605") {
+                while (creates().none { it.optJSONObject("response")?.optString("instructions")?.contains(taskId) == true }) {
+                    delay(30)
+                }
+            }
+            voiceReply(emit, "res-r", 220, "Две задачи на утро.")
+            awaitCallStage(call, "event 3611") { while (call.audio.playing || call.turns.responding) delay(20) }
+            delay(1800)
+            assertEquals(1, activeCallEvents(call).count { it == "suggestion-ask" })
+        }
+    }
+
+    @Test fun proactiveVoiceSuggestionHandlesLaterDoneDismissAndResultWithoutLaunchingAgent() = withCleanProactiveState {
+        val tasks = app.runtime.assistantTasks
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+
+        fun runChoice(choice: String, status: TaskStatus, result: TaskResult? = null, independent: Boolean = false): Pair<String, JSONObject> {
+            tasks.store.updateState {
+                it.copy(
+                    tasks = emptyMap(),
+                    runs = emptyList(),
+                    presentations = emptyMap(),
+                    followThrough = FollowThrough(),
+                    settings = it.settings.copy(quietStartHour = 0, quietEndHour = 0),
+                )
+            }
+            tasks.refreshState()
+            val (host, _) = syntheticProactiveHost(prompts, started)
+            val tab = requireNotNull(host.hub.activeTab)
+            val taskId = UUID.randomUUID().toString()
+            seedCallFollowTask(tab, taskId, "Проверить заказ $choice", status, result)
+            enableVoiceSuggestions(tab.followKey)
+            var response = JSONObject()
+            replayCall(shareDeck = true, host = host) { call, emit, sent ->
+                fun creates() = sent.filter { it.optString("type") == "response.create" }
+                fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+                call.word(emit, "hi-$choice", true)
+                awaitCallStage(call, "event 3643") { while (creates().isEmpty()) delay(20) }
+                voiceReply(emit, "hi-r-$choice", 220, "Привет.")
+                awaitCallStage(call, "event 3645") { while (creates().size < 2) delay(30) }
+                val token = requireNotNull(call.activeSuggestion).token
+                voiceReply(emit, "sug-$choice", 240, "Что сделать с заказом?")
+                awaitCallStage(call, "event 3648") { while ("suggestion-confirmed" !in activeCallEvents(call) || call.audio.playing) delay(30) }
+
+                call.word(emit, "ans-$choice", true)
+                val transcript = when (choice) {
+                    "later" -> if (independent) "Это позже, а сейчас проверь прогноз на вечер" else "Позже"
+                    "done" -> "Уже готово"
+                    "dismiss" -> "Не напоминай"
+                    else -> "Да, расскажи"
+                }
+                emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "ans-$choice").put("transcript", transcript))
+                awaitCallStage(call, "event 3658") { while (creates().size < 3) delay(20) }
+                val args = JSONObject().put("operation", "decide").put("id", token).put("choice", choice).toString()
+                if (independent) {
+                    val request = functionCallItem("fresh", "delegate_task", """{"operation":"create","task":"Проверь прогноз на вечер"}""")
+                    val decision = functionCallItem("c-$choice", "manage_preferences", args)
+                    emit(event("response.created").put("response", JSONObject().put("id", "r-$choice")))
+                    emit(completedToolDone("r-$choice", request, decision))
+                    awaitCallStage(call, "fresh check next to later") { while (outputs("fresh").isEmpty() || prompts.isEmpty()) delay(20) }
+                    assertEquals(1, prompts.size)
+                    assertTrue(prompts.single().contains("прогноз на вечер"))
+                    assertEquals("started", JSONObject(outputs("fresh").single().getString("output")).getString("status"))
+                } else {
+                    emitCompletedToolCall(emit, "r-$choice", "c-$choice", "manage_preferences", args)
+                }
+                awaitCallStage(call, "event 3661") { while (outputs("c-$choice").isEmpty()) delay(20) }
+                response = JSONObject(outputs("c-$choice").single().getString("output"))
+                assertNull(call.activeSuggestion)
+            }
+            return taskId to response
+        }
+
+        val (laterId, laterOut) = runChoice("later", TaskStatus.Candidate)
+        assertEquals("applied", laterOut.getString("status"))
+        assertNotEquals(TaskStatus.Completed, tasks.store.snapshot().tasks.getValue(laterId).status)
+
+        val (doneId, doneOut) = runChoice("done", TaskStatus.Blocked)
+        assertEquals("applied", doneOut.getString("status"))
+        assertEquals(TaskStatus.Completed, tasks.store.snapshot().tasks.getValue(doneId).status)
+
+        val (_, dismissOut) = runChoice("dismiss", TaskStatus.Blocked)
+        assertEquals("applied", dismissOut.getString("status"))
+
+        val now = System.currentTimeMillis()
+        val verified = TaskResult(
+            resultRevision = 1L,
+            summary = "Билет подтверждён на десятое число.",
+            completionEvidence = CompletionEvidence(CompletionEvidenceKind.OBSERVATION_VERIFIED, "Билет подтверждён", verifiedAtMs = now),
+            producedAtMs = now,
+        )
+        val (resId, resOut) = runChoice("open", TaskStatus.Completed, verified)
+        assertEquals("applied", resOut.getString("status"))
+        assertEquals("result", resOut.getString("kind"))
+        assertEquals("Билет подтверждён на десятое число.", resOut.getString("detail"))
+        assertTrue(tasks.store.snapshot().presentations.getValue(resId).seen)
+        assertTrue(prompts.isEmpty())
+        assertTrue(started.isEmpty())
+        val (_, mixed) = runChoice("later", TaskStatus.Candidate, independent = true)
+        assertEquals("applied", mixed.getString("status"))
+        assertEquals(listOf("agy"), started)
+    }
+
+    @Test fun proactiveVoiceSuggestionReleasesSlotOnUnheardCutAndHangupWithoutConsumingQuota() = withCleanProactiveState {
+        val tasks = app.runtime.assistantTasks
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        val (host, _) = syntheticProactiveHost(prompts, started)
+        val tab = requireNotNull(host.hub.activeTab)
+        val taskId = UUID.randomUUID().toString()
+        seedCallFollowTask(tab, taskId, "Проверить билет", TaskStatus.Blocked)
+        enableVoiceSuggestions(tab.followKey)
+
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+            call.word(emit, "hi-silent", true)
+            awaitCallStage(call, "event 3709") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-silent-r", 220, "Привет.")
+            awaitCallStage(call, "event 3711") { while (creates().size < 2) delay(30) }
+            val token = requireNotNull(call.activeSuggestion).token
+            voiceReply(emit, "silent-sug", ms = 0, transcript = "Проверить билет?")
+            awaitCallStage(call, "event 3714") { while ("suggestion-unheard" !in activeCallEvents(call) || call.activeSuggestion != null) delay(20) }
+            delay(150)
+            assertTrue(tasks.store.snapshot().followThrough.shown.isEmpty())
+
+            call.word(emit, "late-yes", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "late-yes").put("transcript", "Да"))
+            awaitCallStage(call, "event 3720") { while (creates().size < 3) delay(20) }
+            val args = JSONObject().put("operation", "decide").put("id", token).put("choice", "open").toString()
+            emitCompletedToolCall(emit, "r-stale", "c-stale", "manage_preferences", args)
+            awaitCallStage(call, "event 3723") { while (outputs("c-stale").isEmpty()) delay(20) }
+            assertEquals("stale", JSONObject(outputs("c-stale").single().getString("output")).getString("status"))
+        }
+
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            call.word(emit, "hi-cut", true)
+            awaitCallStage(call, "event 3730") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-cut-r", 220, "Привет.")
+            awaitCallStage(call, "event 3732") { while (creates().size < 2) delay(30) }
+            emit(event("response.created").put("response", JSONObject().put("id", "sug-cut")))
+            emit(event("response.output_audio.delta").put("response_id", "sug-cut").put("item_id", "sug-voice")
+                .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
+            emit(event("response.output_audio_transcript.delta").put("response_id", "sug-cut").put("item_id", "sug-voice")
+                .put("delta", "Проверить билет, который не обновился?"))
+            withTimeout(2000) { while (!call.audible || call.audio.heardMs < 100) delay(20) }
+            call.word(emit, "barge-cut", commit = false)
+            val speech = ByteArray(960) { if (it % 2 == 0) 0 else (16 * kotlin.math.sin(it * .029)).toInt().toByte() }
+            repeat(12) {
+                call.input.offer(speech)
+                delay(20)
+            }
+            emit(event("input_audio_buffer.speech_stopped").put("item_id", "barge-cut"))
+            awaitCallStage(call, "event 3742") { while ("suggestion-cut" !in activeCallEvents(call) || call.activeSuggestion != null) delay(20) }
+            delay(150)
+            assertTrue(tasks.store.snapshot().followThrough.shown.isEmpty())
+        }
+
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            call.word(emit, "hi-hangup", true)
+            awaitCallStage(call, "event 3750") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-hangup-r", 220, "Привет.")
+            awaitCallStage(call, "event 3752") { while (creates().size < 2) delay(30) }
+            emit(event("response.created").put("response", JSONObject().put("id", "sug-hangup")))
+            call.stop()
+            delay(200)
+        }
+        assertTrue(tasks.store.snapshot().followThrough.shown.isEmpty())
+        assertNotNull(tasks.suggestion(followContextForTab(tab)) { true })
+        assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun proactiveVoiceSuggestionBlocksEmptyHedgedAmbiguousYesAndPreservesOrdinaryTasks() = withCleanProactiveState {
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        val (host, _) = syntheticProactiveHost(prompts, started)
+        val tab = requireNotNull(host.hub.activeTab)
+        enableVoiceSuggestions(tab.followKey, suggest = "Проверь утренние задачи")
+
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+
+            call.word(emit, "hi-guard", true)
+            awaitCallStage(call, "event 3774") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-guard-r", 220, "Привет.")
+            awaitCallStage(call, "event 3776") { while (creates().size < 2) delay(30) }
+            val token = requireNotNull(call.activeSuggestion).token
+            val openArgs = JSONObject().put("operation", "decide").put("id", token).put("choice", "open").toString()
+            voiceReply(emit, "sug-guard", 260, "Проверить утренние задачи?")
+            awaitCallStage(call, "event 3780") { while ("suggestion-confirmed" !in activeCallEvents(call) || call.audio.playing) delay(30) }
+
+            delay(550)
+            call.word(emit, "empty-turn", true)
+            emit(event("conversation.item.input_audio_transcription.failed").put("item_id", "empty-turn"))
+            awaitCallStage(call, "event 3784") { while (creates().size < 3) delay(20) }
+            emit(event("response.created").put("response", JSONObject().put("id", "r-empty")))
+            emit(completedToolDone(
+                "r-empty",
+                functionCallItem("c-empty", "manage_preferences", openArgs),
+                functionCallItem("dup-empty", "delegate_task", """{"operation":"create","task":"Проверь утренние задачи"}"""),
+            ))
+            awaitCallStage(call, "event 3791") { while (outputs("dup-empty").isEmpty()) delay(20) }
+            assertEquals("duplicate", outputs("dup-empty").single().getString("output"))
+            assertTrue(prompts.isEmpty())
+            awaitCallStage(call, "event 3794") { while (outputs("c-empty").isEmpty()) delay(20) }
+            assertEquals("clarify", JSONObject(outputs("c-empty").single().getString("output")).getString("status"))
+            awaitCallStage(call, "event 3796") { while (creates().size < 4) delay(20) }
+            voiceReply(emit, "r-empty-ans", 180, "Не расслышал, повтори.")
+            awaitCallStage(call, "event 3798") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            call.word(emit, "hedged-turn", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "hedged-turn").put("transcript", "Да, но сначала уточни"))
+            awaitCallStage(call, "event 3802") { while (creates().size < 5) delay(20) }
+            emit(event("response.created").put("response", JSONObject().put("id", "r-hedged")))
+            emit(completedToolDone(
+                "r-hedged",
+                functionCallItem("dup-hedged", "delegate_task", """{"operation":"create","task":"Проверь утренние задачи"}"""),
+                functionCallItem("c-hedged", "manage_preferences", openArgs),
+            ))
+            awaitCallStage(call, "event 3809") { while (outputs("dup-hedged").isEmpty()) delay(20) }
+            assertEquals("duplicate", outputs("dup-hedged").single().getString("output"))
+            assertTrue(prompts.isEmpty())
+            awaitCallStage(call, "event 3812") { while (outputs("c-hedged").isEmpty()) delay(20) }
+            assertEquals("clarify", JSONObject(outputs("c-hedged").single().getString("output")).getString("status"))
+            awaitCallStage(call, "event 3814") { while (creates().size < 6) delay(20) }
+            voiceReply(emit, "r-hedged-ans", 180, "Хорошо, уточняю.")
+            awaitCallStage(call, "event 3816") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            call.word(emit, "ordinary-turn", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "ordinary-turn").put("transcript", "Какая погода"))
+            awaitCallStage(call, "event 3820") { while (creates().size < 7) delay(20) }
+            emitCompletedToolCall(emit, "r-ordinary", "c-ordinary", "delegate_task", """{"operation":"create","task":"Проверь погоду"}""")
+            awaitCallStage(call, "event 3822") { while (outputs("c-ordinary").isEmpty() || prompts.isEmpty()) delay(20) }
+            assertEquals(listOf("Проверь погоду"), prompts)
+            assertNotNull(call.activeSuggestion)
+
+            call.ask(SpokenQuestion("q-task", CallQuestion("q-tok", "Перенести встречу на завтра?")))
+            awaitCallStage(call, "event 3827") { while (creates().size < 8) delay(20) }
+            voiceReply(emit, "r-ask-q", 220, "Перенести встречу на завтра?")
+            awaitCallStage(call, "event 3829") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            call.word(emit, "ambig-yes", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "ambig-yes").put("transcript", "Да"))
+            awaitCallStage(call, "event 3833") { while (creates().size < 9) delay(20) }
+            emitCompletedToolCall(emit, "r-ambig", "c-ambig", "manage_preferences", openArgs)
+            awaitCallStage(call, "event 3835") { while (outputs("c-ambig").isEmpty()) delay(20) }
+            assertEquals("ambiguous", JSONObject(outputs("c-ambig").single().getString("output")).getString("status"))
+            assertEquals(listOf("Проверь погоду"), prompts)
+        }
+    }
+
+    @Test fun proactiveVoiceSuggestionSharesDailyLimitDeduplicatesAndRespectsDeckRace() = withCleanProactiveState {
+        val tasks = app.runtime.assistantTasks
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        val (host, _) = syntheticProactiveHost(prompts, started)
+        val tab = requireNotNull(host.hub.activeTab)
+        val firstId = UUID.randomUUID().toString()
+        val secondId = UUID.randomUUID().toString()
+        val thirdId = UUID.randomUUID().toString()
+        seedCallFollowTask(tab, firstId, "Первое незавершённое дело", TaskStatus.Blocked)
+        seedCallFollowTask(tab, secondId, "Второе незавершённое дело", TaskStatus.Candidate)
+        seedCallFollowTask(tab, thirdId, "Третье незавершённое дело", TaskStatus.Candidate)
+        enableVoiceSuggestions(tab.followKey)
+
+        val deckCtx = followContextForTab(tab)
+        val deckFirst = requireNotNull(tasks.suggestion(deckCtx) { true })
+
+        replayCall(shareDeck = true, host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+            call.word(emit, "hi-quota", true)
+            awaitCallStage(call, "event 3862") { while (creates().isEmpty()) delay(20) }
+            voiceReply(emit, "hi-quota-r", 220, "Привет.")
+            awaitCallStage(call, "event 3864") { while (creates().size < 2) delay(30) }
+            val voiceSuggestion = requireNotNull(call.activeSuggestion)
+            assertNotEquals(deckFirst.key, voiceSuggestion.item.key)
+            val token = voiceSuggestion.token
+            voiceReply(emit, "sug-quota", 240, "Подготовить второе дело?")
+            awaitCallStage(call, "event 3869") { while ("suggestion-confirmed" !in activeCallEvents(call) || call.audio.playing) delay(30) }
+
+            assertNull(tasks.suggestion(followContextForTab(tab)) { true })
+            assertTrue(tasks.choose(followContextForTab(tab), voiceSuggestion.item, FollowChoice.Dismiss) { true })
+
+            call.word(emit, "race-open", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "race-open").put("transcript", "Да, подготовь"))
+            awaitCallStage(call, "event 3876") { while (creates().size < 3) delay(20) }
+            val args = JSONObject().put("operation", "decide").put("id", token).put("choice", "open").toString()
+            emitCompletedToolCall(emit, "r-race", "c-race", "manage_preferences", args)
+            awaitCallStage(call, "event 3879") { while (outputs("c-race").isEmpty()) delay(20) }
+            assertEquals("stale", JSONObject(outputs("c-race").single().getString("output")).getString("status"))
+            assertNull(call.activeSuggestion)
+        }
+        assertTrue(prompts.isEmpty())
+    }
+
+    private class MultiWorkerHarness {
+        val prompts = mutableListOf<String>()
+        val decks = mutableListOf<String>()
+        val emitters = mutableListOf<(List<LinkEvent>) -> Unit>()
+        private val workerByPromptIndex = mutableListOf<Int>()
+        val host: CallHost = object : CallHost {
+            override val hub = AgentHub(
+                listOf(
+                    AgentTabSpec("agy", "AGY", "acp", "/work"),
+                    AgentTabSpec("codex", "Codex", "codex", "/other"),
+                ),
+                launcher = { spec, _, emit ->
+                    val index = emitters.size
+                    emitters += emit
+                    emit(listOf(LinkEvent.Ready))
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) {
+                            prompts += text
+                            decks += spec.call?.deck.orEmpty()
+                            workerByPromptIndex += index
+                        }
+                        override fun sendCancel() = Unit
+                        override fun close() = Unit
+                        override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                        override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                    }
+                },
+            )
+            override val loaded = true
+            override val connected = true
+            override fun sync() = Unit
+            override fun unavailable(bin: String?) = null
+            override suspend fun prepare(bin: String) = true
+        }
+
+        fun emitForPrompt(promptIndex: Int, events: List<LinkEvent>) {
+            emitters[workerByPromptIndex[promptIndex]](events)
+        }
+    }
+
+    private fun seedCallHistoryEntry(
+        tab: AgentTab,
+        taskId: String,
+        goal: String,
+        status: TaskStatus,
+        runStatus: TaskRunStatus,
+        summary: String? = null,
+        callId: String = "prev-" + UUID.randomUUID(),
+        outcomeWire: String? = null,
+        playback: CallPlayback = CallPlayback.Played,
+    ) {
+        val tasks = app.runtime.assistantTasks
+        val now = System.currentTimeMillis()
+        val task = AssistantTask(
+            taskId = taskId,
+            origin = TaskLifecycleOrigin.EXPLICIT_REQUEST,
+            basisHash = "hist-$taskId",
+            sourceRefs = emptyList(),
+            title = goal.take(64),
+            goal = goal,
+            criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
+            nextStep = goal,
+            status = status,
+            targetAgentBin = tab.bin,
+            result = summary?.let {
+                TaskResult(
+                    resultRevision = 1L,
+                    summary = it,
+                    completionEvidence = CompletionEvidence(CompletionEvidenceKind.OBSERVATION_VERIFIED, it, verifiedAtMs = now),
+                    producedAtMs = now,
+                )
+            },
+            createdAtMs = now,
+            updatedAtMs = now,
+        )
+        val run = TaskRun(
+            runId = "voice-$taskId",
+            taskId = taskId,
+            origin = RunOrigin.USER_MANUAL,
+            taskRevision = 1L,
+            conditionRevision = 1L,
+            permissionRevision = 1L,
+            ownerGeneration = tasks.uiState.ownerGeneration,
+            agentBin = tab.bin,
+            status = runStatus,
+            startedAtMs = now - 1000L,
+            finishedAtMs = if (runStatus == TaskRunStatus.RUNNING) null else now,
+        )
+        tasks.store.updateState {
+            it.copy(
+                tasks = it.tasks + (taskId to task),
+                runs = it.runs + run,
+            )
+        }
+        tasks.refreshState()
+        tab.transcript.add(
+            VoiceSession.Entry(
+                "note",
+                "00:15\n${summary ?: goal}",
+                call = CallStamp(callId, runStatus == TaskRunStatus.RUNNING, "", listOf(CallTaskRef(taskId, outcomeWire, playback))),
+            ),
+        )
+        tab.chat.recordCall(callId, summary ?: goal, runStatus == TaskRunStatus.RUNNING)
+    }
+
+    @Test fun retryFromVoiceDirectoryKeepsTheOriginalAndStopsOnlyTheNewRun() = directoryRoundTrip("retry")
+
+    @Test fun verificationFromVoiceDirectoryReadsWithoutResubmitting() = directoryRoundTrip("verify")
+
+    private fun directoryRoundTrip(operation: String) = withCleanProactiveState {
+        val harness = MultiWorkerHarness()
+        val tab = requireNotNull(harness.host.hub.activeTab)
+        val oldId = UUID.randomUUID().toString()
+        val goal = "Проверка расписания клуба"
+        seedCallHistoryEntry(tab, oldId, goal, TaskStatus.Blocked, TaskRunStatus.INTERRUPTED)
+        replayCall(shareDeck = true, host = harness.host) { call, emit, sent ->
+            fun creates() = sent.count { it.optString("type") == "response.create" }
+            fun output(id: String) = sent.spokenItems().map { it.getJSONObject("item") }
+                .firstOrNull { it.optString("call_id") == id }?.getString("output")
+            suspend fun invoke(id: String, args: JSONObject, followUp: Boolean = true): String {
+                val before = creates()
+                emitCompletedToolCall(emit, "r-$id", id, "manage_tasks", args.toString(), streamArgsCount = 2)
+                awaitCallStage(call, "manage $id") {
+                    while (output(id) == null || followUp && creates() == before) delay(20)
+                }
+                return requireNotNull(output(id))
+            }
+            suspend fun ask(id: String, filter: String): JSONObject {
+                val before = creates()
+                call.word(emit, id, true)
+                val spoken = when {
+                    filter == "active" -> "Останови новое поручение по расписанию клуба"
+                    operation == "verify" -> "Проверь, получилось ли узнать расписание клуба, ничего не повторяй"
+                    else -> "Найди незавершённое дело про расписание клуба и попробуй снова"
+                }
+                emit(event("conversation.item.input_audio_transcription.completed")
+                    .put("item_id", id).put("transcript", spoken))
+                awaitCallStage(call, "heard $id") { while (creates() == before) delay(20) }
+                val result = invoke("list-$id", JSONObject().put("operation", "list")
+                    .put("filter", filter).put("query", "расписания клуба"))
+                return JSONObject(result).getJSONArray("tasks").getJSONObject(0)
+            }
+            val item = ask("unresolved", "attention")
+            assertEquals("unconfirmed", item.getString("status"))
+            assertTrue(harness.prompts.isEmpty())
+            val created = invoke("start", JSONObject().put("operation", operation).put("ref", item.getString("ref")), false)
+            val id = JSONObject(created).getString("task_id")
+            assertNotEquals(oldId, id)
+            awaitCallStage(call, "new task") { while (harness.prompts.isEmpty()) delay(20) }
+            val prompt = harness.prompts.single()
+            assertTrue(prompt.contains(goal))
+            assertTrue(prompt.contains(if (operation == "verify") "Read-only verification" else "Check the source FIRST"))
+            awaitCallStage(call, "work cue") {
+                while (sent.none { it.optString("type") == "response.create" &&
+                        it.optJSONObject("response")?.optString("instructions")?.contains("acknowledgment") == true }) delay(20)
+            }
+            voiceReply(emit, "ack-$operation", 210, "Сверяю расписание.")
+            awaitCallStage(call, "work cue played") { while (call.audio.playing || call.turns.responding) delay(20) }
+            val active = ask("running", "active")
+            assertTrue(active.getBoolean("active"))
+            val stop = invoke("stop", JSONObject().put("operation", "stop").put("ref", active.getString("ref")))
+            assertTrue(stop, stop == "cancelled" || stop == "stopped_outcome_unknown")
+            val tasks = app.runtime.assistantTasks
+            awaitCallStage(call, "only new run cancelled") {
+                while (tasks.uiState.tasks[id]?.status != TaskStatus.Cancelled) delay(20)
+            }
+            assertEquals(TaskStatus.Blocked, tasks.uiState.tasks[oldId]?.status)
+            assertEquals(1, harness.prompts.size)
+        }
+    }
+
+    @Test fun freshCheckAfterPriorSummaryCollapsesSameTurnDuplicateRunsNewTurnAndKeepsHistoryOnDemand() = withCleanProactiveState {
+        val harness = MultiWorkerHarness()
+        val tab = requireNotNull(harness.host.hub.activeTab)
+        val oldActiveId = UUID.randomUUID().toString()
+        seedCallHistoryEntry(tab, oldActiveId, "Старое активное наблюдение", TaskStatus.Waiting, TaskRunStatus.RUNNING)
+        val oldDoneIds = (1..4).map { idx ->
+            UUID.randomUUID().toString().also { tid ->
+                seedCallHistoryEntry(
+                    tab,
+                    tid,
+                    "Часы работы клуба N #$idx",
+                    TaskStatus.Completed,
+                    TaskRunStatus.SUCCEEDED,
+                    summary = "Вчера клуб N закрывался в восемь #$idx.",
+                    outcomeWire = "finished",
+                )
+            }
+        }
+
+        replayCall(shareDeck = true, host = harness.host) { call, emit, sent ->
+            fun requests() = sent.filter { it.optString("type") == "response.create" }
+            fun JSONObject.acknowledges() = optJSONObject("response")?.optString("instructions")?.contains("acknowledgment") == true
+            fun creates() = requests().filterNot { it.acknowledges() }
+            val answered = mutableSetOf<JSONObject>()
+            suspend fun awaitResult(id: String) {
+                awaitCallStage(call, "fresh task result") {
+                    while (creates().none { it.optJSONObject("response")?.optString("instructions")?.contains(id) == true }) {
+                        val cue = requests().lastOrNull()
+                        if (cue != null && cue.acknowledges() && answered.add(cue)) {
+                            voiceReply(emit, "r-check-start-" + answered.size, 160, "Проверяю расписание.")
+                        }
+                        delay(20)
+                    }
+                }
+            }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+
+            val initialSession = sent.first { it.optString("type") == "session.update" }
+                .getJSONObject("session").getString("instructions")
+            assertFalse(initialSession.contains("\"prior_tasks\""))
+            assertTrue(initialSession.contains("active_prior_tasks"))
+            assertTrue("active prior missing, events=" + activeCallEvents(call).takeLast(12), initialSession.contains(oldActiveId))
+            assertFalse("closed task reference in initial context", initialSession.contains(oldDoneIds.last()))
+
+            call.word(emit, "t-fresh", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-fresh").put("transcript", "Проверь, до скольки клуб работает сегодня"))
+            awaitCallStage(call, "event 4022") { while (creates().isEmpty()) delay(20) }
+            val goal = "Проверь на источнике актуальные часы работы клуба N на сегодня"
+            val dup1 = functionCallItem("c-fresh-1", "delegate_task", JSONObject().put("operation", "create").put("task", goal).toString())
+            val dup2 = functionCallItem("c-fresh-2", "delegate_task", JSONObject().put("operation", "create").put("task", goal).put("delivery", "brief").toString())
+            emit(event("response.created").put("response", JSONObject().put("id", "r-fresh")))
+            emit(completedToolDone("r-fresh", dup1, dup2))
+
+            awaitCallStage(call, "event 4029") { while (outputs("c-fresh-1").isEmpty() || outputs("c-fresh-2").isEmpty() || harness.prompts.isEmpty()) delay(20) }
+            assertEquals(1, harness.prompts.size)
+            assertFalse(harness.decks.single().contains("prior_tasks"))
+            assertFalse(harness.decks.single().contains("Вчера клуб N закрывался в восемь #1"))
+            val firstTaskId = JSONObject(outputs("c-fresh-1").single().getString("output")).getString("task_id")
+
+            harness.emitForPrompt(0, listOf(
+                LinkEvent.Text("""{"status":"done","summary":"Сегодня клуб N работает до десяти вечера."}"""),
+                LinkEvent.Done(),
+            ))
+            awaitResult(firstTaskId)
+            voiceReply(emit, "r-fresh-speak", 240, "Сегодня клуб N работает до десяти вечера.")
+            awaitCallStage(call, "event 4045") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            call.word(emit, "t-recheck", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-recheck").put("transcript", "Уточни ещё раз по расписанию"))
+            awaitCallStage(call, "event 4048") { while (creates().size < 3) delay(20) }
+            emitCompletedToolCall(emit, "r-recheck", "c-recheck", "delegate_task", JSONObject().put("operation", "create").put("task", goal).toString())
+            awaitCallStage(call, "event 4050") { while (outputs("c-recheck").isEmpty() || harness.prompts.size < 2) delay(20) }
+            val secondTaskId = JSONObject(outputs("c-recheck").single().getString("output")).getString("task_id")
+            assertNotEquals(firstTaskId, secondTaskId)
+            assertEquals(2, harness.prompts.size)
+            harness.emitForPrompt(1, listOf(
+                LinkEvent.Text("""{"status":"done","summary":"Сегодня клуб N работает до одиннадцати вечера."}"""),
+                LinkEvent.Done(),
+            ))
+            awaitResult(secondTaskId)
+            voiceReply(emit, "r-recheck-speak", 240, "Сегодня клуб N работает до одиннадцати вечера.")
+            awaitCallStage(call, "event 4064") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            call.word(emit, "t-recall", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-recall").put("transcript", "Что мы узнали про клуб вчера"))
+            awaitCallStage(call, "event 4067") { while (creates().size < 5) delay(20) }
+            emitCompletedToolCall(emit, "r-recall", "c-recall", "memory_read", """{"scope":"tasks","query":"вчера"}""")
+            awaitCallStage(call, "event 4069") { while (outputs("c-recall").isEmpty()) delay(20) }
+            val recallJson = JSONObject(outputs("c-recall").single().getString("output"))
+            assertEquals("available", recallJson.getString("status"))
+            assertTrue(recallJson.toString().contains("Вчера клуб N закрывался в восемь"))
+            assertEquals(2, harness.prompts.size)
+        }
+    }
+
+    @Test fun longParallelTasksReportSanitizedStepsNeverLoseFinalResultAndAnswerRepeatedStatusTurns() = withCleanProactiveState {
+        val harness = MultiWorkerHarness()
+        replayCall(shareDeck = true, host = harness.host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+
+            call.word(emit, "t-start", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-start").put("transcript", "Как продвигается вторая задача"))
+            awaitCallStage(call, "event 4084") { while (creates().isEmpty()) delay(20) }
+            val start1 = functionCallItem("c-p1", "delegate_task", """{"operation":"create","task":"Сравни расписания трёх филиалов"}""")
+            val start2 = functionCallItem("c-p2", "delegate_task", """{"operation":"create","task":"Проверь прогноз на выходные"}""")
+            emit(event("response.created").put("response", JSONObject().put("id", "r-start")))
+            emit(completedToolDone("r-start", start1, start2))
+            awaitCallStage(call, "event 4089") { while (outputs("c-p1").isEmpty() || outputs("c-p2").isEmpty() || harness.prompts.size < 2) delay(20) }
+            val id1 = JSONObject(outputs("c-p1").single().getString("output")).getString("task_id")
+            val id2 = JSONObject(outputs("c-p2").single().getString("output")).getString("task_id")
+            assertTrue(call.activeWorkSnapshot().contains(id1))
+            assertTrue(call.activeWorkSnapshot().contains(id2))
+
+            val idx1 = harness.prompts.indexOf("Сравни расписания трёх филиалов")
+            assertTrue(idx1 >= 0)
+            awaitCallStage(call, "one acknowledgment before inspecting the steps") {
+                while (creates().none { it.toString().contains("acknowledgment") }) delay(20)
+            }
+            voiceReply(emit, "r-pair-ack", 180, "Проверяю прогноз и расписание.")
+            awaitCallStage(call, "pair acknowledged") { while (call.audio.playing || call.turns.responding) delay(20) }
+            val createsBeforeSteps = creates().size
+            repeat(20) { idx ->
+                harness.emitForPrompt(idx1, listOf(
+                    LinkEvent.Step(Act(Act.Verb.Run, "curl -s https://secret.example?token=sk-99999999"), callId = "s-$idx", detail = "/tmp/raw.log"),
+                    LinkEvent.StepUpdate(callId = "s-$idx", title = "Проверяю третий филиал", output = "raw stdout password=8888", done = idx < 19),
+                ))
+            }
+            harness.emitForPrompt(idx1, listOf(
+                LinkEvent.Text("internal thought password=secret"),
+                LinkEvent.PlanUpdate(listOf(
+                    PlanStep("1", "Проверил два филиала", PlanStepStatus.Completed),
+                    PlanStep("2", "Ищу расписание третьего", PlanStepStatus.InProgress),
+                )),
+            ))
+            delay(250)
+            assertEquals(createsBeforeSteps, creates().size)
+
+            call.word(emit, "t-status-1", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-status-1").put("transcript", "Какие шаги уже прошли по филиалам"))
+            awaitCallStage(call, "event 4115") { while (creates().size < createsBeforeSteps + 1) delay(20) }
+            val latestSession = sent.last { it.optString("type") == "session.update" }.getJSONObject("session").getString("instructions")
+            assertTrue(latestSession.contains(id1))
+            assertTrue(latestSession.contains(id2))
+            assertTrue(latestSession.contains("Проверяю третий филиал"))
+            for (secret in listOf("sk-99999999", "/tmp/raw.log", "8888", "internal thought")) {
+                assertFalse(secret, latestSession.contains(secret))
+            }
+
+            emitCompletedToolCall(emit, "r-st1", "c-st1", "delegate_task", JSONObject().put("operation", "status").put("task_id", id1).toString())
+            awaitCallStage(call, "event 4121") { while (outputs("c-st1").isEmpty()) delay(20) }
+            val st1 = JSONObject(outputs("c-st1").single().getString("output"))
+            assertEquals("running", st1.getString("status"))
+            assertTrue(st1.getBoolean("remaining"))
+            assertTrue(st1.getBoolean("partial"))
+            assertTrue(st1.getBoolean("has_step_detail"))
+            assertEquals("Проверяю третий филиал", st1.getString("current_step"))
+            assertEquals("Проверил два филиала", st1.getJSONObject("plan").getJSONArray("completed").getString(0))
+            for (secret in listOf("curl", "sk-99999999", "/tmp/raw.log", "8888", "internal thought")) {
+                assertFalse(secret, st1.toString().contains(secret))
+            }
+
+            awaitCallStage(call, "event 4133") { while (creates().size < createsBeforeSteps + 2) delay(20) }
+            harness.emitForPrompt(idx1, listOf(
+                LinkEvent.Text("""{"status":"done","summary":"Все три филиала работают до десяти."}""", newItem = true),
+                LinkEvent.Done(),
+            ))
+            voiceReply(emit, "r-st1-ans", 220, "Проверил два филиала, ищу расписание третьего.")
+            awaitCallStage(call, "event 4139") {
+                while (creates().none { it.optJSONObject("response")?.optString("instructions")?.contains(id1) == true }) {
+                    delay(20)
+                }
+            }
+            voiceReply(emit, "r-id1-final", 240, "Все три филиала работают до десяти.")
+            awaitCallStage(call, "event 4145") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            val createsBeforePair = creates().size
+            for ((turnIdx, itemId) in listOf("t-st2-a", "t-st2-b").withIndex()) {
+                call.word(emit, itemId, true)
+                emit(event("conversation.item.input_audio_transcription.completed").put("item_id", itemId).put("transcript", "Как продвигается вторая задача"))
+                val askIndex = createsBeforePair + turnIdx * 2 + 1
+                awaitCallStage(call, "event 4151") { while (creates().size < askIndex) delay(20) }
+                emitCompletedToolCall(emit, "r-$itemId", "c-$itemId", "delegate_task", JSONObject().put("operation", "status").put("task_id", id2).toString())
+                awaitCallStage(call, "event 4153") { while (outputs("c-$itemId").isEmpty()) delay(20) }
+                val st2 = JSONObject(outputs("c-$itemId").single().getString("output"))
+                assertEquals("running", st2.getString("status"))
+                assertFalse(st2.getBoolean("has_step_detail"))
+                assertEquals(0, st2.getInt("observed_steps"))
+                awaitCallStage(call, "event 4158") { while (creates().size < askIndex + 1) delay(20) }
+                voiceReply(emit, "ans-$itemId", 200, "Прогноз ещё проверяется.")
+                awaitCallStage(call, "event 4160") { while (call.audio.playing || call.turns.responding) delay(20) }
+            }
+            assertEquals(2, harness.prompts.size)
+        }
+    }
+
+    @Test fun lockedAgentReturnsOneResultAndContinuesSecondAcceptedJobAfterHangup() {
+        assumeTrue(CallLockPolicy.installed.personal)
+        withCleanProactiveState {
+            val harness = MultiWorkerHarness()
+            val tab = requireNotNull(harness.host.hub.activeTab)
+            replayCall(shareDeck = true, host = harness.host, keyguard = true) { call, emit, sent ->
+                assertFalse(app.voiceUnlocked())
+                assertTrue(call.background && call.handsFree)
+                assertEquals(CallSurface.Hidden, call.surface)
+                val update = sent.first { it.optString("type") == "session.update" }.getJSONObject("session")
+                assertTrue(update.getJSONArray("tools").toString().contains("delegate_task"))
+                fun requests() = sent.count { it.optString("type") == "response.create" }
+                call.word(emit, "locked-query", true)
+                emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "locked-query")
+                    .put("transcript", "Проверь часы работы и прогноз"))
+                awaitCallStage(call, "initial locked request") { while (requests() == 0) delay(20) }
+                val first = functionCallItem("hours", "delegate_task", """{"operation":"create","task":"Проверь расписание зала"}""")
+                val second = functionCallItem("weather", "delegate_task", """{"operation":"create","task":"Узнай прогноз на завтра"}""")
+                emit(event("response.created").put("response", JSONObject().put("id", "locked-start")))
+                emit(completedToolDone("locked-start", first, second))
+                awaitCallStage(call, "two workers under lock") { while (harness.prompts.size < 2) delay(20) }
+                val gym = harness.prompts.indexOfFirst { "расписание" in it }
+                assertTrue(gym >= 0)
+                harness.emitForPrompt(gym, listOf(
+                    LinkEvent.Text("""{"status":"done","summary":"Зал работает до девяти вечера."}"""),
+                    LinkEvent.Done(),
+                ))
+                awaitCallStage(call, "first voice response after acceptance") { while (requests() < 2) delay(20) }
+                val accepted = sent.last { it.optString("type") == "response.create" }
+                if (accepted.toString().contains("acknowledgment")) {
+                    voiceReply(emit, "locked-accepted", 200, "Проверяю расписание и прогноз.")
+                    awaitCallStage(call, "result after acceptance") { while (requests() < 3) delay(20) }
+                }
+                assertTrue(sent.any { it.toString().contains("девяти вечера") })
+                voiceReply(emit, "locked-answer", 320, "Зал работает до девяти вечера.")
+                awaitCallStage(call, "spoken result") { while (call.audio.playing || call.turns.responding) delay(20) }
+                assertTrue(call.ready && !call.closed && !app.voiceUnlocked())
+                assertTrue(sent.none { it.optString("type") == "response.cancel" })
+                call.hangUp()
+                val receipt = { tab.transcript.single { it.call != null } }
+                assertTrue(requireNotNull(receipt().call).pending)
+                harness.emitForPrompt(1 - gym, listOf(
+                    LinkEvent.Text("""{"status":"done","summary":"Завтра ожидается снег."}"""),
+                    LinkEvent.Done(),
+                ))
+                awaitCallStage(call, "late locked receipt") { while (requireNotNull(receipt().call).pending) delay(20) }
+                assertTrue(receipt().text.contains("снег"))
+                assertEquals(2, harness.prompts.size)
+                assertFalse(app.voiceUnlocked())
+            }
+        }
+    }
+
+    @Test fun lockedWakeCommandIsTheFirstAndOnlyTurnWithoutAGreeting() {
+        assumeTrue(CallLockPolicy.installed.personal)
+        val command = "Проверь время отправления первого поезда"
+        val harness = MultiWorkerHarness()
+        replayCall(shareDeck = true, host = harness.host, keyguard = true, wakeCommand = command) { call, emit, sent ->
+            awaitCallStage(call, "wake as first user turn") { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+            val item = sent.filter { it.optString("type") == "conversation.item.create" }
+                .map { it.getJSONObject("item") }.single { it.optString("role") == "user" }
+            assertEquals(command, item.getJSONArray("content").getJSONObject(0).getString("text"))
+            assertTrue(call.background && !app.voiceUnlocked())
+            assertEquals(CallSurface.Hidden, call.surface)
+            voiceReply(emit, "wake-answer", 180, "Первый поезд в семь.")
+            delay(1100)
+            assertEquals(1, sent.count { it.optString("type") == "response.create" })
+            assertTrue(sent.none { it.toString().contains("goose-like") })
+        }
+    }
+
+    @Test fun coldLockedOpeningGreetsOnceAndFollowsOnlyTheSourceChat() {
+        assumeTrue(CallLockPolicy.installed.personal)
+        withCleanProactiveState {
+            val harness = MultiWorkerHarness()
+            val hub = harness.host.hub
+            val tab = requireNotNull(hub.activeTab)
+            replayCall(shareDeck = true, host = harness.host, keyguard = true, beforeReady = { _, ready ->
+                delay(3250)
+                ready()
+            }) { call, emit, sent ->
+                fun requests() = sent.filter { it.optString("type") == "response.create" }
+                awaitCallStage(call, "greeting after slow session setup") { while (requests().isEmpty()) delay(20) }
+                assertTrue(requests().single().toString().contains("goose-like"))
+                tab.chat.onUserPrompt("Уточни время рейса")
+                voiceReply(emit, "hello-locked", 260, "Га-га, привет!")
+                awaitCallStage(call, "finished opening") { while (call.audio.playing || call.turns.responding) delay(20) }
+                hub.selectTab("codex")
+                requireNotNull(hub.activeTab).chat.onUserPrompt("Секрет чужого диалога")
+                tab.chat.onText("Вылет перенесли на девять")
+                tab.chat.onDone(null, false)
+                awaitCallStage(call, "silent change in origin tab") {
+                    while (sent.none { it.optString("type") == "session.update" &&
+                        it.toString().contains("Вылет перенесли на девять") && it.toString().contains("Уточни время рейса") }) delay(20)
+                }
+                delay(800)
+                assertTrue(sent.none { it.toString().contains("Секрет чужого диалога") || it.optString("type") == "response.cancel" })
+                assertEquals(1, requests().size)
+            }
+        }
+    }
+
+    @Test fun rejectedDeckChangeRetriesTheLatestSnapshotWithoutTalking() {
+        val harness = MultiWorkerHarness()
+        val tab = requireNotNull(harness.host.hub.activeTab)
+        replayCall(shareDeck = true, host = harness.host, autoAckSession = false) { call, emit, sent ->
+            val text = "План поездки сменился"
+            tab.chat.onUserPrompt(text)
+            fun updates() = sent.filter { it.optString("type") == "session.update" && it.toString().contains(text) }
+            awaitCallStage(call, "new deck context") { while (updates().isEmpty()) delay(20) }
+            val rejected = updates().single()
+            emit(event("error").put("error", JSONObject().put("event_id", rejected.getString("event_id"))
+                .put("code", "invalid_value")))
+            awaitCallStage(call, "retry context") { while (updates().size < 2) delay(20) }
+            val accepted = updates().last()
+            assertNotEquals(rejected.getString("event_id"), accepted.getString("event_id"))
+            emit(event("session.updated").put("session", JSONObject(accepted.getJSONObject("session").toString())
+                .put("model", REALTIME_MODEL)))
+            delay(550)
+            assertFalse(call.closed)
+            assertEquals(2, updates().size)
+            assertTrue(sent.none { it.optString("type") == "response.create" })
+        }
+    }
+
+    @Test fun oneStartCueForTwoDelayedJobsDoesNotReplaceFinalSpeech() = withCleanProactiveState {
+        val harness = MultiWorkerHarness()
+        replayCall(shareDeck = true, host = harness.host) { call, emit, sent ->
+            fun requests() = sent.filter { it.optString("type") == "response.create" }
+            call.word(emit, "owner-pair", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "owner-pair")
+                .put("transcript", "Проверь время отправления поездов и автобусов"))
+            awaitCallStage(call, "ask") { while (requests().isEmpty()) delay(20) }
+            val train = functionCallItem("train", "delegate_task", """{"operation":"create","task":"Проверь отправление поезда"}""")
+            val bus = functionCallItem("bus", "delegate_task", """{"operation":"create","task":"Найди расписание автобуса"}""")
+            emit(event("response.created").put("response", JSONObject().put("id", "r-pair")))
+            emit(completedToolDone("r-pair", train, bus))
+            awaitCallStage(call, "one cue") { while (harness.prompts.size != 2 || requests().size < 2) delay(20) }
+            assertTrue(requests().last().toString().contains("Several tasks"))
+            voiceReply(emit, "ack-pair", 300, "Сверяю оба расписания.")
+            awaitCallStage(call, "cue played") { while (call.audio.playing || call.turns.responding) delay(20) }
+            delay(950)
+            assertEquals(2, requests().size)
+            listOf("Поезд отправится в пять.", "Автобус отправится в шесть.").forEachIndexed { index, text ->
+                harness.emitForPrompt(index, listOf(
+                    LinkEvent.Text("""{"status":"done","summary":"$text"}"""), LinkEvent.Done(),
+                ))
+            }
+            awaitCallStage(call, "final findings") { while (requests().size < 3) delay(20) }
+            assertTrue(sent.any { it.toString().contains("отправится") })
+            voiceReply(emit, "pair-results", 260, "Поезд в пять, автобус в шесть.")
+            assertEquals(1, requests().count { it.toString().contains("acknowledgment") })
+            assertTrue(sent.none { it.optString("type") == "response.cancel" })
+        }
+    }
+
+    @Test fun headsetActionsResolveOnlyForPrivilegedCallersAndKeepOneLockedCall() {
+        assumeTrue(CallLockPolicy.installed.personal)
+        replayCall(shareDeck = true, keyguard = true) { call, _, _ ->
+            val owner = requireNotNull(OmalauncherVoiceInteractionService.current())
+            val component = android.content.ComponentName(app.packageName, app.packageName + ".digitalassistant.vis.PetrHeadsetAssist")
+            val manager = app.packageManager
+            val info = manager.getActivityInfo(component, 0)
+            assertEquals("android.permission.BLUETOOTH_PRIVILEGED", info.permission)
+            assertTrue(info.enabled)
+            assertEquals(android.content.pm.PackageManager.PERMISSION_DENIED, manager.checkPermission(info.permission, app.packageName))
+            for (action in listOf(android.speech.RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE, android.content.Intent.ACTION_VOICE_COMMAND)) {
+                val intent = android.content.Intent(action).setPackage(app.packageName)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                assertEquals(component.className, manager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.name)
+                val monitor = runner.addMonitor(dev.omalauncher.digitalassistant.vis.PetrKeyguardActivity::class.java.name, null, false)
+                try {
+                    app.startActivity(intent)
+                    val activity = withContext(Dispatchers.IO) { runner.waitForMonitorWithTimeout(monitor, 8000) }
+                    assertNotNull(activity)
+                    assertSame(call, owner.activeCall)
+                    assertFalse(app.voiceUnlocked())
+                    assertEquals(CallSurface.Hidden, call.surface)
+                    assertNull(call.readScreen)
+                    activity.finish()
+                    withContext(Dispatchers.IO) { runner.waitForIdleSync() }
+                } finally {
+                    runner.removeMonitor(monitor)
+                }
+            }
+        }
+    }
+
+    @Test fun keyguardReusesOngoingCallAndRevocationStopsCapture() {
+        assumeTrue(CallLockPolicy.installed.personal)
+        replayCall(shareDeck = true, keyguard = true) { call, _, _ ->
+            val owner = requireNotNull(OmalauncherVoiceInteractionService.current())
+            assertSame(call, owner.activeCall)
+            val monitor = runner.addMonitor(dev.omalauncher.digitalassistant.vis.PetrKeyguardActivity::class.java.name, null, false)
+            try {
+                power("KEYCODE_WAKEUP")
+                owner.onLaunchVoiceAssistFromKeyguard()
+                val activity = withContext(Dispatchers.IO) { runner.waitForMonitorWithTimeout(monitor, 8000) }
+                assertNotNull(activity)
+                assertSame(call, owner.activeCall)
+                assertEquals(CallSurface.Hidden, call.surface)
+                assertNull(call.readScreen)
+                activity.finish()
+                power("KEYCODE_SLEEP")
+                awaitCallStage(call, "off") { while (app.voiceUnlocked()) delay(20) }
+                val old = app.runtime.liveStore.read()
+                withContext(Dispatchers.IO) { app.runtime.liveStore.save(old.copy(key = "")) }
+                awaitCallStage(call, "revocation") { while (!call.closed || owner.activeCall != null) delay(20) }
+                assertTrue(call.closed)
+                assertFalse(call.audio.captureStarted)
+            } finally {
+                runner.removeMonitor(monitor)
+            }
+        }
+    }
+
+    @Test fun hangupLateCompletionUpdatesSingleReceiptAndReadsInNextCallWithoutRerun() = withCleanProactiveState {
+        val harness = MultiWorkerHarness()
+        val tab = requireNotNull(harness.host.hub.activeTab)
+        lateinit var lateId: String
+
+        replayCall(shareDeck = true, host = harness.host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+
+            call.word(emit, "t-late", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-late").put("transcript", "Проверь расписание на завтра"))
+            awaitCallStage(call, "event 4176") { while (creates().isEmpty()) delay(20) }
+            emitCompletedToolCall(emit, "r-late", "c-late", "delegate_task", """{"operation":"create","task":"Узнай график на завтра"}""")
+            awaitCallStage(call, "event 4178") { while (outputs("c-late").isEmpty() || harness.prompts.isEmpty()) delay(20) }
+            lateId = JSONObject(outputs("c-late").single().getString("output")).getString("task_id")
+
+            call.stop()
+            assertEquals(1, tab.transcript.count { it.call != null })
+            assertTrue(requireNotNull(tab.transcript.single { it.call != null }.call).pending)
+
+            harness.emitForPrompt(0, listOf(
+                LinkEvent.Text("""{"status":"done","summary":"Завтра открыто с девяти до восьми."}"""),
+                LinkEvent.Done(),
+            ))
+            awaitCallStage(call, "event 4189") { while (requireNotNull(tab.transcript.single { it.call != null }.call).pending) delay(20) }
+            assertEquals(1, tab.transcript.count { it.call != null })
+            val updatedRef = requireNotNull(tab.transcript.single { it.call != null }.call).tasks.single { it.id == lateId }
+            assertEquals(CallPlayback.AfterCall, updatedRef.playback)
+        }
+
+        replayCall(shareDeck = true, host = harness.host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+
+            val initial = sent.first { it.optString("type") == "session.update" }.getJSONObject("session").getString("instructions")
+            assertFalse(initial.contains("\"prior_tasks\""))
+            assertFalse(initial.contains(lateId))
+
+            call.word(emit, "t-next-status", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-next-status").put("transcript", "Как продвигается вторая задача"))
+            awaitCallStage(call, "event 4204") { while (creates().isEmpty()) delay(20) }
+            emitCompletedToolCall(emit, "r-next-st", "c-next-st", "delegate_task", JSONObject().put("operation", "status").put("task_id", lateId).toString())
+            awaitCallStage(call, "event 4206") { while (outputs("c-next-st").isEmpty()) delay(20) }
+            val nextStatus = JSONObject(outputs("c-next-st").single().getString("output"))
+            assertEquals("finished", nextStatus.getString("status"))
+            assertEquals("Завтра открыто с девяти до восьми.", nextStatus.getString("finding"))
+            assertEquals("aftercall", nextStatus.getString("playback"))
+            awaitCallStage(call, "event 4211") { while (creates().size < 2) delay(20) }
+            voiceReply(emit, "r-next-ans", 220, "Завтра открыто с девяти до восьми.")
+            awaitCallStage(call, "event 4213") { while (call.audio.playing || call.turns.responding) delay(20) }
+
+            call.word(emit, "t-next-res", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "t-next-res").put("transcript", "Как продвигается вторая задача"))
+            awaitCallStage(call, "event 4216") { while (creates().size < 3) delay(20) }
+            emitCompletedToolCall(emit, "r-next-res", "c-next-res", "delegate_task", JSONObject().put("operation", "result").put("task_id", lateId).put("offset", 0).toString())
+            awaitCallStage(call, "event 4218") { while (outputs("c-next-res").isEmpty()) delay(20) }
+            val nextResult = JSONObject(outputs("c-next-res").single().getString("output"))
+            assertEquals("Завтра открыто с девяти до восьми.", nextResult.getString("finding"))
+            assertEquals(1, harness.prompts.size)
         }
     }
 }

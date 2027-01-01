@@ -3,6 +3,8 @@ package dev.omalauncher.ui.home
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
+import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
@@ -32,6 +34,37 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.omalauncher.App
 import dev.omalauncher.MainActivity
 import dev.omalauncher.R
+import dev.omalauncher.assistant.AgentHubChatProvider
+import dev.omalauncher.assistant.AssistantSettings
+import dev.omalauncher.assistant.AssistantState
+import dev.omalauncher.assistant.AssistantTask
+import dev.omalauncher.assistant.AssistantTaskStore
+import dev.omalauncher.assistant.CompletionCriterion
+import dev.omalauncher.assistant.CompletionCriterionKind
+import dev.omalauncher.assistant.DiscoveryModelResponse
+import dev.omalauncher.assistant.EnvironmentAvailability
+import dev.omalauncher.assistant.FollowContext
+import dev.omalauncher.assistant.FollowDecision
+import dev.omalauncher.assistant.FollowRule
+import dev.omalauncher.assistant.FollowThrough
+import dev.omalauncher.assistant.PublicationStatus
+import dev.omalauncher.assistant.SourceIndexEntry
+import dev.omalauncher.assistant.SourceIndexStore
+import dev.omalauncher.assistant.TaskArtifactStore
+import dev.omalauncher.assistant.TaskCoordinator
+import dev.omalauncher.assistant.TaskDiscovery
+import dev.omalauncher.assistant.TaskExecutionTransport
+import dev.omalauncher.assistant.TaskLifecycleOrigin
+import dev.omalauncher.assistant.TaskRunner
+import dev.omalauncher.assistant.TaskScope
+import dev.omalauncher.assistant.TaskSource
+import dev.omalauncher.assistant.TaskSourceAvailability
+import dev.omalauncher.assistant.TaskSourceReader
+import dev.omalauncher.assistant.TaskSourceRef
+import dev.omalauncher.assistant.TaskSourceType
+import dev.omalauncher.assistant.TaskStatus
+import dev.omalauncher.assistant.TaskTransportResult
+import dev.omalauncher.assistant.nextFollowUp
 import dev.omalauncher.digitalassistant.state.AssistantApprovalPrompt
 import dev.omalauncher.digitalassistant.state.AssistantChoice
 import dev.omalauncher.digitalassistant.state.AssistantContent
@@ -59,7 +92,16 @@ import dev.omalauncher.voice.PlanStepStatus
 import dev.omalauncher.voice.QueuedPrompt
 import dev.omalauncher.voice.QueueState
 import dev.omalauncher.voice.VoiceSession
+import java.io.File
+import java.time.ZoneId
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -892,6 +934,956 @@ class ChatCardsDeviceTest {
             checkReply(false, "reduced motion")
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
+        }
+    }
+
+    private fun isolatedCoordinator(
+        dir: File,
+        transport: TaskExecutionTransport =
+            TaskExecutionTransport { _, _, _, _ ->
+                TaskTransportResult("""{"summary":"Prepared weekend draft","claimedComplete":true,"observedFacts":["Prepared weekend draft"]}""")
+            },
+    ): TaskCoordinator {
+        dir.mkdirs()
+        val store = AssistantTaskStore(dir)
+        val index = SourceIndexStore(dir)
+        val artifacts = TaskArtifactStore(dir)
+        val reader = TaskSourceReader(index, { emptyList() }, { ref, _ ->
+            when (ref) {
+                "Documents/notes.md" -> Result.success("Weekend trip notes from Friday")
+                "Documents/external.md" -> Result.success("External note")
+                else -> Result.failure(java.io.FileNotFoundException(ref))
+            }
+        })
+        val discovery = TaskDiscovery { DiscoveryModelResponse("""{"proposals":[]}""") }
+        val runner = TaskRunner(artifacts, transport)
+        return TaskCoordinator(
+            store = store,
+            sourceIndexStore = index,
+            artifactStore = artifacts,
+            sourceReader = reader,
+            discovery = discovery,
+            runner = runner,
+            sandboxBaseDir = dir,
+            ownsConversation = { true },
+        )
+    }
+
+    @Test fun followUpCardShowsFirstPersonQuestionBasisCoverageAndHandlesNarrowLargeFont() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val automation = inst.uiAutomation
+        val dir = File(context.cacheDir, "follow-ui-${UUID.randomUUID()}")
+        val coordinator = isolatedCoordinator(dir)
+        val sentPrompts = CopyOnWriteArrayList<String>()
+        val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "test", "/root")), launcher = { _, _, _ ->
+            object : AgentSessionHandle {
+                override fun sendPrompt(text: String) { sentPrompts += text }
+                override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                override fun sendCancel() = Unit
+                override fun close() = Unit
+            }
+        })
+        val tab = requireNotNull(hub.activeTab)
+        val controller = DeckScrollController()
+        val now = System.currentTimeMillis()
+        val topic = "Draft the weekend itinerary"
+        val quote = "Weekend trip notes from Friday"
+        var linuxReady by mutableStateOf(false)
+        var verifiedBin by mutableStateOf<String?>(null)
+        var verifiedVersion by mutableStateOf<String?>(null)
+        val envProbeCalls = AtomicInteger(0)
+        val minTargetPx = 48f * activity.resources.displayMetrics.density
+        fun find(text: String): AccessibilityNodeInfo? {
+            fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString() == text || node.contentDescription?.toString() == text) return node
+                for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return walk(automation.rootInActiveWindow)
+        }
+        fun findContains(part: String): AccessibilityNodeInfo? {
+            fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString()?.contains(part) == true || node.contentDescription?.toString()?.contains(part) == true) return node
+                for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return walk(automation.rootInActiveWindow)
+        }
+        fun await(label: String, check: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 20_000L
+            while (!check()) {
+                assertTrue("Timed out waiting for $label", SystemClock.uptimeMillis() < end)
+                SystemClock.sleep(100)
+            }
+        }
+        fun clickTarget(text: String): AccessibilityNodeInfo {
+            await(text) { find(text) != null }
+            val node = checkNotNull(find(text))
+            val clickable = generateSequence(node) { it.parent }.first { it.isClickable }
+            val bounds = Rect().also(clickable::getBoundsInScreen)
+            assertTrue("Touch target too small for $text: $bounds", bounds.width() >= minTargetPx - 1f && bounds.height() >= minTargetPx - 1f)
+            assertTrue("Click failed for $text", clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            inst.waitForIdleSync()
+            return clickable
+        }
+        try {
+            val sourceFingerprint = dev.omalauncher.assistant.AssistantHashing.sha256Hex("Weekend trip notes from Friday").take(24)
+            val source = TaskSource(
+                sourceId = "file:notes.md",
+                type = TaskSourceType.FILE,
+                enabled = true,
+                revision = 1L,
+                reference = "Documents/notes.md",
+                label = "notes.md",
+                availability = TaskSourceAvailability.AVAILABLE,
+                incompleteCoverage = true,
+                contentFingerprint = sourceFingerprint,
+                lastCheckedAtMs = now - 60_000L,
+                targetChat = tab.followKey,
+                targetAgentBin = tab.bin,
+            )
+            val task = AssistantTask(
+                taskId = "draft-1",
+                origin = TaskLifecycleOrigin.INFERRED_CANDIDATE,
+                basisHash = "basis-draft-1",
+                sourceRefs = listOf(TaskSourceRef(source.sourceId, "file-rev-$sourceFingerprint", quote, now - 60_000L, sourceFingerprint)),
+                title = topic,
+                goal = topic,
+                criterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, topic),
+                nextStep = topic,
+                status = TaskStatus.Candidate,
+                targetChat = tab.followKey,
+                targetAgentBin = tab.bin,
+                createdAtMs = now - 60_000L,
+                updatedAtMs = now - 60_000L,
+            )
+            coordinator.store.updateState {
+                AssistantState(
+                    sources = mapOf(source.sourceId to source),
+                    tasks = mapOf(task.taskId to task),
+                    committedSources = mapOf(source.sourceId to SourceIndexEntry(source.sourceId, setOf(sourceFingerprint), sourceFingerprint, true, now - 60_000L)),
+                    settings = AssistantSettings(quietStartHour = 0, quietEndHour = 0),
+                )
+            }
+            coordinator.refreshState()
+            inst.runOnMainSync {
+                hub.appendUser(tab.bin, "Earlier message")
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        val density = LocalDensity.current
+                        CompositionLocalProvider(
+                            LocalDensity provides Density(density.density, 1.55f),
+                            LocalReduceMotion provides true,
+                        ) {
+                            Box(Modifier.widthIn(max = 320.dp).fillMaxSize().padding(vertical = 32.dp)) {
+                                AgentTabFeed(
+                                    tab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false },
+                                    followCoordinator = coordinator,
+                                    followLinuxReady = { linuxReady },
+                                    followInCall = { false },
+                                    followEnvironment = {
+                                        envProbeCalls.incrementAndGet()
+                                        EnvironmentAvailability(
+                                            linuxReady = linuxReady,
+                                            networkAvailable = true,
+                                            userAgentBusy = false,
+                                            verifiedBackgroundBin = verifiedBin,
+                                            verifiedBackgroundVersion = verifiedVersion,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            val heading = activity.getString(R.string.deck_follow_draft)
+            val why = activity.getString(R.string.deck_follow_why)
+            val hideWhy = activity.getString(R.string.deck_follow_hide_why)
+            val prepare = activity.getString(R.string.deck_follow_prepare)
+            await("question and subject") { find(heading) != null && find(topic) != null }
+            assertNull(find(quote))
+
+            clickTarget(why)
+            val sourceLine = activity.getString(R.string.deck_follow_source_label, "notes.md")
+            val partial = activity.getString(R.string.deck_follow_partial)
+            await("expanded basis") { find(quote) != null && find(sourceLine) != null && findContains(partial) != null }
+            assertTrue(sentPrompts.isEmpty())
+            assertTrue(coordinator.uiState.followThrough.history.isEmpty())
+
+            for (label in listOf(
+                hideWhy,
+                prepare,
+                activity.getString(R.string.assistant_tasks_action_later),
+                activity.getString(R.string.assistant_tasks_action_done),
+                activity.getString(R.string.deck_follow_dismiss),
+            )) {
+                await(label) { find(label) != null }
+                val btn = generateSequence(checkNotNull(find(label))) { it.parent }.first { it.isClickable }
+                val bounds = Rect().also(btn::getBoundsInScreen)
+                assertTrue("Button $label too small: $bounds", bounds.width() >= minTargetPx - 1f && bounds.height() >= minTargetPx - 1f)
+            }
+
+            clickTarget(hideWhy)
+            await("collapsed basis") { find(quote) == null }
+            assertEquals(0, envProbeCalls.get())
+
+            clickTarget(prepare)
+            val linuxOff = activity.getString(R.string.deck_follow_linux_unavailable)
+            await("linux unavailable notice") { find(linuxOff) != null }
+            assertTrue(sentPrompts.isEmpty())
+            assertEquals(0, envProbeCalls.get())
+
+            inst.runOnMainSync { linuxReady = true }
+            clickTarget(prepare)
+            val backendOff = activity.getString(R.string.deck_follow_backend_unavailable)
+            await("backend unavailable notice") { find(backendOff) != null }
+            assertTrue(sentPrompts.isEmpty())
+            assertEquals(1, envProbeCalls.get())
+
+            inst.runOnMainSync {
+                verifiedBin = "claude"
+                verifiedVersion = "1.2.0"
+            }
+            clickTarget(prepare)
+            await("isolated review note delivered") {
+                tab.transcript.any { it.who == "note" && it.text.isNotBlank() } && find(topic) == null
+            }
+            assertTrue("Draft must never launch ordinary sendPrompt", sentPrompts.isEmpty())
+            assertEquals(1, coordinator.uiState.followThrough.history.size)
+            assertTrue(coordinator.uiState.presentations["draft-1"]?.seen == true)
+            assertTrue(
+                coordinator.uiState.publicationQueue.none {
+                    it.taskId == "draft-1" && it.status == PublicationStatus.PENDING
+                },
+            )
+            SystemClock.sleep(2_000L)
+            assertNull(find(activity.getString(R.string.deck_follow_result)))
+        } finally {
+            inst.runOnMainSync {
+                hub.closeAll()
+                activity.finish()
+            }
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun followUpCardGuardsInputScrollTabSwitchCallAndConcurrentDecisionRace() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val automation = inst.uiAutomation
+        val dir = File(context.cacheDir, "follow-race-${UUID.randomUUID()}")
+        val coordinator = isolatedCoordinator(dir)
+        val launched = CopyOnWriteArrayList<Pair<String, String>>()
+        val hub = AgentHub(
+            listOf(AgentTabSpec("agy", "AGY", "test", "/root"), AgentTabSpec("codex", "Codex", "test", "/root")),
+            launcher = { spec, _, _ ->
+                object : AgentSessionHandle {
+                    override fun sendPrompt(text: String) { launched += spec.bin to text }
+                    override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                    override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                    override fun sendCancel() = Unit
+                    override fun close() = Unit
+                }
+            },
+        )
+        val tabA = requireNotNull(hub.tabs.firstOrNull { it.bin == "agy" })
+        val controller = DeckScrollController()
+        var inCall by mutableStateOf(false)
+        val firstTopic = "Prepare weekly recap"
+        val secondTopic = "Summarize sprint notes"
+        fun find(text: String): AccessibilityNodeInfo? {
+            fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString() == text || node.contentDescription?.toString() == text) return node
+                for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return walk(automation.rootInActiveWindow)
+        }
+        fun await(label: String, check: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 20_000L
+            while (!check()) {
+                assertTrue("Timed out waiting for $label", SystemClock.uptimeMillis() < end)
+                SystemClock.sleep(100)
+            }
+        }
+        try {
+            coordinator.store.updateState {
+                AssistantState(
+                    settings = AssistantSettings(quietStartHour = 0, quietEndHour = 0),
+                    followThrough = FollowThrough(rules = mapOf("all" to FollowRule(suggest = firstTopic))),
+                )
+            }
+            coordinator.refreshState()
+            inst.runOnMainSync {
+                repeat(20) {
+                    tabA.chat.onUserPrompt("Question ${it + 1}")
+                    tabA.chat.onText("Answer ${it + 1}")
+                    tabA.chat.onDone(null, false)
+                }
+                hub.appendUser(tabA.bin, "Latest turn")
+                controller.browseResult()
+                controller.listState.requestScrollToItem(10, 0)
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        val active = hub.activeTab
+                        if (active != null) {
+                            Box(Modifier.fillMaxSize().padding(vertical = 32.dp)) {
+                                AgentTabFeed(
+                                    active, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false },
+                                    followCoordinator = coordinator,
+                                    followLinuxReady = { true },
+                                    followInCall = { inCall },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            await("scrolled history") { controller.listState.firstVisibleItemIndex >= 8 }
+            val pinnedIndex = controller.listState.firstVisibleItemIndex
+            SystemClock.sleep(2_200L)
+            assertTrue(coordinator.uiState.followThrough.shown.isEmpty())
+            assertEquals(pinnedIndex, controller.listState.firstVisibleItemIndex)
+
+            inst.runOnMainSync {
+                inCall = true
+                controller.onUserSubmittedPrompt()
+                controller.listState.requestScrollToItem(0, 0)
+            }
+            SystemClock.sleep(2_200L)
+            assertTrue(coordinator.uiState.followThrough.shown.isEmpty())
+
+            inst.runOnMainSync {
+                inCall = false
+                tabA.draft = "Typing my reply"
+            }
+            SystemClock.sleep(2_200L)
+            assertTrue(coordinator.uiState.followThrough.shown.isEmpty())
+            assertEquals("Typing my reply", tabA.draft)
+
+            inst.runOnMainSync { tabA.draft = "" }
+            await("first suggestion visible") { find(firstTopic) != null }
+            assertEquals(1, coordinator.uiState.followThrough.shown.size)
+
+            inst.runOnMainSync { hub.selectTab("codex") }
+            await("hidden on other tab") { find(firstTopic) == null }
+            SystemClock.sleep(600L)
+            assertEquals(1, coordinator.uiState.followThrough.shown.size)
+
+            val readResp = JSONObject(coordinator.preferences(JSONObject("""{"operation":"read"}"""), tabA.followKey) { true })
+            val pendingId = readResp.optJSONObject("pending")?.optString("id").orEmpty()
+            assertTrue(pendingId.isNotEmpty())
+            val decideResp = JSONObject(
+                coordinator.preferences(
+                    JSONObject().put("operation", "decide").put("id", pendingId).put("choice", "later"),
+                    tabA.followKey,
+                ) { true },
+            )
+            assertEquals("applied", decideResp.getString("status"))
+            assertTrue(launched.isEmpty())
+
+            coordinator.store.updateState { current ->
+                current.copy(
+                    followThrough = current.followThrough.copy(
+                        version = current.followThrough.version + 1L,
+                        rules = mapOf("all" to FollowRule(suggest = secondTopic)),
+                    ),
+                )
+            }
+            coordinator.refreshState()
+            inst.runOnMainSync { hub.selectTab("agy") }
+            val doLabel = activity.getString(R.string.deck_follow_do)
+            await("second suggestion visible") { find(secondTopic) != null && find(doLabel) != null }
+            val doButton = generateSequence(checkNotNull(find(doLabel))) { it.parent }.first { it.isClickable }
+            assertTrue(doButton.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            doButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            await("single launch after double tap") { launched.size == 1 && find(doLabel) == null }
+            SystemClock.sleep(400L)
+            assertEquals(1, launched.size)
+            assertEquals("agy", launched.single().first)
+            assertEquals(secondTopic, launched.single().second)
+            assertEquals(2, coordinator.uiState.followThrough.history.size)
+        } finally {
+            inst.runOnMainSync {
+                hub.closeAll()
+                activity.finish()
+            }
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun assistantTaskSheetShowsCoverageReadableHistoryAndNoAutoPermissions() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val runtime = (context.applicationContext as App).runtime
+        val automation = inst.uiAutomation
+        val dir = File(context.cacheDir, "sheet-ui-${UUID.randomUUID()}")
+        val coordinator = isolatedCoordinator(dir)
+        val syncCalls = AtomicInteger(0)
+        val now = System.currentTimeMillis()
+        val minTargetPx = 48f * activity.resources.displayMetrics.density
+        fun find(text: String): AccessibilityNodeInfo? {
+            fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString() == text || node.contentDescription?.toString() == text) return node
+                for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return walk(automation.rootInActiveWindow)
+        }
+        fun findContains(part: String): AccessibilityNodeInfo? {
+            fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString()?.contains(part) == true || node.contentDescription?.toString()?.contains(part) == true) return node
+                for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return walk(automation.rootInActiveWindow)
+        }
+        fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.isScrollable) return node
+            for (i in 0 until node.childCount) findScrollable(node.getChild(i))?.let { return it }
+            return null
+        }
+        fun await(label: String, check: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 20_000L
+            while (!check()) {
+                assertTrue("Timed out waiting for $label", SystemClock.uptimeMillis() < end)
+                SystemClock.sleep(100)
+            }
+        }
+        fun click(text: String) {
+            await(text) { find(text) != null }
+            val btn = generateSequence(checkNotNull(find(text))) { it.parent }.first { it.isClickable }
+            val bounds = Rect().also(btn::getBoundsInScreen)
+            assertTrue("Target too small for $text: $bounds", bounds.width() >= minTargetPx - 1f && bounds.height() >= minTargetPx - 1f)
+            assertTrue("Click failed for $text", btn.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            inst.waitForIdleSync()
+        }
+        try {
+            val candidate = AssistantTask(
+                taskId = "cand-1",
+                origin = TaskLifecycleOrigin.INFERRED_CANDIDATE,
+                basisHash = "basis-cand-1",
+                sourceRefs = emptyList(),
+                title = "Compare train tickets",
+                goal = "Compare train tickets",
+                criterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, "Compare train tickets"),
+                nextStep = "Compare train tickets",
+                status = TaskStatus.Candidate,
+                scope = TaskScope(allowWebResearch = false, allowBackground = false),
+                createdAtMs = now - 300_000L,
+                updatedAtMs = now - 300_000L,
+            )
+            val allChatsLabel = activity.getString(R.string.deck_follow_all_chats, "AGY")
+            val calLabel = "${activity.getString(R.string.deck_follow_calendar)} · Work"
+            coordinator.store.updateState {
+                AssistantState(
+                    tasks = mapOf(candidate.taskId to candidate),
+                    sources = mapOf(
+                        "chat:agy" to TaskSource("chat:agy", TaskSourceType.CHAT_SESSION, false, 1L, "agy", "AGY"),
+                        "sessions:agy" to TaskSource("sessions:agy", TaskSourceType.CHAT_SESSION, false, 1L, "agy:*", allChatsLabel),
+                        "calendar:android:work" to TaskSource(
+                            sourceId = "calendar:android:work",
+                            type = TaskSourceType.FILE,
+                            enabled = true,
+                            revision = 1L,
+                            reference = "android:calendar:work",
+                            label = "Work",
+                            availability = TaskSourceAvailability.AVAILABLE,
+                            incompleteCoverage = true,
+                            lastCheckedAtMs = now - 180_000L,
+                        ),
+                        "file:feed.petr.json" to TaskSource(
+                            sourceId = "file:feed.petr.json",
+                            type = TaskSourceType.FILE,
+                            enabled = true,
+                            revision = 1L,
+                            reference = "Documents/feed.petr.json",
+                            label = "feed.petr.json",
+                            availability = TaskSourceAvailability.UNAVAILABLE,
+                            lastCheckedAtMs = now - 240_000L,
+                        ),
+                    ),
+                    followThrough = FollowThrough(
+                        history = listOf(
+                            FollowDecision(now - 120_000L, "Draft", "Later"),
+                            FollowDecision(now - 60_000L, "Check", "Done"),
+                        ),
+                    ),
+                )
+            }
+            coordinator.refreshState()
+            inst.runOnMainSync {
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        val density = LocalDensity.current
+                        CompositionLocalProvider(
+                            LocalDensity provides Density(density.density, 1.55f),
+                            LocalReduceMotion provides true,
+                        ) {
+                            Box(Modifier.widthIn(max = 320.dp).fillMaxSize().padding(vertical = 24.dp)) {
+                                AssistantTaskSheet(
+                                    coordinator = coordinator,
+                                    device = runtime.deviceControl,
+                                    linuxAvailable = true,
+                                    onContinueTask = { true },
+                                    manualTaskIds = emptySet(),
+                                    onEnableBackgroundAndCheck = {},
+                                    onDismiss = {},
+                                    syncSources = { syncCalls.incrementAndGet() },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            click("Compare train tickets")
+            click(activity.getString(R.string.assistant_tasks_action_accept))
+            await("accepted without auto permissions") {
+                val updated = coordinator.store.snapshot().tasks["cand-1"]
+                updated?.status == TaskStatus.Ready
+            }
+            val accepted = requireNotNull(coordinator.store.snapshot().tasks["cand-1"])
+            assertFalse(accepted.scope.allowBackground)
+            assertFalse(accepted.scope.allowWebResearch)
+            await("explicit background toggle") { find(activity.getString(R.string.assistant_tasks_task_bg_toggle)) != null }
+
+            click(activity.getString(R.string.device_control_back))
+            click(activity.getString(R.string.assistant_tasks_settings_heading))
+            await("sources synced on IO") { syncCalls.get() >= 1 }
+            repeat(6) {
+                if (find(calLabel) != null && find(allChatsLabel) != null) return@repeat
+                findScrollable(automation.rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(150)
+            }
+            assertNotNull(find(calLabel))
+            assertNotNull(find(allChatsLabel))
+            assertNotNull(findContains(activity.getString(R.string.deck_follow_partial)))
+            assertNotNull(findContains(activity.getString(R.string.assistant_tasks_source_unavailable)))
+
+            val draftLater = "${activity.getString(R.string.deck_follow_kind_draft)} · ${activity.getString(R.string.assistant_tasks_action_later)}"
+            val checkDone = "${activity.getString(R.string.deck_follow_kind_check)} · ${activity.getString(R.string.assistant_tasks_action_done)}"
+            repeat(6) {
+                if (find(draftLater) != null && find(checkDone) != null) return@repeat
+                findScrollable(automation.rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(150)
+            }
+            assertNotNull(find(draftLater))
+            assertNotNull(find(checkDone))
+            assertNull(findContains("calendar:android:work"))
+        } finally {
+            inst.runOnMainSync { activity.finish() }
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun followUpReviewSurvivesUiCloseDoesNotDuplicateAndSkipsEarlyVersionProbe() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val automation = inst.uiAutomation
+        val dir = File(context.cacheDir, "follow-close-${UUID.randomUUID()}")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val coordinator =
+            isolatedCoordinator(
+                dir = dir,
+                transport =
+                    TaskExecutionTransport { _, _, _, _ ->
+                        started.countDown()
+                        assertTrue("Timed out releasing review", release.await(10, TimeUnit.SECONDS))
+                        TaskTransportResult("""{"summary":"Prepared detached draft","claimedComplete":true,"observedFacts":["Prepared detached draft"]}""")
+                    },
+            )
+        val sentPrompts = CopyOnWriteArrayList<String>()
+        val envProbeCalls = AtomicInteger(0)
+        val hub =
+            AgentHub(
+                listOf(AgentTabSpec("agy", "AGY", "test", "/root")),
+                launcher = { _, _, _ ->
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) { sentPrompts += text }
+                        override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                        override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                        override fun sendCancel() = Unit
+                        override fun close() = Unit
+                    }
+                },
+            )
+        val tab = requireNotNull(hub.activeTab)
+        val controller = DeckScrollController()
+        val now = System.currentTimeMillis()
+        val topic = "Prepare detached external draft"
+        var showFeed by mutableStateOf(true)
+        fun find(text: String): AccessibilityNodeInfo? {
+            fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString() == text || node.contentDescription?.toString() == text) return node
+                for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return walk(automation.rootInActiveWindow)
+        }
+        fun await(label: String, check: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 20_000L
+            while (!check()) {
+                assertTrue("Timed out waiting for $label", SystemClock.uptimeMillis() < end)
+                SystemClock.sleep(100)
+            }
+        }
+        try {
+            val sourceFingerprint = dev.omalauncher.assistant.AssistantHashing.sha256Hex("External note").take(24)
+            val source = TaskSource(
+                sourceId = "file:Documents/external.md",
+                    type = TaskSourceType.FILE,
+                    enabled = true,
+                    revision = 1L,
+                    reference = "Documents/external.md",
+                    label = "external.md",
+                    availability = TaskSourceAvailability.AVAILABLE,
+                    contentFingerprint = sourceFingerprint,
+                    lastCheckedAtMs = now - 30_000L,
+                    targetChat = tab.followKey,
+                    targetAgentBin = tab.bin,
+                )
+            val task =
+                AssistantTask(
+                    taskId = "draft-close-1",
+                    origin = TaskLifecycleOrigin.INFERRED_CANDIDATE,
+                    basisHash = "basis-draft-close-1",
+                    sourceRefs = listOf(TaskSourceRef(source.sourceId, "file-rev-$sourceFingerprint", "External note", now - 30_000L, sourceFingerprint)),
+                    title = topic,
+                    goal = topic,
+                    criterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, topic),
+                    nextStep = topic,
+                    status = TaskStatus.Candidate,
+                    targetChat = tab.followKey,
+                    targetAgentBin = tab.bin,
+                    createdAtMs = now - 30_000L,
+                    updatedAtMs = now - 30_000L,
+                )
+            coordinator.store.updateState {
+                AssistantState(
+                    sources = mapOf(source.sourceId to source),
+                    tasks = mapOf(task.taskId to task),
+                    committedSources = mapOf(source.sourceId to SourceIndexEntry(source.sourceId, setOf(sourceFingerprint), sourceFingerprint, false, now - 30_000L)),
+                    settings = AssistantSettings(quietStartHour = 0, quietEndHour = 0),
+                )
+            }
+            coordinator.refreshState()
+            inst.runOnMainSync {
+                hub.appendUser(tab.bin, "Check my notes")
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        CompositionLocalProvider(LocalReduceMotion provides true) {
+                            Box(Modifier.fillMaxSize().padding(vertical = 24.dp)) {
+                                if (showFeed) {
+                                    AgentTabFeed(
+                                        tab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false },
+                                        followCoordinator = coordinator,
+                                        followLinuxReady = { true },
+                                        followInCall = { false },
+                                        followEnvironment = {
+                                            envProbeCalls.incrementAndGet()
+                                            EnvironmentAvailability(
+                                                linuxReady = true,
+                                                networkAvailable = true,
+                                                userAgentBusy = false,
+                                                verifiedBackgroundBin = "claude",
+                                                verifiedBackgroundVersion = "1.2.0",
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            val prepare = activity.getString(R.string.deck_follow_prepare)
+            await("follow card visible") { find(topic) != null && find(prepare) != null }
+            assertEquals(0, envProbeCalls.get())
+
+            val btn = generateSequence(checkNotNull(find(prepare))) { it.parent }.first { it.isClickable }
+            assertTrue(btn.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            assertTrue("Timed out waiting for isolated review start", started.await(10, TimeUnit.SECONDS))
+            assertEquals(1, envProbeCalls.get())
+
+            inst.runOnMainSync { showFeed = false }
+            inst.waitForIdleSync()
+            release.countDown()
+
+            await("review note delivered after UI closed") {
+                tab.transcript.any { it.who == "note" && "Prepared detached draft" in it.text }
+            }
+            await("task marked seen without pending duplicate") {
+                coordinator.uiState.presentations["draft-close-1"]?.seen == true &&
+                    coordinator.uiState.publicationQueue.none {
+                        it.taskId == "draft-close-1" && it.status == PublicationStatus.PENDING
+                    }
+            }
+            assertTrue(sentPrompts.isEmpty())
+
+            inst.runOnMainSync { showFeed = true }
+            inst.waitForIdleSync()
+            SystemClock.sleep(2_000L)
+            assertNull(find(activity.getString(R.string.deck_follow_result)))
+            assertNull(find(topic))
+            val followAfter =
+                coordinator.store.snapshot().nextFollowUp(
+                    FollowContext(tab.followKey, tab.bin, tab.transcript.toList(), false),
+                    System.currentTimeMillis(),
+                    ZoneId.systemDefault(),
+                )
+            assertNull(followAfter)
+        } finally {
+            release.countDown()
+            inst.runOnMainSync {
+                hub.closeAll()
+                activity.finish()
+            }
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun syncAssistantSourcesUsesFollowKeyAndPreservesExplicitTargetBindingAcrossTabChange() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val runtime = (context.applicationContext as App).runtime
+        val automation = inst.uiAutomation
+        val dir = File(context.cacheDir, "sources-bind-${UUID.randomUUID()}")
+        val voiceDir = File(dir, "voice").apply { mkdirs() }
+        val coordinator = isolatedCoordinator(dir)
+        val hub =
+            AgentHub(
+                listOf(AgentTabSpec("agy", "AGY", "test", "/root")),
+                launcher = { _, _, _ ->
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) = Unit
+                        override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                        override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                        override fun sendCancel() = Unit
+                        override fun close() = Unit
+                    }
+                },
+            )
+        val tab = requireNotNull(hub.activeTab)
+        val provider = AgentHubChatProvider({ hub }, voiceDir, includeSummaries = true)
+        val providerCalledOnMain = AtomicBoolean(false)
+        val calSpec =
+            TaskSource(
+                sourceId = "calendar:android:work-bind",
+                type = TaskSourceType.FILE,
+                enabled = false,
+                revision = 1L,
+                reference = "android:calendar:work-bind",
+                label = "Work",
+            )
+        val nativeProvider: () -> List<TaskSource> = {
+            if (Looper.getMainLooper().thread === Thread.currentThread()) {
+                providerCalledOnMain.set(true)
+            }
+            listOf(calSpec)
+        }
+        fun find(text: String): AccessibilityNodeInfo? {
+            fun walk(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null) return null
+                if (node.text?.toString() == text || node.contentDescription?.toString() == text) return node
+                for (i in 0 until node.childCount) walk(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return walk(automation.rootInActiveWindow)
+        }
+        fun findEditable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.isEditable) return node
+            for (i in 0 until node.childCount) findEditable(node.getChild(i))?.let { return it }
+            return null
+        }
+        fun findScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (node == null) return null
+            if (node.isScrollable) return node
+            for (i in 0 until node.childCount) findScrollable(node.getChild(i))?.let { return it }
+            return null
+        }
+        fun await(label: String, check: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 20_000L
+            while (!check()) {
+                assertTrue("Timed out waiting for $label", SystemClock.uptimeMillis() < end)
+                SystemClock.sleep(100)
+            }
+        }
+        fun scrollAndClick(text: String) {
+            repeat(8) {
+                if (find(text) != null) return@repeat
+                findScrollable(automation.rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(150)
+            }
+            await(text) { find(text) != null }
+            val btn = generateSequence(checkNotNull(find(text))) { it.parent }.first { it.isClickable }
+            assertTrue("Click failed for $text", btn.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            inst.waitForIdleSync()
+        }
+        try {
+            val firstKey = tab.followKey
+            inst.runOnMainSync {
+                hub.appendUser("agy", "First session prompt")
+            }
+            runtime.syncAssistantSourcesOnIo(
+                coordinator = coordinator,
+                chatProvider = provider,
+                nativeSpecsProvider = nativeProvider,
+                voiceDir = voiceDir,
+                includeRuntimeDiscovery = false,
+            )
+            val afterFirst = coordinator.store.snapshot().sources
+            assertFalse(providerCalledOnMain.get())
+            assertNull(afterFirst["chat:agy"])
+            val firstSessionSource = requireNotNull(afterFirst["chat:agy:$firstKey"])
+            assertEquals("agy:$firstKey", firstSessionSource.reference)
+            assertFalse(firstSessionSource.enabled)
+            assertEquals(firstKey, firstSessionSource.targetChat)
+            assertEquals("agy", firstSessionSource.targetAgentBin)
+            assertNotNull(afterFirst["sessions:agy"])
+            val initialCal = requireNotNull(afterFirst[calSpec.sourceId])
+            assertNull(initialCal.targetChat)
+            assertNull(initialCal.targetAgentBin)
+
+            assertTrue(coordinator.setSourceEnabled("chat:agy:$firstKey", true))
+            inst.runOnMainSync {
+                hub.setSessionId("agy", "session-two", emptyList())
+                hub.appendUser("agy", "Second session prompt")
+            }
+            val secondKey = tab.followKey
+            assertNotEquals(firstKey, secondKey)
+            runtime.syncAssistantSourcesOnIo(
+                coordinator = coordinator,
+                chatProvider = provider,
+                nativeSpecsProvider = nativeProvider,
+                voiceDir = voiceDir,
+                includeRuntimeDiscovery = false,
+            )
+            val afterSecond = coordinator.store.snapshot().sources
+            assertNull(afterSecond["chat:agy"])
+            val secondSessionSource = requireNotNull(afterSecond["chat:agy:$secondKey"])
+            assertFalse(secondSessionSource.enabled)
+            assertTrue(afterSecond["chat:agy:$firstKey"]?.enabled == true)
+
+            var origin by mutableStateOf<AssistantSourceTarget?>(AssistantSourceTarget(firstKey, "agy", "AGY"))
+            inst.runOnMainSync {
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        CompositionLocalProvider(LocalReduceMotion provides true) {
+                            Box(Modifier.fillMaxSize().padding(vertical = 24.dp)) {
+                                AssistantTaskSheet(
+                                    coordinator = coordinator,
+                                    device = runtime.deviceControl,
+                                    linuxAvailable = true,
+                                    onContinueTask = { true },
+                                    manualTaskIds = emptySet(),
+                                    onEnableBackgroundAndCheck = {},
+                                    onDismiss = {},
+                                    syncSources = {
+                                        runtime.syncAssistantSourcesOnIo(
+                                            coordinator = coordinator,
+                                            chatProvider = provider,
+                                            nativeSpecsProvider = nativeProvider,
+                                            voiceDir = voiceDir,
+                                            includeRuntimeDiscovery = false,
+                                        )
+                                    },
+                                    originTarget = origin,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            scrollAndClick(activity.getString(R.string.assistant_tasks_settings_heading))
+            val bindingHint = activity.getString(R.string.assistant_tasks_source_binding_hint)
+            await("binding explanation visible") { find(bindingHint) != null }
+            assertFalse(providerCalledOnMain.get())
+
+            inst.runOnMainSync {
+                origin = AssistantSourceTarget("switched-chat", "codex", "Codex")
+            }
+            inst.waitForIdleSync()
+            inst.runOnMainSync {
+                origin = null
+            }
+            inst.waitForIdleSync()
+
+            scrollAndClick(activity.getString(R.string.assistant_tasks_action_bind_chat, "AGY"))
+            await("calendar explicitly bound to original tab") {
+                val cal = coordinator.store.snapshot().sources[calSpec.sourceId]
+                cal?.targetChat == firstKey && cal.targetAgentBin == "agy"
+            }
+
+            repeat(8) {
+                if (findEditable(automation.rootInActiveWindow) != null) return@repeat
+                findScrollable(automation.rootInActiveWindow)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                SystemClock.sleep(150)
+            }
+            val field = checkNotNull(findEditable(automation.rootInActiveWindow))
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Documents/plan.md")
+            }
+            assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+            inst.waitForIdleSync()
+            scrollAndClick(activity.getString(R.string.assistant_tasks_action_add_file))
+            await("file added and bound to original tab") {
+                val added = coordinator.store.snapshot().sources["file:Documents/plan.md"]
+                added != null && added.targetChat == firstKey && added.targetAgentBin == "agy"
+            }
+
+            runtime.syncAssistantSourcesOnIo(
+                coordinator = coordinator,
+                chatProvider = provider,
+                nativeSpecsProvider = nativeProvider,
+                voiceDir = voiceDir,
+                includeRuntimeDiscovery = false,
+            )
+            val afterResync = coordinator.store.snapshot().sources
+            assertEquals(firstKey, afterResync[calSpec.sourceId]?.targetChat)
+            assertEquals("agy", afterResync[calSpec.sourceId]?.targetAgentBin)
+            assertEquals(firstKey, afterResync["file:Documents/plan.md"]?.targetChat)
+            assertEquals("agy", afterResync["file:Documents/plan.md"]?.targetAgentBin)
+            assertFalse(providerCalledOnMain.get())
+        } finally {
+            inst.runOnMainSync {
+                hub.closeAll()
+                activity.finish()
+            }
+            dir.deleteRecursively()
         }
     }
 }

@@ -861,8 +861,9 @@ class VoiceSession(
         if (busy) return
         if (hub != null) {
             if (said()) {
-                val id = activeTab?.sessionId
-                if (id != null) keepPrevious(a, id, transcript.toList())
+                val tab = activeTab
+                val id = tab?.sessionId
+                if (tab != null && id != null) keepPrevious(a, id, transcript.toList(), tab.followKey, tab.sessionTitle)
             }
             hub.newSession(a.bin)
             aboutNoted = false
@@ -879,18 +880,21 @@ class VoiceSession(
         val a = agent ?: return
         if (busy || !canResume) return
         runCatching { files.submit {}.get() }
-        val last = readJson(previousSessionFile(a.bin))?.optString("id")?.ifEmpty { null }
-        val lines = readLines(previousTranscriptFile(a.bin))
-        if (last == null) {
+        val verified = readVerifiedPreviousSession(dir, a.bin)
+        if (verified == null) {
             canResume = false
             return
         }
-        val keep = (activeTab?.sessionId ?: session)?.takeIf { said() }
+        val last = verified.sessionId
+        val prevFollowKey = verified.followKey
+        val lines = verified.lines
+        val keepTab = activeTab
+        val keep = (keepTab?.sessionId ?: session)?.takeIf { said() }
         about = null
         aboutSent = null
         if (hub != null) {
             if (keep != null) {
-                keepPrevious(a, keep, transcript.toList())
+                keepPrevious(a, keep, transcript.toList(), keepTab?.followKey, keepTab?.sessionTitle)
             } else {
                 files.execute {
                     previousSessionFile(a.bin).delete()
@@ -898,7 +902,7 @@ class VoiceSession(
                 }
                 canResume = false
             }
-            hub.setSessionId(a.bin, last, lines)
+            hub.setSessionId(a.bin, last, lines, followKey = prevFollowKey)
             notice = null
             hub.ensureStarted(a.bin)
             return
@@ -928,8 +932,9 @@ class VoiceSession(
         val a = agent ?: return
         if (!said()) return
         if (hub != null) {
-            val id = activeTab?.sessionId
-            if (id != null) keepPrevious(a, id, transcript.toList())
+            val tab = activeTab
+            val id = tab?.sessionId
+            if (tab != null && id != null) keepPrevious(a, id, transcript.toList(), tab.followKey, tab.sessionTitle)
             hub.newSession(a.bin)
             aboutNoted = false
             notice = null
@@ -950,9 +955,45 @@ class VoiceSession(
         a: Agent,
         id: String,
         lines: List<Entry>,
+        followKey: String? = null,
+        title: String? = null,
     ) {
-        writeLines(previousTranscriptFile(a.bin), lines)
-        writeFile(previousSessionFile(a.bin), json("id" to id, "at" to System.currentTimeMillis()).toString())
+        val snapshot = lines.takeLast(200)
+        val transcriptTarget = previousTranscriptFile(a.bin)
+        val sessionTarget = previousSessionFile(a.bin)
+        val atMs = System.currentTimeMillis()
+        files.execute {
+            val transcriptPayload = JSONArray(snapshot.map { it.persisted() }).toString()
+            val digest = dev.omalauncher.assistant.AssistantHashing.sha256Hex(transcriptPayload)
+            fun buildMeta(sha: String, pendingSha: String? = null) =
+                json("id" to id, "at" to atMs, "transcriptSha256" to sha).apply {
+                    pendingSha?.let { put("pendingTranscriptSha256", it) }
+                    followKey?.takeIf { it.matches(AgentHub.FOLLOW_KEY_REGEX) }?.let { put("followKey", it) }
+                    title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
+                }.toString()
+            val existing = readJson(sessionTarget)
+            val existingSameId = existing != null && existing.optString("id") == id
+            val existingHash =
+                if (existingSameId) {
+                    val existingRaw = runCatching { transcriptTarget.readText() }.getOrNull()
+                    if (existingRaw != null && AgentHub.verifyTranscriptPair(existing, existingRaw) != TranscriptPairStatus.Mismatch) {
+                        dev.omalauncher.assistant.AssistantHashing.sha256Hex(existingRaw)
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+            val sameSessionUpdate = existingHash != null && existingHash != digest
+            if (sameSessionUpdate) {
+                if (!writeAtomicSync(sessionTarget, buildMeta(existingHash, pendingSha = digest))) return@execute
+                if (!writeAtomicSync(transcriptTarget, transcriptPayload)) return@execute
+                writeAtomicSync(sessionTarget, buildMeta(digest))
+            } else {
+                if (!writeAtomicSync(sessionTarget, buildMeta(digest))) return@execute
+                writeAtomicSync(transcriptTarget, transcriptPayload)
+            }
+        }
         canResume = true
     }
 
@@ -968,9 +1009,11 @@ class VoiceSession(
         canResume = previousSessionFile(to.bin).isFile
         val last = readJson(sessionFile(to.bin))
         val fresh = last != null && (anyAge || System.currentTimeMillis() - last.optLong("at") < RESUME_MS)
-        session = if (fresh) last!!.optString("id").ifEmpty { null } else null
-        if (fresh) {
-            transcript += readLines(transcriptFile(to.bin))
+        val raw = if (fresh) runCatching { transcriptFile(to.bin).readText() }.getOrNull() else null
+        val pairOk = fresh && AgentHub.verifyTranscriptPair(last, raw) != TranscriptPairStatus.Mismatch
+        session = if (pairOk) last!!.optString("id").ifEmpty { null } else null
+        if (pairOk) {
+            transcript += raw?.let { runCatching { JSONArray(it).objects().map(::readEntry) }.getOrNull() }.orEmpty()
             if (last!!.optBoolean("busy")) transcript += Entry("note", str(R.string.voice_note_task_stopped))
         }
     }
@@ -1348,16 +1391,33 @@ class VoiceSession(
             json("agent" to agent?.bin, "approveAll" to approveAll, "typing" to typing, "language" to language, "voice" to voice, "rate" to rate.toDouble(), "sendAfter" to sendAfter).toString(),
         )
 
+    private fun writeAtomicSync(
+        file: File,
+        text: String,
+    ): Boolean {
+        val tmp = File(file.path + ".tmp")
+        return runCatching {
+            val parent = file.parentFile
+            if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) return false
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            tmp.outputStream().use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            val renamed = tmp.renameTo(file)
+            if (!renamed) runCatching { tmp.delete() }
+            renamed
+        }.getOrElse {
+            runCatching { tmp.delete() }
+            false
+        }
+    }
+
     private fun writeFile(
         file: File,
         text: String,
     ) = files.execute {
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(text)
-            tmp.renameTo(file)
-        }
+        writeAtomicSync(file, text)
     }
 
     private fun readJson(file: File) = runCatching { JSONObject(file.readText()) }.getOrNull()
@@ -1372,6 +1432,37 @@ class VoiceSession(
 
     companion object {
         private const val TAG = "voice"
+
+        internal data class PreviousSessionPayload(
+            val sessionId: String,
+            val followKey: String?,
+            val lines: List<Entry>,
+        )
+
+        internal fun readVerifiedPreviousSession(
+            dir: File,
+            bin: String,
+        ): PreviousSessionPayload? {
+            val prev = runCatching { JSONObject(File(dir, "previous-session-$bin.json").readText()) }.getOrNull() ?: return null
+            val last = prev.optString("id").ifEmpty { null } ?: return null
+            val raw = runCatching { File(dir, "previous-transcript-$bin.json").readText() }.getOrNull()
+            if (AgentHub.verifyTranscriptPair(prev, raw) == TranscriptPairStatus.Mismatch) return null
+            val lines = raw?.let { runCatching { JSONArray(it).objects().map(::readEntry) }.getOrNull() }.orEmpty()
+            val followKey = prev.optString("followKey").takeIf { it.matches(AgentHub.FOLLOW_KEY_REGEX) }
+            return PreviousSessionPayload(last, followKey, lines)
+        }
+
+        internal fun resumePreviousIntoHub(
+            dir: File,
+            bin: String,
+            hub: AgentHub,
+            onVerified: () -> Unit = {},
+        ): Boolean {
+            val verified = readVerifiedPreviousSession(dir, bin) ?: return false
+            onVerified()
+            hub.setSessionId(bin, verified.sessionId, verified.lines, followKey = verified.followKey)
+            return true
+        }
 
         /**
          * An agent's error that it isn't signed in: Claude's "Not logged in", Grok's "Authentication required", Hermes's

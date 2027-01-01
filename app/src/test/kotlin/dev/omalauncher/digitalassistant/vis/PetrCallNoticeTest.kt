@@ -5,6 +5,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PetrCallNoticeTest {
+    @Test fun personalUnmuteDoesNotGrantDeckAccessOrToggleTwice() {
+        assertTrue(CallCommand.Unmute.allowed(muted = true, unlocked = false, handsFree = true))
+        assertFalse(CallCommand.Unmute.allowed(muted = false, unlocked = false, handsFree = true))
+        assertFalse(CallCommand.Open.allowed(muted = true, unlocked = false, handsFree = true))
+    }
+
     @Test fun intentRequestsOneStateAndCannotToggleBackOrResumeWhileLocked() {
         assertTrue(CallCommand.Mute.allowed(muted = false, unlocked = true))
         assertFalse(CallCommand.Mute.allowed(muted = true, unlocked = true))

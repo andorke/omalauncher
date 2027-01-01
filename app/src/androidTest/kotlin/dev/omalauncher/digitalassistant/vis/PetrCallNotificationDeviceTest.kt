@@ -32,6 +32,7 @@ class PetrCallNotificationDeviceTest {
         assumeTrue(nm.areNotificationsEnabled() && nm.activeNotifications.isEmpty())
         val monitor = runner.addMonitor(AssistantDeckActivity::class.java.name, null, false)
         val host = try {
+            runner.runOnMainSync { requireNotNull(OmalauncherVoiceInteractionService.current()).openLocalDeck() }
             runner.waitForMonitorWithTimeout(monitor, 16_000) as? AssistantDeckActivity
         } finally {
             runner.removeMonitor(monitor)
@@ -95,6 +96,7 @@ class PetrCallNotificationDeviceTest {
             app.unregisterReceiver(receiver)
             service.stopForeground(Service.STOP_FOREGROUND_REMOVE)
             nm.cancel(1)
+            runner.runOnMainSync { host?.finish() }
         }
     }
 }

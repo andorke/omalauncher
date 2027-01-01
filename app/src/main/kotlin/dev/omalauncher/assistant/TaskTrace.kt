@@ -19,9 +19,42 @@ internal enum class TraceKind {
     Generating, Packet, Playing, Drained, Interrupted, Silent, Disconnected,
     Publishing, Published, DeckSaved, DeckSkipped, DeckWriteFailed,
     Scheduled, Alarm, WorkManager, Enqueued, ScheduleFailed, Wake, Deferred, Retry, NoNetwork, NoLinux, Disabled, Limited,
-    NoDeadline, Coalesced, AlarmFailed, NotificationRequested, NotificationSkipped, PermissionDenied, ChannelBlocked, Posted, PostFailed, Offered, Resolved, SourceChecked, SourcePartial;
+    NoDeadline, Coalesced, AlarmFailed, NotificationRequested, NotificationSkipped, PermissionDenied, ChannelBlocked, Posted, PostFailed, Offered, Resolved, SourceChecked, SourcePartial,
+    Reserved, Released, Reconciled, BatchStaged, BatchCommitted, SourceRevoked, CoverageGap;
 
     val progress get() = this == Step || this == Returned || this == ScreenAction || this == ScreenReturned
+}
+
+internal enum class TraceReason {
+    QuietHours,
+    RulePaused,
+    RuleExcluded,
+    VoiceDisabled,
+    DailyLimit,
+    ActiveReservation,
+    ReservationExpired,
+    SourceRevoked,
+    SourceUnavailable,
+    SourcePartial,
+    SourceBackoff,
+    CursorExpired,
+    StaleVersion,
+    OwnerChanged,
+    AlreadyResolved,
+    InFlight,
+    UnconfirmedOutcome,
+    AlreadyDispatched,
+    TargetDeleted,
+    BackgroundDisabled,
+    BudgetExhausted,
+    UserBusy,
+    Offline,
+    LinuxUnavailable,
+    NoChanges,
+    ModelSkipped,
+    RecoveredBatch,
+    DryRun,
+    ConfirmationRequired,
 }
 
 internal enum class TraceSource { Voice, Deck, Background, Task }
@@ -53,9 +86,16 @@ internal data class TraceRef(
     val owner: Long = 0,
     val result: Long = 0,
     val source: TraceSource = if (call != null) TraceSource.Voice else TraceSource.Task,
+    val stream: String? = null,
 ) {
-    fun privateKeys() = copy(call = call?.opaque(), attempt = attempt?.opaque(), command = command?.opaque(),
-        task = task?.opaque(), run = run?.opaque())
+    fun privateKeys() = copy(
+        call = call?.opaque(),
+        attempt = attempt?.opaque(),
+        command = command?.opaque(),
+        task = task?.opaque(),
+        run = run?.opaque(),
+        stream = stream?.opaque(),
+    )
 }
 
 private fun String.opaque(): String {
@@ -71,21 +111,30 @@ internal data class TraceRow(
     val kind: TraceKind,
     val ref: TraceRef,
     val value: Long,
+    val reason: TraceReason? = null,
 ) {
     fun encode() = JSONArray().put(number).put(time).put(elapsed).put(process).put(kind.name)
         .put(ref.call.orEmpty()).put(ref.attempt.orEmpty()).put(ref.command.orEmpty())
         .put(ref.task.orEmpty()).put(ref.run.orEmpty()).put(ref.version).put(ref.reply)
         .put(ref.owner).put(ref.result).put(value).put(ref.source.name)
+        .apply {
+            if (reason != null || ref.stream != null) {
+                put(reason?.name.orEmpty())
+                put(ref.stream.orEmpty())
+            }
+        }
 
     companion object {
         private val opaque = Regex("[a-zA-Z0-9_-]{22}")
         fun decode(a: JSONArray): TraceRow {
-            fun key(i: Int) = a.getString(i).ifEmpty { null }?.also { require(opaque.matches(it)) }
+            fun key(i: Int) = if (i < a.length()) a.getString(i).ifEmpty { null }?.also { require(opaque.matches(it)) } else null
+            val reason = if (a.length() > 16) a.getString(16).ifEmpty { null }?.let(TraceReason::valueOf) else null
             return TraceRow(a.getLong(0), a.getLong(1), a.getLong(2), a.getLong(3),
                 TraceKind.valueOf(a.getString(4)), TraceRef(key(5), key(6), key(7), key(8), key(9),
                     a.getLong(10), a.getInt(11), a.getLong(12), a.getLong(13),
                     if (a.length() > 15) TraceSource.valueOf(a.getString(15))
-                    else if (key(5) != null) TraceSource.Voice else TraceSource.Task), a.getLong(14))
+                    else if (key(5) != null) TraceSource.Voice else TraceSource.Task,
+                    key(17)), a.getLong(14), reason)
         }
     }
 }
@@ -297,11 +346,13 @@ internal class TraceReport(val rows: List<TraceRow>, val gap: Boolean, private v
             link("command", r.command)
             link("task", r.task)
             link("run", r.run)
+            link("stream", r.stream)
             if (r.version > 0) event.put("goal_version", r.version)
             if (r.owner > 0) link("owner", r.owner.toString())
             if (r.result > 0) link("result", "${r.task}/${r.run}/${r.result}")
             if (r.reply > 0) link("reply", "${r.call}/${r.reply}")
             if (row.value != 0L || row.kind == TraceKind.Scheduled || row.kind == TraceKind.Retry) event.put(if (row.kind in setOf(TraceKind.Scheduled, TraceKind.Retry)) "due_in_ms" else "value", row.value)
+            row.reason?.let { event.put("reason", it.name) }
             events.put(event)
         }
         return events
@@ -347,6 +398,21 @@ internal class TraceReport(val rows: List<TraceRow>, val gap: Boolean, private v
                 next?.let { put("next", it.name) }
                 elapsedMs?.let { put("elapsed_ms", it) }
                 dueAt?.let { due -> put("due_in_ms", due - observedAt) }
+                val lastReason = current.lastOrNull { it.reason != null }?.reason
+                if (lastReason != null) put("reason", lastReason.name)
+                val coverageKinds = setOf(
+                    TraceKind.SourceChecked, TraceKind.SourcePartial, TraceKind.SourceRevoked,
+                    TraceKind.CoverageGap, TraceKind.BatchStaged, TraceKind.BatchCommitted,
+                )
+                val coverageRows = rows.filter { it.kind in coverageKinds }
+                if (coverageRows.isNotEmpty()) {
+                    put("coverage", JSONObject()
+                        .put("streams", coverageRows.mapNotNull { it.ref.stream }.distinct().size)
+                        .put("checked", coverageRows.count { it.kind == TraceKind.SourceChecked || it.kind == TraceKind.BatchCommitted })
+                        .put("partial", coverageRows.count { it.kind == TraceKind.SourcePartial })
+                        .put("revoked", coverageRows.count { it.kind == TraceKind.SourceRevoked })
+                        .put("gaps", coverageRows.count { it.kind == TraceKind.CoverageGap }))
+                }
                 if (single) {
                     put("verified", current.lastOrNull { it.kind in verdicts }?.kind == TraceKind.Verified)
                     put("result_saved", current.any { it.kind == TraceKind.Saved })
@@ -372,7 +438,7 @@ internal class TaskTrace(private val dir: File, private val clock: () -> Long = 
     private var active = emptySet<String>()
     private var activeUpdate: Set<String>? = null
 
-    fun mark(kind: TraceKind, ref: TraceRef, value: Long = 0) {
+    fun mark(kind: TraceKind, ref: TraceRef, value: Long = 0, reason: TraceReason? = null) {
         synchronized(queue) {
             if (queue.size >= PENDING) {
                 overflow = true
@@ -380,7 +446,7 @@ internal class TaskTrace(private val dir: File, private val clock: () -> Long = 
                 val skip = queue.indexOfFirst { it.kind.progress }
                 queue.removeAt(skip.coerceAtLeast(0))
             }
-            queue.addLast(TraceRow(++serial, clock(), System.nanoTime() / 1_000_000L, process, kind, ref, value))
+            queue.addLast(TraceRow(++serial, clock(), System.nanoTime() / 1_000_000L, process, kind, ref, value, reason))
             schedule()
         }
     }
@@ -406,12 +472,12 @@ internal class TaskTrace(private val dir: File, private val clock: () -> Long = 
             require(file.length() <= LIMIT_BYTES)
             val raw = file.readText()
             val version = JSONObject(raw).optInt("v")
-            if (version > 2) {
+            if (version > 3) {
                 protected = true
                 lost = true
                 return
             }
-            val source = Versioned.read(raw, 2) { _, data -> data } as JSONObject
+            val source = Versioned.read(raw, 3) { _, data -> data } as JSONObject
             lost = source.optBoolean("gap")
             highWater = source.optLong("high")
             val list = source.getJSONArray("events")
@@ -458,8 +524,8 @@ internal class TaskTrace(private val dir: File, private val clock: () -> Long = 
         runCatching {
             val data = JSONObject().put("gap", lost).put("high", highWater)
                 .put("events", JSONArray(rows.map { it.encode() }))
-            check(Versioned.write(2, data).toByteArray().size <= LIMIT_BYTES)
-            Versioned.writeFile(file, 2, data)
+            check(Versioned.write(3, data).toByteArray().size <= LIMIT_BYTES)
+            Versioned.writeFile(file, 3, data)
             dirty = false
         }.onFailure { lost = true; dirty = true }
     }

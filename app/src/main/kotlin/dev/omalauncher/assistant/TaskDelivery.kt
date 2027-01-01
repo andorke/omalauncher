@@ -44,6 +44,24 @@ object TaskDelivery {
         }
     }
 
+    fun nextAllowedAfterQuietHours(
+        fromMs: Long,
+        zoneId: ZoneId,
+        settings: AssistantSettings,
+    ): Long {
+        if (!isQuietHours(fromMs, zoneId, settings)) return fromMs
+        val start = settings.quietStartHour.coerceIn(0, 23)
+        val end = settings.quietEndHour.coerceIn(0, 23)
+        val zoned = Instant.ofEpochMilli(fromMs).atZone(zoneId)
+        val targetDate =
+            if (start > end && zoned.hour >= start) {
+                zoned.toLocalDate().plusDays(1)
+            } else {
+                zoned.toLocalDate()
+            }
+        return targetDate.atTime(end, 0).atZone(zoneId).toInstant().toEpochMilli()
+    }
+
     fun evaluateNotification(
         task: AssistantTask,
         presentation: TaskPresentation?,

@@ -2,6 +2,9 @@ package dev.omalauncher.voice.live
 
 import dev.omalauncher.assistant.AssistantState
 import dev.omalauncher.assistant.DecisionStage
+import dev.omalauncher.assistant.FollowAttemptStage
+import dev.omalauncher.assistant.TaskSourceAvailability
+import dev.omalauncher.assistant.TaskBlockReason
 import dev.omalauncher.assistant.TaskRunStatus
 import dev.omalauncher.assistant.TaskStatus
 import dev.omalauncher.voice.AgentTab
@@ -124,7 +127,7 @@ internal class CallDelivery(
 
     private val records = linkedMapOf<String, TaskRecord>()
     private val completedOrder = ArrayDeque<String>()
-    private val addressedTasks = linkedSetOf<Pair<String, Int>>()
+    private val addressedParts = linkedSetOf<DeliveryKey>()
     private val activeAssigned = linkedMapOf<DeliveryKey, Pair<DeliveryPart, PartState>>()
     private val activeExposed = mutableListOf<DeliveryPart>()
     private var activeSerial = -1
@@ -159,7 +162,7 @@ internal class CallDelivery(
             }
         }
         clearConversationItems(deleteIds)
-        addressedTasks.removeAll { it.first == id }
+        addressedParts.removeAll { it.taskId == id }
         record.outcome = CallOutcome(CallState.Cancelled)
         record.outcomeWire = CallState.Cancelled.wire
         record.material = null
@@ -202,7 +205,7 @@ internal class CallDelivery(
             activeExposed.remove(part)
         }
         clearConversationItems(deleteIds)
-        addressedTasks.removeAll { it.first == id }
+        addressedParts.removeAll { it.taskId == id }
         record.parts.clear()
         record.version = newVersion
         record.outcome = null
@@ -256,7 +259,7 @@ internal class CallDelivery(
                     activeAssigned.remove(part.key)
                     activeExposed.remove(part)
                 }
-                addressedTasks.removeAll { it.first == oldest }
+                addressedParts.removeAll { it.taskId == oldest }
                 old.parts.clear()
                 old.outcome = null
                 old.material = null
@@ -285,7 +288,7 @@ internal class CallDelivery(
                 }
             }
             clearConversationItems(deleteIds)
-            addressedTasks.removeAll { it.first == id }
+            addressedParts.removeAll { it.taskId == id }
             return CompleteResult(true, evictedId, deleteIds.toList())
         }
         if (outcome.content != null && outcome.readAloud) {
@@ -382,18 +385,15 @@ internal class CallDelivery(
 
     fun markAddressed(id: String, version: Int, turn: Long, toolDelivered: Boolean) {
         val record = records[id]?.takeIf { !it.evicted && it.version == version } ?: return
-        addressedTasks.add(id to version)
-        if (toolDelivered) {
-            for (part in record.parts.values) {
-                if (part.kind == CallPartKind.Fact && part.state != PartState.Played) {
-                    part.toolDeliveredTurn = turn
-                }
-            }
+        for (part in record.parts.values) {
+            if (part.kind != CallPartKind.Fact || part.state == PartState.Played) continue
+            if (record.finalized) addressedParts.add(part.key)
+            if (toolDelivered) part.toolDeliveredTurn = turn
         }
     }
 
     fun clearTurnAddressed() {
-        addressedTasks.clear()
+        addressedParts.clear()
     }
 
     private fun availableFacts(retryingOnly: Boolean): List<DeliveryPart> = buildList {
@@ -451,16 +451,15 @@ internal class CallDelivery(
         activeAssigned.clear()
         activeExposed.clear()
         activeSerial = serial
-        for ((taskId, version) in addressedTasks) {
-            val record = records[taskId]?.takeIf { !it.evicted && it.version == version } ?: continue
-            for (part in record.parts.values) {
-                if (part.kind != CallPartKind.Fact || part.state == PartState.Played) continue
-                activeAssigned[part.key] = part to part.state
-                part.state = PartState.Assigned
-                part.binding = DeliveryBinding(turn, serial, playbackGeneration = playbackGeneration)
-            }
+        for (key in addressedParts) {
+            val record = records[key.taskId]?.takeIf { !it.evicted && it.version == key.version } ?: continue
+            val part = record.parts[key.index] ?: continue
+            if (part.kind != CallPartKind.Fact || part.state == PartState.Played) continue
+            activeAssigned[part.key] = part to part.state
+            part.state = PartState.Assigned
+            part.binding = DeliveryBinding(turn, serial, playbackGeneration = playbackGeneration)
         }
-        addressedTasks.clear()
+        addressedParts.clear()
         for (part in exposed) {
             if (part.key !in activeAssigned && part.state == PartState.Available) activeExposed.add(part)
         }
@@ -707,7 +706,7 @@ internal class CallDelivery(
             record.parts.clear()
         }
         completedOrder.clear()
-        addressedTasks.clear()
+        addressedParts.clear()
         activeAssigned.clear()
         activeExposed.clear()
         activeSerial = -1
@@ -1021,7 +1020,28 @@ internal class CallHistory(
     private val runs = state.runs.asSequence().filter {
         it.isCallTask && it.ownerGeneration == state.ownerGeneration && it.agentBin == tab.bin
     }.associateBy { it.taskId }
-    private val refs = tab.previousWork().filter { it.id in runs && it.id in state.tasks }
+    private val reviews = state.followThrough.attempts.values.mapNotNull { attempt ->
+        if (attempt.ownerGeneration != state.ownerGeneration || attempt.chat != tab.followKey ||
+            attempt.bin != tab.bin || attempt.reviewedRevision == null
+        ) return@mapNotNull null
+        val task = state.tasks[attempt.taskId] ?: return@mapNotNull null
+        if (task.targetChat != tab.followKey || task.targetAgentBin != tab.bin ||
+            task.blockReason == TaskBlockReason.SOURCE_REVOKED ||
+            attempt.reviewedRevision != (task.result?.resultRevision ?: 0L)
+        ) return@mapNotNull null
+        val sourceIds = task.sourceRefs.map { it.sourceId } + listOfNotNull(attempt.sourceId)
+        if (!sourceIds.all { id ->
+                val source = state.sources[id]
+                source != null && source.enabled && source.availability == TaskSourceAvailability.AVAILABLE &&
+                    (source.targetChat == null || source.targetChat == tab.followKey) &&
+                    (source.targetAgentBin == null || source.targetAgentBin == tab.bin)
+            }
+        ) return@mapNotNull null
+        followSuggestionTaskId(attempt.promptId) to attempt
+    }.toMap()
+    private val refs = tab.previousWork().filter { it.id in reviews || it.id in runs && it.id in state.tasks }
+
+    private fun taskOf(ref: CallTaskRef) = state.tasks.getValue(reviews[ref.id]?.taskId ?: ref.id)
 
     val ids get() = refs.mapTo(mutableSetOf()) { it.id }
 
@@ -1030,32 +1050,104 @@ internal class CallHistory(
         return live(id)?.control(op) ?: "inactive"
     }
 
+    fun activeReferences(limit: Int = 6, exclude: Set<String> = emptySet()): JSONArray {
+        val rows = JSONArray()
+        for (ref in refs) {
+            if (rows.length() >= limit) break
+            if (ref.id in exclude) continue
+            val run = runs[ref.id] ?: continue
+            if (!run.isActive) continue
+            val work = live(ref.id)
+            if (work?.ended == true) continue
+            val task = state.tasks.getValue(ref.id)
+            val stage = work?.currentStage() ?: when (task.status) {
+                TaskStatus.Paused -> "paused"
+                TaskStatus.NeedsInput -> "needs_input"
+                else -> "running"
+            }
+            val version = work?.version ?: (task.revision - 1L).coerceAtLeast(0L).toInt()
+            val row = JSONObject()
+                .put("task_id", ref.id)
+                .put("version", version)
+                .put("topic", safeData(work?.goal ?: task.goal, 120))
+                .put("status", stage)
+                .put("source", "prior_call")
+            if (work?.hasPendingUpdate == true) row.put("update_queued", true)
+            if (work?.waiting == true) row.put("waiting_for_owner", true)
+            rows.put(row)
+        }
+        return rows
+    }
+
     fun status(id: String): JSONObject? = refs.firstOrNull { it.id == id }?.let(::row)
 
     private fun row(ref: CallTaskRef): JSONObject {
+        val task = taskOf(ref)
+        reviews[ref.id]?.let { attempt ->
+            val summary = task.result?.summary?.let { safeData(it, 320) }?.takeIf(String::isNotBlank)
+            val outcome = if (attempt.stage == FollowAttemptStage.Confirmed && summary != null &&
+                task.hasVerifiedResult && task.result?.partial != true
+            ) CallOutcome(CallState.Finished, detail = summary)
+            else CallOutcome(CallState.Unconfirmed, reason = "no_verified_outcome")
+            return outcome.message(ref.id).put("goal", safeData(task.goal, 180))
+                .put("playback", ref.playback.name.lowercase()).put("updated_at_ms", attempt.updatedAtMs)
+                .put("version", attempt.reviewedRevision).put("remaining", false)
+        }
         val run = runs.getValue(ref.id)
-        val task = state.tasks.getValue(ref.id)
         val observation = task.result?.summary?.let { safeData(it, 320) }?.takeIf { it.isNotBlank() }
+        val blocker = task.blockDetail?.let { safeData(it, 240) }?.takeIf { it.isNotBlank() }
+        val reasonText = task.blockDetail?.let { safeData(it, 640) }?.takeIf { it.isNotBlank() }
+            ?: task.blockReason.takeIf { it != TaskBlockReason.NONE }?.name?.lowercase()
+        val liveWork = if (run.isActive) live(ref.id)?.takeUnless { it.ended } else null
         val value = when {
-            run.isActive -> live(ref.id)?.let { work ->
-                runCatching { JSONObject(work.control("status")) }.getOrNull()
+            run.isActive -> liveWork?.let { work ->
+                runCatching { JSONObject(work.control("status")) }.getOrNull()?.put("remaining", true)
             } ?: JSONObject().put("status", when (task.status) {
                 TaskStatus.Paused -> "paused"
                 TaskStatus.NeedsInput -> "needs_input"
                 else -> "running"
-            })
+            }).put("remaining", true).put("has_step_detail", false).apply {
+                if (observation != null) {
+                    put("achieved", observation)
+                    put("partial", true)
+                }
+                if (reasonText != null) put("reason", reasonText)
+            }
             run.status == TaskRunStatus.CANCELLED -> CallOutcome(CallState.Cancelled).message(ref.id)
             run.status == TaskRunStatus.SUCCEEDED && observation != null ->
-                CallOutcome(CallState.Finished, observation).message(ref.id)
+                CallOutcome(CallState.Finished, observation).message(ref.id).apply {
+                    if (task.result?.partial == true) put("partial", true)
+                }
             run.status == TaskRunStatus.PARTIAL -> CallOutcome(
-                if (ref.outcome == CallState.Submitted.wire) CallState.Submitted else CallState.Partial, observation,
-            ).message(ref.id)
-            run.status == TaskRunStatus.FAILED -> CallOutcome(CallState.Failed, task.blockDetail?.let { safeData(it, 240) }).message(ref.id)
-            else -> CallOutcome(CallState.Unconfirmed, task.blockDetail?.let { safeData(it, 640) }?.takeIf { it.isNotBlank() }).message(ref.id)
+                if (ref.outcome == CallState.Submitted.wire) CallState.Submitted else CallState.Partial,
+                observation,
+                reason = if (observation == null) reasonText else null,
+            ).message(ref.id).apply {
+                if (ref.outcome != CallState.Submitted.wire) put("partial", true)
+                if (blocker != null) put("blocker", blocker)
+            }
+            run.status == TaskRunStatus.FAILED -> CallOutcome(CallState.Failed, blocker ?: reasonText).message(ref.id).apply {
+                if (observation != null) {
+                    put("achieved", observation)
+                    put("partial", true)
+                }
+            }
+            else -> CallOutcome(
+                CallState.Unconfirmed,
+                reasonText ?: if (run.status == TaskRunStatus.SUCCEEDED) "details_unavailable" else null,
+            ).message(ref.id).apply {
+                if (observation != null) {
+                    put("achieved", observation)
+                    put("partial", true)
+                }
+            }
         }
         if (run.decisions.isNotEmpty()) {
             val outstanding = run.decisions.filter { it.stage == DecisionStage.Unconfirmed || it.stage == DecisionStage.Failed }
-            value.put("decisions", run.decisions.size).put("verified", run.decisions.count { it.stage == DecisionStage.Verified })
+            value.put("decisions", run.decisions.size)
+                .put("verified", run.decisions.count { it.stage == DecisionStage.Verified })
+                .put("in_progress", run.decisions.count { it.stage == DecisionStage.Checking })
+                .put("queued", run.decisions.count { it.stage == DecisionStage.Queued })
             if (!run.isActive) value.put("check_before_retry", JSONArray(outstanding.take(3).map {
                 JSONObject().put("subject", safeData(it.subject, 180)).put("choice", safeData(it.choice, 120))
                     .put("stage", it.stage.name)
@@ -1067,7 +1159,7 @@ internal class CallHistory(
 
     fun page(query: String? = null, page: Int = 0, limit: Int = 6): JSONObject {
         val rows = refs.asSequence().filter {
-            val task = state.tasks.getValue(it.id)
+            val task = taskOf(it)
             query == null || safeData(task.goal, 640).contains(query, true) ||
                 safeData(task.result?.summary.orEmpty(), 320).contains(query, true)
         }.drop((page.toLong() * limit).coerceIn(0L, refs.size.toLong()).toInt()).take(limit + 1).toList()

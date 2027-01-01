@@ -294,6 +294,41 @@ class TaskTraceTest {
         }
     }
 
+    @Test fun traceRecordsDecisionReasonsCoverageBoundariesAndHidesAllPrivateData() = temp { dir ->
+        val trace = TaskTrace(dir)
+        val stream = "file:/private/user@example.invalid/mail.petr.json?token=SECRET"
+        val ref = TraceRef(task = secret, attempt = secret, command = secret, stream = stream, source = TraceSource.Background)
+        trace.mark(TraceKind.BatchStaged, ref)
+        trace.mark(TraceKind.SourcePartial, ref, 1L, reason = TraceReason.SourceUnavailable)
+        trace.mark(TraceKind.CoverageGap, ref, reason = TraceReason.CursorExpired)
+        trace.mark(TraceKind.BatchCommitted, ref, 2L, reason = TraceReason.RecoveredBatch)
+        trace.mark(TraceKind.Reserved, ref.copy(source = TraceSource.Voice))
+        trace.mark(TraceKind.Released, ref.copy(source = TraceSource.Voice), reason = TraceReason.ReservationExpired)
+        trace.mark(TraceKind.Unconfirmed, ref, reason = TraceReason.UnconfirmedOutcome)
+        trace.mark(TraceKind.Reconciled, ref)
+        trace.mark(TraceKind.SourceRevoked, ref, reason = TraceReason.SourceRevoked)
+
+        val first = trace.read()
+        val reopened = TaskTrace(dir).read()
+        assertEquals(first.rows.size, reopened.rows.size)
+        val exported = reopened.export()
+        val json = exported.toString()
+        assertFalse("SECRET" in json)
+        assertFalse("user@example.invalid" in json)
+        assertFalse("mail.petr.json" in json)
+        assertFalse("SECRET" in dir.resolve("task-trace.json").readText())
+        val coverage = exported.getJSONObject("coverage")
+        assertEquals(1, coverage.getInt("streams"))
+        assertEquals(1, coverage.getInt("checked"))
+        assertEquals(1, coverage.getInt("partial"))
+        assertEquals(1, coverage.getInt("revoked"))
+        assertEquals(1, coverage.getInt("gaps"))
+        val events = exported.getJSONArray("events")
+        assertTrue((0 until events.length()).any { events.getJSONObject(it).optString("reason") == TraceReason.SourceRevoked.name })
+        val streamIds = (0 until events.length()).map { events.getJSONObject(it).getInt("stream") }.toSet()
+        assertTrue(streamIds.single() > 0)
+    }
+
     private fun temp(block: (File) -> Unit) {
         val root = kotlin.io.path.createTempDirectory().toFile()
         try {

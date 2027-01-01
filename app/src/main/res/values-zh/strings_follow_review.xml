@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">这项请求</string>
+    <string name="follow_review_prepared_draft">已准备草稿</string>
+    <string name="follow_review_no_action_repeated">未重复执行任何操作。</string>
+    <string name="follow_review_with_no_repeat">%1$s%2$s</string>
+    <string name="follow_review_confirmed_status">已确认：%1$s — %2$s。</string>
+    <string name="follow_review_state_healthy">正常</string>
+    <string name="follow_review_state_resolved">已解决</string>
+    <string name="follow_review_state_sent">已发送</string>
+    <string name="follow_review_state_cancelled">已取消</string>
+    <string name="follow_review_state_maintenance">正在计划维护</string>
+    <string name="follow_review_state_completed">已完成</string>
+    <string name="follow_review_state_applied">已应用</string>
+    <string name="follow_review_state_confirmed">已确认</string>
+    <string name="follow_review_unconfirmed_outcome">未能确认%1$s的结果：%2$s。</string>
+    <string name="follow_review_reason_no_result">没有已验证的结果记录</string>
+    <string name="follow_review_reason_no_proof">未找到可验证的依据</string>
+    <string name="follow_review_reason_source_unavailable">来源当前不可用</string>
+    <string name="follow_review_reason_incomplete_source">来源数据不完整或已过期</string>
+    <string name="follow_review_reason_stale_revision">只找到较旧的版本</string>
+    <string name="follow_review_reason_mismatch">记录与预期的配置或版本不匹配</string>
+    <string name="follow_review_unconfirmed_partial">未能确认%1$s已完成，仅保存了部分结果：%2$s。</string>
+    <string name="follow_review_unconfirmed_stale_signal">未能确认%1$s的当前状态：最新信号已过期。</string>
+    <string name="follow_review_unconfirmed_still_degraded">未能确认恢复：%1$s仍处于降级状态。</string>
+    <string name="follow_review_unconfirmed_still_failing">未能确认恢复：%1$s仍处于故障状态。</string>
+    <string name="follow_review_unconfirmed_still_open">未能确认完成：%1$s仍处于打开状态。</string>
+    <string name="follow_review_unconfirmed_not_completed">未能确认%1$s成功：记录的操作未完成。</string>
+    <string name="follow_review_add_sms">添加短信对话</string>
+    <string name="follow_review_no_sms">没有其他可用的近期短信对话</string>
+</resources>

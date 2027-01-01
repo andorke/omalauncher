@@ -26,7 +26,15 @@ data class TaskSource(
     val lastCheckedAtMs: Long? = null,
     val unavailableReason: String? = null,
     val events: EvidencePage? = null,
-)
+    val targetChat: String? = null,
+    val targetAgentBin: String? = null,
+    val lastSuccessAtMs: Long? = null,
+    val consecutiveFailures: Int = 0,
+    val backoffUntilMs: Long? = null,
+) {
+    val isAmbiguousLegacyChat: Boolean
+        get() = type == TaskSourceType.CHAT_SESSION && reference.substringAfter(':', "").isBlank()
+}
 
 data class TaskSourceRef(
     val sourceId: String,
@@ -161,6 +169,9 @@ data class AssistantTask(
     val result: TaskResult? = null,
     val createdAtMs: Long,
     val updatedAtMs: Long,
+    val targetChat: String? = null,
+    val retryOf: String? = null,
+    val verificationOf: String? = null,
 ) {
     val isTerminal: Boolean
         get() = status == TaskStatus.Completed || status == TaskStatus.Cancelled
@@ -312,6 +323,72 @@ data class AssistantSettings(
     val quietEndHour: Int = 9,
 )
 
+enum class PublicationStatus {
+    PENDING,
+    PUBLISHED,
+    SKIPPED_DELETED_TARGET,
+    SUPPRESSED,
+}
+
+data class PublicationIntent(
+    val publicationKey: String,
+    val taskId: String,
+    val resultRevision: Long,
+    val targetChat: String?,
+    val targetAgentBin: String?,
+    val summary: String,
+    val status: PublicationStatus = PublicationStatus.PENDING,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val receiptId: String? = null,
+) {
+    override fun toString() = "PublicationIntent($status)"
+}
+
+data class StagedSourcePage(
+    val source: TaskSource,
+    val priorCursor: SourceIndexEntry?,
+    val nextCursor: SourceIndexEntry,
+    val records: List<SourceRecord>,
+    val cursorExpired: Boolean = false,
+    val hasTailOverflow: Boolean = false,
+) {
+    override fun toString() = "StagedSourcePage(records=${records.size},expired=$cursorExpired,overflow=$hasTailOverflow)"
+}
+
+data class PendingScanBatch(
+    val batchId: String,
+    val ownerGeneration: Long,
+    val followThroughVersion: Long,
+    val background: Boolean,
+    val createdAtMs: Long,
+    val pages: List<StagedSourcePage>,
+) {
+    override fun toString() = "PendingScanBatch(pages=${pages.size})"
+}
+
+data class SourceCoverageSnapshot(
+    val sourceId: String,
+    val label: String,
+    val enabled: Boolean,
+    val availability: TaskSourceAvailability,
+    val incompleteCoverage: Boolean,
+    val lastCheckedAtMs: Long?,
+    val lastSuccessAtMs: Long?,
+    val backoffUntilMs: Long?,
+    val unavailableReason: String?,
+    val pendingRecords: Int = 0,
+)
+
+data class ManualPreviewReport(
+    val proposedTasks: List<AssistantTask>,
+    val skippedReasons: List<String>,
+    val coverage: List<SourceCoverageSnapshot>,
+    val accounting: RunAccounting,
+    val inspectedAtMs: Long,
+    val modelAnalyzed: Boolean,
+)
+
 data class AssistantState(
     val sources: Map<String, TaskSource> = emptyMap(),
     val tasks: Map<String, AssistantTask> = emptyMap(),
@@ -324,6 +401,10 @@ data class AssistantState(
     val totalBackgroundAccounting: RunAccounting = RunAccounting(),
     val committedSources: Map<String, SourceIndexEntry> = emptyMap(),
     val followThrough: FollowThrough = FollowThrough(),
+    val pendingScanBatch: PendingScanBatch? = null,
+    val publicationQueue: List<PublicationIntent> = emptyList(),
+    val lastBackgroundScanAtMs: Long = 0L,
+    val lastBackgroundTaskAtMs: Long = 0L,
 )
 
 object AssistantHashing {

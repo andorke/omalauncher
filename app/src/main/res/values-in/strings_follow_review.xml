@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">permintaan ini</string>
+    <string name="follow_review_prepared_draft">Draf disiapkan</string>
+    <string name="follow_review_no_action_repeated">Saya tidak mengulang tindakan apa pun.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Terkonfirmasi: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">normal</string>
+    <string name="follow_review_state_resolved">selesai ditangani</string>
+    <string name="follow_review_state_sent">terkirim</string>
+    <string name="follow_review_state_cancelled">dibatalkan</string>
+    <string name="follow_review_state_maintenance">dalam pemeliharaan terjadwal</string>
+    <string name="follow_review_state_completed">selesai</string>
+    <string name="follow_review_state_applied">diterapkan</string>
+    <string name="follow_review_state_confirmed">terkonfirmasi</string>
+    <string name="follow_review_unconfirmed_outcome">Saya belum bisa memastikan hasil untuk %1$s: %2$s.</string>
+    <string name="follow_review_reason_no_result">belum ada hasil terverifikasi yang tercatat</string>
+    <string name="follow_review_reason_no_proof">tidak ditemukan bukti yang bisa diverifikasi</string>
+    <string name="follow_review_reason_source_unavailable">sumber sedang tidak tersedia</string>
+    <string name="follow_review_reason_incomplete_source">data sumber tidak lengkap atau kedaluwarsa</string>
+    <string name="follow_review_reason_stale_revision">hanya revisi yang lebih lama yang ditemukan</string>
+    <string name="follow_review_reason_mismatch">catatan tidak cocok dengan profil atau revisi yang diharapkan</string>
+    <string name="follow_review_unconfirmed_partial">Saya belum bisa memastikan penyelesaian %1$s; hanya hasil sebagian yang tersimpan: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Saya belum bisa memastikan status terkini %1$s: sinyal terakhir sudah kedaluwarsa.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Saya belum bisa memastikan pemulihan: %1$s masih dilaporkan menurun.</string>
+    <string name="follow_review_unconfirmed_still_failing">Saya belum bisa memastikan pemulihan: %1$s masih dilaporkan gagal.</string>
+    <string name="follow_review_unconfirmed_still_open">Saya belum bisa memastikan penyelesaian: %1$s masih terbuka.</string>
+    <string name="follow_review_unconfirmed_not_completed">Saya belum bisa memastikan keberhasilan %1$s: operasi yang tercatat belum selesai.</string>
+    <string name="follow_review_add_sms">Tambahkan percakapan SMS</string>
+    <string name="follow_review_no_sms">Tidak ada percakapan SMS terbaru lainnya</string>
+</resources>

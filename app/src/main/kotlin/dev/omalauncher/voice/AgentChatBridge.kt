@@ -689,6 +689,8 @@ class AgentChatProjection(
 
     internal fun cardStateForCall(key: OpenUiBlockKey): String? = interactions[key]?.snapshot
 
+    internal fun cardSelectionsForCall() = interactions.mapValues { it.value.snapshot }
+
     fun openUiState(key: OpenUiBlockKey): String? = interaction(key).snapshot
 
     fun saveOpenUiState(

@@ -1,6 +1,25 @@
 package dev.omalauncher.voice
 
 import dev.omalauncher.voice.live.*
+import dev.omalauncher.assistant.AssistantState
+import dev.omalauncher.assistant.AssistantTask
+import dev.omalauncher.assistant.CompletionCriterion
+import dev.omalauncher.assistant.CompletionCriterionKind
+import dev.omalauncher.assistant.CompletionEvidence
+import dev.omalauncher.assistant.CompletionEvidenceKind
+import dev.omalauncher.assistant.DecisionStage
+import dev.omalauncher.assistant.FollowAttempt
+import dev.omalauncher.assistant.FollowAttemptStage
+import dev.omalauncher.assistant.TaskSource
+import dev.omalauncher.assistant.TaskSourceType
+import dev.omalauncher.assistant.RunOrigin
+import dev.omalauncher.assistant.TaskBlockReason
+import dev.omalauncher.assistant.TaskDecision
+import dev.omalauncher.assistant.TaskLifecycleOrigin
+import dev.omalauncher.assistant.TaskResult
+import dev.omalauncher.assistant.TaskRun
+import dev.omalauncher.assistant.TaskRunStatus
+import dev.omalauncher.assistant.TaskStatus
 import dev.omalauncher.assistant.TaskTrace
 import dev.omalauncher.assistant.TraceRef
 import dev.omalauncher.assistant.TraceKind
@@ -701,5 +720,259 @@ class CallContinuityTest {
         delivery2.recordConversationItem(snapD.newParts, "res-d-2")
         delivery2.onConversationItemRemoved("res-d-2")
         assertEquals(1, delivery2.buildOwnerSnapshot(3L, setOf("d")).newItems.length())
+    }
+
+    @Test fun activePriorTasksFilterBeforeLimitAndExcludeCompletedAnswersAcrossBoundaries() {
+        val activeOldId = "11111111-1111-4111-8111-111111111111"
+        val doneIds = (1..4).map { "22222222-2222-4222-8222-22222222222$it" }
+        val partialFailedId = "33333333-3333-4333-8333-333333333333"
+        val missingDetailId = "44444444-4444-4444-8444-444444444444"
+        val tab = AgentTab("agy", "AGY", "acp", "/root")
+        val otherTab = AgentTab("codex", "Codex", "rpc", "/root")
+
+        fun task(
+            tid: String,
+            goal: String,
+            status: TaskStatus,
+            summary: String? = null,
+            blockReason: TaskBlockReason = TaskBlockReason.NONE,
+            blockDetail: String? = null,
+            partial: Boolean = false,
+        ) = AssistantTask(
+            taskId = tid,
+            origin = TaskLifecycleOrigin.EXPLICIT_REQUEST,
+            basisHash = "b-$tid",
+            sourceRefs = emptyList(),
+            title = goal.take(64),
+            goal = goal,
+            criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
+            nextStep = goal,
+            status = status,
+            blockReason = blockReason,
+            blockDetail = blockDetail,
+            targetAgentBin = "agy",
+            result = summary?.let { TaskResult(1L, it, producedAtMs = 2000L, partial = partial) },
+            createdAtMs = 1000L,
+            updatedAtMs = 2000L,
+        )
+
+        fun run(
+            tid: String,
+            status: TaskRunStatus,
+            decisions: List<TaskDecision> = emptyList(),
+        ) = TaskRun(
+            runId = "voice-$tid",
+            taskId = tid,
+            origin = RunOrigin.USER_MANUAL,
+            taskRevision = 1L,
+            conditionRevision = 1L,
+            permissionRevision = 1L,
+            ownerGeneration = 1L,
+            agentBin = "agy",
+            status = status,
+            startedAtMs = 1000L,
+            decisions = decisions,
+        )
+
+        val tasksMap = linkedMapOf<String, AssistantTask>()
+        val runsList = mutableListOf<TaskRun>()
+
+        tasksMap[activeOldId] = task(activeOldId, "Долгое сравнение расписаний", TaskStatus.Waiting)
+        runsList += run(activeOldId, TaskRunStatus.RUNNING)
+        tab.transcript.add(VoiceSession.Entry("note", "00:10\nСравниваю расписания", call = CallStamp("c-old", true, "", listOf(CallTaskRef(activeOldId)))))
+
+        tasksMap[partialFailedId] = task(
+            partialFailedId,
+            "Проверить три филиала",
+            TaskStatus.Blocked,
+            summary = "Проверил два филиала.",
+            blockDetail = "Третий сайт недоступен.",
+            partial = true,
+        )
+        runsList += run(partialFailedId, TaskRunStatus.FAILED)
+        tab.transcript.add(VoiceSession.Entry("note", "00:11\nДва филиала", call = CallStamp("c-pf", false, "", listOf(CallTaskRef(partialFailedId, "failed")))))
+
+        tasksMap[missingDetailId] = task(missingDetailId, "Тихая проверка", TaskStatus.Completed, summary = null)
+        runsList += run(missingDetailId, TaskRunStatus.SUCCEEDED)
+        tab.transcript.add(VoiceSession.Entry("note", "00:12\nПроверил", call = CallStamp("c-md", false, "", listOf(CallTaskRef(missingDetailId, "finished")))))
+
+        for ((idx, tid) in doneIds.withIndex()) {
+            tasksMap[tid] = task(tid, "Часы работы клуба $idx", TaskStatus.Completed, summary = "Вчера до восьми $idx.")
+            runsList += run(
+                tid,
+                TaskRunStatus.SUCCEEDED,
+                decisions = listOf(
+                    TaskDecision("k1", "Пункт 1", "Оставить", DecisionStage.Verified),
+                    TaskDecision("k2", "Пункт 2", "Удалить", DecisionStage.Queued),
+                ),
+            )
+            tab.transcript.add(VoiceSession.Entry("note", "00:1$idx\nКлуб $idx до восьми.", call = CallStamp("c-$idx", false, "", listOf(CallTaskRef(tid, "finished", CallPlayback.Played)))))
+            tab.chat.recordCall("call-$idx", "Итог звонка $idx", false)
+        }
+
+        val state = AssistantState(tasks = tasksMap, runs = runsList, ownerGeneration = 1L)
+        val liveWork = CallWork(id = activeOldId, task = "Долгое сравнение расписаний", valid = { true }, question = {}, complete = {})
+        val history = CallHistory(state, tab) { if (it == activeOldId) liveWork else null }
+
+        val activeRefs = history.activeReferences(limit = 3)
+        assertEquals(1, activeRefs.length())
+        val activeRef = activeRefs.getJSONObject(0)
+        assertEquals(activeOldId, activeRef.getString("task_id"))
+        assertEquals("prior_call", activeRef.getString("source"))
+        assertEquals("starting", activeRef.getString("status"))
+        assertFalse(activeRef.has("finding"))
+        assertFalse(activeRef.has("decisions"))
+
+        val excluded = history.activeReferences(limit = 3, exclude = setOf(activeOldId))
+        assertEquals(0, excluded.length())
+
+        val executorContext = callTaskContext(tab, activeRefs)
+        assertTrue(executorContext.contains("active_tasks"))
+        assertTrue(executorContext.contains(activeOldId))
+        assertFalse(executorContext.contains("prior_tasks"))
+        assertFalse(executorContext.contains("Вчера до восьми"))
+
+        val explicitPage = history.page(query = "клуба 2")
+        assertEquals("available", explicitPage.getString("status"))
+        val doneRow = explicitPage.getJSONArray("tasks").getJSONObject(0)
+        assertEquals(doneIds[2], doneRow.getString("task_id"))
+        assertEquals("Вчера до восьми 2.", doneRow.getString("finding"))
+        assertEquals(2, doneRow.getInt("decisions"))
+        assertEquals(1, doneRow.getInt("verified"))
+        assertEquals(1, doneRow.getInt("queued"))
+
+        val activeStatusLive = requireNotNull(history.status(activeOldId))
+        assertEquals("starting", activeStatusLive.getString("status"))
+        assertFalse(activeStatusLive.getBoolean("has_step_detail"))
+        assertEquals(0, activeStatusLive.getInt("observed_steps"))
+        assertTrue(activeStatusLive.getBoolean("remaining"))
+
+        val activeStatusDetached = requireNotNull(CallHistory(state, tab) { null }.status(activeOldId))
+        assertEquals("running", activeStatusDetached.getString("status"))
+        assertFalse(activeStatusDetached.getBoolean("has_step_detail"))
+        assertTrue(activeStatusDetached.getBoolean("remaining"))
+
+        val failedPartial = requireNotNull(history.status(partialFailedId))
+        assertEquals("failed", failedPartial.getString("status"))
+        assertTrue(failedPartial.getBoolean("partial"))
+        assertEquals("Проверил два филиала.", failedPartial.getString("achieved"))
+        assertEquals("Третий сайт недоступен.", failedPartial.getString("blocker"))
+
+        val missingDetail = requireNotNull(history.status(missingDetailId))
+        assertEquals("unconfirmed", missingDetail.getString("status"))
+        assertEquals("details_unavailable", missingDetail.getString("reason"))
+
+        assertEquals(0, CallHistory(state, otherTab) { null }.activeReferences().length())
+        assertNull(CallHistory(state, otherTab) { null }.status(activeOldId))
+        assertEquals(0, CallHistory(state.copy(ownerGeneration = 2L), tab) { null }.activeReferences().length())
+        assertNull(CallHistory(state.copy(ownerGeneration = 2L), tab) { null }.status(activeOldId))
+
+        val reviewId = followSuggestionTaskId("prompt-1")
+        val source = TaskSource("check-1", TaskSourceType.FILE, true, 1, "events.petr.json", "Events")
+        val checked = task("checked", "Сверить запись", TaskStatus.Completed).copy(
+            targetChat = tab.followKey,
+            result = TaskResult(
+                2, "Запись подтверждена", producedAtMs = 2000L,
+                completionEvidence = CompletionEvidence(CompletionEvidenceKind.OBSERVATION_VERIFIED, "receipt", verifiedAtMs = 2000L),
+            ),
+        )
+        val attempt = FollowAttempt(
+            "check", "prompt-1", tab.followKey, tab.bin, "Check", checked.taskId, source.sourceId,
+            FollowAttemptStage.Confirmed, 1L, 1000L, 2000L, reviewedRevision = 2L,
+        )
+        tab.transcript.add(VoiceSession.Entry("note", "Сверил", call = CallStamp("check", false, "", listOf(CallTaskRef(reviewId)))))
+        val reviewed = state.copy(
+            tasks = state.tasks + (checked.taskId to checked),
+            sources = mapOf(source.sourceId to source),
+            followThrough = state.followThrough.copy(attempts = mapOf(attempt.key to attempt)),
+        )
+        fun reviewStatus(snapshot: AssistantState) = CallHistory(snapshot, tab) { null }.status(reviewId)
+        assertTrue(requireNotNull(reviewStatus(reviewed)).toString().contains("Запись подтверждена"))
+        assertNull(reviewStatus(reviewed.copy(ownerGeneration = 2)))
+        assertNull(reviewStatus(reviewed.copy(sources = mapOf(source.sourceId to source.copy(enabled = false)))))
+        assertNull(reviewStatus(reviewed.copy(tasks = mapOf(checked.taskId to checked.copy(targetChat = otherTab.followKey)))))
+        assertNull(reviewStatus(reviewed.copy(tasks = mapOf(checked.taskId to checked.copy(result = checked.result!!.copy(resultRevision = 3))))))
+
+        val currentRef = activeCallTaskRef(
+            id = "cur-1",
+            version = 1,
+            topic = "Сверить расписание\npassword=secret",
+            status = "running",
+            updateQueued = true,
+            waitingForOwner = false,
+        )
+        assertEquals("cur-1", currentRef.getString("task_id"))
+        assertEquals(1, currentRef.getInt("version"))
+        assertEquals("current_call", currentRef.getString("source"))
+        assertTrue(currentRef.getBoolean("update_queued"))
+        assertFalse(currentRef.toString().contains("secret"))
+    }
+
+    @Test fun statusOnRunningTaskNeverLosesSubsequentFactOrFinalOutcome() {
+        val delivery = CallDelivery()
+        val runningId = "running-no-facts"
+        delivery.accept(runningId, 0)
+        delivery.markAddressed(runningId, 0, turn = 1L, toolDelivered = true)
+
+        val completed = delivery.complete(runningId, 0, CallOutcome(CallState.Finished, "Сегодня до десяти."))
+        assertTrue(completed.accepted)
+        val snap = delivery.buildOwnerSnapshot(turn = 1L, runningIds = emptySet())
+        assertEquals(1, snap.newItems.length())
+        delivery.recordConversationItem(snap.newParts, "snap-1")
+        delivery.beginOwnerReply(turn = 1L, serial = 1, playbackGeneration = 1L, exposed = snap.exposedParts)
+        val settled = delivery.settlePlayback(
+            serial = 1,
+            turn = 1L,
+            responseId = "r-status",
+            playbackGeneration = 1L,
+            audioStarted = true,
+            cut = false,
+            completedItems = listOf("i1" to "Ещё проверяю расписание."),
+        )
+        assertTrue(settled.confirmed.isEmpty())
+        assertTrue(settled.unconfirmed.isEmpty())
+        assertTrue(delivery.hasProactiveReady())
+        val plan = requireNotNull(delivery.selectProactiveReply(turn = 1L, serial = 2, playbackGeneration = 2L, runningIds = emptySet()))
+        assertEquals(listOf(runningId), plan.parts.map { it.key.taskId })
+
+        val partialId = "running-with-fact"
+        delivery.accept(partialId, 0)
+        val fact0 = requireNotNull(CallText.create("Первый филиал до десяти."))
+        assertNotNull(delivery.addPart(CallPart(partialId, 0, 0, CallPartKind.Fact, fact0, last = false), fact0))
+        delivery.markAddressed(partialId, 0, turn = 2L, toolDelivered = true)
+        val snap2 = delivery.buildOwnerSnapshot(turn = 2L, runningIds = setOf(partialId))
+        assertEquals(0, snap2.newItems.length())
+        assertEquals(1, snap2.exposedParts.size)
+        delivery.beginOwnerReply(turn = 2L, serial = 3, playbackGeneration = 3L, exposed = snap2.exposedParts)
+        val notSpoken = delivery.settlePlayback(
+            serial = 3,
+            turn = 2L,
+            responseId = "r-status-2",
+            playbackGeneration = 3L,
+            audioStarted = true,
+            cut = false,
+            completedItems = listOf("i2" to "Работа ещё идёт."),
+        )
+        assertTrue(notSpoken.confirmed.isEmpty())
+        assertTrue(notSpoken.unconfirmed.isEmpty())
+        assertTrue(delivery.hasProactiveReady())
+
+        val fact1 = requireNotNull(CallText.create("Второй филиал до девяти."))
+        assertNotNull(delivery.addPart(CallPart(partialId, 0, 1, CallPartKind.Fact, fact1, last = true), fact0.followedBy(fact1)))
+        val snap3 = delivery.buildOwnerSnapshot(turn = 3L, runningIds = emptySet())
+        assertEquals(2, snap3.exposedParts.size)
+        delivery.beginOwnerReply(turn = 3L, serial = 4, playbackGeneration = 4L, exposed = snap3.exposedParts)
+        val spokenFirst = delivery.settlePlayback(
+            serial = 4,
+            turn = 3L,
+            responseId = "r-status-3",
+            playbackGeneration = 4L,
+            audioStarted = true,
+            cut = false,
+            completedItems = listOf("i3" to "Первый филиал до десяти."),
+        )
+        assertEquals(listOf(DeliveryKey(partialId, 0, 0)), spokenFirst.confirmed.map { it.key })
+        val nextProactive = requireNotNull(delivery.selectProactiveReply(turn = 3L, serial = 5, playbackGeneration = 5L, runningIds = emptySet()))
+        assertEquals(listOf(DeliveryKey(partialId, 0, 1)), nextProactive.parts.map { it.key })
     }
 }

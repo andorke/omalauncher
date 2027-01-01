@@ -121,19 +121,49 @@ class WorkManagerTaskWakeBackend(
         }
     }
 
+    override fun scheduleNextWakeAt(
+        triggerAtMs: Long,
+        reason: String,
+    ) {
+        val delayMs = (triggerAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+        val data = Data.Builder().putString(KEY_WAKE_REASON, reason).build()
+        val request =
+            OneTimeWorkRequestBuilder<AssistantWakeWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setInputData(data)
+                .build()
+        val ref = TraceRef(source = TraceSource.Background, attempt = request.id.toString())
+        trace.mark(TraceKind.Scheduled, ref, delayMs)
+        observe(
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                NEXT_WAKE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            ),
+            ref,
+        )
+    }
+
+    override fun cancelNextWake() {
+        WorkManager.getInstance(context).cancelUniqueWork(NEXT_WAKE_WORK_NAME)
+    }
+
     override fun cancelAll() {
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(PERIODIC_WORK_NAME)
         wm.cancelUniqueWork(COALESCED_WORK_NAME)
+        wm.cancelUniqueWork(NEXT_WAKE_WORK_NAME)
         wm.cancelAllWorkByTag(RETRY_TAG)
     }
 
     companion object {
         const val PERIODIC_WORK_NAME = "omalauncher_assistant_tasks_periodic"
         const val COALESCED_WORK_NAME = "omalauncher_assistant_tasks_coalesced"
+        const val NEXT_WAKE_WORK_NAME = "omalauncher_assistant_tasks_next_wake"
         const val KEY_TASK_ID = "task_id"
         internal const val KEY_REVISION = "task_revision"
         internal const val KEY_RETRY_AT = "retry_at"
+        internal const val KEY_WAKE_REASON = "wake_reason"
         private const val RETRY_TAG = "omalauncher_assistant_retry"
         const val ACTION_SCHEDULED_ALARM = "dev.omalauncher.action.SCHEDULED_TASK_ALARM"
         private const val SCHEDULED_WORK_PREFIX = "omalauncher_assistant_scheduled_"

@@ -1323,6 +1323,23 @@ class PetrCallLifecycleTest {
         assertFalse(owner.current(hub))
     }
 
+    @Test fun liveDeckIncludesBeyondFirstPageAndLongTailWithoutLeakingSecretsOrDraft() {
+        val tab = requireNotNull(hub().activeTab)
+        tab.assistantDraft = "draftOnly"
+        for (i in 1..13) tab.chat.onUserPrompt("номер сообщения $i.")
+        val long = "начало " + "длинный ответ ".repeat(2_000) + "хвост сообщения"
+        tab.chat.onText(long + "\npassword=hiddenOnly")
+        tab.chat.onDone(null, false)
+        val data = readCallDeck(tab, null)
+        assertTrue("номер сообщения 12." in data)
+        assertTrue("начало" in data && "хвост сообщения" in data)
+        assertFalse("draftOnly" in data || "hiddenOnly" in data)
+        assertTrue(data.length < 26_000)
+        val row = JSONObject(data).getJSONArray("newest_first").getJSONObject(0)
+        val next = JSONObject(callDeckMessage(tab, row.getString("id"), row.getInt("next_offset")))
+        assertTrue(next.getString("text").isNotEmpty())
+    }
+
     @Test fun voiceCanReadLongMessagesAndFollowTheOriginalChatWithoutSkippingHistory() {
         val hub = hub()
         val tab = requireNotNull(hub.activeTab)
@@ -1477,12 +1494,20 @@ class PetrCallLifecycleTest {
             link.read("""{"id":2,"result":{"thread":{"id":"call"}}}""")
             link.prompt("one")
             link.read("""{"id":3,"result":{"turn":{"id":"t"}}}""")
+            val oldPlan = """{"item":{"type":"plan","id":"previous-plan","plan":[{"step":"Old goal","status":"in_progress"}]}}"""
+            link.read("""{"method":"item/started","params":$oldPlan}""")
             assertTrue(link.steer("edit"))
             link.read("""{"id":4,"result":{"turnId":"t"}}""")
+            assertTrue(link.read("""{"method":"turn/plan/updated","params":{"plan":[{"step":"Old goal","status":"in_progress"}]}}""").isEmpty())
+            assertTrue(link.read("""{"method":"item/started","params":{"item":{"type":"commandExecution","id":"old-cmd","command":"pwd"}}}""").isEmpty())
             val delta = """{"method":"item/agentMessage/delta","params":{"itemId":"i","delta":"answer"}}"""
             assertTrue(link.read(delta).isEmpty())
             if (consumed) {
                 link.read("""{"method":"item/completed","params":{"item":{"type":"userMessage","content":[{"type":"text","text":"edit"}]}}}""")
+                assertTrue(link.read("""{"method":"item/completed","params":$oldPlan}""").isEmpty())
+                assertTrue(link.read("""{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"old-cmd","exitCode":0}}}""").isEmpty())
+                val updatedPlan = link.read("""{"method":"turn/plan/updated","params":{"plan":[{"step":"New goal","status":"in_progress"}]}}""")
+                assertTrue(updatedPlan.single() is LinkEvent.PlanUpdate)
                 assertEquals(LinkEvent.Text("answer"), link.read(delta).single())
             }
             val done = link.read("""{"method":"turn/completed","params":{"turn":{"status":"completed"}}}""")
@@ -1503,6 +1528,30 @@ class PetrCallLifecycleTest {
         job.receive(listOf(LinkEvent.Ready, LinkEvent.Text("""{"status":"failed","summary":"Сначала войдите в приложение."}"""), LinkEvent.Done()))
         assertEquals("Сначала войдите в приложение.", job.outcome.detail)
         assertNull(job.outcome.finding)
+    }
+
+    @Test fun verifyingPastWorkAllowsReadOnlyPhoneQueriesButNeverReplaysTheAction() = kotlinx.coroutines.runBlocking {
+        val work = CallWork(task = "inspect", valid = { true }, question = { fail() }, complete = {})
+        work.attempt = dev.omalauncher.assistant.CallAttempt(
+            dev.omalauncher.assistant.TaskSelection("original", 1, 1, 1, "voice-original", false), true,
+        )
+        work.isolatedTools = true
+        work.attach(Fake())
+        work.receive(listOf(LinkEvent.Ready))
+        val seen = mutableListOf<List<String>>()
+        val tools = CallTools(work, null, {
+            seen += it
+            dev.omalauncher.linux.PhoneBridge.Answer.Ok(null)
+        }, command = { fail(); error("unexpected command") })
+        suspend fun invoke(tool: String) = tools.handle(listOf("phone-mcp", "client", "0",
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"$tool","arguments":{}}}"""))
+        invoke("phone_device_status")
+        invoke("phone_sms_send")
+        invoke("unregistered")
+        assertTrue(tools.handle(listOf("version")) is dev.omalauncher.linux.PhoneBridge.Answer.Denied)
+        assertEquals("busy", work.control("update", "send it"))
+        assertEquals("1", seen.single()[1])
+        assertTrue(seen.single().last().contains("phone_device_status"))
     }
 
     @Test fun agentChoosesToolsWithoutAnApprovalCardOrPublishingSteps() = kotlinx.coroutines.runBlocking {
@@ -2515,6 +2564,177 @@ class PetrCallLifecycleTest {
             assertEquals("report_rejected", work.outcome.reason)
             assertTrue(dev.omalauncher.assistant.TraceKind.ReportRejected in traces)
         }
+    }
+
+    @Test fun longTaskStatusTracksStepsPlanPauseQuestionPartialBlockerWithoutLeaksOrSpontaneousSpeech() = kotlinx.coroutines.runBlocking {
+        val handle = Fake()
+        val parts = mutableListOf<CallPart>()
+        val questions = mutableListOf<CallQuestion>()
+        val outcomes = mutableListOf<CallOutcome>()
+        val work = CallWork(task = "Сравни расписания трёх филиалов", valid = { true }, question = questions::add, complete = outcomes::add)
+        work.isolatedTools = true
+        work.prepareDelivery(false)
+        work.onPart = parts::add
+        work.queued = true
+        val queuedStatus = JSONObject(work.control("status"))
+        assertEquals("queued", queuedStatus.getString("status"))
+        assertEquals(0, queuedStatus.getInt("observed_steps"))
+        assertFalse(queuedStatus.getBoolean("has_step_detail"))
+
+        work.queued = false
+        work.attach(handle)
+        work.receive(listOf(LinkEvent.Ready, LinkEvent.Working, LinkEvent.Thinking, LinkEvent.Text("chain of thought password=12345 /etc/passwd")))
+        val idleRunning = JSONObject(work.control("status"))
+        assertEquals("running", idleRunning.getString("status"))
+        assertEquals(0, idleRunning.getInt("observed_steps"))
+        assertFalse(idleRunning.getBoolean("has_step_detail"))
+        assertFalse(idleRunning.toString().contains("chain of thought"))
+        assertFalse(idleRunning.toString().contains("12345"))
+
+        repeat(20) { idx ->
+            work.receive(listOf(
+                LinkEvent.Step(
+                    act = Act(Act.Verb.Run, "curl -s https://api.example.com/v1?token=sk-12345678 | jq ."),
+                    callId = "call-$idx",
+                    detail = "/data/local/tmp/script.sh",
+                    inputJson = """{"command":"rm -rf /tmp/x"}""",
+                ),
+                LinkEvent.StepUpdate(
+                    callId = "call-$idx",
+                    title = "bash -lc cat /etc/passwd",
+                    output = "root:x:0:0:secret",
+                    error = if (idx == 19) "java.io.IOException at Foo.kt:12 /tmp/secret" else null,
+                    done = idx < 19,
+                ),
+            ))
+        }
+        assertTrue(parts.isEmpty())
+        assertTrue(questions.isEmpty())
+        assertTrue(outcomes.isEmpty())
+
+        val rawBlocked = JSONObject(work.control("status"))
+        assertEquals(20, rawBlocked.getInt("observed_steps"))
+        assertEquals("run", rawBlocked.getString("action"))
+        assertTrue(rawBlocked.getBoolean("has_step_detail"))
+        assertTrue(rawBlocked.getBoolean("blocker_present"))
+        assertFalse(rawBlocked.has("blocker"))
+        for (secret in listOf("curl", "example.com", "sk-12345678", "/data", "script.sh", "rm -rf", "bash", "/etc/passwd", "root:", "IOException", "Foo.kt", "/tmp/secret")) {
+            assertFalse(secret, rawBlocked.toString().contains(secret))
+        }
+
+        work.receive(listOf(
+            LinkEvent.StepUpdate(callId = "call-19", title = "Проверяю расписание третьего филиала", done = false),
+            LinkEvent.PlanUpdate(listOf(
+                PlanStep("1", "Проверил два филиала", PlanStepStatus.Completed),
+                PlanStep("2", "Ищу расписание третьего филиала", PlanStepStatus.InProgress),
+                PlanStep("3", "Проверить /tmp/hidden.log --debug", PlanStepStatus.Pending),
+                PlanStep("4", "Не нашёл расписание на выходные", PlanStepStatus.Failed),
+            )),
+            LinkEvent.Retrying("Сервис временно перегружен"),
+        ))
+        val rich = JSONObject(work.control("status"))
+        assertEquals("Проверяю расписание третьего филиала", rich.getString("current_step"))
+        assertTrue(rich.getBoolean("retrying"))
+        assertEquals("Сервис временно перегружен", rich.getString("retry_reason"))
+        assertEquals("Не нашёл расписание на выходные", rich.getString("blocker"))
+        assertTrue(rich.getBoolean("partial"))
+        assertFalse(rich.has("facts"))
+        val plan = rich.getJSONObject("plan")
+        assertEquals(4, plan.getInt("total"))
+        assertEquals(1, plan.getInt("completed_count"))
+        assertEquals(1, plan.getInt("in_progress_count"))
+        assertEquals(1, plan.getInt("pending_count"))
+        assertEquals(1, plan.getInt("failed_count"))
+        assertEquals("Проверил два филиала", plan.getJSONArray("completed").getString(0))
+        assertEquals("Ищу расписание третьего филиала", plan.getJSONArray("in_progress").getString(0))
+        assertFalse(plan.has("pending"))
+        assertFalse(rich.toString().contains("hidden.log"))
+
+        assertEquals("paused_at_tool_boundary", work.control("pause"))
+        assertEquals("paused", JSONObject(work.control("status")).getString("status"))
+        assertEquals("resumed", work.control("resume"))
+        work.receive(listOf(LinkEvent.Question("q1", "Сравнивать только выходные?", listOf("Да", "Нет"))))
+        val waiting = JSONObject(work.control("status"))
+        assertEquals("needs_input", waiting.getString("status"))
+        assertTrue(waiting.getBoolean("waiting_for_owner"))
+        assertEquals("Сравнивать только выходные?", waiting.getString("pending_question"))
+        assertTrue(work.answer(questions.single(), "Да"))
+
+        val key = requireNotNull(work.textKey)
+        assertTrue(work.acceptText(key, requireNotNull(CallText.create("Первые два филиала работают до десяти.")), 0, false))
+        work.receive(listOf(LinkEvent.Failed("disconnect")))
+        assertEquals(CallState.Partial, work.outcome.state)
+        assertEquals("Первые два филиала работают до десяти.", work.outcome.detail)
+        assertEquals("agent_failed", work.outcome.reason)
+        val wire = work.outcome.message(work.id)
+        assertEquals("partial", wire.getString("status"))
+        assertTrue(wire.getBoolean("partial"))
+        assertEquals("agent_failed", wire.getString("reason"))
+
+        val seq = CallSequence { true }
+        assertTrue(seq.load(JSONObject(page(2))))
+        val q1 = requireNotNull(seq.question)
+        assertTrue(seq.accept(q1, "keep"))
+        val q2 = requireNotNull(seq.question)
+        assertTrue(seq.accept(q2, "change"))
+        val seqProgress = seq.progress()
+        assertEquals(2, seqProgress.getInt("accepted"))
+        assertEquals(0, seqProgress.getInt("verified"))
+        assertEquals(1, seqProgress.getInt("in_progress"))
+        assertEquals(1, seqProgress.getInt("queued"))
+    }
+
+    @Test fun revisionResetsProgressIgnoresStaleOldEventsAndAllowsSeparateStatusTurns() {
+        for (canSteer in listOf(false, true)) {
+            val handle = Fake().apply { steering = canSteer }
+            val work = CallWork(task = "Сравни три филиала", valid = { true }, question = { fail() }, complete = {})
+            work.isolatedTools = true
+            work.attach(handle)
+            work.receive(listOf(
+                LinkEvent.Ready,
+                LinkEvent.Step(Act(Act.Verb.SearchWeb, "расписание"), callId = "old-step"),
+                LinkEvent.StepUpdate(callId = "old-step", title = "Проверяю старую цель", error = "Старый блокер"),
+                LinkEvent.PlanUpdate(listOf(PlanStep("1", "Старый шаг плана", PlanStepStatus.InProgress))),
+            ))
+            val before = JSONObject(work.control("status"))
+            assertEquals(1, before.getInt("observed_steps"))
+            assertEquals("Старый блокер", before.getString("blocker"))
+            assertTrue(before.has("plan"))
+
+            assertEquals(if (canSteer) "steering" else "queued_for_next_step", work.control("update", "Сравни только выходные"))
+            val afterUpdate = JSONObject(work.control("status"))
+            assertEquals(1, afterUpdate.getInt("revision"))
+            assertEquals(0, afterUpdate.getInt("observed_steps"))
+            assertFalse(afterUpdate.getBoolean("has_step_detail"))
+            assertFalse(afterUpdate.has("plan"))
+            assertFalse(afterUpdate.has("blocker"))
+            assertFalse(afterUpdate.has("current_step"))
+
+            work.receive(listOf(
+                LinkEvent.StepUpdate(callId = "old-step", title = "Запоздалый старый шаг", error = "Запоздалая ошибка"),
+            ))
+            if (!canSteer) {
+                work.receive(listOf(
+                    LinkEvent.Step(Act(Act.Verb.Read), callId = "old-step-2"),
+                    LinkEvent.PlanUpdate(listOf(PlanStep("2", "Запоздалый план", PlanStepStatus.InProgress))),
+                    LinkEvent.Retrying("Запоздалый ретрай"),
+                ))
+            }
+            val stillClean = JSONObject(work.control("status"))
+            assertEquals(0, stillClean.getInt("observed_steps"))
+            assertFalse(stillClean.getBoolean("has_step_detail"))
+            assertFalse(stillClean.has("plan"))
+            assertFalse(stillClean.has("blocker"))
+            assertFalse(stillClean.has("retrying"))
+        }
+
+        val turns = CallTurns()
+        turns.ownerTurn()
+        assertTrue(turns.firstStatus("long-task"))
+        assertFalse(turns.firstStatus("long-task"))
+        turns.ownerTurn()
+        assertTrue(turns.firstStatus("long-task"))
+        assertFalse(turns.firstStatus("long-task"))
     }
 
     private class Fake : AgentSessionHandle {

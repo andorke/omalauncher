@@ -162,7 +162,10 @@ import dev.omalauncher.ui.stopReadout
 import dev.ai.elements.ui.voice.speakableText
 import dev.omalauncher.R
 import dev.omalauncher.Runtime
+import dev.omalauncher.formatChatSessionLabel
+import dev.omalauncher.assistant.EnvironmentAvailability
 import dev.omalauncher.assistant.ReadyHelpSummary
+import dev.omalauncher.assistant.TaskCoordinator
 import dev.omalauncher.assistant.TaskDelivery
 import dev.omalauncher.linux.shellQuote
 import dev.omalauncher.theme.Style
@@ -539,6 +542,8 @@ internal fun AgentDeckView(
     val deckFill = surfaces.deckFill
     var smartspaceOpen by remember { mutableStateOf(false) }
     var tasksSheetOpen by remember { mutableStateOf(false) }
+    var taskSheetTarget by remember { mutableStateOf<AssistantSourceTarget?>(null) }
+    var taskSheetOpenId by remember { mutableStateOf(0) }
     var callId by remember(active, active?.chat?.epoch) { mutableStateOf<String?>(null) }
     val callEntry = callId?.let { id -> active?.transcript?.firstOrNull { it.call?.id == id } }
     LaunchedEffect(callId, callEntry == null) { if (callEntry == null) callId = null }
@@ -610,7 +615,8 @@ internal fun AgentDeckView(
                                     DeckTasksMenuItem(tasks.count, tasks.attention, tasks.needsBackground) {
                                         dismiss()
                                         smartspaceOpen = false
-                                        runtime.syncAssistantSources()
+                                        taskSheetTarget = null
+                                        taskSheetOpenId++
                                         tasksSheetOpen = true
                                     }
                                 }
@@ -1114,7 +1120,13 @@ internal fun AgentDeckView(
                     onOpenTasks = {
                         popover = DeckPopover.None
                         smartspaceOpen = false
-                        runtime.syncAssistantSources()
+                        taskSheetTarget =
+                            AssistantSourceTarget(
+                                chat = active.followKey,
+                                agentBin = active.bin,
+                                label = formatChatSessionLabel(active.label, active.sessionTitle, active.bin),
+                            )
+                        taskSheetOpenId++
                         tasksSheetOpen = true
                     },
                     onToggleFull = toggleFull,
@@ -1509,19 +1521,23 @@ internal fun AgentDeckView(
                 if (conversation != null) {
                     CallConversation(conversation, allowExport = home) { callId = null }
                 } else {
-                    AssistantTaskSheet(
-                        coordinator = runtime.assistantTasks,
-                        device = runtime.deviceControl,
-                        linuxAvailable = runtime.linuxRunning,
-                        onContinueTask = runtime::continueAssistantTask,
-                        manualTaskIds = runtime.manualTaskIds,
-                        onEnableBackgroundAndCheck = { runtime.enableAssistantBackgroundAndCheck() },
-                        onDismiss = { tasksSheetOpen = false },
-                        isQueued = runtime.liveAgent::queued,
-                        callActivity = runtime.liveAgent::activity,
-                        syncSources = runtime::syncAssistantSources,
-                        scanSources = runtime::scanAssistantSources,
-                    )
+                    key(taskSheetOpenId) {
+                        AssistantTaskSheet(
+                            coordinator = runtime.assistantTasks,
+                            device = runtime.deviceControl,
+                            linuxAvailable = runtime.linuxRunning,
+                            onContinueTask = runtime::continueAssistantTask,
+                            manualTaskIds = runtime.manualTaskIds,
+                            onEnableBackgroundAndCheck = { runtime.enableAssistantBackgroundAndCheck() },
+                            onDismiss = { tasksSheetOpen = false },
+                            isQueued = runtime.liveAgent::queued,
+                            callActivity = runtime.liveAgent::activity,
+                            syncSources = runtime::syncAssistantSources,
+                            scanSources = runtime::scanAssistantSources,
+                            onSourceChanged = runtime::onAssistantSourcesChanged,
+                            originTarget = taskSheetTarget,
+                        )
+                    }
                 }
             }
         }
@@ -3355,6 +3371,10 @@ internal fun AgentTabFeed(
     imeOverlapPx: () -> Int = { 0 },
     resizePx: (() -> Int)? = null,
     runtime: Runtime? = null,
+    followCoordinator: TaskCoordinator? = null,
+    followLinuxReady: (() -> Boolean)? = null,
+    followInCall: (() -> Boolean)? = null,
+    followEnvironment: (suspend () -> EnvironmentAvailability)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -3529,7 +3549,21 @@ internal fun AgentTabFeed(
         } else {
             CleanConversation(
                 queue = QueueActions(tab, hub, runtime, windowActions),
-                suggestion = deckSuggestion(runtime?.takeIf { windowActions == null }, hub, tab, scrollController),
+                suggestion =
+                    if (windowActions == null) {
+                        deckSuggestion(
+                            runtime = runtime,
+                            hub = hub,
+                            tab = tab,
+                            scroll = scrollController,
+                            coordinatorOverride = followCoordinator,
+                            linuxAvailableOverride = followLinuxReady,
+                            inCallOverride = followInCall,
+                            verifiedEnvironmentOverride = followEnvironment,
+                        )
+                    } else {
+                        null
+                    },
                 openCall = onOpenCall,
                 windowActions = windowActions,
                 tabBin = tab.bin,

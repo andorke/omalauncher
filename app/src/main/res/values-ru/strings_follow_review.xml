@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">этот запрос</string>
+    <string name="follow_review_prepared_draft">Подготовил черновик</string>
+    <string name="follow_review_no_action_repeated">Повторно ничего не делал.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Проверил: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">всё в норме</string>
+    <string name="follow_review_state_resolved">решено</string>
+    <string name="follow_review_state_sent">отправлено</string>
+    <string name="follow_review_state_cancelled">отменено</string>
+    <string name="follow_review_state_maintenance">идёт плановое обслуживание</string>
+    <string name="follow_review_state_completed">выполнено</string>
+    <string name="follow_review_state_applied">применено</string>
+    <string name="follow_review_state_confirmed">подтверждено</string>
+    <string name="follow_review_unconfirmed_outcome">Не смог подтвердить итог (%1$s): %2$s.</string>
+    <string name="follow_review_reason_no_result">проверенного результата нет</string>
+    <string name="follow_review_reason_no_proof">подтверждения не нашёл</string>
+    <string name="follow_review_reason_source_unavailable">источник сейчас недоступен</string>
+    <string name="follow_review_reason_incomplete_source">данные источника неполные или устарели</string>
+    <string name="follow_review_reason_stale_revision">нашёл только более старую версию</string>
+    <string name="follow_review_reason_mismatch">запись не совпала с нужным профилем или версией</string>
+    <string name="follow_review_unconfirmed_partial">Не смог подтвердить завершение (%1$s) — есть только частичный результат: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Не смог подтвердить статус (%1$s): последний сигнал устарел.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Не смог подтвердить восстановление: %1$s всё ещё работает со сбоями.</string>
+    <string name="follow_review_unconfirmed_still_failing">Не смог подтвердить восстановление: %1$s всё ещё с ошибкой.</string>
+    <string name="follow_review_unconfirmed_still_open">Не смог подтвердить завершение: %1$s всё ещё открыто.</string>
+    <string name="follow_review_unconfirmed_not_completed">Не смог подтвердить успех (%1$s): записанная операция не завершилась.</string>
+    <string name="follow_review_add_sms">Добавить SMS-переписку</string>
+    <string name="follow_review_no_sms">Больше нет доступных недавних SMS-переписок</string>
+</resources>

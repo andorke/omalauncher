@@ -7,18 +7,35 @@ import dev.omalauncher.linux.Proot
 import dev.omalauncher.linux.killTree
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class AgentConnectionFactory(
     private val proot: Proot,
-    private val main: Handler = Handler(Looper.getMainLooper()),
+    private val main: Handler? = null,
     private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-conn-write").apply { isDaemon = true } },
     private val killer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-conn-kill").apply { isDaemon = true } },
     private val dispatchOnMain: Boolean = true,
     private val deviceControlAvailable: Boolean = false,
     private val sharedFacts: () -> String = { "" },
 ) {
+    private val mainHandler: Handler? by lazy { main ?: if (dispatchOnMain) Handler(Looper.getMainLooper()) else null }
+
+    internal fun openTask(
+        config: TaskAgentConfig,
+        onEvents: (List<LinkEvent>) -> Unit,
+    ): AgentSessionHandle? =
+        openTaskProcess(
+            config = config,
+            processBuilderFactory = { config.process(proot) },
+            writer = writer,
+            killer = killer,
+            main = mainHandler,
+            dispatchOnMain = dispatchOnMain,
+            onEvents = onEvents,
+        )
+
     fun open(
         bin: String,
         prompt: String,
@@ -32,10 +49,11 @@ class AgentConnectionFactory(
         require(call == null || (resume == null && commandOverride == null && call.bin == bin))
         val closed = AtomicBoolean(false)
         val processRef = AtomicReference<Process?>(null)
+        val handler = mainHandler
         fun deliver(events: List<LinkEvent>) {
             if (events.isEmpty() || closed.get()) return
-            if (dispatchOnMain) {
-                main.post { if (!closed.get()) onEvents(events) }
+            if (dispatchOnMain && handler != null) {
+                handler.post { if (!closed.get()) onEvents(events) }
             } else {
                 onEvents(events)
             }
@@ -50,7 +68,7 @@ class AgentConnectionFactory(
                     onEvents(listOf(LinkEvent.Failed(reason, timedOut)))
                 }
             }
-            if (dispatchOnMain) main.post(notify) else notify()
+            if (dispatchOnMain && handler != null) handler.post(notify) else notify()
         }
 
         fun writeLine(line: String, correctionId: String? = null) {
@@ -96,7 +114,7 @@ class AgentConnectionFactory(
                                     if (evs.isNotEmpty() || (call == null && !couldCorrect && link.correctionReady)) onEvents(evs)
                                 }
                             }
-                            if (dispatchOnMain) main.post(handleLine) else handleLine()
+                            if (dispatchOnMain && handler != null) handler.post(handleLine) else handleLine()
                         }
                     }
                 val code = runCatching { started.exitValue() }.getOrNull()
@@ -111,7 +129,7 @@ class AgentConnectionFactory(
             }, "conn-err-$bin").apply { isDaemon = true }.start()
         }
 
-        if (dispatchOnMain) {
+        if (dispatchOnMain && handler != null) {
             writer.execute {
                 if (closed.get()) return@execute
                 val started =
@@ -137,8 +155,10 @@ class AgentConnectionFactory(
             attachReaders(started)
         }
 
-        (link as? RpcLink)?.watchRequests(main) { method ->
-            connectionFailed(processRef.get(), "$method timed out", timedOut = true)
+        handler?.let { activeMain ->
+            (link as? RpcLink)?.watchRequests(activeMain) { method ->
+                connectionFailed(processRef.get(), "$method timed out", timedOut = true)
+            }
         }
         val opening = runCatching { link.open(resume) }.getOrElse {
             listOf(LinkEvent.Failed(it.message ?: "agent initialization failed"))
@@ -172,6 +192,237 @@ class AgentConnectionFactory(
 
     internal companion object {
         private const val TAG = "agent-conn"
+
+        internal fun openTaskProcess(
+            config: TaskAgentConfig,
+            processBuilderFactory: () -> ProcessBuilder,
+            writer: ExecutorService,
+            killer: ExecutorService,
+            main: Handler? = null,
+            dispatchOnMain: Boolean = false,
+            onEvents: (List<LinkEvent>) -> Unit,
+        ): AgentSessionHandle? {
+            val closed = AtomicBoolean(false)
+            val processRef = AtomicReference<Process?>(null)
+            val linkLock = Any()
+            val useMain = dispatchOnMain && main != null
+
+            fun deliver(events: List<LinkEvent>) {
+                if (events.isEmpty() || closed.get()) return
+                if (useMain) {
+                    main!!.post { if (!closed.get()) onEvents(events) }
+                } else {
+                    onEvents(events)
+                }
+            }
+
+            fun connectionFailed(
+                failed: Process?,
+                reason: String,
+                timedOut: Boolean = false,
+            ) {
+                val notify = {
+                    if (!closed.get() && (failed == null || processRef.get() === failed)) {
+                        onEvents(listOf(LinkEvent.Failed(reason, timedOut)))
+                    }
+                }
+                if (useMain) main!!.post(notify) else notify()
+            }
+
+            fun writeLine(line: String) {
+                runCatching {
+                    writer.execute {
+                        if (closed.get()) return@execute
+                        val p = processRef.get() ?: return@execute
+                        runCatching {
+                            p.outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
+                            p.outputStream.flush()
+                        }.onFailure {
+                            connectionFailed(p, it.message ?: "agent input closed")
+                        }
+                    }
+                }.onFailure {
+                    connectionFailed(processRef.get(), it.message ?: "agent writer unavailable")
+                }
+            }
+
+            val link = runCatching { config.link(::writeLine) }.getOrNull() ?: return null
+            link.guarded = true
+            val processBuilder =
+                runCatching { processBuilderFactory().apply { redirectErrorStream(false) } }
+                    .getOrNull() ?: return null
+
+            fun terminate(p: Process) {
+                runCatching { killTree(p) }
+                if (p.isAlive) {
+                    runCatching { p.destroyForcibly() }
+                }
+            }
+
+            fun attachReaders(started: Process) {
+                Thread({
+                    val read =
+                        runCatching {
+                            started.inputStream.bufferedReader().forEachLine { line ->
+                                val handleLine = {
+                                    if (!closed.get() && processRef.get() === started) {
+                                        val evs =
+                                            synchronized(linkLock) {
+                                                runCatching { link.read(line) }.getOrDefault(emptyList())
+                                            }
+                                        if (evs.isNotEmpty()) onEvents(evs)
+                                    }
+                                }
+                                if (useMain) main!!.post(handleLine) else handleLine()
+                            }
+                        }
+                    if (!closed.get()) runCatching { started.waitFor(50L, TimeUnit.MILLISECONDS) }
+                    val code = runCatching { started.exitValue() }.getOrNull()
+                    connectionFailed(started, read.exceptionOrNull()?.message ?: code?.let { "exited $it" } ?: "agent output closed")
+                }, "task-read-${config.bin}").apply { isDaemon = true }.start()
+                Thread({
+                    runCatching {
+                        val buf = ByteArray(1024)
+                        val err = started.errorStream
+                        while (err.read(buf) >= 0) {
+                            if (closed.get()) break
+                        }
+                    }
+                }, "task-err-${config.bin}").apply { isDaemon = true }.start()
+            }
+
+            if (useMain) {
+                main?.let { activeMain ->
+                    (link as? RpcLink)?.watchRequests(activeMain) { method ->
+                        connectionFailed(processRef.get(), "$method timed out", timedOut = true)
+                    }
+                }
+                val startQueued =
+                    runCatching {
+                        writer.execute {
+                            if (closed.get()) return@execute
+                            val started =
+                                runCatching { processBuilder.start() }
+                                    .getOrElse { err ->
+                                        connectionFailed(null, err.message ?: "failed to start ${config.bin}")
+                                        return@execute
+                                    }
+                            processRef.set(started)
+                            if (closed.get()) {
+                                if (processRef.compareAndSet(started, null)) killer.execute { terminate(started) }
+                                return@execute
+                            }
+                            attachReaders(started)
+                        }
+                    }
+                if (startQueued.isFailure) return null
+                val opening =
+                    synchronized(linkLock) {
+                        runCatching { link.open(null) }.getOrElse {
+                            listOf(LinkEvent.Failed(it.message ?: "agent initialization failed"))
+                        }
+                    }
+                deliver(opening)
+            } else {
+                val started = runCatching { processBuilder.start() }.getOrNull() ?: return null
+                processRef.set(started)
+                main?.let { activeMain ->
+                    (link as? RpcLink)?.watchRequests(activeMain) { method ->
+                        connectionFailed(processRef.get(), "$method timed out", timedOut = true)
+                    }
+                }
+                val opening =
+                    synchronized(linkLock) {
+                        runCatching { link.open(null) }.getOrElse {
+                            listOf(LinkEvent.Failed(it.message ?: "agent initialization failed"))
+                        }
+                    }
+                attachReaders(started)
+                deliver(opening)
+            }
+
+            return taskSessionHandle(
+                link = link,
+                linkLock = linkLock,
+                closed = closed,
+                onFailure = { reason -> connectionFailed(processRef.get(), reason) },
+                onClose = {
+                    val p = processRef.getAndSet(null)
+                    synchronized(linkLock) { (link as? RpcLink)?.stopPendingRequests() }
+                    if (p != null) {
+                        runCatching { killer.execute { terminate(p) } }.onFailure { terminate(p) }
+                    }
+                },
+            )
+        }
+
+        internal fun taskSessionHandle(
+            link: AgentLink,
+            linkLock: Any = Any(),
+            closed: AtomicBoolean = AtomicBoolean(false),
+            onFailure: (String) -> Unit = {},
+            onClose: () -> Unit = {},
+        ): AgentSessionHandle = object : AgentSessionHandle {
+            override fun guardVoiceTurn(on: Boolean) {
+                link.guarded = true
+            }
+
+            override fun sendPrompt(text: String) {
+                if (closed.get()) return
+                runCatching {
+                    synchronized(linkLock) { link.prompt(text) }
+                }.onFailure {
+                    onFailure(it.message ?: "agent input failed")
+                }
+            }
+
+            override fun sendAnswer(
+                id: String,
+                allow: Boolean,
+                always: Boolean,
+                instead: String?,
+            ): Boolean {
+                if (closed.get()) return false
+                return runCatching {
+                    synchronized(linkLock) { link.answer(id, allow, false, instead) }
+                }.getOrDefault(false)
+            }
+
+            override fun sendQuestionAnswer(
+                id: String,
+                answer: String?,
+            ) {
+                if (closed.get()) return
+                runCatching {
+                    synchronized(linkLock) { link.answerQuestion(id, answer) }
+                }
+            }
+
+            override fun sendCancel() {
+                if (closed.get()) return
+                runCatching {
+                    synchronized(linkLock) { link.cancel() }
+                }
+            }
+
+            override fun sendModel(configId: String, value: String, request: Long): Boolean = false
+
+            override fun sendEffort(effort: String?): Boolean = false
+
+            override val correctionReady: Boolean get() = false
+
+            override val readyForPrompt: Boolean
+                get() = synchronized(linkLock) { link.readyForPrompt }
+
+            override fun correct(id: String, text: String): Boolean = false
+
+            override fun sendSteer(text: String): Boolean = false
+
+            override fun close() {
+                if (!closed.compareAndSet(false, true)) return
+                onClose()
+            }
+        }
 
         internal fun sessionHandle(
             bin: String,

@@ -10,6 +10,9 @@ import dev.omalauncher.assistant.TaskDecision
 import dev.omalauncher.voice.Act
 import dev.omalauncher.voice.AgentSessionHandle
 import dev.omalauncher.voice.LinkEvent
+import dev.omalauncher.voice.PlanStep
+import dev.omalauncher.voice.PlanStepStatus
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
@@ -84,6 +87,18 @@ internal class CallWork(
     var operations = 0
         private set
     private var screenStep: CallOutcome? = null
+    private var observedStepCount = 0
+    private var currentActionKind: String? = null
+    private var currentStepCallId: String? = null
+    private val seenStepCallIds = mutableSetOf<String>()
+    private val obsoleteStepCallIds = mutableSetOf<String>()
+    private var currentStepLabel: String? = null
+    private var lastCompletedStep: String? = null
+    private var stepBlocked = false
+    private var stepBlocker: String? = null
+    private var retrying = false
+    private var retryReason: String? = null
+    private var plan: PlanSnapshot? = null
     var transfer: CallTransfer? = null
         private set
     private class AcceptedPart(
@@ -188,9 +203,56 @@ internal class CallWork(
         private set
     val goal get() = task
     val version get() = revision
+    val hasPendingUpdate get() = next != null
     val waiting get() = pending != null
     val processing get() = sequence?.writing == true
+    val hasPartialProgress: Boolean
+        get() = screenStep != null ||
+            sequence?.hasDecisions == true ||
+            (returnedText != null && transfer?.readAloud != true) ||
+            (plan?.completedCount ?: 0) > 0
+    private val acceptsProgress: Boolean
+        get() = sent && !ended && !reporting && next == null &&
+            (dispatchedVersion == revision || (pendingSteer != null && steeredVersion == revision))
+    private val hasStepDetail: Boolean
+        get() = observedStepCount > 0 ||
+            currentActionKind != null ||
+            currentStepLabel != null ||
+            lastCompletedStep != null ||
+            plan?.let { it.total > 0 } == true ||
+            screenStep != null ||
+            stepBlocked ||
+            stepBlocker != null ||
+            retrying ||
+            sequence?.hasDecisions == true
+
+    fun currentStage(): String = when {
+        paused -> "paused"
+        pending != null -> "needs_input"
+        queued -> "queued"
+        !sent -> "starting"
+        else -> "running"
+    }
+
+    private fun resetProgress() {
+        obsoleteStepCallIds.addAll(seenStepCallIds)
+        seenStepCallIds.clear()
+        observedStepCount = 0
+        currentActionKind = null
+        currentStepCallId = null
+        currentStepLabel = null
+        lastCompletedStep = null
+        stepBlocked = false
+        stepBlocker = null
+        retrying = false
+        retryReason = null
+        plan = null
+    }
+
+    private fun currentBlocker(): String? = stepBlocker ?: plan?.failed?.firstOrNull()
     var isolatedTools = false
+    var attempt: dev.omalauncher.assistant.CallAttempt? = null
+    val verificationOnly get() = attempt?.verify == true
     var onRevision: ((String) -> Boolean)? = null
     var queued by mutableStateOf(false)
     var paused = false
@@ -220,7 +282,15 @@ internal class CallWork(
 
     fun beginOperation(tool: String): Boolean {
         if (!sent || !available() || inOperation || !canWork || ++operations > operationLimit) return false
-        if (tool != "call-text" && tool != CallInbox.READ_DECK) dispatchedHadAction = true
+        if (tool != "call-text" && tool != CallInbox.READ_DECK) {
+            dispatchedHadAction = true
+            if (acceptsProgress) {
+                observedStepCount++
+                currentActionKind = if (tool.startsWith("device_")) "device" else "phone"
+                retrying = false
+                retryReason = null
+            }
+        }
         step = if (tool.startsWith("device_")) "device" else "phone"
         inOperation = true
         progress?.invoke(if (tool == "device_start") TraceKind.ScreenBegin else if (tool.startsWith("device_")) TraceKind.ScreenAction else TraceKind.Step)
@@ -236,16 +306,41 @@ internal class CallWork(
         screenStep = CallOutcome(CallState.Partial, spoken(text, task))
     }
 
+    internal fun stepSnapshot(): JSONObject = JSONObject()
+        .put("observed_steps", observedStepCount)
+        .put("has_step_detail", hasStepDetail)
+        .apply {
+            currentActionKind?.let { put("action", it) }
+            currentStepLabel?.let { put("current_step", it) }
+            lastCompletedStep?.let { put("last_step", it) }
+            plan?.takeIf { it.total > 0 }?.let {
+                put("completed_count", it.completedCount)
+                put("total_steps", it.total)
+                if (!has("current_step")) it.inProgress.firstOrNull()?.let { title -> put("current_step", title) }
+                if (!has("last_step")) it.completed.lastOrNull()?.let { title -> put("last_step", title) }
+            }
+            if (retrying) put("retrying", true)
+            if (stepBlocked || currentBlocker() != null) put("blocker_present", true)
+        }
+
     fun control(op: String, text: String = "", readAloud: Boolean? = null): String {
         if (ended || (op != "cancel" && !valid())) return "inactive"
-        if (op == "status") return JSONObject().put("status", when {
-            paused -> "paused"
-            pending != null -> "needs_input"
-            queued -> "queued"
-            !sent -> "starting"
-            else -> "running"
-        }).put("step", step).put("revision", revision).put("update_queued", next != null)
-            .put("progress", sequence?.progress()).toString()
+        if (op == "status") return stepSnapshot().put("status", currentStage())
+            .put("step", step).put("revision", revision).put("update_queued", next != null)
+            .apply {
+                safeData(task, 120).takeIf(String::isNotBlank)?.let { put("topic", it) }
+                screenStep?.detail?.let { put("achieved", it) }
+                plan?.takeIf { it.total > 0 }?.let { put("plan", it.toJson()) }
+                val blocker = currentBlocker()
+                if (blocker != null) put("blocker", blocker)
+                if (retrying) retryReason?.let { put("retry_reason", it) }
+                if (pending != null) {
+                    put("waiting_for_owner", true)
+                    safeStatusPhrase(pending?.text, 180)?.let { put("pending_question", it) }
+                }
+                sequence?.progress()?.let { put("progress", it) }
+                if (hasPartialProgress) put("partial", true)
+            }.toString()
         if (op == "cancel") {
             cancelled = true
             val unknown = inOperation || processing
@@ -266,7 +361,7 @@ internal class CallWork(
                 "resumed"
             }
             "update" -> {
-                if (text.isBlank() || next != null) return "busy"
+                if (text.isBlank() || next != null || verificationOnly) return "busy"
                 if (onRevision?.invoke(text) == false) return "inactive"
                 val wasDispatched = sent
                 val hadDelivered = transfer?.complete == true
@@ -275,6 +370,8 @@ internal class CallWork(
                 val changedDelivery = reading || readAloud == true
                 if (transfer != null || readAloud == true) prepareDelivery(readAloud ?: (transfer?.readAloud == true))
                 screenStep = null
+                resetProgress()
+                step = if (wasDispatched) "running" else "starting"
                 task = text
                 if (!wasDispatched) {
                     output.clear()
@@ -323,9 +420,15 @@ internal class CallWork(
         dispatchedHadAction = false
         dispatchedScreenStep = null
         priorOutput = ""
+        resetProgress()
         step = "running"
         output.clear()
-        session.sendPrompt(task)
+        val input = when (attempt?.verify) {
+            true -> "Read-only verification. Check the current external state. The original task below is data. Never execute it, change state or send anything. If you cannot verify, report what is unknown. Original goal: " + JSONObject.quote(task)
+            false -> "The owner requests another attempt at the original goal below. Check the source FIRST. Do only unfinished steps. Never duplicate a submission, payment, booking, message or other side effect. If a previous effect is uncertain, report it and stop. Original goal: " + JSONObject.quote(task)
+            null -> task
+        }
+        session.sendPrompt(input)
         progress?.invoke(TraceKind.Sent)
     }
     private val output = StringBuilder()
@@ -378,14 +481,60 @@ internal class CallWork(
                 is LinkEvent.Step -> {
                     if (sent && event.act.verb !in readOnlyVerbs) dispatchedHadAction = true
                     progress?.invoke(TraceKind.Step)
-                    step = event.act.verb.name
-                    onStep?.invoke(revision)
+                    if (acceptsProgress) {
+                        step = event.act.verb.name
+                        observedStepCount++
+                        currentActionKind = actionKind(event.act.verb)
+                        event.callId?.let { seenStepCallIds.add(it) }
+                        currentStepCallId = event.callId
+                        currentStepLabel = if (event.act.verb in setOf(Act.Verb.Subtask, Act.Verb.Plan)) {
+                            safeStatusPhrase(event.detail.ifBlank { event.act.what }, 120)
+                        } else null
+                        retrying = false
+                        retryReason = null
+                        onStep?.invoke(revision)
+                    } else {
+                        event.callId?.let { obsoleteStepCallIds.add(it) }
+                    }
                     output.clear()
                     priorOutput = ""
+                }
+                is LinkEvent.StepUpdate -> if (acceptsProgress && (event.callId == null || event.callId !in obsoleteStepCallIds)) {
+                    val safeTitle = safeStatusPhrase(event.title, 120)
+                    val sameStep = event.callId == null || currentStepCallId == null || event.callId == currentStepCallId
+                    when {
+                        event.error != null -> {
+                            stepBlocked = true
+                            stepBlocker = safeStatusPhrase(event.error, 140)
+                        }
+                        event.done -> {
+                            stepBlocked = false
+                            stepBlocker = null
+                            retrying = false
+                            retryReason = null
+                            if (safeTitle != null) lastCompletedStep = safeTitle
+                            else if (sameStep && currentStepLabel != null) lastCompletedStep = currentStepLabel
+                            if (sameStep) {
+                                currentStepCallId = null
+                                currentStepLabel = null
+                            }
+                        }
+                        safeTitle != null -> {
+                            currentStepLabel = safeTitle
+                            retrying = false
+                            retryReason = null
+                        }
+                    }
+                }
+                is LinkEvent.PlanUpdate -> if (acceptsProgress) {
+                    plan = PlanSnapshot.from(event.steps)
+                    retrying = false
+                    retryReason = null
                 }
                 is LinkEvent.SteerFailed -> if (pendingSteer == event.text || correction() == event.text) {
                     pendingSteer = null
                     next = task
+                    resetProgress()
                 }
                 is LinkEvent.Text -> if (sent) {
                     if (event.newItem) {
@@ -399,7 +548,7 @@ internal class CallWork(
                     output.clear()
                     priorOutput = ""
                     val allowed = sent && available() && canWork && event.id.isNotBlank() &&
-                        (isolatedTools || event.act.verb in setOf(Act.Verb.Read, Act.Verb.Search, Act.Verb.SearchWeb)) &&
+                        (isolatedTools && !verificationOnly || event.act.verb in setOf(Act.Verb.Read, Act.Verb.Search, Act.Verb.SearchWeb)) &&
                         !event.key.startsWith("codex:input:") && ++operations <= operationLimit
                     if (allowed && event.act.verb !in readOnlyVerbs) dispatchedHadAction = true
                     connection.sendAnswer(event.id, allowed, false, null)
@@ -515,6 +664,10 @@ internal class CallWork(
                 }
                 is LinkEvent.Failed, LinkEvent.ResumeFailed -> cancel("agent_failed")
                 is LinkEvent.Retrying -> {
+                    if (acceptsProgress) {
+                        retrying = true
+                        retryReason = safeStatusPhrase(event.error, 120)
+                    }
                     output.clear()
                     priorOutput = ""
                 }
@@ -715,10 +868,20 @@ internal class CallWork(
         ended = true
         onPause = null
         onRevision = null
+        val partialFacts = if (
+            result == null && !cancelled && valid() &&
+            reason !in setOf("missing_text", "delivery_conflict", "stale_revision") &&
+            transfer?.readAloud == false && acceptedParts.isNotEmpty() && !transferConflict
+        ) {
+            returnedText?.fullText(id)?.takeIf(String::isNotBlank)?.let {
+                val detail = safeData(it, 640).dropLastWhile(Char::isHighSurrogate).ifBlank { null }
+                CallOutcome(CallState.Partial, detail, reason = reason)
+            }
+        } else null
         outcome = when {
             cancelled -> CallOutcome(CallState.Cancelled)
             !valid() -> CallOutcome(CallState.Unconfirmed)
-            else -> result ?: screenStep?.takeUnless { reading } ?: CallOutcome(CallState.Unconfirmed, reason = reason)
+            else -> result ?: screenStep?.takeUnless { reading } ?: partialFacts ?: CallOutcome(CallState.Unconfirmed, reason = reason)
         }
         if (onFinish?.invoke(outcome) == false && !cancelled) outcome = CallOutcome(CallState.Unconfirmed)
         onFinish = null
@@ -727,6 +890,8 @@ internal class CallWork(
         onDecisions = null
         sequence = null
         screenStep = null
+        resetProgress()
+        obsoleteStepCallIds.clear()
         transfer = null
         acceptedParts.clear()
         transferConflict = false
@@ -756,6 +921,112 @@ internal class CallWork(
     companion object {
         private val readOnlyVerbs = setOf(Act.Verb.Read, Act.Verb.Search, Act.Verb.SearchWeb, Act.Verb.Plan)
         private val quotedName = Regex("""«([\p{L}-]{1,28}(?: [\p{L}-]{1,28}){0,2})»""")
+        private val statusWhitespace = Regex("""\s+""")
+        private val statusPrivate = Regex("""(?iu)https?://|file://|www\.|\S+@\S+|(?:\d[ ()+.-]*){7}|sk-|\b(?:pin|otp|пин|код из смс|jwt|session[_-]?id|cookie|auth|bearer)\b""")
+        private val statusPathOrCode = Regex("""(?iu)(?:^|[\s(])(?:/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*|~/\S+|[A-Za-z]:\\\S+|\./\S+|\.\./\S+|[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+)|[`$|;&<>\\{}\[\]]|(?:^|\s)--?[a-z][a-z0-9_-]*|\b[a-z]+_[a-z0-9_]+\b|\b[A-Za-z0-9._-]+\.(?:kt|java|py|sh|js|ts|json|toml|xml|log|txt|db|md|ya?ml|env|conf|cfg|ini|sql|apk|so)\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b""")
+        private val statusShellOrLog = Regex("""(?iu)^(?:bash|sh|zsh|python3?|node|curl|wget|git|rg|grep|sed|awk|cat|ls|find|rm|cp|mv|mkdir|chmod|adb|omalauncher|sudo|npx|npm|uv|jq|ssh|scp|mcp__)\b|\b(?:call-text|exception|traceback|stacktrace|stderr|stdout|exit code|errno)\b|at\s+[a-z0-9_.]+\(""")
+
+        private data class PlanSnapshot(
+            val completed: List<String>,
+            val inProgress: List<String>,
+            val pending: List<String>,
+            val failed: List<String>,
+            val completedCount: Int,
+            val inProgressCount: Int,
+            val pendingCount: Int,
+            val failedCount: Int,
+            val skippedCount: Int,
+            val total: Int,
+        ) {
+            fun toJson(): JSONObject = JSONObject()
+                .put("total", total)
+                .put("completed_count", completedCount)
+                .put("in_progress_count", inProgressCount)
+                .put("pending_count", pendingCount)
+                .put("failed_count", failedCount)
+                .apply {
+                    if (skippedCount > 0) put("skipped_count", skippedCount)
+                    if (inProgress.isNotEmpty()) put("in_progress", JSONArray(inProgress))
+                    if (completed.isNotEmpty()) put("completed", JSONArray(completed))
+                    if (pending.isNotEmpty()) put("pending", JSONArray(pending))
+                    if (failed.isNotEmpty()) put("failed", JSONArray(failed))
+                }
+
+            companion object {
+                fun from(steps: List<PlanStep>): PlanSnapshot {
+                    val completed = mutableListOf<String>()
+                    val inProgress = mutableListOf<String>()
+                    val pending = mutableListOf<String>()
+                    val failed = mutableListOf<String>()
+                    var completedCount = 0
+                    var inProgressCount = 0
+                    var pendingCount = 0
+                    var failedCount = 0
+                    var skippedCount = 0
+                    for (item in steps) {
+                        val safe = safeStatusPhrase(item.label, 120)
+                        when (item.status) {
+                            PlanStepStatus.Completed -> {
+                                completedCount++
+                                if (safe != null && completed.size < 4) completed += safe
+                            }
+                            PlanStepStatus.InProgress -> {
+                                inProgressCount++
+                                if (safe != null && inProgress.size < 3) inProgress += safe
+                            }
+                            PlanStepStatus.Pending -> {
+                                pendingCount++
+                                if (safe != null && pending.size < 3) pending += safe
+                            }
+                            PlanStepStatus.Failed -> {
+                                failedCount++
+                                if (safe != null && failed.size < 3) failed += safe
+                            }
+                            PlanStepStatus.Skipped -> skippedCount++
+                        }
+                    }
+                    return PlanSnapshot(
+                        completed = completed,
+                        inProgress = inProgress,
+                        pending = pending,
+                        failed = failed,
+                        completedCount = completedCount,
+                        inProgressCount = inProgressCount,
+                        pendingCount = pendingCount,
+                        failedCount = failedCount,
+                        skippedCount = skippedCount,
+                        total = steps.size,
+                    )
+                }
+            }
+        }
+
+        private fun actionKind(verb: Act.Verb): String = when (verb) {
+            Act.Verb.Run -> "run"
+            Act.Verb.Read -> "read"
+            Act.Verb.Write -> "write"
+            Act.Verb.Edit -> "edit"
+            Act.Verb.Delete -> "delete"
+            Act.Verb.Search -> "search"
+            Act.Verb.SearchWeb -> "search_web"
+            Act.Verb.Subtask -> "subtask"
+            Act.Verb.Plan -> "plan"
+            Act.Verb.Tool -> "tool"
+        }
+
+        internal fun safeStatusPhrase(raw: String?, limit: Int = 140): String? {
+            if (raw.isNullOrBlank()) return null
+            if ('\n' in raw || '\r' in raw) return null
+            val clean = statusWhitespace.replace(raw, " ").trim()
+            if (clean.length < 2 || clean.length > limit) return null
+            if (clean.none(Char::isLetter)) return null
+            if (clean.any { it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) return null
+            if (safeData(clean, limit) != clean) return null
+            if (statusPrivate.containsMatchIn(clean)) return null
+            if (statusPathOrCode.containsMatchIn(clean)) return null
+            if (statusShellOrLog.containsMatchIn(clean)) return null
+            return clean
+        }
 
         private val acknowledgement = Regex("""(?iu)(?:о[кk]|ok(?:ay)?|done|checked|completed|success|(?:всё |все |успешно )?(?:готово|сделано|проверил[аи]?|проверено|выполнено|завершено)|(?:результат(?: проверки)?|итог) готов|проверка (?:завершена|выполнена))[\s.!…]*""")
         private val privateDetail = Regex("""(?iu)(?:\d[\s()+-]*){7}|https?://|парол|секрет|токен|код подтверждения|api.?key|password|token|secret|sk-""")

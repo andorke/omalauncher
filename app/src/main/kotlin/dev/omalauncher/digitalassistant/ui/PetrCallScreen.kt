@@ -338,7 +338,8 @@ private fun CallControls(
 
 @Composable
 internal fun PetrCallScreen(
-    call: PetrCall, haptics: Boolean, touch: VisTouchRegion, runtime: dev.omalauncher.Runtime, physics: GooseStagePhysics,
+    call: PetrCall, haptics: Boolean, touch: VisTouchRegion?, runtime: dev.omalauncher.Runtime, physics: GooseStagePhysics,
+    onMinimize: () -> Unit = call::minimize,
 ) {
     val wave = physics.beakWave
     val density = LocalDensity.current
@@ -390,24 +391,22 @@ internal fun PetrCallScreen(
             if (reduce) null else CallFold(call.token, androidx.compose.ui.geometry.Size(w.toFloat(), h.toFloat()),
                 status.toFloat(), with(density) { controls.toPx() }, short)
         }
-        LaunchedEffect(w, h) { touch.expandFullScreen(w, h, false) }
+        LaunchedEffect(w, h) { touch?.expandFullScreen(w, h, false) }
         val deckLabel = stringResource(R.string.deck_expand)
         Canvas(Modifier.fillMaxSize().semantics {
             contentDescription = label
-            customActions = listOf(CustomAccessibilityAction(deckLabel) {
+            if (touch != null) customActions = listOf(CustomAccessibilityAction(deckLabel) {
                 call.toggleMiniDeck()
                 true
             })
         }
             .pointerInput(call, d) {
                 var dy = 0f
-                detectDragGestures(onDragStart = { dy = 0f }, onDragEnd = { if (dy > 40*d) call.minimize() }) { change, delta ->
+                detectDragGestures(onDragStart = { dy = 0f }, onDragEnd = { if (dy > 40*d) onMinimize() }) { change, delta ->
                     change.consume()
                     dy += delta.y
                 }
-            }.combinedClickable(interactionSource = null, indication = null, onDoubleClick = {
-                call.toggleMiniDeck()
-            }) {
+            }.combinedClickable(interactionSource = null, indication = null, onDoubleClick = if (touch != null) call::toggleMiniDeck else null) {
                 if (trick == null && !call.closed && request == null) {
                     if (haptics) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     if (!reduce) {
@@ -450,19 +449,19 @@ internal fun PetrCallScreen(
                 holdingPulse = request != null || reduce && call.working,
             )
         }
-        FullCallChrome(call, runtime, haptics, short, top, controls)
+        FullCallChrome(call, runtime, haptics, short, top, controls, allowScreens = touch != null)
     }
 }
 
 @Composable
 internal fun FullCallChrome(
     call: PetrCall, runtime: dev.omalauncher.Runtime, haptics: Boolean, short: Boolean,
-    top: Dp, controls: Dp, modifier: Modifier = Modifier,
+    top: Dp, controls: Dp, modifier: Modifier = Modifier, allowScreens: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val horizontal = WindowInsets.safeDrawing.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal)
     Box(modifier.fillMaxSize()) {
-        Box(Modifier.align(Alignment.TopStart).windowInsetsPadding(horizontal)
+        if (allowScreens) Box(Modifier.align(Alignment.TopStart).windowInsetsPadding(horizontal)
             .padding(top = top + 8.dp, start = 12.dp)) { CallScreens(runtime, call::showScreens) }
         Column(Modifier.align(Alignment.TopCenter).windowInsetsPadding(horizontal)
             .padding(top = top + if (short) 4.dp else 14.dp).padding(horizontal = 64.dp),

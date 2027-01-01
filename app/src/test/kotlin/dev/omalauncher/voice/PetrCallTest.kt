@@ -12,7 +12,36 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class PetrCallTest {
+    @Test fun speechWhileConnectingDoesNotEscapeOrCompeteWithAnOpening() {
+        val packets = mutableListOf<ByteArray>()
+        val input = CallInput { packets.add(it) }
+        val speech = ByteArray(960) { 40 }
+        repeat(15) { input.observeOpening(speech) }
+        assertTrue(input.recentVoice(false))
+        assertTrue(packets.isEmpty())
+        repeat(32) { input.offer(ByteArray(960)) }
+        assertFalse(input.recentVoice(false))
+        assertTrue(packets.isEmpty())
+        input.mute(true)
+        repeat(15) { input.observeOpening(speech) }
+        assertFalse(input.recentVoice(false))
+    }
+
     @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun lockRequiresAnActiveMicrophoneServiceAndExplicitPersonalAccess() {
+        for (personal in listOf(false, true)) {
+            val policy = CallLockPolicy(personal)
+            for (foreground in listOf(false, true)) {
+                assertTrue(policy.contextAllowed(unlocked = true, foreground = foreground))
+                assertEquals(personal && foreground, policy.contextAllowed(unlocked = false, foreground = foreground))
+                assertEquals(personal && foreground, policy.audioAllowed(false, foreground, recording = false))
+                assertEquals(foreground, policy.audioAllowed(false, foreground, recording = true))
+                assertEquals(personal && foreground, policy.keepIdleCall(false, foreground))
+                assertFalse(policy.keepIdleCall(true, foreground))
+            }
+        }
+    }
 
     @Test fun phaseAndItemOrderAreIndependentOfTranscriptArrival() {
         val reply = SpokenReply()
@@ -43,6 +72,25 @@ class PetrCallTest {
         assertEquals("low", session(true).getJSONObject("reasoning").getString("effort"))
         assertNull(parseCallAction("a", "manage_preferences", JSONObject("""{"operation":"read","task":"send"}""")))
         assertNull(parseCallAction("a", "manage_preferences", JSONObject("""{"operation":"decide","choice":"later"}""")))
+    }
+
+    @Test fun voicePreferenceAndDecisionChoicesValidateStrictly() {
+        val session = liveConfiguration("", "now", preferences = true).getJSONObject("session")
+        val tools = session.getJSONArray("tools")
+        val prefTool = (0 until tools.length()).map { tools.getJSONObject(it) }
+            .single { it.getString("name") == "manage_preferences" }
+        val props = prefTool.getJSONObject("parameters").getJSONObject("properties")
+        assertEquals("boolean", props.getJSONObject("voice").getString("type"))
+        val choices = props.getJSONObject("choice").getJSONArray("enum")
+        assertEquals(listOf("open", "later", "done", "dismiss"), List(choices.length()) { choices.getString(it) })
+        assertTrue(session.getString("instructions").contains("voice controls proactive suggestions"))
+        assertNotNull(parseCallAction("v1", "manage_preferences", JSONObject("""{"operation":"set","version":0,"voice":true}""")))
+        assertNotNull(parseCallAction("v2", "manage_preferences", JSONObject("""{"operation":"set","version":1,"scope":"chat","voice":false}""")))
+        assertNull(parseCallAction("v3", "manage_preferences", JSONObject("""{"operation":"set","version":0,"voice":"true"}""")))
+        for (choice in listOf("open", "later", "done", "dismiss")) {
+            assertNotNull(parseCallAction("d-$choice", "manage_preferences", JSONObject("""{"operation":"decide","id":"abcdef123456","choice":"$choice"}""")))
+        }
+        assertNull(parseCallAction("d-bad", "manage_preferences", JSONObject("""{"operation":"decide","id":"abcdef123456","choice":"run"}""")))
     }
 
     @Test fun aMutedMicDoesNotConcealWhatPetrIsDoing() {
@@ -100,6 +148,29 @@ class PetrCallTest {
         assertTrue(LiveProfile.decode(existing.replace("\"v\":2", "\"v\":3"), ownerOptIn = true).shareDeck)
     }
 
+    @Test fun gooseGreetingAndWorkCueUseDifferentNonRepeatingSpeechWithoutPromisingCompletion() {
+        val greetings = List(48) { PetrVoiceLines.greeting() }
+        assertTrue(greetings.toSet().size >= 5)
+        assertTrue(greetings.all { it.contains("га", ignoreCase = true) && "Пётр" !in it })
+        assertTrue(greetings.zipWithNext().none { it.first == it.second })
+        val cue = CallStartCue()
+        cue.accept(4, "weather", 1_000)
+        cue.accept(4, "hours", 1_100)
+        assertFalse(cue.ready(4, 1_350) { true })
+        assertTrue(cue.ready(4, 1_900) { it == "hours" })
+        cue.consume()
+        cue.accept(4, "more", 2_500)
+        assertFalse(cue.ready(4, 3_400) { true })
+        cue.accept(5, "old", 4_000)
+        assertFalse(cue.ready(6, 5_000) { true })
+        cue.accept(6, "cancelled", 6_000)
+        assertFalse(cue.ready(6, 7_000) { false })
+        cue.accept(7, "late", 7_000)
+        assertFalse(cue.ready(7, 17_000) { true })
+        val slow = CallTurns { 1_000L }
+        assertFalse(slow.takeResponse(false))
+    }
+
     @Test fun greetingUsesTheSameGateOnceAndYieldsToTheOwnerOrAReport() {
         var time = 0L
         fun opening() = CallTurns { time }.also { it.readyToGreet() }
@@ -126,8 +197,11 @@ class PetrCallTest {
         assertTrue(busy.takeResponse(false, notice = true))
         assertFalse(busy.greeting)
         val delayed = opening()
-        time += 3000
-        assertFalse(delayed.takeResponse(false))
+        time += 1_400
+        assertTrue(delayed.takeResponse(false))
+        val stale = opening()
+        time += 10_000
+        assertFalse(stale.takeResponse(false))
     }
 
     @Test fun greetingYieldsBeforeAudioAndDoesNotCancelTheNextReport() {
@@ -223,6 +297,8 @@ class PetrCallTest {
         assertTrue(config.contains("Never announce a handoff"))
         assertTrue(config.contains("never proves an external order was cancelled"))
         assertTrue(config.contains("no spoken preamble"))
+        assertTrue(config.contains("Stay silent before every fresh check"))
+        assertFalse(config.contains("Only for genuinely slow or multi-step work"))
         assertFalse(config.contains("not shared"))
     }
 
@@ -912,5 +988,65 @@ class PetrCallTest {
         assertTrue(turns.created("r2"))
         assertTrue(turns.done("r2", waitForSilence = false, keepPlayback = false, generation = 4L))
         assertFalse(turns.acceptsTranscript("r2", started = true, generation = 4L))
+    }
+
+    @Test fun realtimeAndExecutorInstructionsAlignOnFreshChecksStatusAndNoBrandHeuristics() = kotlinx.coroutines.runBlocking {
+        val activeJson = """[{"task_id":"t-1","version":0,"topic":"Сравнить расписание","status":"running","source":"current_call"}]"""
+        val config = liveConfiguration("", "16:30", deck = """{"status":"available","recent_calls":["Клуб N до восьми."]}""", activeTasks = activeJson)
+        val session = config.getJSONObject("session")
+        val instructions = session.getString("instructions")
+        assertTrue(instructions.contains("Active tasks in this call"))
+        assertTrue(instructions.contains("t-1"))
+        assertTrue(instructions.contains("verify the live source in this task"))
+        assertTrue(instructions.contains("Distinguish plan from verified facts"))
+        assertTrue(instructions.contains("never invent a step, percentage, ETA or delay cause"))
+        assertTrue(instructions.contains("Distinguish read_aloud playback status from task execution"))
+        assertTrue(instructions.contains("active_prior_tasks"))
+        assertFalse(instructions.contains("use prior_tasks"))
+        assertFalse(instructions.contains("\"prior_tasks\""))
+        val tools = session.getJSONArray("tools")
+        val delegate = (0 until tools.length()).map(tools::getJSONObject).single { it.getString("name") == "delegate_task" }
+        val memory = (0 until tools.length()).map(tools::getJSONObject).single { it.getString("name") == "memory_read" }
+        assertTrue(delegate.getString("description").contains("never use status to answer a fresh external fact request"))
+        assertTrue(delegate.getString("description").contains("External status checks are new read-only goals"))
+        assertTrue(memory.getString("description").contains("Historical task or call records never replace checking a live source"))
+
+        val locked = lockedCallConfiguration(true).getJSONObject("session").getString("instructions")
+        assertFalse(locked.contains("t-1"))
+        assertFalse(locked.contains("Клуб N"))
+
+        for (bin in listOf("agy", "codex")) {
+            val sent = mutableListOf<JSONObject>()
+            val agentConfig = CallAgentConfig(bin, "/work", tmp.newFolder(), tmp.newFolder(), shareDeck = true)
+            val req = agentConfig.request("Проверь часы работы на сегодня")
+            val link = agentConfig.link { sent += JSONObject(it) }
+            link.open(null)
+            link.read("""{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}""")
+            if (bin == "codex") {
+                link.read("""{"id":2,"result":{"data":[]}}""")
+            } else {
+                val session = sent.single { it.optString("method") == "session/new" }
+                link.read(JSONObject().put("id", session.get("id")).put("result", JSONObject().put("sessionId", "a")).toString())
+                link.prompt(req)
+            }
+            val wire = sent.joinToString("\n")
+            assertTrue(bin, wire.contains("verify the requested live source in THIS task"))
+            assertTrue(bin, wire.contains("without resubmitting or mutating it"))
+            assertTrue(bin, wire.contains("keep your built-in plan updated"))
+            assertTrue(bin, wire.contains("never treat a past recap or prior task result as a fresh live fact"))
+            assertTrue(bin, req.contains("historical reference and active task links only"))
+            val combined = (instructions + "\n" + delegate.getString("description") + "\n" + wire + "\n" + req).lowercase()
+            for (brand in listOf("powerhouse", "gym", "фитнес", "тренажер")) {
+                assertFalse("$bin:$brand", combined.contains(brand))
+            }
+        }
+
+        val inbox = CallInbox(null, {
+            dev.omalauncher.linux.PhoneBridge.Answer.Raw("""{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}""")
+        }, null, deck = true)
+        val listed = inbox.handle(listOf("phone-mcp", "client", "0", """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""))
+        val deckDesc = JSONObject(listed.text.substringAfter('\n')).getJSONObject("result")
+            .getJSONArray("tools").getJSONObject(0).getString("description")
+        assertTrue(deckDesc.contains("Historical records help resolve references only, never substitute for checking a live source"))
     }
 }

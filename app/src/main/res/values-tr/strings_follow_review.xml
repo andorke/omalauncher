@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">bu istek</string>
+    <string name="follow_review_prepared_draft">Taslak hazırlandı</string>
+    <string name="follow_review_no_action_repeated">Hiçbir işlemi tekrarlamadım.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Doğruladım: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">sağlıklı</string>
+    <string name="follow_review_state_resolved">çözüldü</string>
+    <string name="follow_review_state_sent">gönderildi</string>
+    <string name="follow_review_state_cancelled">iptal edildi</string>
+    <string name="follow_review_state_maintenance">planlı bakımda</string>
+    <string name="follow_review_state_completed">tamamlandı</string>
+    <string name="follow_review_state_applied">uygulandı</string>
+    <string name="follow_review_state_confirmed">doğrulandı</string>
+    <string name="follow_review_unconfirmed_outcome">%1$s için sonucu doğrulayamadım: %2$s.</string>
+    <string name="follow_review_reason_no_result">doğrulanmış bir sonuç kayıtlı değil</string>
+    <string name="follow_review_reason_no_proof">doğrulanabilir kanıt bulunamadı</string>
+    <string name="follow_review_reason_source_unavailable">kaynak şu anda kullanılamıyor</string>
+    <string name="follow_review_reason_incomplete_source">kaynak verisi eksik veya süresi dolmuş</string>
+    <string name="follow_review_reason_stale_revision">yalnızca daha eski bir sürüm bulundu</string>
+    <string name="follow_review_reason_mismatch">kayıt beklenen profil veya sürümle eşleşmedi</string>
+    <string name="follow_review_unconfirmed_partial">%1$s için tamamlanmayı doğrulayamadım; yalnızca kısmi bir sonuç kayıtlı: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">%1$s için güncel durumu doğrulayamadım: son sinyal eski.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Düzelmeyi doğrulayamadım: %1$s hâlâ düşük performanslı görünüyor.</string>
+    <string name="follow_review_unconfirmed_still_failing">Düzelmeyi doğrulayamadım: %1$s hâlâ hata veriyor.</string>
+    <string name="follow_review_unconfirmed_still_open">Tamamlanmayı doğrulayamadım: %1$s hâlâ açık.</string>
+    <string name="follow_review_unconfirmed_not_completed">%1$s için başarıyı doğrulayamadım: kayıtlı işlem tamamlanmadı.</string>
+    <string name="follow_review_add_sms">SMS konuşması ekle</string>
+    <string name="follow_review_no_sms">Başka yeni SMS konuşması yok</string>
+</resources>

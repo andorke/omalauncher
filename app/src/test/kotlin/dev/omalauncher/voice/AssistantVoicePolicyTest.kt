@@ -4,6 +4,54 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AssistantVoicePolicyTest {
+    @Test fun incrementalWakeMatchesWholePrefixAndRecoversAfterSilence() {
+        val samples = List(3) { shift ->
+            WakeTemplates.template(FloatArray(512 * (18 + shift)) { k ->
+                kotlin.math.sin((k + shift) * (0.08 + 0.001 * (k / 512))).toFloat()
+            })
+        }
+        val frames = samples.first().asList().chunked(16).map { it.toFloatArray() }
+        val matcher = WakeTemplateMatcher(samples)
+        repeat(2) {
+            val prefix = mutableListOf<FloatArray>()
+            for (frame in frames + List(16) { FloatArray(16) }) {
+                prefix.add(frame)
+                assertEquals(samples.count { WakeTemplates.matches(it, prefix) } >= 2, matcher.push(frame))
+            }
+            matcher.clear()
+        }
+        repeat(100) { assertFalse(matcher.push(FloatArray(16))) }
+    }
+
+    @Test fun finalWakeRequiredForLiveCallWithOrWithoutCommand() {
+        val wrong = WakeTranscript("ома")
+        wrong.accept(1, "Ома", false)
+        assertFalse(wrong.verified)
+        wrong.accept(1, "Омар", true)
+        assertFalse(wrong.verified)
+        val single = WakeTranscript("ома")
+        single.accept(1, "Ома!", true)
+        assertTrue(single.verified)
+        assertNull(single.command)
+        val joined = WakeTranscript("Пётр")
+        joined.accept(1, "Петр, проверь расписание", false)
+        assertFalse(joined.verified)
+        joined.accept(1, "Пётр, проверь расписание", true)
+        assertTrue(joined.verified)
+        assertEquals("проверь расписание", joined.command)
+    }
+
+    @Test fun steadyNoiseStopsCandidateWorkButQuietVoiceStillStartsIt() {
+        val trigger = WakeNoiseFloor()
+        repeat(400) { assertFalse(trigger.voiced(0f)) }
+        assertTrue(trigger.voiced(0.0025f))
+        repeat(100) { trigger.voiced(0.012f) }
+        assertFalse(trigger.voiced(0.012f))
+        assertTrue(trigger.voiced(0.05f))
+        repeat(30) { trigger.voiced(0.0003f) }
+        assertTrue(trigger.voiced(0.0025f))
+    }
+
     @Test fun longReadoutFitsAndroidAndKeepsWholeWordsAndUnicode() {
         assertEquals(listOf("Read ", "this"), speechParts("Read this", 6))
         assertEquals(listOf("ab", "🪿c"), speechParts("ab🪿c", 3))

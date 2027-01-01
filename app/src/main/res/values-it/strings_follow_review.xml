@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">questa richiesta</string>
+    <string name="follow_review_prepared_draft">Bozza preparata</string>
+    <string name="follow_review_no_action_repeated">Non ho ripetuto alcuna azione.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Confermato: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">regolare</string>
+    <string name="follow_review_state_resolved">risolto</string>
+    <string name="follow_review_state_sent">inviato</string>
+    <string name="follow_review_state_cancelled">annullato</string>
+    <string name="follow_review_state_maintenance">in manutenzione programmata</string>
+    <string name="follow_review_state_completed">completato</string>
+    <string name="follow_review_state_applied">applicato</string>
+    <string name="follow_review_state_confirmed">confermato</string>
+    <string name="follow_review_unconfirmed_outcome">Non sono riuscito a confermare l’esito per %1$s: %2$s.</string>
+    <string name="follow_review_reason_no_result">non risulta alcun risultato verificato</string>
+    <string name="follow_review_reason_no_proof">non ho trovato prove verificabili</string>
+    <string name="follow_review_reason_source_unavailable">la fonte non è disponibile al momento</string>
+    <string name="follow_review_reason_incomplete_source">i dati della fonte sono incompleti o scaduti</string>
+    <string name="follow_review_reason_stale_revision">ho trovato solo una revisione più vecchia</string>
+    <string name="follow_review_reason_mismatch">la voce non corrisponde al profilo o alla revisione attesi</string>
+    <string name="follow_review_unconfirmed_partial">Non sono riuscito a confermare il completamento per %1$s; è salvato solo un risultato parziale: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Non sono riuscito a confermare lo stato attuale di %1$s: l’ultimo segnale è datato.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Non sono riuscito a confermare il ripristino: %1$s risulta ancora degradato.</string>
+    <string name="follow_review_unconfirmed_still_failing">Non sono riuscito a confermare il ripristino: %1$s risulta ancora in errore.</string>
+    <string name="follow_review_unconfirmed_still_open">Non sono riuscito a confermare il completamento: %1$s è ancora aperto.</string>
+    <string name="follow_review_unconfirmed_not_completed">Non sono riuscito a confermare il successo per %1$s: l’operazione registrata non è terminata.</string>
+    <string name="follow_review_add_sms">Aggiungi una conversazione SMS</string>
+    <string name="follow_review_no_sms">Nessuna altra conversazione SMS recente disponibile</string>
+</resources>

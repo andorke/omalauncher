@@ -157,6 +157,61 @@ private fun normalize(input: FloatArray): FloatArray {
     return FloatArray(input.size) { input[it] / length }
 }
 
+internal class WakeNoiseFloor {
+    private var floor = 0.0008f
+
+    fun aboveFloor(rms: Float) = rms.isFinite() && rms > (floor * 1.8f).coerceIn(0.0015f, 0.075f)
+
+    fun voiced(rms: Float): Boolean {
+        if (!rms.isFinite()) return false
+        val voiced = aboveFloor(rms)
+        val rate = if (rms < floor) 0.25f else 0.018f
+        floor += rate * (rms.coerceAtMost(0.035f) - floor)
+        return voiced
+    }
+}
+
+internal class WakeTemplateMatcher(private val samples: List<FloatArray>) {
+    private val columns = samples.map { sample ->
+        FloatArray(sample.size / 16 + 1) { if (it == 0) 0f else Float.POSITIVE_INFINITY }
+    }
+    private var size = 0
+    private val lastMatch = (columns.map { it.lastIndex }.sortedDescending().getOrNull(1) ?: 0) * 3 / 2
+    val exhausted get() = size >= lastMatch
+
+    fun clear() {
+        if (size == 0) return
+        size = 0
+        for (column in columns) {
+            column.fill(Float.POSITIVE_INFINITY)
+            column[0] = 0f
+        }
+    }
+
+    fun push(frame: FloatArray): Boolean {
+        size++
+        var hits = 0
+        for (index in samples.indices) {
+            val reference = samples[index]
+            val column = columns[index]
+            val n = column.lastIndex
+            if (size * 2 > n * 3) continue
+            var diagonal = column[0]
+            column[0] = Float.POSITIVE_INFINITY
+            for (i in 1..n) {
+                val old = column[i]
+                var distance = 1f
+                val offset = (i - 1) * 16
+                for (band in 0..15) distance -= frame[band] * reference[offset + band]
+                column[i] = distance + minOf(column[i - 1], old, diagonal)
+                diagonal = old
+            }
+            if (size >= 6 && size * 3 >= n * 2 && column[n] < max(n, size) * 0.49f) hits++
+        }
+        return hits >= 2
+    }
+}
+
 internal object WakeTemplates {
     private val coefficients = FloatArray(16) { (2 * cos(2 * PI * 210 * 1.24.pow(it) / 16000)).toFloat() }
 

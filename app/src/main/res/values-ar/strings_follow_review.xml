@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">هذا الطلب</string>
+    <string name="follow_review_prepared_draft">جهّزت مسودة</string>
+    <string name="follow_review_no_action_repeated">لم أكرر أي إجراء.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">تأكدت: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">يعمل بشكل سليم</string>
+    <string name="follow_review_state_resolved">تم الحل</string>
+    <string name="follow_review_state_sent">تم الإرسال</string>
+    <string name="follow_review_state_cancelled">ملغى</string>
+    <string name="follow_review_state_maintenance">قيد الصيانة المجدولة</string>
+    <string name="follow_review_state_completed">مكتمل</string>
+    <string name="follow_review_state_applied">تم التطبيق</string>
+    <string name="follow_review_state_confirmed">مؤكد</string>
+    <string name="follow_review_unconfirmed_outcome">لم أتمكن من تأكيد النتيجة (%1$s): %2$s.</string>
+    <string name="follow_review_reason_no_result">لا توجد نتيجة موثّقة</string>
+    <string name="follow_review_reason_no_proof">لم أجد دليلاً قابلاً للتحقق</string>
+    <string name="follow_review_reason_source_unavailable">المصدر غير متاح حالياً</string>
+    <string name="follow_review_reason_incomplete_source">بيانات المصدر ناقصة أو منتهية الصلاحية</string>
+    <string name="follow_review_reason_stale_revision">وجدت نسخة أقدم فقط</string>
+    <string name="follow_review_reason_mismatch">السجل لا يطابق الملف الشخصي أو النسخة المتوقعة</string>
+    <string name="follow_review_unconfirmed_partial">لم أتمكن من تأكيد الإكمال (%1$s)؛ توجد نتيجة جزئية فقط: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">لم أتمكن من تأكيد الحالة الحالية (%1$s): آخر إشارة قديمة.</string>
+    <string name="follow_review_unconfirmed_still_degraded">لم أتمكن من تأكيد التعافي: %1$s لا يزال يعمل بأداء متراجع.</string>
+    <string name="follow_review_unconfirmed_still_failing">لم أتمكن من تأكيد التعافي: %1$s لا يزال به عطل.</string>
+    <string name="follow_review_unconfirmed_still_open">لم أتمكن من تأكيد الإكمال: %1$s لا يزال مفتوحاً.</string>
+    <string name="follow_review_unconfirmed_not_completed">لم أتمكن من تأكيد النجاح (%1$s): العملية المسجلة لم تكتمل.</string>
+    <string name="follow_review_add_sms">إضافة محادثة رسائل نصية</string>
+    <string name="follow_review_no_sms">لا تتوفر محادثات نصية حديثة أخرى</string>
+</resources>

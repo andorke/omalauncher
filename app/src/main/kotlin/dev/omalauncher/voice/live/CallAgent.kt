@@ -20,6 +20,7 @@ import java.nio.file.Files
 internal interface CallHost {
     val hub: AgentHub
     val loaded: Boolean
+    val openingTab get() = hub.activeTab
     val connected: Boolean
     fun sync()
     fun unavailable(bin: String?): String?
@@ -29,6 +30,7 @@ internal interface CallHost {
 private class LinuxCallHost(private val runtime: Runtime) : CallHost {
     override val hub get() = runtime.agentHub
     override val loaded get() = runtime.agents.loaded
+    override val openingTab get() = if (loaded) hub.activeTab else hub.explicitlySelectedTab
     override val connected get() = runtime.linuxRunning
     override fun sync() = hub.syncInstalled(runtime.voice.voiceAgents)
     override fun unavailable(bin: String?) = when {
@@ -60,13 +62,20 @@ internal class CallAgent(
 
     fun history(tab: dev.omalauncher.voice.AgentTab) = CallHistory(runtime.assistantTasks.uiState, tab, active::get)
 
-    fun read(tab: dev.omalauncher.voice.AgentTab, request: CallAction?): String {
+    fun read(
+        tab: dev.omalauncher.voice.AgentTab,
+        request: CallAction?,
+        excludeActive: Set<String> = emptySet(),
+    ): String {
         if (request?.value == "tasks") return history(tab).page(request.query, request.page).toString()
         val data = readCallDeck(tab, request)
         if (request != null) return data
-        val recent = history(tab).page(limit = 3).getJSONArray("tasks")
-        return if (recent.length() == 0) data else org.json.JSONObject(data).put("prior_tasks", recent).toString()
+        val activePrior = history(tab).activeReferences(limit = 6, exclude = excludeActive)
+        return if (activePrior.length() == 0) data
+        else org.json.JSONObject(data).put("active_prior_tasks", activePrior).toString()
     }
+
+    fun activeWork(id: String) = active[id]?.takeUnless { it.ended }
 
     fun queued(id: String) = active[id]?.queued == true
 
@@ -80,6 +89,7 @@ internal class CallAgent(
         private val origin: CallOrigin,
         private val shareDeck: Boolean,
         private val owner: Long,
+        private val keepLockedAccess: Boolean = false,
     ) {
         private val bin = origin.tab.bin
         private val hub = host.hub
@@ -90,7 +100,9 @@ internal class CallAgent(
         private var outstanding = 0
 
         private fun valid() = host.unavailable(bin) == null && runtime.liveStore.revision == owner &&
-            context.voiceUnlocked() && runtime.digitalAssistant.state.value.prefs.voiceCall && origin.canDelegate(hub)
+            context.callAudioAllowed() && (keepLockedAccess || context.voiceUnlocked()) &&
+            runtime.digitalAssistant.state.value.prefs.voiceCall &&
+            origin.canDelegate(hub)
 
         fun close() {
             stopped = true
@@ -106,14 +118,16 @@ internal class CallAgent(
             complete: (CallOutcome) -> Unit,
             id: String,
             readAloud: Boolean = false,
+            attempt: dev.omalauncher.assistant.CallAttempt? = null,
         ): CallWork? {
             if (stopped || full || id in active || !valid()) return null
             val budget = RunBudget(maxDurationMs = 30 * 60_000L, maxOperations = CallSequence.MAX_OPERATIONS)
-            var claimed = coordinator.beginCallTask(id, task, bin, budget) ?: return null
+            var claimed = coordinator.beginCallTask(id, task, bin, budget, attempt) ?: return null
             var connected = false
             fun accepted() = valid() && (!connected || host.connected) &&
                 coordinator.uiState.runs.any { it == claimed && it.isActive }
             val work = CallWork(id = id, task = task, valid = ::accepted, question = question, complete = complete)
+            work.attempt = attempt
             work.prepareDelivery(readAloud)
             work.progress = { kind ->
                 runtime.taskTrace.mark(kind, TraceRef(task = id, run = claimed.runId, version = claimed.taskRevision, owner = claimed.ownerGeneration))
@@ -314,11 +328,15 @@ internal class CallAgent(
                                 if (work.version == revision && work.observe != null) {
                                     withContext(Dispatchers.IO) { params.setScreen(observation) }
                                     if (work.ended || !accepted() || link.closed) return@withLock
-                                    if (work.version != revision || work.observe == null) params.clearScreen()
+                                    if (work.version != revision || work.observe !== observe || !context.voiceUnlocked() ||
+                                        !runtime.digitalAssistant.state.value.prefs.attachScreenContext
+                                    ) params.clearScreen()
                                 }
                                 work.observe = null
                             }
-                            params.deck = if (shareDeck) callTaskContext(origin.tab, history(origin.tab).page(limit = 3).getJSONArray("tasks")) else ""
+                            params.deck = if (shareDeck) {
+                                callTaskContext(origin.tab, history(origin.tab).activeReferences(limit = 6, exclude = setOf(work.id)))
+                            } else ""
                             inbox = CallInbox(tools, runtime.phoneBridge::callPhone, runtime.deviceControl, shareDeck)
                             params.delivery = { work.transfer }
                             work.onPause = tools::pause

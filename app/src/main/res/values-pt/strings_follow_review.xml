@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">este pedido</string>
+    <string name="follow_review_prepared_draft">Rascunho preparado</string>
+    <string name="follow_review_no_action_repeated">Não repeti nenhuma ação.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Confirmado: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">saudável</string>
+    <string name="follow_review_state_resolved">resolvido</string>
+    <string name="follow_review_state_sent">enviado</string>
+    <string name="follow_review_state_cancelled">cancelado</string>
+    <string name="follow_review_state_maintenance">em manutenção programada</string>
+    <string name="follow_review_state_completed">concluído</string>
+    <string name="follow_review_state_applied">aplicado</string>
+    <string name="follow_review_state_confirmed">confirmado</string>
+    <string name="follow_review_unconfirmed_outcome">Não consegui confirmar o resultado de %1$s: %2$s.</string>
+    <string name="follow_review_reason_no_result">nenhum resultado verificado foi registrado</string>
+    <string name="follow_review_reason_no_proof">não encontrei prova verificável</string>
+    <string name="follow_review_reason_source_unavailable">a fonte está indisponível no momento</string>
+    <string name="follow_review_reason_incomplete_source">os dados da fonte estão incompletos ou expirados</string>
+    <string name="follow_review_reason_stale_revision">só encontrei uma revisão mais antiga</string>
+    <string name="follow_review_reason_mismatch">o registro não corresponde ao perfil ou à revisão esperados</string>
+    <string name="follow_review_unconfirmed_partial">Não consegui confirmar a conclusão de %1$s; há apenas um resultado parcial salvo: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Não consegui confirmar o status atual de %1$s: o último sinal está desatualizado.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Não consegui confirmar a recuperação: %1$s ainda está degradado.</string>
+    <string name="follow_review_unconfirmed_still_failing">Não consegui confirmar a recuperação: %1$s ainda está falhando.</string>
+    <string name="follow_review_unconfirmed_still_open">Não consegui confirmar a conclusão: %1$s ainda está aberto.</string>
+    <string name="follow_review_unconfirmed_not_completed">Não consegui confirmar o sucesso de %1$s: a operação registrada não foi concluída.</string>
+    <string name="follow_review_add_sms">Adicionar uma conversa por SMS</string>
+    <string name="follow_review_no_sms">Não há outras conversas recentes por SMS</string>
+</resources>

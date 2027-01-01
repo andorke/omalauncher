@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">diese anfrage</string>
+    <string name="follow_review_prepared_draft">Entwurf erstellt</string>
+    <string name="follow_review_no_action_repeated">Ich habe nichts wiederholt.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Bestätigt: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">in ordnung</string>
+    <string name="follow_review_state_resolved">erledigt</string>
+    <string name="follow_review_state_sent">gesendet</string>
+    <string name="follow_review_state_cancelled">abgebrochen</string>
+    <string name="follow_review_state_maintenance">in geplanter wartung</string>
+    <string name="follow_review_state_completed">abgeschlossen</string>
+    <string name="follow_review_state_applied">angewendet</string>
+    <string name="follow_review_state_confirmed">bestätigt</string>
+    <string name="follow_review_unconfirmed_outcome">Ich konnte das Ergebnis für %1$s nicht bestätigen: %2$s.</string>
+    <string name="follow_review_reason_no_result">kein geprüftes Ergebnis gespeichert</string>
+    <string name="follow_review_reason_no_proof">kein prüfbarer Nachweis gefunden</string>
+    <string name="follow_review_reason_source_unavailable">die Quelle ist derzeit nicht verfügbar</string>
+    <string name="follow_review_reason_incomplete_source">die Quelldaten sind unvollständig oder abgelaufen</string>
+    <string name="follow_review_reason_stale_revision">ich habe nur eine ältere Version gefunden</string>
+    <string name="follow_review_reason_mismatch">der Eintrag passte nicht zum erwarteten Profil oder zur Version</string>
+    <string name="follow_review_unconfirmed_partial">Ich konnte den Abschluss für %1$s nicht bestätigen; nur ein Teilergebnis ist gespeichert: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Ich konnte den aktuellen Stand von %1$s nicht bestätigen: das letzte Signal ist veraltet.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Ich konnte die Erholung nicht bestätigen: %1$s meldet weiter Einschränkungen.</string>
+    <string name="follow_review_unconfirmed_still_failing">Ich konnte die Erholung nicht bestätigen: %1$s meldet weiter Fehler.</string>
+    <string name="follow_review_unconfirmed_still_open">Ich konnte den Abschluss nicht bestätigen: %1$s ist noch offen.</string>
+    <string name="follow_review_unconfirmed_not_completed">Ich konnte den Erfolg für %1$s nicht bestätigen: der gespeicherte Vorgang wurde nicht abgeschlossen.</string>
+    <string name="follow_review_add_sms">SMS-Unterhaltung hinzufügen</string>
+    <string name="follow_review_no_sms">Keine weiteren aktuellen SMS-Unterhaltungen verfügbar</string>
+</resources>

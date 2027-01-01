@@ -3,6 +3,7 @@ package dev.omalauncher.voice.live
 import dev.omalauncher.assistant.TraceKind
 
 import dev.omalauncher.linux.PhoneBridge
+import dev.omalauncher.linux.PhoneMcpHandler
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.taskDeviceClient
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,7 @@ internal class CallTools(
             }
         }
         if (server == "device-mcp-close") return@withLock PhoneBridge.Answer.Ok(null)
+        if (work.verificationOnly && server != "phone-mcp") return@withLock PhoneBridge.Answer.Denied("verification_only")
         if (!stopped && work.available() && server in PhoneBridge.COMMANDS && command != null) {
             if (server in setOf("ui", "launch", "url", "pick", "share", "devices")) {
                 return@withLock PhoneBridge.Answer.Denied("use your task's virtual display")
@@ -95,6 +97,9 @@ internal class CallTools(
         }
         val params = data.optJSONObject("params")
         val tool = params?.optString("name").orEmpty()
+        if (work.verificationOnly && data.optString("method") == "tools/call" &&
+            tool != CallInbox.READ_DECK && tool !in PhoneMcpHandler.READ_ONLY_TOOLS
+        ) return@withLock reject("verification_only")
         if (data.optString("method") == "tools/call") {
             val input = params?.optJSONObject("arguments") ?: JSONObject()
             if (tool.isBlank() || PhoneBridge.parseReadOnlyFlag(args[2])) return@withLock reject("read_only_sandbox")
@@ -126,7 +131,7 @@ internal class CallTools(
                 return@withLock PhoneBridge.Answer.Raw(JSONObject().put("jsonrpc", "2.0")
                     .put("id", data.get("id")).put("result", result).toString())
             }
-            val request = listOf(client, "0", data.toString())
+            val request = listOf(client, if (work.verificationOnly) "1" else "0", data.toString())
             if (!display) return@withLock withContext(Dispatchers.IO) { phone(request) }
             val reply = withContext(Dispatchers.IO) { PhoneBridge.handleDeviceMcp(device, request) }
             if (data.optString("method") == "tools/call") {

@@ -59,4 +59,46 @@ class PetrPreferencesTest {
         assertFalse(ask("""{"operation":"read"}""","claude").toString().contains("ZFG"))
         assertTrue(ask("""{"operation":"read"}""").toString().contains("ZFG"))
     }
+
+    @Test fun voiceOptInRespectsScopeGlobalPauseUndoAndFailClosedValidation() {
+        val initial = ask("""{"operation":"read"}""")
+        assertFalse(initial.getJSONObject("all").getBoolean("voice"))
+        assertFalse(book.allowsVoice("agy-a", "Обещание", now, zone))
+        assertEquals("invalid", ask("""{"operation":"set","version":0,"voice":"true"}""").getString("status"))
+        assertEquals("unchanged", ask("""{"operation":"set","version":0,"voice":false}""").getString("status"))
+
+        assertEquals("applied", ask("""{"operation":"set","version":0,"voice":true}""").getString("status"))
+        assertTrue(book.allowsVoice("agy-a", "Обещание", now, zone))
+        assertTrue(book.allowsVoice("codex", "Обещание", now, zone))
+
+        assertEquals("applied", ask("""{"operation":"set","version":1,"scope":"chat","exclude":["заказ"]}""").getString("status"))
+        assertFalse(book.allowsVoice("agy-a", "Проверить заказ", now, zone))
+        assertTrue(book.allowsVoice("agy-a", "Подготовить план", now, zone))
+
+        assertEquals("applied", ask("""{"operation":"set","version":2,"scope":"chat","voice":false}""").getString("status"))
+        assertFalse(book.allowsVoice("agy-a", "Подготовить план", now, zone))
+        assertTrue(book.allowsVoice("codex", "Подготовить план", now, zone))
+        assertFalse(ask("""{"operation":"read"}""").getJSONObject("chat").getBoolean("voice"))
+
+        assertEquals("applied", ask("""{"operation":"undo","scope":"chat","version":3}""").getString("status"))
+        assertTrue(book.allowsVoice("agy-a", "Подготовить план", now, zone))
+
+        assertEquals("applied", ask("""{"operation":"reset","version":4}""").getString("status"))
+        assertFalse(book.allowsVoice("codex", "Подготовить план", now, zone))
+
+        assertEquals("applied", ask("""{"operation":"set","version":5,"scope":"chat","voice":true}""").getString("status"))
+        assertTrue(book.allowsVoice("agy-a", "Подготовить план", now, zone))
+        assertFalse(book.allowsVoice("codex", "Подготовить план", now, zone))
+
+        assertEquals("applied", ask("""{"operation":"set","version":6,"pause_until":"2026-12-30T10:30"}""").getString("status"))
+        assertFalse(book.allowsVoice("agy-a", "Подготовить план", now, zone))
+        assertTrue(book.allowsVoice("agy-a", "Подготовить план", now + 1800000, zone))
+
+        assertEquals("applied", ask("""{"operation":"set","version":7,"enabled":false}""").getString("status"))
+        assertFalse(book.allowsVoice("agy-a", "Подготовить план", now + 1800000, zone))
+
+        val store = AssistantTaskStore(folder.root)
+        store.updateState { it.copy(followThrough = book) }
+        assertEquals(book, AssistantTaskStore(folder.root).load().followThrough)
+    }
 }

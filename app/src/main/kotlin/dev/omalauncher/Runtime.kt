@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Looper
 import android.os.PowerManager
 import android.os.UserManager
 import android.util.Log
@@ -82,6 +83,7 @@ import dev.omalauncher.assistant.AssistantTaskStore
 import dev.omalauncher.assistant.BackgroundRetry
 import dev.omalauncher.assistant.BackgroundTickOutcome
 import dev.omalauncher.assistant.EnvironmentAvailability
+import dev.omalauncher.assistant.canAnalyzeSnapshot
 import dev.omalauncher.assistant.PhoneFolderFileProvider
 import dev.omalauncher.assistant.ProotTaskExecutionTransport
 import dev.omalauncher.assistant.ScheduledDispatchAction
@@ -92,13 +94,18 @@ import dev.omalauncher.assistant.TaskArtifactStore
 import dev.omalauncher.assistant.TaskCoordinator
 import dev.omalauncher.assistant.TaskDiscovery
 import dev.omalauncher.assistant.TaskExecutionProfile
-import dev.omalauncher.assistant.TaskRunPolicy
+import dev.omalauncher.assistant.TaskRun
+import dev.omalauncher.assistant.TaskSelection
 import dev.omalauncher.assistant.TaskRunner
+import dev.omalauncher.assistant.TaskSource
+import dev.omalauncher.assistant.TaskSourceCatalog
 import dev.omalauncher.assistant.TaskSourceReader
 import dev.omalauncher.assistant.TaskSourceType
 import dev.omalauncher.assistant.TaskWakeScheduler
 import dev.omalauncher.assistant.WorkManagerTaskWakeBackend
+import dev.omalauncher.assistant.resolveAssistantBackend
 import dev.omalauncher.system.postNotification
+import dev.omalauncher.system.registerNotExported
 import dev.omalauncher.system.ShizukuHost
 import dev.omalauncher.system.devicecontrol.DeviceControlHost
 import dev.omalauncher.system.devicecontrol.DeviceControlHostImpl
@@ -176,7 +183,7 @@ class Runtime(
     private val audio = AudioBridge(proot)
     private val sessionBus = SessionBus(proot)
     private val openBridge = OpenBridge(context, proot, onOpenFiles = ::openFiles, onOpenVoice = ::openVoice, onEdit = ::edit)
-    val agents = AgentStore(proot, text = { id, arg -> context.getString(id, arg) }, onChanged = ::syncGuest)
+    val agents = AgentStore(proot, text = { id, arg -> context.getString(id, arg) }, onChanged = { invalidateVerifiedAssistantBackend(); syncGuest() })
     val pacman = Pacman(context, proot)
     val widgets = WidgetEngine(context, proot, this)
     val nativeWidgets by lazy { dev.omalauncher.appwidgets.NativeWidgetHost(context) { widgets } }
@@ -228,14 +235,10 @@ class Runtime(
             ).also { hub ->
                 hub.taskTrace = taskTrace
                 hub.onTranscriptSaved = { _, _ ->
-                    if (assistantTasksLazy.isInitialized()) {
-                        assistantTasks.onEventTrigger("transcript_updated", linux)
-                    }
+                    onAssistantSessionEvent("transcript_updated")
                 }
                 hub.onUserTurnCompleted = { _ ->
-                    if (assistantTasksLazy.isInitialized()) {
-                        assistantTasks.onEventTrigger("user_turn_completed", linux)
-                    }
+                    onAssistantSessionEvent("user_turn_completed")
                 }
             }
         }
@@ -243,6 +246,16 @@ class Runtime(
     internal val voiceCalls by lazy { dev.omalauncher.digitalassistant.vis.PetrCallOwner(context.applicationContext, this) }
     internal val liveAgent by lazy { dev.omalauncher.voice.live.CallAgent(context.applicationContext, this) }
     internal val liveStore by lazy { dev.omalauncher.voice.live.LiveStore(context) }
+
+    private val assistantWakeScheduler by lazy { TaskWakeScheduler(WorkManagerTaskWakeBackend(context)) }
+
+    private val assistantChatProvider by lazy {
+        AgentHubChatProvider(
+            hubProvider = { if (agentHubLazy.isInitialized()) agentHub else null },
+            voiceStorageDir = File(context.filesDir, "voice"),
+            includeSummaries = true,
+        )
+    }
 
     private val assistantTasksLazy: Lazy<TaskCoordinator> =
         lazy {
@@ -253,8 +266,9 @@ class Runtime(
             val reader =
                 TaskSourceReader(
                     indexStore = indexStore,
-                    chatProvider = AgentHubChatProvider({ if (agentHubLazy.isInitialized()) agentHub else null }, File(context.filesDir, "voice"), includeSummaries = true),
+                    chatProvider = assistantChatProvider,
                     fileProvider = PhoneFolderFileProvider({ phoneFolders }, { uri -> context.contentResolver.openInputStream(uri) }),
+                    context = context,
                 )
             val transport =
                 ProotTaskExecutionTransport(
@@ -270,7 +284,6 @@ class Runtime(
                     ),
                 )
             val runner = TaskRunner(artifacts, transport).also { it.tracing = taskTrace }
-            val wake = TaskWakeScheduler(WorkManagerTaskWakeBackend(context))
             TaskCoordinator(
                 store = taskStore,
                 sourceIndexStore = indexStore,
@@ -278,7 +291,7 @@ class Runtime(
                 sourceReader = reader,
                 discovery = discovery,
                 runner = runner,
-                wakeScheduler = wake,
+                wakeScheduler = assistantWakeScheduler,
                 sandboxBaseDir = dir,
                 canInspectSources = { context.voiceUnlocked() && voiceCalls.current == null },
                 ownsConversation = { key ->
@@ -558,20 +571,83 @@ class Runtime(
         )
     }
 
+    private val verifiedBackendLock = Any()
+
+    @Volatile
+    private var verifiedBackend: Pair<String, String>? = null
+
+    @Volatile
+    private var verifiedBackendBins: List<String> = emptyList()
+
+    internal var assistantBackendProbe: (List<String>) -> Pair<String, String>? = { installedBins ->
+        resolveAssistantBackend(proot, installedBins)
+    }
+
+    private fun invalidateVerifiedAssistantBackend() {
+        synchronized(verifiedBackendLock) {
+            verifiedBackend = null
+            verifiedBackendBins = emptyList()
+        }
+    }
+
+    internal fun launchFollowUpAction(block: suspend () -> Unit): Job = scope.launch { block() }
+
     private var unlockReceiverRegistered = false
+    private var clockReceiverRegistered = false
+
+    @Volatile
+    private var lastVoiceSessionSignature: String? = null
+
+    private fun hasAssistantState(): Boolean =
+        assistantTasksLazy.isInitialized() ||
+            File(LauncherData.assistantDir(context), AssistantTaskStore.STATE_FILE_NAME).isFile
+
+    private fun checkVoiceSessionChange(): Boolean {
+        val current = voiceSessionSignature(File(context.filesDir, "voice"))
+        val previous = lastVoiceSessionSignature
+        lastVoiceSessionSignature = current
+        return previous != null && previous != current
+    }
+
+    private fun evaluateAssistantNotifications(coordinator: TaskCoordinator) {
+        val allowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+        coordinator.evaluatePendingNotifications(allowed) { decision ->
+            notifyTask(decision)
+        }
+    }
+
+    private fun onAssistantSessionEvent(reason: String) {
+        if (!hasAssistantState()) return
+        scope.launch(Dispatchers.IO) {
+            lastVoiceSessionSignature = voiceSessionSignature(File(context.filesDir, "voice"))
+            val coordinator = assistantTasks
+            val state = coordinator.store.snapshot()
+            if (!state.settings.backgroundEnabled) return@launch
+            coordinator.onEventTrigger(reason, linux)
+            assistantWakeScheduler.syncNextWake(state, linux, reason)
+        }
+    }
+
     private val unlockReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(
                 ctx: Context?,
                 intent: Intent?,
             ) {
-                if (intent?.action == Intent.ACTION_USER_PRESENT &&
-                    assistantTasksLazy.isInitialized() &&
-                    assistantTasks.hasTasksWaitingForUnlock()
-                ) {
-                    scope.launch {
+                if (intent?.action != Intent.ACTION_USER_PRESENT || !hasAssistantState()) return
+                scope.launch(Dispatchers.IO) {
+                    val coordinator = assistantTasks
+                    if (coordinator.hasTasksWaitingForUnlock()) {
                         evaluateScheduledTasks()
                     }
+                    val changed = checkVoiceSessionChange()
+                    val state = coordinator.store.snapshot()
+                    if (state.settings.backgroundEnabled) {
+                        val reason = if (changed) "saved_session_updated" else "device_unlocked"
+                        coordinator.onEventTrigger(reason, linux)
+                        assistantWakeScheduler.syncNextWake(state, linux, reason)
+                    }
+                    evaluateAssistantNotifications(coordinator)
                 }
             }
         }
@@ -580,12 +656,22 @@ class Runtime(
         if (started) return
         started = true
         registerUnlockReceiver()
+        registerClockReceiver()
         val initialGeneration = ++linuxGeneration
         startup = scope.launch {
             withContext(Dispatchers.IO) {
                 launcherFiles.sync()
                 agents.load()
                 gigaChat.load()
+                lastVoiceSessionSignature = voiceSessionSignature(File(context.filesDir, "voice"))
+                if (hasAssistantState()) {
+                    val coordinator = assistantTasks
+                    coordinator.resyncScheduledWakes()
+                    assistantWakeScheduler.resync(coordinator.store.snapshot(), linux, "startup")
+                    if (!isDeviceLocked() && coordinator.hasTasksWaitingForUnlock()) {
+                        scope.launch { evaluateScheduledTasks() }
+                    }
+                }
             }
             if (bootstrap.wanted) scope.launch { linuxApps.refresh() } else linuxApps.listed = true
             widgets.start()
@@ -621,6 +707,7 @@ class Runtime(
         if (!bootstrap.cancel()) return
         linuxGeneration++
         linuxPreparing = false
+        invalidateVerifiedAssistantBackend()
         linuxJob =
             scope.launch {
                 install?.cancel()
@@ -665,6 +752,7 @@ class Runtime(
         linuxGeneration++
         linuxPreparing = false
         linux = false
+        invalidateVerifiedAssistantBackend()
         val before = linuxJob
         linuxJob =
             scope.launch {
@@ -672,7 +760,7 @@ class Runtime(
                 linux = false
                 if (agentHubLazy.isInitialized()) agentHub.closeAll()
                 if (deviceControlLazy.isInitialized()) deviceControl.cancelActiveSession()
-                if (assistantTasksLazy.isInitialized()) assistantTasks.onLinuxUnavailable()
+                if (hasAssistantState()) withContext(Dispatchers.IO) { assistantTasks.onLinuxUnavailable() }
                 widgets.linuxChanged(false)
                 audio.stop()
                 sessionBus.stop()
@@ -725,12 +813,13 @@ class Runtime(
         if (!bootstrap.isInstalled || linuxJob?.isActive == true) return
         linuxGeneration++
         linux = false
+        invalidateVerifiedAssistantBackend()
         linuxJob =
             scope.launch {
                 linux = false
                 if (agentHubLazy.isInitialized()) agentHub.closeAll()
                 if (deviceControlLazy.isInitialized()) deviceControl.cancelActiveSession()
-                if (assistantTasksLazy.isInitialized()) assistantTasks.onLinuxUnavailable()
+                if (hasAssistantState()) withContext(Dispatchers.IO) { assistantTasks.onLinuxUnavailable() }
                 launcherFont.forget()
                 widgets.linuxChanged(false)
                 audio.stop()
@@ -803,6 +892,7 @@ class Runtime(
             gigaChat.onLinuxReady()
         }
         if (linuxGeneration != generation) return
+        invalidateVerifiedAssistantBackend()
         linux = true
         linuxPreparing = false
         scope.launch { launcherFont.apply() }
@@ -810,11 +900,22 @@ class Runtime(
         widgets.linuxChanged(true)
         computerLink.linuxChanged(true)
         deviceSync.linuxChanged(true)
-        if (assistantTasks.store.snapshot().settings.backgroundEnabled) {
-            assistantTasks.setBackgroundEnabled(true, linuxAvailable = true)
+        if (hasAssistantState()) {
+            withContext(Dispatchers.IO) {
+                val coordinator = assistantTasks
+                val state = coordinator.store.snapshot()
+                if (state.settings.backgroundEnabled) {
+                    coordinator.setBackgroundEnabled(true, linuxAvailable = true)
+                }
+                coordinator.resyncScheduledWakes()
+                val refreshed = coordinator.store.snapshot()
+                assistantWakeScheduler.resync(refreshed, linuxAvailable = true, reason = "linux_ready")
+                if (refreshed.settings.backgroundEnabled && (checkVoiceSessionChange() || refreshed.sources.values.any { it.enabled })) {
+                    coordinator.onEventTrigger("linux_ready", linuxAvailable = true)
+                }
+            }
+            scope.launch { evaluateScheduledTasks() }
         }
-        assistantTasks.resyncScheduledWakes()
-        scope.launch { evaluateScheduledTasks() }
         refreshApps()
         withContext(Dispatchers.IO) { updates.load() }
         scope.launch {
@@ -837,6 +938,7 @@ class Runtime(
     fun updateSystem() {
         scope.launch {
             updates.updateAll()
+            invalidateVerifiedAssistantBackend()
             refreshApps()
         }
     }
@@ -872,13 +974,19 @@ class Runtime(
     fun screenStarted() {
         if (screens++ == 0) proot.procShim.setActive(true)
         if (linux) scope.launch { updates.check() }
-        if (assistantTasksLazy.isInitialized()) {
-            assistantTasks.onEventTrigger("foreground", linux)
-            assistantTasks.resyncScheduledWakes()
-            scope.launch { evaluateScheduledTasks() }
-            val allowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
-            assistantTasks.evaluatePendingNotifications(allowed) { decision ->
-                notifyTask(decision)
+        if (hasAssistantState()) {
+            scope.launch(Dispatchers.IO) {
+                val coordinator = assistantTasks
+                val changed = checkVoiceSessionChange()
+                val state = coordinator.store.snapshot()
+                if (state.settings.backgroundEnabled) {
+                    val reason = if (changed) "saved_session_updated" else "foreground"
+                    coordinator.onEventTrigger(reason, linux)
+                    assistantWakeScheduler.syncNextWake(state, linux, reason)
+                }
+                coordinator.resyncScheduledWakes()
+                evaluateScheduledTasks()
+                evaluateAssistantNotifications(coordinator)
             }
         }
     }
@@ -1114,10 +1222,25 @@ class Runtime(
     }
 
     suspend fun runAssistantBackgroundTick(retry: BackgroundRetry? = null, wakeId: String? = null): BackgroundTickOutcome {
-        val env = currentAssistantEnvironment()
+        val snapshot = withContext(Dispatchers.IO) { assistantTasks.store.snapshot() }
+        val env =
+            if (snapshot.settings.backgroundEnabled && linuxRunning) {
+                verifiedAssistantEnvironment()
+            } else {
+                currentAssistantEnvironment()
+            }
         val notificationsAllowed = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
-        return assistantTasks.evaluateBackgroundTick(env, notificationsAllowed, retry, wakeId) { decision ->
-            notifyTask(decision)
+        return try {
+            assistantTasks.evaluateBackgroundTick(env, notificationsAllowed, retry, wakeId) { decision ->
+                notifyTask(decision)
+            }
+        } finally {
+            assistantWakeScheduler.syncNextWake(
+                state = assistantTasks.store.snapshot(),
+                linuxAvailable = linux,
+                reason = "background_tick",
+                force = true,
+            )
         }
     }
 
@@ -1262,6 +1385,28 @@ class Runtime(
             }.getOrDefault(false)
     }
 
+    private fun registerClockReceiver() {
+        if (clockReceiverRegistered) return
+        val filter =
+            IntentFilter().apply {
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_DATE_CHANGED)
+            }
+        clockReceiverRegistered =
+            runCatching {
+                context.registerNotExported(filter) {
+                    if (!hasAssistantState()) return@registerNotExported
+                    scope.launch(Dispatchers.IO) {
+                        val coordinator = assistantTasks
+                        coordinator.resyncScheduledWakes()
+                        assistantWakeScheduler.resync(coordinator.store.snapshot(), linux, "timezone_changed")
+                    }
+                }
+                true
+            }.getOrDefault(false)
+    }
+
     private fun isDeviceLocked(): Boolean =
         runCatching {
             val km = context.getSystemService(KeyguardManager::class.java)
@@ -1291,18 +1436,23 @@ class Runtime(
     internal var manualTaskIds by mutableStateOf(emptySet<String>())
         private set
 
-    fun continueAssistantTask(taskId: String): Boolean {
+    fun continueAssistantTask(taskId: String) = continueAssistantTask(taskId, null) {}
+
+    internal fun continueAssistantTask(
+        taskId: String,
+        expected: TaskSelection?,
+        finished: (TaskRun?) -> Unit,
+    ): Boolean {
         if (!linuxRunning || taskId in manualTaskIds) return false
         val state = assistantTasks.store.snapshot()
         val task = state.tasks[taskId] ?: return false
         if (state.runs.any { it.taskId == taskId && it.isActive }) return false
+        if (expected != null && (expected.id != taskId || !expected.current(state) || task.isScheduledDispatch)) return false
         if (task.isScheduledDispatch) {
             runScheduledTaskNow(taskId)
             return true
         }
-        val env = currentAssistantEnvironment()
-        val bin = env.verifiedBackgroundBin ?: agents.installed.firstOrNull()?.bin ?: return false
-        val version = env.verifiedBackgroundVersion
+        if (agents.installed.isEmpty()) return false
         val profile =
             if (task.scope.allowWebResearch) {
                 TaskExecutionProfile.RESTRICTED_RESEARCH
@@ -1311,46 +1461,203 @@ class Runtime(
             }
         manualTaskIds = manualTaskIds + taskId
         scope.launch(Dispatchers.Main.immediate) {
+            var runId: String? = null
             try {
                 withContext(Dispatchers.IO) {
+                    val env = verifiedAssistantEnvironment()
+                    val bin = env.verifiedBackgroundBin ?: agents.installed.firstOrNull()?.bin ?: return@withContext
                     assistantTasks.continueTaskManually(
                         taskId = taskId,
                         agentBin = bin,
-                        agentVersion = version,
+                        agentVersion = env.verifiedBackgroundVersion,
                         profile = profile,
+                        expected = expected,
+                        onClaim = { runId = it.runId },
                     )
                 }
             } finally {
                 manualTaskIds = manualTaskIds - taskId
+                finished(runId?.let { id -> assistantTasks.uiState.runs.lastOrNull { it.runId == id } })
             }
         }
         return true
     }
 
     fun syncAssistantSources() {
-        val bins =
-            if (agentHubLazy.isInitialized()) {
-                agentHub.tabs.map { it.bin to it.label }
-            } else {
-                agents.installed.map { it.bin to it.name }
+        val liveSnapshot = snapshotLiveTabs()
+        if (isMainThread()) {
+            scope.launch(Dispatchers.IO) { syncAssistantSourcesOnIo(liveSnapshot = liveSnapshot) }
+            return
+        }
+        syncAssistantSourcesOnIo(liveSnapshot = liveSnapshot)
+    }
+
+    private data class LiveTabSourceSnapshot(
+        val bin: String,
+        val followKey: String,
+        val agentLabel: String,
+        val sessionLabel: String,
+    )
+
+    private fun isMainThread(): Boolean =
+        runCatching { Looper.getMainLooper()?.thread === Thread.currentThread() }.getOrDefault(false)
+
+    private fun snapshotLiveTabs(): List<LiveTabSourceSnapshot> =
+        if (agentHubLazy.isInitialized()) {
+            agentHub.tabs.toList().map { tab ->
+                LiveTabSourceSnapshot(
+                    bin = tab.bin,
+                    followKey = tab.followKey,
+                    agentLabel = tab.label,
+                    sessionLabel = formatChatSessionLabel(tab.label, tab.sessionTitle, tab.bin),
+                )
             }
-        for ((bin, label) in bins) {
-            assistantTasks.registerSource(
-                sourceId = "chat:$bin",
+        } else {
+            emptyList()
+        }
+
+    internal fun syncAssistantSourcesOnIo(
+        coordinator: TaskCoordinator = assistantTasks,
+        chatProvider: AgentHubChatProvider = assistantChatProvider,
+        nativeSpecsProvider: () -> List<TaskSource> = { TaskSourceCatalog.nativeSourceSpecs(context) },
+        voiceDir: File = File(context.filesDir, "voice"),
+        includeRuntimeDiscovery: Boolean = true,
+    ) {
+        syncAssistantSourcesOnIo(
+            coordinator = coordinator,
+            chatProvider = chatProvider,
+            nativeSpecsProvider = nativeSpecsProvider,
+            voiceDir = voiceDir,
+            liveSnapshot = if (includeRuntimeDiscovery) snapshotLiveTabs() else emptyList(),
+            includeRuntimeDiscovery = includeRuntimeDiscovery,
+        )
+    }
+
+    private fun syncAssistantSourcesOnIo(
+        coordinator: TaskCoordinator = assistantTasks,
+        chatProvider: AgentHubChatProvider = assistantChatProvider,
+        nativeSpecsProvider: () -> List<TaskSource> = { TaskSourceCatalog.nativeSourceSpecs(context) },
+        voiceDir: File = File(context.filesDir, "voice"),
+        liveSnapshot: List<LiveTabSourceSnapshot>,
+        includeRuntimeDiscovery: Boolean = true,
+    ) {
+        val bins = LinkedHashMap<String, String>()
+        for (tab in liveSnapshot) {
+            bins[tab.bin] = tab.agentLabel
+        }
+        if (includeRuntimeDiscovery) {
+            for (agent in agents.installed) bins.putIfAbsent(agent.bin, agent.name)
+            for (bin in discoverSavedVoiceBins(voiceDir)) {
+                val label = AGENTS.firstOrNull { it.bin == bin }?.name ?: bin
+                bins.putIfAbsent(bin, label)
+            }
+        }
+        val registeredSessionIds = HashSet<String>()
+        for (spec in TaskSourceCatalog.chatSessionSpecs(chatProvider)) {
+            val normalized = normalizeChatSessionSpec(spec, chatProvider, bins) ?: continue
+            if (!registeredSessionIds.add(normalized.sourceId)) continue
+            coordinator.registerSource(
+                sourceId = normalized.sourceId,
                 type = TaskSourceType.CHAT_SESSION,
-                reference = bin,
+                reference = normalized.reference,
+                label = normalized.label,
+                enabled = false,
+                targetChat = normalized.targetChat,
+                targetAgentBin = normalized.targetAgentBin,
+            )
+        }
+        for (tab in liveSnapshot) {
+            val followKey = tab.followKey.trim()
+            if (!isSafeSessionSegment(tab.bin) || !isSafeSessionSegment(followKey)) continue
+            val sourceId = "chat:${tab.bin}:$followKey"
+            if (!registeredSessionIds.add(sourceId)) continue
+            coordinator.registerSource(
+                sourceId = sourceId,
+                type = TaskSourceType.CHAT_SESSION,
+                reference = "${tab.bin}:$followKey",
+                label = tab.sessionLabel,
+                enabled = false,
+                targetChat = followKey,
+                targetAgentBin = tab.bin,
+            )
+        }
+        for ((bin, label) in bins) {
+            if (!isSafeSessionSegment(bin)) continue
+            coordinator.registerSource(
+                sourceId = TaskSourceCatalog.allSessionsSourceId(bin),
+                type = TaskSourceType.CHAT_SESSION,
+                reference = TaskSourceCatalog.allSessionsReference(bin),
+                label = context.getString(R.string.deck_follow_all_chats, label),
+                enabled = false,
+            )
+        }
+        for (spec in nativeSpecsProvider()) {
+            val label = formatNativeSourceLabel(context, spec.sourceId, spec.label)
+            coordinator.registerSource(
+                sourceId = spec.sourceId,
+                type = spec.type,
+                reference = spec.reference,
                 label = label,
                 enabled = false,
             )
         }
     }
 
-    fun addAssistantFileSource(relativePath: String): Boolean = assistantTasks.addFileSource(relativePath) != null
+    private fun normalizeChatSessionSpec(
+        spec: TaskSource,
+        chatProvider: AgentHubChatProvider,
+        bins: MutableMap<String, String>,
+    ): TaskSource? {
+        if (spec.type != TaskSourceType.CHAT_SESSION || ':' !in spec.reference) return null
+        val bin = spec.reference.substringBefore(':')
+        val selector = spec.reference.substringAfter(':', "")
+        if (!isSafeSessionSegment(bin) || selector.isBlank() || selector == "*" || selector == "all") return null
+        val agentLabel = bins.getOrPut(bin) { AGENTS.firstOrNull { it.bin == bin }?.name ?: bin }
+        val resolvedFollowKey =
+            chatProvider.conversation(spec.reference)?.trim()?.takeIf { isSafeSessionSegment(it) }
+                ?: selector.takeIf { it != "previous" && isSafeSessionSegment(it) }
+                ?: return null
+        return TaskSource(
+            sourceId = "chat:$bin:$resolvedFollowKey",
+            type = TaskSourceType.CHAT_SESSION,
+            enabled = false,
+            revision = 1L,
+            reference = "$bin:$resolvedFollowKey",
+            label = formatChatSessionLabel(agentLabel, spec.label, bin),
+            targetChat = resolvedFollowKey,
+            targetAgentBin = bin,
+        )
+    }
+
+    fun addAssistantFileSource(relativePath: String): Boolean = addAssistantFileSource(relativePath, null, null)
+
+    fun addAssistantFileSource(
+        relativePath: String,
+        targetChat: String?,
+        targetAgentBin: String?,
+    ): Boolean {
+        val added = assistantTasks.addFileSource(relativePath, targetChat = targetChat, targetAgentBin = targetAgentBin) != null
+        if (added) onAssistantSourcesChanged()
+        return added
+    }
+
+    fun onAssistantSourcesChanged() {
+        if (!hasAssistantState()) return
+        scope.launch(Dispatchers.IO) {
+            val coordinator = assistantTasks
+            val state = coordinator.store.snapshot()
+            assistantWakeScheduler.syncNextWake(state, linux, "source_changed", force = true)
+            if (state.settings.backgroundEnabled && state.sources.values.any { it.enabled }) {
+                coordinator.onEventTrigger("source_changed", linux)
+            }
+        }
+    }
 
     fun enableAssistantBackgroundAndCheck() {
         assistantTasks.setBackgroundEnabled(true, linuxAvailable = linux)
-        if (linux) {
-            scope.launch(Dispatchers.IO) {
+        scope.launch(Dispatchers.IO) {
+            assistantWakeScheduler.resync(assistantTasks.store.snapshot(), linux, "background_enabled")
+            if (linux) {
                 runAssistantBackgroundTick()
             }
         }
@@ -1359,9 +1666,41 @@ class Runtime(
     fun scanAssistantSources() {
         if (!context.voiceUnlocked() || voiceCalls.current != null) return
         scope.launch(Dispatchers.IO) {
-            assistantTasks.scanPermittedSources()
+            val env = if (linuxRunning && assistantTasks.store.snapshot().sources.values.any { it.enabled }) {
+                verifiedAssistantEnvironment()
+            } else null
+            if (context.voiceUnlocked() && voiceCalls.current == null) {
+                assistantTasks.scanPermittedSources(allowModel = env?.canAnalyzeSnapshot == true)
+            }
         }
     }
+
+    internal suspend fun verifiedAssistantEnvironment(): EnvironmentAvailability =
+        withContext(Dispatchers.IO) {
+            if (agents.installed.isEmpty()) agents.load()
+            val installedBins = agents.installed.map { it.bin }
+            if (!linuxRunning) {
+                invalidateVerifiedAssistantBackend()
+            } else {
+                val cached =
+                    synchronized(verifiedBackendLock) {
+                        verifiedBackend?.takeIf { verifiedBackendBins == installedBins && it.first in installedBins }
+                    }
+                if (cached == null) {
+                    val resolved = assistantBackendProbe(installedBins)
+                    synchronized(verifiedBackendLock) {
+                        if (linuxRunning) {
+                            verifiedBackend = resolved
+                            verifiedBackendBins = installedBins
+                        } else {
+                            verifiedBackend = null
+                            verifiedBackendBins = emptyList()
+                        }
+                    }
+                }
+            }
+            currentAssistantEnvironment()
+        }
 
     fun currentAssistantEnvironment(): EnvironmentAvailability {
         val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -1369,14 +1708,12 @@ class Runtime(
         val networkOk = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         val userBusy = agentHubLazy.isInitialized() && agentHub.hasActiveUserInteraction()
         val installedBins = agents.installed.map { it.bin }
-        val verifiedBin =
-            listOf("claude", "codex").firstOrNull { candidate -> candidate in installedBins }
-        val verifiedVersion =
-            when (verifiedBin) {
-                "claude" -> TaskRunPolicy.MIN_CLAUDE_VERSION
-                "codex" -> TaskRunPolicy.MIN_CODEX_VERSION
-                else -> null
+        val cached =
+            synchronized(verifiedBackendLock) {
+                verifiedBackend?.takeIf { linuxRunning && verifiedBackendBins == installedBins && it.first in installedBins }
             }
+        val verifiedBin = cached?.first
+        val verifiedVersion = cached?.second
         val unverifiedReason =
             if (verifiedBin == null) {
                 val other = installedBins.firstOrNull()
@@ -1385,7 +1722,7 @@ class Runtime(
                 null
             }
         return EnvironmentAvailability(
-            linuxReady = linux,
+            linuxReady = linuxRunning,
             networkAvailable = networkOk,
             userAgentBusy = userBusy,
             verifiedBackgroundBin = verifiedBin,
@@ -1446,4 +1783,82 @@ class Runtime(
         private const val SCHEDULED_DISPATCH_WAKE_TAG = "omalauncher:scheduled-dispatch"
         private const val SCHEDULED_DISPATCH_WAKE_MS = 60_000L
     }
+}
+
+internal fun formatNativeSourceLabel(
+    context: Context,
+    sourceId: String,
+    rawLabel: String,
+): String =
+    formatNativeSourceLabel(
+        sourceId = sourceId,
+        rawLabel = rawLabel,
+        calendarLabel = context.getString(R.string.deck_follow_calendar),
+        smsLabel = context.getString(R.string.deck_follow_sms),
+    )
+
+internal fun formatNativeSourceLabel(
+    sourceId: String,
+    rawLabel: String,
+    calendarLabel: String,
+    smsLabel: String,
+): String {
+    val clean = rawLabel.trim()
+    val (prefix, generic) =
+        when {
+            sourceId.startsWith("calendar:android") -> calendarLabel to "calendar"
+            sourceId.startsWith("messages:android-sms") -> smsLabel to "sms"
+            else -> return clean
+        }
+    return when {
+        clean.isEmpty() || clean.equals(generic, ignoreCase = true) || clean.equals(prefix, ignoreCase = true) -> prefix
+        clean.startsWith("$prefix · ") -> clean
+        else -> "$prefix · $clean"
+    }
+}
+
+private val SAFE_SESSION_SEGMENT = Regex("[a-zA-Z0-9._-]{1,80}")
+
+private fun isSafeSessionSegment(value: String): Boolean =
+    SAFE_SESSION_SEGMENT.matches(value) && ".." !in value
+
+internal fun formatChatSessionLabel(
+    agentLabel: String,
+    sessionLabel: String?,
+    bin: String = "",
+): String {
+    val cleanAgent = agentLabel.trim()
+    val cleanSession = sessionLabel?.trim().orEmpty()
+    if (cleanSession.isEmpty() ||
+        cleanSession.equals(cleanAgent, ignoreCase = true) ||
+        (bin.isNotBlank() && cleanSession.equals(bin, ignoreCase = true))
+    ) {
+        return cleanAgent.ifEmpty { bin }
+    }
+    if (cleanAgent.isEmpty()) return cleanSession
+    if (cleanSession.startsWith("$cleanAgent · ") || cleanSession.startsWith("$cleanAgent (")) return cleanSession
+    if (bin.isNotBlank() && cleanSession.startsWith("$bin (")) {
+        return cleanAgent + cleanSession.removePrefix(bin)
+    }
+    return "$cleanAgent · $cleanSession"
+}
+
+private val SAVED_VOICE_FILE_PATTERN = Regex("""^(?:previous-)?(?:session|transcript)-([a-zA-Z0-9._-]{1,80})\.json$""")
+
+internal fun discoverSavedVoiceBins(voiceDir: File): Set<String> {
+    val files = voiceDir.listFiles() ?: return emptySet()
+    val out = LinkedHashSet<String>()
+    for (file in files) {
+        if (!file.isFile) continue
+        SAVED_VOICE_FILE_PATTERN.matchEntire(file.name)?.groupValues?.getOrNull(1)?.let { out += it }
+    }
+    return out
+}
+
+internal fun voiceSessionSignature(voiceDir: File): String {
+    val files = voiceDir.listFiles() ?: return ""
+    return files
+        .filter { it.isFile && SAVED_VOICE_FILE_PATTERN.matches(it.name) }
+        .sortedBy { it.name }
+        .joinToString("|") { "${it.name}:${it.length()}:${it.lastModified()}" }
 }

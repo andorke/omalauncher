@@ -118,6 +118,8 @@ internal class CallSequence(private val checkpoint: (List<TaskDecision>) -> Bool
 
     fun progress() = JSONObject().put("accepted", decisions.size)
         .put("verified", decisions.count { it.stage == DecisionStage.Verified })
+        .put("in_progress", decisions.count { it.stage == DecisionStage.Checking })
+        .put("queued", decisions.count { it.stage == DecisionStage.Queued })
         .put("unresolved", decisions.count { it.stage == DecisionStage.Unconfirmed || it.stage == DecisionStage.Failed })
 
     companion object {

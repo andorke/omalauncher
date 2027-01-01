@@ -1,6 +1,9 @@
 package dev.omalauncher.voice.live
 
+import dev.ai.elements.core.chat.ChatState
+import dev.ai.elements.core.model.ChatStatus
 import dev.ai.elements.core.model.Role
+import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.ui.home.extractOpenUiSources
 import dev.omalauncher.ui.home.stripOpenUiBlocks
 import dev.omalauncher.voice.AgentTab
@@ -57,7 +60,25 @@ internal fun readOwnerRules(home: File, shared: Boolean, request: CallAction): S
         .put("page", request.page).put("older", end < text.length).toString()
 }
 
+internal data class CallDeckChange(
+    val state: ChatState,
+    val plans: Map<String, List<PlanStep>>,
+    val pinned: OpenUiBlockKey?,
+    val collapsed: Map<OpenUiBlockKey, String>,
+    val choices: Map<OpenUiBlockKey, String?>,
+    val queued: Int,
+    val waiting: Int,
+    val busy: Boolean,
+)
+
+internal fun AgentTab.callDeckChange() = CallDeckChange(
+    chat.state, chat.messagePlans.toMap(), chat.pinnedCard, chat.openUiCollapsed.toMap(),
+    chat.cardSelectionsForCall(), queue.size, approvals.size, busy,
+)
+
 private const val PAGE_SIZE = 6
+private const val LIVE_ROWS = 48
+private const val LIVE_TEXT_BUDGET = 18_000
 private val blockedField = Regex("(?i)password|input|action|submit|command|https?://|runphone")
 
 private fun visibleText(raw: String): String = safeLines(code.replace(stripOpenUiBlocks(raw), ""))
@@ -84,12 +105,18 @@ internal fun callDeckMessage(tab: AgentTab, id: String, offset: Int): String {
 }
 
 internal fun readCallDeck(tab: AgentTab, request: CallAction?): String {
-    val message = request?.messageId
-    return if (message == null) callDeckContext(tab, request?.page ?: 0, request?.query, request?.value == "calls")
+    if (request == null) return callDeckContext(tab, live = true)
+    val message = request.messageId
+    return if (message == null) callDeckContext(tab, request.page, request.query, request.value == "calls")
     else callDeckMessage(tab, message, request.offset)
 }
 
-internal fun callDeckContext(tab: AgentTab, page: Int = 0, query: String? = null, calls: Boolean = false): String {
+internal fun callDeckContext(
+    tab: AgentTab, page: Int = 0, query: String? = null, calls: Boolean = false, live: Boolean = false,
+): String {
+    val limit = if (live) LIVE_ROWS else PAGE_SIZE
+    var remaining = LIVE_TEXT_BUDGET
+    var clipped = false
     val chat = tab.chat
     val entries = chat.state.messages
     val initial = page == 0 && query == null && !calls
@@ -98,9 +125,9 @@ internal fun callDeckContext(tab: AgentTab, page: Int = 0, query: String? = null
             (query == null || it.text.contains(query, true) && visibleText(it.text).contains(query, true))
     }
         .drop((page.toLong() * PAGE_SIZE).coerceIn(0, entries.size.toLong()).toInt())
-        .take(PAGE_SIZE + 1).toList()
+        .take(limit + 1).toList()
     val rows = JSONArray()
-    val recent = window.take(PAGE_SIZE)
+    val recent = window.take(limit)
     val pinned = chat.pinnedCard
     val messages = if (initial && pinned != null) {
         (recent + listOfNotNull(entries.lastOrNull { it.id == pinned.messageId && tab.readable(it.id) })).distinctBy { it.id }
@@ -116,7 +143,12 @@ internal fun callDeckContext(tab: AgentTab, page: Int = 0, query: String? = null
         var start = if (query == null) 0 else (text.indexOf(query, ignoreCase = true) - 160).coerceAtLeast(0)
         if (start > 0 && text[start].isLowSurrogate()) start--
         if (start > 0) row.put("offset", start)
-        row.addText(text, start, 620)
+        row.addText(text, start, if (live) minOf(10_000, remaining.coerceAtLeast(620)) else 620)
+        if (live && row.has("next_offset")) {
+            var tail = maxOf(row.getInt("next_offset"), text.length - 900)
+            if (text[tail].isLowSurrogate()) tail--
+            row.put("tail_offset", tail).put("tail", text.substring(tail))
+        }
         val cards = JSONArray()
         for ((index, source) in extractOpenUiSources(raw.take(18000)).take(4).withIndex()) {
             val key = OpenUiBlockKey(message.id, index)
@@ -135,7 +167,21 @@ internal fun callDeckContext(tab: AgentTab, page: Int = 0, query: String? = null
         if (cards.length() > 0) row.put("cards", cards)
         val plan = chat.messagePlans[message.id].orEmpty().take(6)
         if (plan.isNotEmpty()) row.put("plan", JSONArray(plan.map { it.status.name + " " + safeData(it.label, 100) }))
-        if (row.length() > 2) rows.put(row)
+        if (row.length() <= 2) continue
+        if (live) {
+            var size = row.toString().length
+            if (size > remaining && row.has("cards")) {
+                row.remove("cards")
+                row.put("cards_omitted", true)
+                size = row.toString().length
+            }
+            if (size > remaining && rows.length() > 0) {
+                clipped = true
+                break
+            }
+            remaining -= size
+        }
+        rows.put(row)
     }
     val status = when {
         rows.length() > 0 -> "available"
@@ -144,7 +190,11 @@ internal fun callDeckContext(tab: AgentTab, page: Int = 0, query: String? = null
         else -> "end"
     }
     val result = JSONObject().put("status", status).put("agent", tab.bin).put("busy", tab.busy)
-        .put("page", page).put("older", window.size > PAGE_SIZE).put("newest_first", rows)
+        .put("page", page).put("older", clipped || window.size > limit).put("newest_first", rows)
+    if (live) {
+        result.put("streaming", chat.state.status == ChatStatus.STREAMING)
+        result.put("window", "live")
+    }
     if (initial) {
         val dialogue = entries.asReversed().asSequence()
             .filter { tab.readable(it.id) && !it.id.startsWith("petr-call-") }
@@ -176,7 +226,27 @@ internal fun callDeckContext(tab: AgentTab, page: Int = 0, query: String? = null
     return result.toString()
 }
 
-internal fun callTaskContext(tab: AgentTab, priorTasks: JSONArray? = null): String {
+internal fun activeCallTaskRef(
+    id: String,
+    version: Int,
+    topic: String,
+    status: String,
+    updateQueued: Boolean = false,
+    readingStatus: String? = null,
+    waitingForOwner: Boolean = false,
+): JSONObject = JSONObject()
+    .put("task_id", id)
+    .put("version", version)
+    .put("status", status)
+    .put("source", "current_call")
+    .apply {
+        safeData(topic, 120).takeIf(String::isNotBlank)?.let { put("topic", it) }
+        if (updateQueued) put("update_queued", true)
+        if (readingStatus != null) put("reading", readingStatus)
+        if (waitingForOwner) put("waiting_for_owner", true)
+    }
+
+internal fun callTaskContext(tab: AgentTab, activeTasks: JSONArray? = null): String {
     val data = JSONObject(callDeckContext(tab))
     val recent = data.getJSONArray("newest_first")
     data.optJSONArray("prior_dialogue")?.let { prior ->
@@ -185,7 +255,7 @@ internal fun callTaskContext(tab: AgentTab, priorTasks: JSONArray? = null): Stri
     val rows = JSONArray()
     val calls = data.optJSONArray("recent_calls")
     if (calls != null) rows.put(JSONObject().put("recent_calls", calls))
-    if (priorTasks != null && priorTasks.length() > 0) rows.put(JSONObject().put("prior_tasks", priorTasks))
+    if (activeTasks != null && activeTasks.length() > 0) rows.put(JSONObject().put("active_tasks", activeTasks))
     var budget = 3600 - rows.toString().length
     for (i in 0 until recent.length()) {
         val row = recent.getJSONObject(i)

@@ -1235,6 +1235,7 @@ class CodexLink(
     private val deviceControl: Boolean = false,
     private val ephemeral: Boolean = false,
     private val fastCall: Boolean = false,
+    private val threadConfig: Map<String, Any>? = null,
 ) : RpcLink(write, jsonrpc = false) {
     override val instructed = true
 
@@ -1271,6 +1272,8 @@ class CodexLink(
     /** Codex's approval of a file change only names the item. */
     private val acts = HashMap<String, Act>()
     private val planItemIds = HashSet<String>()
+    private val previousTurnItems = HashSet<String>()
+    private val turnItems = HashSet<String>()
 
     private var message: String? = null
 
@@ -1278,6 +1281,8 @@ class CodexLink(
 
     override fun open(resume: String?): List<LinkEvent> {
         planItemIds.clear()
+        previousTurnItems.clear()
+        turnItems.clear()
         val info = json("name" to "omalauncher_voice", "title" to "Omalauncher Voice", "version" to "1")
         call("initialize", json("clientInfo" to info), REQUEST_TIMEOUT_MS) { _, error ->
             if (error != null) return@call listOf(LinkEvent.Failed(error.optString("message")))
@@ -1316,7 +1321,27 @@ class CodexLink(
             put("ephemeral", true)
             put("sandbox", "read-only")
         }
+        threadConfig?.forEach { (key, value) ->
+            put(key, toJsonValue(value))
+        }
     }
+
+    private fun toJsonValue(value: Any?): Any? =
+        when (value) {
+            null -> JSONObject.NULL
+            is JSONObject, is JSONArray, is String, is Number, is Boolean -> value
+            is Map<*, *> ->
+                JSONObject().apply {
+                    for ((k, v) in value) {
+                        if (k != null) put(k.toString(), toJsonValue(v))
+                    }
+                }
+            is Iterable<*> ->
+                JSONArray().apply {
+                    for (item in value) put(toJsonValue(item))
+                }
+            else -> value.toString()
+        }
 
     private fun startThread(model: String? = null) {
         val params = threadParams()
@@ -1340,6 +1365,8 @@ class CodexLink(
         message = null
         acts.clear()
         planItemIds.clear()
+        previousTurnItems.clear()
+        turnItems.clear()
         val params = json("threadId" to thread, "input" to JSONArray().put(json("type" to "text", "text" to text)))
         preferredEffort?.let { params.put("effort", it) }
         if (ephemeral && fastCall) {
@@ -1376,6 +1403,20 @@ class CodexLink(
         return correction + finished(done)
     }
 
+    private fun shouldIgnoreProgress(method: String, params: JSONObject): Boolean {
+        if (method == "turn/plan/updated" || method == "codex/event/plan_update") return awaitingInput != null
+        if (method != "item/started" && method != "item/completed") return false
+        val item = params.optJSONObject("item")
+        if (item?.optString("type") == "userMessage") return false
+        if (item?.optString("type") == "agentMessage") return awaitingInput != null
+        val key = item?.optString("id").orEmpty().ifEmpty { params.optString("itemId") }
+        if (key.isNotBlank()) {
+            if (key in previousTurnItems) return true
+            if (awaitingInput != null) previousTurnItems.add(key) else turnItems.add(key)
+        }
+        return awaitingInput != null
+    }
+
     override fun steer(text: String) = sendInput(null, text)
 
     internal override val correctionReady get() = turn != null && thread != null && !steering && awaitingInput == null
@@ -1388,6 +1429,11 @@ class CodexLink(
         if (steering || awaitingInput != null) return false
         steering = true
         correctionId = id
+        if (ephemeral) {
+            previousTurnItems.addAll(turnItems)
+            turnItems.clear()
+            planItemIds.clear()
+        }
         if (ephemeral || id != null) awaitingInput = text
         call(
             "turn/steer",
@@ -1434,7 +1480,7 @@ class CodexLink(
             return false
         }
         val rpcId = asked.remove(id) ?: return false
-        reply(rpcId, json("decision" to if (!allow) "decline" else if (always) "acceptForSession" else "accept"))
+        reply(rpcId, json("decision" to if (!allow) "decline" else if (always && !guarded) "acceptForSession" else "accept"))
         return false
     }
 
@@ -1446,7 +1492,9 @@ class CodexLink(
         if ((ephemeral || turn != null) && (id == null || fastCall) && (params.has("threadId") && params.optString("threadId") != thread ||
                 turn != null && params.has("turnId") && params.optString("turnId") != turn ||
                 turn != null && method == "turn/completed" && params.optJSONObject("turn")?.let { it.has("id") && it.optString("id") != turn } == true)
-        ) null else when (method) {
+        ) null else if (ephemeral && shouldIgnoreProgress(method, params)) {
+            emptyList()
+        } else when (method) {
             "item/tool/requestUserInput" -> if (ephemeral && fastCall && id != null) voiceInput(id, params) else null
             "item/agentMessage/delta" -> {
                 if (ephemeral && awaitingInput != null) return emptyList()

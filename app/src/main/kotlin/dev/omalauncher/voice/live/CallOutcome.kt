@@ -23,8 +23,12 @@ internal data class CallOutcome(
             CallState.Finished, CallState.Submitted -> if (content != null) put("status", "text_ready")
                 else if (finding != null) put("finding", finding)
                 else put("details_withheld", true)
-            CallState.Partial -> put("step", detail)
-            CallState.Failed -> put("blocker", detail)
+            CallState.Partial -> {
+                put("partial", true)
+                if (detail != null) put("step", detail)
+                if (reason != null) put("reason", reason)
+            }
+            CallState.Failed -> put("blocker", detail ?: reason)
             CallState.Unconfirmed -> put("reason", detail ?: reason)
             CallState.Cancelled -> Unit
         }

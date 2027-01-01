@@ -28,7 +28,6 @@ import dev.omalauncher.system.declares
 import dev.omalauncher.ui.home.GooseKingFrames
 import dev.omalauncher.ui.home.GooseState
 import dev.omalauncher.voice.live.PetrCall
-import dev.omalauncher.voice.live.mayCall
 import dev.omalauncher.voice.voiceUnlocked
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,15 +37,15 @@ import kotlinx.coroutines.launch
 internal enum class CallCommand {
     Open, End, Mute, Unmute, Dismiss;
 
-    fun allowed(muted: Boolean, unlocked: Boolean) = when (this) {
+    fun allowed(muted: Boolean, unlocked: Boolean, handsFree: Boolean = false) = when (this) {
         Open -> unlocked
         Mute -> !muted
-        Unmute -> muted && unlocked
+        Unmute -> muted && (unlocked || handsFree)
         End, Dismiss -> true
     }
 }
 
-internal data class CallNoticeState(val text: Int, val microphone: CallCommand)
+internal data class CallNoticeState(val text: Int, val microphone: CallCommand, val revision: Int = 0)
 
 internal fun callNoticeState(ready: Boolean, muted: Boolean, waiting: Boolean, working: Boolean) =
     CallNoticeState(
@@ -94,14 +93,20 @@ internal class CallCard(private val context: Context, token: String, started: Lo
         CHANNEL, context.getString(R.string.petr_call_channel), NotificationManager.IMPORTANCE_LOW,
     ).apply { setShowBadge(false) }
 
-    private fun pending(command: CallCommand) = PendingIntent.getBroadcast(
-        context, command.ordinal,
-        Intent(action).setPackage(context.packageName).putExtra(COMMAND, command.ordinal),
+    private fun pending(command: CallCommand, revision: Int = 0) = PendingIntent.getBroadcast(
+        context, revision * CallCommand.entries.size + command.ordinal,
+        Intent(action).setPackage(context.packageName).putExtra(COMMAND, command.ordinal).putExtra(REVISION, revision),
         PendingIntent.FLAG_IMMUTABLE,
     )
 
-    fun command(intent: Intent): CallCommand? =
-        if (intent.action == action) CallCommand.entries.getOrNull(intent.getIntExtra(COMMAND, -1)) else null
+    fun command(intent: Intent, revision: Int = 0): CallCommand? {
+        if (intent.action != action) return null
+        val command = CallCommand.entries.getOrNull(intent.getIntExtra(COMMAND, -1)) ?: return null
+        if ((command == CallCommand.Mute || command == CallCommand.Unmute) &&
+            intent.getIntExtra(REVISION, -1) != revision
+        ) return null
+        return command
+    }
 
     fun build(state: CallNoticeState): Notification {
         val unmute = state.microphone == CallCommand.Unmute
@@ -109,7 +114,7 @@ internal class CallCard(private val context: Context, token: String, started: Lo
         val microphone = Notification.Action.Builder(
             Icon.createWithResource(context, R.drawable.ic_petr_mic),
             context.getString(if (unmute) R.string.petr_call_unmute else R.string.petr_call_mute),
-            pending(state.microphone),
+            pending(state.microphone, state.revision),
         )
         val hangUp = pending(CallCommand.End)
         val builder = Notification.Builder(context, CHANNEL)
@@ -128,7 +133,7 @@ internal class CallCard(private val context: Context, token: String, started: Lo
             .setDeleteIntent(pending(CallCommand.Dismiss))
         if (Build.VERSION.SDK_INT >= 31) {
             val petr = Person.Builder().setName(title).setBot(true).setIcon(avatar).build()
-            microphone.setAuthenticationRequired(unmute)
+            microphone.setAuthenticationRequired(unmute && !dev.omalauncher.voice.live.CallLockPolicy.installed.personal)
             builder.setStyle(Notification.CallStyle.forOngoingCall(petr, hangUp))
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .addAction(microphone.build())
@@ -147,6 +152,7 @@ internal class CallCard(private val context: Context, token: String, started: Lo
         const val CHANNEL = "petr-conversation"
         const val ID = 5864
         private const val COMMAND = "command"
+        private const val REVISION = "revision"
     }
 }
 
@@ -163,23 +169,27 @@ internal class CallNotice(
 
     override fun onReceive(context: Context, intent: Intent) {
         if (!foreground || call.closed) return
-        val command = card.command(intent) ?: return
-        if (!command.allowed(call.muted, context.voiceUnlocked())) return
+        val command = card.command(intent, call.microphoneRevision) ?: return
+        if (command == CallCommand.Unmute && !available()) return lostNotice()
+        if (!command.allowed(call.muted, context.voiceUnlocked(), call.handsFree)) return
         when (command) {
             CallCommand.Open -> restore()
             CallCommand.End -> call.hangUp()
             CallCommand.Mute -> call.mute()
-            CallCommand.Unmute -> if (context.mayCall()) call.mute()
+            CallCommand.Unmute -> call.mute()
             CallCommand.Dismiss -> lostNotice()
         }
     }
 
     private fun state(): CallNoticeState {
         val state = callNoticeState(call.ready, call.muted, call.pending != null, call.working)
+            .copy(revision = call.microphoneRevision)
         return if (!call.muted && call.ready && call.status != 0) state.copy(text = call.status) else state
     }
 
-    private fun permitted() = manager.areNotificationsEnabled() &&
+    private fun permitted() = (Build.VERSION.SDK_INT < 33 ||
+        service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) &&
+        manager.areNotificationsEnabled() &&
         (manager.getNotificationChannel(CallCard.CHANNEL)?.importance ?: 0) > NotificationManager.IMPORTANCE_NONE
 
     fun available() = foreground && runCatching { permitted() }.getOrDefault(false)
@@ -206,8 +216,7 @@ internal class CallNotice(
             updates = CoroutineScope(Dispatchers.Main.immediate).launch {
                 snapshotFlow { state() }.collect { next ->
                     if (next == shown || !foreground || call.closed) return@collect
-                    if (!available() || (Build.VERSION.SDK_INT >= 33 &&
-                            service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)) {
+                    if (!available()) {
                         lostNotice()
                         return@collect
                     }

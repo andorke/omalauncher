@@ -76,11 +76,20 @@ class AssistantTaskStore(
                 } else {
                     state.suppressedBasisHashes + existing.basisHash
                 }
+            val nextAttempts =
+                state.followThrough.attempts.mapNotNull { (k, a) ->
+                    if (a.taskId != taskId) k to a
+                    else if (a.stage == FollowAttemptStage.Unconfirmed) k to a.copy(taskId = null, topic = null)
+                    else null
+                }.toMap()
+            val nextReservation = state.followThrough.voiceReservation?.takeUnless { it.taskId == taskId }
             val nextState =
                 state.copy(
                     tasks = state.tasks - taskId,
                     runs = state.runs.filterNot { it.taskId == taskId },
                     presentations = state.presentations - taskId,
+                    publicationQueue = state.publicationQueue.filterNot { it.taskId == taskId },
+                    followThrough = state.followThrough.copy(voiceReservation = nextReservation, attempts = nextAttempts),
                     suppressedBasisHashes = nextSuppressed,
                 )
             nextState to true
@@ -110,41 +119,49 @@ class AssistantTaskStore(
                     unavailableReason = "revoked",
                     events = null,
                     lastCheckedAtMs = nowMs,
+                    consecutiveFailures = 0,
+                    backoffUntilMs = null,
                 )
             val affectedTaskIds = HashSet<String>()
-            val nextTasks =
-                state.tasks.mapValues { (taskId, task) ->
-                    val referencesSource =
-                        task.sourceRefs.any { it.sourceId == sourceId } || sourceId in task.scope.allowedSourceIds
-                    if (!referencesSource) {
-                        task
-                    } else {
-                        affectedTaskIds += taskId
-                        val strippedRefs = task.sourceRefs.filterNot { it.sourceId == sourceId }
-                        val strippedScope = task.scope.copy(allowedSourceIds = task.scope.allowedSourceIds - sourceId)
-                        if (task.isTerminal || task.status == TaskStatus.Paused) {
-                            task.copy(
-                                sourceRefs = strippedRefs,
-                                scope = strippedScope,
-                                revision = task.revision + 1L,
-                                permissionRevision = task.permissionRevision + 1L,
-                                updatedAtMs = nowMs,
-                            )
-                        } else {
-                            task.copy(
-                                sourceRefs = strippedRefs,
-                                scope = strippedScope,
-                                status = TaskStatus.Blocked,
-                                blockReason = TaskBlockReason.SOURCE_REVOKED,
-                                blockDetail = sourceId,
-                                nextCheckAtMs = null,
-                                revision = task.revision + 1L,
-                                permissionRevision = task.permissionRevision + 1L,
-                                updatedAtMs = nowMs,
-                            )
-                        }
-                    }
+            val removedCandidateIds = HashSet<String>()
+            val nextTasks = LinkedHashMap<String, AssistantTask>()
+            for ((taskId, task) in state.tasks) {
+                val referencesSource =
+                    task.sourceRefs.any { it.sourceId == sourceId } || sourceId in task.scope.allowedSourceIds
+                if (!referencesSource) {
+                    nextTasks[taskId] = task
+                    continue
                 }
+                affectedTaskIds += taskId
+                val strippedRefs = task.sourceRefs.filterNot { it.sourceId == sourceId }
+                val strippedScope = task.scope.copy(allowedSourceIds = task.scope.allowedSourceIds - sourceId)
+                if (task.status == TaskStatus.Candidate && strippedRefs.isEmpty() && strippedScope.allowedSourceIds.isEmpty()) {
+                    removedCandidateIds += taskId
+                    continue
+                }
+                nextTasks[taskId] =
+                    if (task.isTerminal || task.status == TaskStatus.Paused) {
+                        task.copy(
+                            sourceRefs = strippedRefs,
+                            scope = strippedScope,
+                            revision = task.revision + 1L,
+                            permissionRevision = task.permissionRevision + 1L,
+                            updatedAtMs = nowMs,
+                        )
+                    } else {
+                        task.copy(
+                            sourceRefs = strippedRefs,
+                            scope = strippedScope,
+                            status = TaskStatus.Blocked,
+                            blockReason = TaskBlockReason.SOURCE_REVOKED,
+                            blockDetail = sourceId,
+                            nextCheckAtMs = null,
+                            revision = task.revision + 1L,
+                            permissionRevision = task.permissionRevision + 1L,
+                            updatedAtMs = nowMs,
+                        )
+                    }
+            }
             val cancelledRunIds = ArrayList<String>()
             val nextRuns =
                 state.runs.map { run ->
@@ -159,14 +176,201 @@ class AssistantTaskStore(
                         run
                     }
                 }
+            val nextBatch =
+                state.pendingScanBatch?.let { batch ->
+                    val kept = batch.pages.filterNot { it.source.sourceId == sourceId }
+                    if (kept.isEmpty()) null else batch.copy(pages = kept)
+                }
+            val nextQueue =
+                state.publicationQueue.mapNotNull { intent ->
+                    when {
+                        intent.taskId in removedCandidateIds -> null
+                        intent.taskId in affectedTaskIds && intent.status == PublicationStatus.PENDING ->
+                            intent.copy(status = PublicationStatus.SUPPRESSED, summary = "", updatedAtMs = nowMs)
+                        else -> intent
+                    }
+                }
+            val nextAttempts =
+                state.followThrough.attempts.mapNotNull { (k, a) ->
+                    val affected = a.sourceId == sourceId || (a.taskId != null && a.taskId in affectedTaskIds)
+                    if (!affected) k to a
+                    else if (a.stage == FollowAttemptStage.Unconfirmed) {
+                        k to a.copy(
+                            sourceId = null,
+                            topic = null,
+                            expectedBinding = null,
+                            expectedObjectId = null,
+                            expectedRevision = null,
+                            expectedDomain = null,
+                        )
+                    } else null
+                }.toMap()
+            val nextReservation =
+                state.followThrough.voiceReservation?.takeUnless { res ->
+                    res.sourceId == sourceId || (res.taskId != null && res.taskId in affectedTaskIds)
+                }
             val nextState =
                 state.copy(
                     sources = state.sources + (sourceId to revokedSource),
                     committedSources = state.committedSources - sourceId,
                     tasks = nextTasks,
                     runs = nextRuns,
+                    presentations = state.presentations - removedCandidateIds,
+                    pendingScanBatch = nextBatch,
+                    publicationQueue = nextQueue,
+                    followThrough = state.followThrough.copy(voiceReservation = nextReservation, attempts = nextAttempts),
                 )
             nextState to cancelledRunIds
+        }
+
+    internal fun rebindSourceTarget(
+        sourceId: String,
+        targetChat: String?,
+        targetAgentBin: String?,
+        nowMs: Long,
+        reference: String? = null,
+        label: String? = null,
+        enableIfRequested: Boolean = false,
+    ): StoreUpdateResult<Triple<Boolean, List<String>, Set<String>>> =
+        update { state ->
+            val existing = state.sources[sourceId] ?: return@update state to Triple(false, emptyList(), emptySet())
+            val cleanChat = targetChat?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanBin = targetAgentBin?.trim()?.takeIf { it.isNotEmpty() }
+            val nextRef = reference ?: existing.reference
+            val nextLabel = label ?: existing.label
+            val targetChanged = existing.targetChat != cleanChat || existing.targetAgentBin != cleanBin
+            val refChanged = existing.reference != nextRef
+            if (!targetChanged && !refChanged && existing.label == nextLabel && (!enableIfRequested || existing.enabled)) {
+                return@update state to Triple(true, emptyList(), emptySet())
+            }
+            val updatedSource =
+                existing.copy(
+                    reference = nextRef,
+                    label = nextLabel,
+                    enabled = existing.enabled || enableIfRequested,
+                    availability =
+                        if (existing.availability == TaskSourceAvailability.REVOKED && !enableIfRequested) {
+                            TaskSourceAvailability.REVOKED
+                        } else {
+                            TaskSourceAvailability.AVAILABLE
+                        },
+                    targetChat = cleanChat,
+                    targetAgentBin = cleanBin,
+                    revision = existing.revision + 1L,
+                    events = if (targetChanged || refChanged) null else existing.events,
+                    contentFingerprint = if (targetChanged || refChanged) null else existing.contentFingerprint,
+                    consecutiveFailures = if (targetChanged || refChanged) 0 else existing.consecutiveFailures,
+                    backoffUntilMs = if (targetChanged || refChanged) null else existing.backoffUntilMs,
+                    unavailableReason = if (targetChanged || refChanged) null else existing.unavailableReason,
+                )
+            if (!targetChanged && !refChanged) {
+                return@update state.copy(sources = state.sources + (sourceId to updatedSource)) to Triple(true, emptyList(), emptySet())
+            }
+            val affectedTaskIds = HashSet<String>()
+            val removedCandidateIds = HashSet<String>()
+            val nextTasks = LinkedHashMap<String, AssistantTask>()
+            for ((taskId, task) in state.tasks) {
+                val referencesSource =
+                    task.sourceRefs.any { it.sourceId == sourceId } || sourceId in task.scope.allowedSourceIds
+                if (!referencesSource) {
+                    nextTasks[taskId] = task
+                    continue
+                }
+                affectedTaskIds += taskId
+                val strippedRefs = task.sourceRefs.filterNot { it.sourceId == sourceId }
+                val strippedScope = task.scope.copy(allowedSourceIds = task.scope.allowedSourceIds - sourceId)
+                if (task.status == TaskStatus.Candidate && strippedRefs.isEmpty() && strippedScope.allowedSourceIds.isEmpty()) {
+                    removedCandidateIds += taskId
+                    continue
+                }
+                nextTasks[taskId] =
+                    if (task.isTerminal || task.status == TaskStatus.Paused) {
+                        task.copy(
+                            sourceRefs = strippedRefs,
+                            scope = strippedScope,
+                            revision = task.revision + 1L,
+                            permissionRevision = task.permissionRevision + 1L,
+                            updatedAtMs = nowMs,
+                        )
+                    } else {
+                        task.copy(
+                            sourceRefs = strippedRefs,
+                            scope = strippedScope,
+                            status = TaskStatus.Blocked,
+                            blockReason = TaskBlockReason.SOURCE_REVOKED,
+                            blockDetail = "source_rebound:$sourceId",
+                            nextCheckAtMs = null,
+                            revision = task.revision + 1L,
+                            permissionRevision = task.permissionRevision + 1L,
+                            updatedAtMs = nowMs,
+                        )
+                    }
+            }
+            val cancelledRunIds = ArrayList<String>()
+            val nextRuns =
+                state.runs.map { run ->
+                    if (run.taskId in affectedTaskIds && run.isActive) {
+                        cancelledRunIds += run.runId
+                        run.copy(
+                            status = TaskRunStatus.CANCELLED,
+                            verificationDetail = "source_rebound:$sourceId",
+                            finishedAtMs = nowMs,
+                        )
+                    } else {
+                        run
+                    }
+                }
+            val nextBatch =
+                state.pendingScanBatch?.let { batch ->
+                    val kept = batch.pages.filterNot { it.source.sourceId == sourceId }
+                    if (kept.isEmpty()) null else batch.copy(pages = kept)
+                }
+            val nextQueue =
+                state.publicationQueue.mapNotNull { intent ->
+                    when {
+                        intent.taskId in removedCandidateIds -> null
+                        intent.taskId in affectedTaskIds && intent.status == PublicationStatus.PENDING ->
+                            intent.copy(status = PublicationStatus.SUPPRESSED, summary = "", updatedAtMs = nowMs)
+                        else -> intent
+                    }
+                }
+            val nextAttempts =
+                state.followThrough.attempts.mapValues { (_, a) ->
+                    val affected = a.sourceId == sourceId || (a.taskId != null && a.taskId in affectedTaskIds)
+                    if (!affected) {
+                        a
+                    } else {
+                        val nextStage = if (a.stage == FollowAttemptStage.InFlight) FollowAttemptStage.Unconfirmed else a.stage
+                        a.copy(
+                            stage = nextStage,
+                            sourceId = null,
+                            topic = null,
+                            expectedBinding = null,
+                            expectedObjectId = null,
+                            expectedRevision = null,
+                            expectedDomain = null,
+                            updatedAtMs = nowMs,
+                        )
+                    }
+                }
+            val nextReservation =
+                state.followThrough.voiceReservation?.takeUnless { res ->
+                    res.sourceId == sourceId ||
+                        (res.taskId != null && res.taskId in affectedTaskIds) ||
+                        (existing.targetChat != null && res.chat == existing.targetChat)
+                }
+            val nextState =
+                state.copy(
+                    sources = state.sources + (sourceId to updatedSource),
+                    committedSources = state.committedSources - sourceId,
+                    tasks = nextTasks,
+                    runs = nextRuns,
+                    presentations = state.presentations - removedCandidateIds,
+                    pendingScanBatch = nextBatch,
+                    publicationQueue = nextQueue,
+                    followThrough = state.followThrough.copy(voiceReservation = nextReservation, attempts = nextAttempts),
+                )
+            nextState to Triple(true, cancelledRunIds, affectedTaskIds)
         }
 
     fun upsertTaskFromBasis(
@@ -175,6 +379,37 @@ class AssistantTaskStore(
     ): StoreUpdateResult<AssistantTask?> =
         update { state -> merge(state, incoming, nowMs) }
 
+    internal fun stageScanBatch(
+        expected: AssistantState,
+        batch: PendingScanBatch,
+        unavailableUpdates: Map<String, TaskSource> = emptyMap(),
+    ): StoreUpdateResult<Boolean> = update { state ->
+        val touchedIds = batch.pages.map { it.source.sourceId }.toSet() + unavailableUpdates.keys
+        if (state.ownerGeneration != expected.ownerGeneration ||
+            state.followThrough.version != expected.followThrough.version ||
+            touchedIds.any { state.sources[it] != expected.sources[it] || state.committedSources[it] != expected.committedSources[it] } ||
+            batch.pages.any { page ->
+                val cur = state.sources[page.source.sourceId]
+                cur == null || !cur.enabled || cur.availability == TaskSourceAvailability.REVOKED
+            }
+        ) return@update state to false
+        val nextSources = if (unavailableUpdates.isEmpty()) state.sources else state.sources + unavailableUpdates
+        val sanitizedPages =
+            batch.pages.map { page ->
+                page.copy(
+                    records =
+                        page.records.filter { r ->
+                            dev.omalauncher.voice.live.safeReading(r.text) &&
+                                dev.omalauncher.voice.live.safeData(r.text, r.text.length) == r.text.trim()
+                        },
+                )
+            }
+        state.copy(
+            sources = nextSources,
+            pendingScanBatch = batch.copy(pages = sanitizedPages),
+        ) to true
+    }
+
     internal fun commitScan(
         expected: AssistantState,
         updates: Map<String, TaskSource>,
@@ -182,52 +417,136 @@ class AssistantTaskStore(
         tasks: List<AssistantTask>,
         now: Long,
         accounting: RunAccounting? = null,
+        clearPendingBatchId: String? = null,
+        remainingBatch: PendingScanBatch? = null,
+        updateBackgroundScanTimestamp: Boolean = false,
+        reconciledAttempts: Map<String, FollowAttempt> = emptyMap(),
+        reconciledHistory: List<FollowDecision> = emptyList(),
     ): StoreUpdateResult<Boolean> = update { state ->
         if (state.ownerGeneration != expected.ownerGeneration || state.followThrough.version != expected.followThrough.version ||
             accounting != null && !state.settings.backgroundEnabled ||
             updates.keys.any { state.sources[it] != expected.sources[it] || state.committedSources[it] != expected.committedSources[it] } ||
-            tasks.any { state.tasks[it.taskId] != expected.tasks[it.taskId] || it.basisHash in state.suppressedBasisHashes }
+            tasks.any { state.tasks[it.taskId] != expected.tasks[it.taskId] || it.basisHash in state.suppressedBasisHashes } ||
+            clearPendingBatchId != null && (state.pendingScanBatch?.batchId != clearPendingBatchId ||
+                state.pendingScanBatch != expected.pendingScanBatch)
         ) return@update state to false
-        val next = state.copy(sources = state.sources + updates, committedSources = state.committedSources + cursors,
+        val nextBatch =
+            when {
+                remainingBatch != null -> remainingBatch
+                clearPendingBatchId != null -> null
+                else -> state.pendingScanBatch
+            }
+        val nextFollowThrough =
+            if (reconciledAttempts.isEmpty()) {
+                state.followThrough
+            } else {
+                val mergedAttempts = state.followThrough.attempts.toMutableMap()
+                for ((k, confirmed) in reconciledAttempts) {
+                    if (mergedAttempts[k]?.stage == FollowAttemptStage.Unconfirmed) {
+                        mergedAttempts[k] = confirmed
+                    }
+                }
+                val mergedHistory = (state.followThrough.history + reconciledHistory).takeLast(20)
+                state.followThrough.copy(attempts = mergedAttempts, history = mergedHistory)
+            }
+        val next = state.copy(
+            sources = state.sources + updates,
+            committedSources = state.committedSources + cursors,
+            pendingScanBatch = nextBatch,
+            followThrough = nextFollowThrough,
             totalBackgroundAccounting = accounting?.let { state.totalBackgroundAccounting + it } ?: state.totalBackgroundAccounting,
+            lastBackgroundScanAtMs = if (updateBackgroundScanTimestamp) now else state.lastBackgroundScanAtMs,
         )
-        tasks.fold(next) { acc, task -> merge(acc, task, now).first } to true
+        tasks.fold(next) { acc, task ->
+            val (mergedState, saved) = merge(acc, task, now)
+            if (saved != null && saved.hasVerifiedResult && saved.result?.partial != true) {
+                mergedState.copy(publicationQueue = upsertPublicationIntent(mergedState, saved, now))
+            } else {
+                mergedState
+            }
+        } to true
     }
 
     private fun merge(state: AssistantState, incoming: AssistantTask, nowMs: Long): Pair<AssistantState, AssistantTask?> {
         if (incoming.basisHash in state.suppressedBasisHashes) {
             return state to null
         }
-        val existing = state.tasks.values.firstOrNull { it.basisHash == incoming.basisHash }
+        val incomingChat =
+            incoming.targetChat ?: incoming.sourceRefs.firstNotNullOfOrNull { ref ->
+                val src = state.sources[ref.sourceId]
+                when (src?.type) {
+                    TaskSourceType.FILE ->
+                        src.targetChat?.takeIf { it.isNotBlank() && !src.targetAgentBin.isNullOrBlank() }
+                    else ->
+                        ref.entryId.substringBefore('/', "").takeIf { p -> '/' in ref.entryId && p.isNotBlank() }
+                }
+            }
+        val incomingBin =
+            incoming.targetAgentBin ?: incoming.sourceRefs.firstNotNullOfOrNull { ref ->
+                val src = state.sources[ref.sourceId]
+                when (src?.type) {
+                    TaskSourceType.CHAT_SESSION -> src.reference.substringBefore(':').takeIf { it.isNotBlank() }
+                    TaskSourceType.FILE -> src.targetAgentBin?.takeIf { it.isNotBlank() && !src.targetChat.isNullOrBlank() }
+                    null -> null
+                }
+            }
+        val normalizedIncoming =
+            incoming.copy(
+                targetChat = incomingChat,
+                targetAgentBin = incomingBin,
+            )
+        val existing =
+            state.tasks.values.firstOrNull { it.basisHash == normalizedIncoming.basisHash }
+                ?: state.tasks.values.firstOrNull { candidate ->
+                    incomingChat != null &&
+                        candidate.targetChat == incomingChat &&
+                        candidate.targetAgentBin == incomingBin &&
+                        candidate.goal.trim().equals(normalizedIncoming.goal.trim(), ignoreCase = true) &&
+                        normalizedIncoming.sourceRefs.isNotEmpty() &&
+                        candidate.sourceRefs.any { prevRef ->
+                            normalizedIncoming.sourceRefs.any { newRef ->
+                                prevRef.quote.trim().equals(newRef.quote.trim(), ignoreCase = true) &&
+                                    state.sources[prevRef.sourceId]?.type == TaskSourceType.CHAT_SESSION &&
+                                    state.sources[newRef.sourceId]?.type == TaskSourceType.CHAT_SESSION
+                            }
+                        }
+                }
         if (existing != null) {
             if (existing.isTerminal) {
                 return state to existing
             }
-            val mergedRefs = (existing.sourceRefs + incoming.sourceRefs).distinctBy { "${it.sourceId}|${it.entryId}|${it.fingerprint}" }
-            val mergedConstraints = (existing.constraints + incoming.constraints).distinct()
+            val mergedRefs = (existing.sourceRefs + normalizedIncoming.sourceRefs).distinctBy { "${it.sourceId}|${it.entryId}|${it.fingerprint}" }
+            val mergedConstraints = (existing.constraints + normalizedIncoming.constraints).distinct()
+            val mergedScope =
+                existing.scope.copy(
+                    allowedSourceIds = existing.scope.allowedSourceIds + normalizedIncoming.scope.allowedSourceIds,
+                )
             val updated =
                 existing.copy(
                     sourceRefs = mergedRefs,
                     constraints = mergedConstraints,
+                    scope = mergedScope,
+                    targetChat = existing.targetChat ?: normalizedIncoming.targetChat,
+                    targetAgentBin = existing.targetAgentBin ?: normalizedIncoming.targetAgentBin,
                     updatedAtMs = nowMs,
                 )
             return state.copy(tasks = state.tasks + (updated.taskId to updated)) to updated
         }
-        val nextTasks = state.tasks + (incoming.taskId to incoming)
+        val nextTasks = state.tasks + (normalizedIncoming.taskId to normalizedIncoming)
         val presentation =
-            state.presentations[incoming.taskId]
+            state.presentations[normalizedIncoming.taskId]
                 ?: TaskPresentation(
-                    taskId = incoming.taskId,
-                    resultRevision = incoming.result?.resultRevision ?: 0L,
-                    nextStepFingerprint = AssistantHashing.stepFingerprint(incoming.nextStep, incoming.questionForUser, incoming.status),
+                    taskId = normalizedIncoming.taskId,
+                    resultRevision = normalizedIncoming.result?.resultRevision ?: 0L,
+                    nextStepFingerprint = AssistantHashing.stepFingerprint(normalizedIncoming.nextStep, normalizedIncoming.questionForUser, normalizedIncoming.status),
                     savedAtMs = nowMs,
                 )
         val nextState =
             state.copy(
                 tasks = nextTasks,
-                presentations = state.presentations + (incoming.taskId to presentation),
+                presentations = state.presentations + (normalizedIncoming.taskId to presentation),
             )
-        return nextState to incoming
+        return nextState to normalizedIncoming
     }
 
     private fun ensureLoaded(): AssistantState {
@@ -268,8 +587,48 @@ class AssistantTaskStore(
         when (from) {
             0 -> data as? JSONObject ?: JSONObject()
             1, 2 -> data
+            3 -> migrateV3ToV4(data as? JSONObject ?: JSONObject())
+            4 -> data
             else -> error("no migration from v$from")
         }
+
+    private fun migrateV3ToV4(data: JSONObject): JSONObject {
+        val ambiguousIds = HashSet<String>()
+        val sources = data.optJSONArray("sources")
+        if (sources != null) {
+            for (i in 0 until sources.length()) {
+                val src = sources.optJSONObject(i) ?: continue
+                val type = src.optString("type")
+                val ref = src.optString("reference")
+                if (type == TaskSourceType.CHAT_SESSION.name && ref.substringAfter(':', "").isBlank()) {
+                    val id = src.optString("sourceId")
+                    if (id.isNotBlank()) ambiguousIds += id
+                    val wasEnabled = src.optBoolean("enabled", false)
+                    src.put("enabled", false)
+                    src.put("availability", TaskSourceAvailability.UNAVAILABLE.name)
+                    src.put("incompleteCoverage", true)
+                    src.put("unavailableReason", LEGACY_AMBIGUOUS_CHAT_REASON)
+                    src.put("contentFingerprint", JSONObject.NULL)
+                    src.put("events", JSONObject.NULL)
+                    if (wasEnabled) {
+                        src.put("revision", src.optLong("revision", 1L) + 1L)
+                    }
+                }
+            }
+        }
+        if (ambiguousIds.isNotEmpty()) {
+            val committed = data.optJSONArray("committedSources")
+            if (committed != null) {
+                for (i in 0 until committed.length()) {
+                    val entry = committed.optJSONObject(i) ?: continue
+                    if (entry.optString("source") in ambiguousIds) {
+                        entry.put("partial", true)
+                    }
+                }
+            }
+        }
+        return data
+    }
 
     private fun persistLocked(state: AssistantState) {
         if (!baseDir.exists()) baseDir.mkdirs()
@@ -285,14 +644,22 @@ class AssistantTaskStore(
             .put("suppressedBasisHashes", JSONArray(state.suppressedBasisHashes.sorted()))
             .put("settings", encodeSettings(state.settings))
             .put("committedSources", JSONArray().apply {
-                for (entry in state.committedSources.values) put(JSONObject().put("source", entry.sourceId)
-                    .put("seen", JSONArray(entry.seenFingerprints.toList())).put("file", entry.lastFileFingerprint)
-                    .put("partial", entry.incompleteCoverage).put("at", entry.lastIndexedAtMs))
+                for (entry in state.committedSources.values) put(encodeSourceIndexEntry(entry))
             })
             .put("followThrough", state.followThrough.encode())
             .put("ownerGeneration", state.ownerGeneration)
             .put("backgroundRunTimestampsMs", JSONArray().apply { state.backgroundRunTimestampsMs.forEach { put(it) } })
             .put("totalBackgroundAccounting", encodeAccounting(state.totalBackgroundAccounting))
+            .put("lastBackgroundScanAtMs", state.lastBackgroundScanAtMs)
+            .put("lastBackgroundTaskAtMs", state.lastBackgroundTaskAtMs)
+            .apply {
+                state.pendingScanBatch?.let { put("pendingScanBatch", encodePendingScanBatch(it)) }
+                if (state.publicationQueue.isNotEmpty()) {
+                    put("publicationQueue", JSONArray().apply {
+                        state.publicationQueue.forEach { put(encodePublicationIntent(it)) }
+                    })
+                }
+            }
 
     private fun parseState(json: JSONObject): AssistantState {
         val sources =
@@ -327,14 +694,156 @@ class AssistantTaskStore(
             presentations = presentations,
             suppressedBasisHashes = suppressed,
             settings = settings,
-            committedSources = json.optJSONArray("committedSources")?.mapObjects { obj ->
-                SourceIndexEntry(obj.getString("source"), obj.getJSONArray("seen").strings().toSet(),
-                    obj.optString("file").takeIf { it.isNotEmpty() }, obj.optBoolean("partial"), obj.optLong("at"))
-            }.orEmpty().associateBy { it.sourceId },
+            committedSources = json.optJSONArray("committedSources")?.mapObjects(::parseSourceIndexEntry)
+                .orEmpty().associateBy { it.sourceId },
             followThrough = FollowThrough.decode(json.optJSONObject("followThrough")),
             ownerGeneration = ownerGeneration,
             backgroundRunTimestampsMs = timestamps,
             totalBackgroundAccounting = accounting,
+            pendingScanBatch = json.optJSONObject("pendingScanBatch")?.let(::parsePendingScanBatch),
+            publicationQueue = json.optJSONArray("publicationQueue")?.mapObjects(::parsePublicationIntent).orEmpty(),
+            lastBackgroundScanAtMs = json.optLong("lastBackgroundScanAtMs", 0L),
+            lastBackgroundTaskAtMs = json.optLong("lastBackgroundTaskAtMs", 0L),
+        )
+    }
+
+    private fun encodeSourceIndexEntry(entry: SourceIndexEntry): JSONObject =
+        JSONObject()
+            .put("source", entry.sourceId)
+            .put("seen", JSONArray(entry.seenFingerprints.toList()))
+            .put("file", entry.lastFileFingerprint)
+            .put("partial", entry.incompleteCoverage)
+            .put("at", entry.lastIndexedAtMs)
+
+    private fun parseSourceIndexEntry(obj: JSONObject): SourceIndexEntry? {
+        val id = obj.optString("source").takeIf { it.isNotBlank() } ?: return null
+        val seen = runCatching { obj.optJSONArray("seen")?.strings()?.toSet() }.getOrNull().orEmpty()
+        return SourceIndexEntry(
+            sourceId = id,
+            seenFingerprints = seen,
+            lastFileFingerprint = obj.optNullableString("file")?.takeIf { it.isNotEmpty() },
+            incompleteCoverage = obj.optBoolean("partial", false),
+            lastIndexedAtMs = obj.optLong("at", 0L),
+        )
+    }
+
+    private fun encodeSourceRecord(r: SourceRecord): JSONObject =
+        JSONObject()
+            .put("sourceId", r.sourceId)
+            .put("entryId", r.entryId)
+            .put("role", r.role)
+            .put("text", r.text)
+            .put("observedAtMs", r.observedAtMs)
+            .put("fingerprint", r.fingerprint)
+            .apply {
+                r.conversationId?.let { put("conversationId", it) }
+                if (r.callTaskIds.isNotEmpty()) put("callTaskIds", JSONArray(r.callTaskIds))
+                if (r.callTaskOutcomes.isNotEmpty()) put("callTaskOutcomes", JSONObject(r.callTaskOutcomes))
+                if (r.activeTurn) put("activeTurn", true)
+                if (r.pendingQueueCount > 0) put("pendingQueueCount", r.pendingQueueCount)
+            }
+
+    private fun parseSourceRecord(o: JSONObject): SourceRecord? {
+        val sourceId = o.optString("sourceId").takeIf { it.isNotBlank() } ?: return null
+        val entryId = o.optString("entryId").takeIf { it.isNotBlank() } ?: return null
+        val fp = o.optString("fingerprint").takeIf { it.isNotBlank() } ?: return null
+        val callTaskIds = runCatching { o.optJSONArray("callTaskIds")?.strings() }.getOrNull().orEmpty()
+        val callTaskOutcomes =
+            o.optJSONObject("callTaskOutcomes")?.let { obj ->
+                obj.keys().asSequence().associateWith { k -> obj.optString(k) }.filterValues { it.isNotBlank() }
+            }.orEmpty()
+        return SourceRecord(
+            sourceId = sourceId,
+            entryId = entryId,
+            role = o.optString("role", ""),
+            text = o.optString("text", ""),
+            observedAtMs = o.optLong("observedAtMs", 0L),
+            fingerprint = fp,
+            conversationId = o.optNullableString("conversationId"),
+            callTaskIds = callTaskIds,
+            callTaskOutcomes = callTaskOutcomes,
+            activeTurn = o.optBoolean("activeTurn", false),
+            pendingQueueCount = o.optInt("pendingQueueCount", 0).coerceAtLeast(0),
+        )
+    }
+
+    private fun encodePendingScanBatch(batch: PendingScanBatch): JSONObject =
+        JSONObject()
+            .put("batchId", batch.batchId)
+            .put("ownerGeneration", batch.ownerGeneration)
+            .put("followThroughVersion", batch.followThroughVersion)
+            .put("background", batch.background)
+            .put("createdAtMs", batch.createdAtMs)
+            .put("pages", JSONArray().apply {
+                for (p in batch.pages) {
+                    put(
+                        JSONObject()
+                            .put("source", encodeSource(p.source))
+                            .put("priorCursor", p.priorCursor?.let(::encodeSourceIndexEntry))
+                            .put("nextCursor", encodeSourceIndexEntry(p.nextCursor))
+                            .put("records", JSONArray().apply { p.records.forEach { put(encodeSourceRecord(it)) } })
+                            .put("cursorExpired", p.cursorExpired)
+                            .put("hasTailOverflow", p.hasTailOverflow),
+                    )
+                }
+            })
+
+    private fun parsePendingScanBatch(o: JSONObject): PendingScanBatch? {
+        val batchId = o.optString("batchId").takeIf { it.isNotBlank() } ?: return null
+        val pages =
+            o.optJSONArray("pages")?.mapObjects { p ->
+                val src = p.optJSONObject("source")?.let(::parseSource) ?: return@mapObjects null
+                val nextCursor = p.optJSONObject("nextCursor")?.let(::parseSourceIndexEntry) ?: return@mapObjects null
+                val priorCursor = p.optJSONObject("priorCursor")?.let(::parseSourceIndexEntry)
+                val records = p.optJSONArray("records")?.mapObjects(::parseSourceRecord).orEmpty()
+                StagedSourcePage(
+                    source = src,
+                    priorCursor = priorCursor,
+                    nextCursor = nextCursor,
+                    records = records,
+                    cursorExpired = p.optBoolean("cursorExpired", false),
+                    hasTailOverflow = p.optBoolean("hasTailOverflow", false),
+                )
+            }.orEmpty()
+        if (pages.isEmpty()) return null
+        return PendingScanBatch(
+            batchId = batchId,
+            ownerGeneration = o.optLong("ownerGeneration", 1L),
+            followThroughVersion = o.optLong("followThroughVersion", 0L),
+            background = o.optBoolean("background", false),
+            createdAtMs = o.optLong("createdAtMs", 0L),
+            pages = pages,
+        )
+    }
+
+    private fun encodePublicationIntent(p: PublicationIntent): JSONObject =
+        JSONObject()
+            .put("publicationKey", p.publicationKey)
+            .put("taskId", p.taskId)
+            .put("resultRevision", p.resultRevision)
+            .put("targetChat", p.targetChat)
+            .put("targetAgentBin", p.targetAgentBin)
+            .put("summary", p.summary)
+            .put("status", p.status.name)
+            .put("createdAtMs", p.createdAtMs)
+            .put("updatedAtMs", p.updatedAtMs)
+            .put("receiptId", p.receiptId)
+
+    private fun parsePublicationIntent(o: JSONObject): PublicationIntent? {
+        val key = o.optString("publicationKey").takeIf { it.isNotBlank() } ?: return null
+        val taskId = o.optString("taskId").takeIf { it.isNotBlank() } ?: return null
+        val status = enumOrNull<PublicationStatus>(o.optString("status")) ?: PublicationStatus.PENDING
+        return PublicationIntent(
+            publicationKey = key,
+            taskId = taskId,
+            resultRevision = o.optLong("resultRevision", 1L),
+            targetChat = o.optNullableString("targetChat"),
+            targetAgentBin = o.optNullableString("targetAgentBin"),
+            summary = o.optString("summary", ""),
+            status = status,
+            createdAtMs = o.optLong("createdAtMs", 0L),
+            updatedAtMs = o.optLong("updatedAtMs", 0L),
+            receiptId = o.optNullableString("receiptId"),
         )
     }
 
@@ -352,6 +861,11 @@ class AssistantTaskStore(
             .put("lastCheckedAtMs", source.lastCheckedAtMs)
             .put("unavailableReason", source.unavailableReason)
             .put("events", source.events?.encode())
+            .put("targetChat", source.targetChat)
+            .put("targetAgentBin", source.targetAgentBin)
+            .put("lastSuccessAtMs", source.lastSuccessAtMs)
+            .put("consecutiveFailures", source.consecutiveFailures)
+            .put("backoffUntilMs", source.backoffUntilMs)
 
     private fun parseSource(o: JSONObject): TaskSource? {
         val id = o.optString("sourceId").takeIf { it.isNotBlank() } ?: return null
@@ -370,6 +884,11 @@ class AssistantTaskStore(
             lastCheckedAtMs = o.optNullableLong("lastCheckedAtMs"),
             unavailableReason = o.optNullableString("unavailableReason"),
             events = o.optJSONObject("events")?.let(EvidencePage::restore),
+            targetChat = o.optNullableString("targetChat"),
+            targetAgentBin = o.optNullableString("targetAgentBin"),
+            lastSuccessAtMs = o.optNullableLong("lastSuccessAtMs"),
+            consecutiveFailures = o.optInt("consecutiveFailures", 0).coerceAtLeast(0),
+            backoffUntilMs = o.optNullableLong("backoffUntilMs"),
         )
     }
 
@@ -530,6 +1049,9 @@ class AssistantTaskStore(
             .put("result", t.result?.let(::encodeResult))
             .put("createdAtMs", t.createdAtMs)
             .put("updatedAtMs", t.updatedAtMs)
+            .put("targetChat", t.targetChat)
+            .put("retryOf", t.retryOf)
+            .put("verificationOf", t.verificationOf)
 
     private fun parseTask(o: JSONObject): AssistantTask? {
         val taskId = o.optString("taskId").takeIf { it.isNotBlank() } ?: return null
@@ -566,6 +1088,9 @@ class AssistantTaskStore(
             result = o.optJSONObject("result")?.let(::parseResult),
             createdAtMs = o.optLong("createdAtMs", 0L),
             updatedAtMs = o.optLong("updatedAtMs", 0L),
+            retryOf = o.optNullableString("retryOf"),
+            verificationOf = o.optNullableString("verificationOf"),
+            targetChat = o.optNullableString("targetChat"),
         )
     }
 
@@ -719,7 +1244,57 @@ class AssistantTaskStore(
         if (!has(key) || isNull(key)) null else runCatching { getDouble(key) }.getOrNull()
 
     companion object {
-        const val CURRENT_VERSION = 3
+        const val CURRENT_VERSION = 5
         const val STATE_FILE_NAME = "state.json"
+        const val LEGACY_AMBIGUOUS_CHAT_REASON = "legacy_chat_scope_ambiguous"
+        private const val MAX_PUBLICATION_QUEUE = 256
+
+        internal fun upsertPublicationIntent(
+            state: AssistantState,
+            task: AssistantTask,
+            nowMs: Long,
+        ): List<PublicationIntent> {
+            val result = task.result ?: return state.publicationQueue
+            if (!task.hasVerifiedResult || result.partial) return state.publicationQueue
+            val key = "pub:${task.taskId}:r${result.resultRevision}"
+            if (state.publicationQueue.any { it.publicationKey == key }) return state.publicationQueue
+            val targetChat =
+                task.targetChat ?: task.sourceRefs.firstNotNullOfOrNull { ref ->
+                    val src = state.sources[ref.sourceId]
+                    when (src?.type) {
+                        TaskSourceType.FILE ->
+                            src.targetChat?.takeIf { it.isNotBlank() && !src.targetAgentBin.isNullOrBlank() }
+                        else ->
+                            ref.entryId.substringBefore('/', "").takeIf { '/' in ref.entryId && it.isNotBlank() }
+                    }
+                }
+            val targetBin =
+                task.targetAgentBin ?: task.sourceRefs.firstNotNullOfOrNull { ref ->
+                    val src = state.sources[ref.sourceId]
+                    when (src?.type) {
+                        TaskSourceType.CHAT_SESSION -> src.reference.substringBefore(':').takeIf { it.isNotBlank() }
+                        TaskSourceType.FILE -> src.targetAgentBin?.takeIf { it.isNotBlank() && !src.targetChat.isNullOrBlank() }
+                        null -> null
+                    }
+                }
+            val intent =
+                PublicationIntent(
+                    publicationKey = key,
+                    taskId = task.taskId,
+                    resultRevision = result.resultRevision,
+                    targetChat = targetChat,
+                    targetAgentBin = targetBin,
+                    summary = result.summary,
+                    status = PublicationStatus.PENDING,
+                    createdAtMs = nowMs,
+                    updatedAtMs = nowMs,
+                )
+            val combined = state.publicationQueue + intent
+            if (combined.size <= MAX_PUBLICATION_QUEUE) return combined
+            val pending = combined.filter { it.status == PublicationStatus.PENDING }
+            val settled = combined.filterNot { it.status == PublicationStatus.PENDING }
+            return (settled.takeLast((MAX_PUBLICATION_QUEUE - pending.size).coerceAtLeast(0)) + pending)
+                .takeLast(MAX_PUBLICATION_QUEUE)
+        }
     }
 }

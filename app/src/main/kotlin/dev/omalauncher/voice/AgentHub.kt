@@ -45,6 +45,8 @@ import java.io.RandomAccessFile
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 private val gitDiffCommand = Regex("""(?:^|[;&|]\s*)\s*(?:/[^\s]+/)?git\s+(?:(?:--no-pager|-C\s+\S+)\s+)*diff(?:\s|$)""")
 
@@ -457,8 +459,34 @@ class AgentTab(
     internal var turnHasDeviceControlStep: Boolean = false
     internal var turnHasNonDeviceControlStep: Boolean = false
     internal var turnHasAnyStep: Boolean = false
+    internal val persistenceEpoch = AtomicLong(0L)
+    internal val persistedTranscriptHash = AtomicReference<Pair<Long, String>?>(null)
+    internal var transcriptSaveSeq: Long = 0L
+    internal var lastSavedTranscriptSeq: Long = 0L
+    internal var lastNotifiedTranscriptSeq: Long = 0L
+    internal val pendingNotifySeqs = ArrayDeque<Long>()
+    internal val pendingCallRetryIds = LinkedHashSet<String>()
+    internal var transcriptDirty: Boolean = false
+    internal var pendingTurnCompleted: Boolean = false
+    internal var transcriptIntegrityMismatch: Boolean = false
+    internal var transcriptRetryAttempt: Int = 0
+    internal var cancelTranscriptRetry: (() -> Unit)? = null
 
     val busy get() = turns > 0 || connectingQueued != null
+
+    internal fun resetTranscriptPersistence(bumpEpoch: Boolean = true) {
+        if (bumpEpoch) persistenceEpoch.incrementAndGet()
+        cancelTranscriptRetry?.invoke()
+        cancelTranscriptRetry = null
+        pendingNotifySeqs.clear()
+        pendingCallRetryIds.clear()
+        transcriptDirty = false
+        pendingTurnCompleted = false
+        transcriptIntegrityMismatch = false
+        transcriptRetryAttempt = 0
+        lastSavedTranscriptSeq = transcriptSaveSeq
+        lastNotifiedTranscriptSeq = transcriptSaveSeq
+    }
 
     internal fun muteCurrentReply() {
         speakReplies = false
@@ -472,6 +500,13 @@ class AgentTab(
 
     internal fun isDeviceControlOnlyTurn(): Boolean =
         busy && !turnHasNonDeviceControlStep
+}
+
+internal enum class TranscriptPairStatus {
+    Matched,
+    Legacy,
+    SameSessionPending,
+    Mismatch,
 }
 
 @Stable
@@ -498,6 +533,7 @@ class AgentHub(
     val deviceControlAvailable: Boolean = false,
     private val onCancelDeviceControl: () -> Unit = {},
     private val onUserPromptStarted: () -> Unit = {},
+    private val transcriptRetryDelayMs: Long = 0L,
 ) {
     private val files: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "agent-hub-files").apply { isDaemon = true } }
     private val quotaPool: ExecutorService = Executors.newFixedThreadPool(2) { Thread(it, "agent-hub-quota").apply { isDaemon = true } }
@@ -523,6 +559,8 @@ class AgentHub(
     private var selectedBin = selectionFile?.let { file ->
         runCatching { Versioned.readFile(file, 1)?.optString("bin") }.getOrNull()
     }
+
+    internal val explicitlySelectedTab get() = tabs.firstOrNull { it.bin == selectedBin }
 
     private fun selectedOrFirst(available: List<AgentTab>) =
         (available.firstOrNull { it.bin == selectedBin } ?: available.firstOrNull())?.bin.orEmpty()
@@ -601,14 +639,16 @@ class AgentHub(
                 }
             }
         val keepBins = specs.mapTo(HashSet()) { it.bin }
-        for (old in tabs) {
-            if (old.bin !in keepBins) {
-                old.discardAttachments()
-                closeTab(old)
-            }
+        val removed = tabs.filter { it.bin !in keepBins }
+        for (old in removed) {
+            old.resetTranscriptPersistence(bumpEpoch = true)
+            old.discardAttachments()
         }
         if (tabs.map { it.bin } != next.map { it.bin }) {
             tabs = next
+        }
+        for (old in removed) {
+            closeTab(old, persist = false)
         }
         activeBin = selectedOrFirst(tabs)
         if (installed.isNotEmpty()) refreshAllQuotas(force = false)
@@ -631,6 +671,7 @@ class AgentHub(
             }
         }
         activeBin = target.bin
+        if (target.transcriptDirty) retryPendingTranscriptSave(target.bin)
         refreshBranch(target)
         refreshQuota(target.bin, force = false)
     }
@@ -694,7 +735,7 @@ class AgentHub(
         val created =
             launcher(spec, t.sessionId) { evs ->
                 postMain {
-                    if (t.generation == gen) handleEvents(t, evs)
+                    if (tab(t.bin) === t && t.generation == gen) handleEvents(t, evs)
                 }
             }
         if (created == null) {
@@ -845,7 +886,6 @@ class AgentHub(
         val imgs = extraEntries.filter { it.who == "you-image" }.map { it.text.substringBefore('|') }
         t.chat.onUserPrompt(shown, imgs, attachments, model = t.model, promptId = promptId)
         saveTranscript(t)
-        saveSession(t, busy = true)
         t.statusDetail = shown.ifEmpty { attachments.firstOrNull()?.displayName.orEmpty() }.take(64)
     }
 
@@ -1310,11 +1350,13 @@ class AgentHub(
 
     fun newSession(bin: String = activeBin) {
         val t = tab(bin) ?: return
-        closeTab(t)
+        t.conversationGeneration++
+        t.resetFollowKey(null)
+        t.resetTranscriptPersistence(bumpEpoch = true)
+        closeTab(t, persist = false)
         t.textCoalescer?.clear()
         t.transcript.clear()
         t.chat.reset()
-        t.resetFollowKey(null)
         t.discardAttachments()
         t.draft = ""
         t.assistantDraft = ""
@@ -1342,8 +1384,7 @@ class AgentHub(
         t.queue.clear()
         t.queuePaused = false
         saveQueue(t)
-        saveTranscript(t)
-        storageDir?.let { dir -> files.execute { File(dir, "session-${t.bin}.json").delete() } }
+        saveTranscript(t, notify = false, clearSession = true)
     }
 
     fun release(bin: String): Boolean {
@@ -1371,17 +1412,29 @@ class AgentHub(
         bin: String,
         id: String?,
         lines: List<VoiceSession.Entry>? = null,
+        followKey: String? = null,
     ) {
         val t = tab(bin) ?: return
-        closeTab(t)
+        val validKey = followKey?.takeIf { it.matches(FOLLOW_KEY_REGEX) }
+        val replacing = id != t.sessionId || lines != null || (validKey != null && validKey != t.followKey)
+        if (replacing) {
+            t.resetTranscriptPersistence(bumpEpoch = true)
+        }
+        closeTab(t, persist = !replacing)
         if (id != t.sessionId) {
             t.conversationGeneration++
-            t.resetFollowKey(id)
+            if (validKey != null) {
+                t.followKey = validKey
+            } else {
+                t.resetFollowKey(id)
+            }
             t.discardAttachments()
             t.draft = ""
             t.assistantDraft = ""
             t.model = null
-
+        } else if (validKey != null && t.followKey != validKey) {
+            t.conversationGeneration++
+            t.followKey = validKey
         }
         t.sessionId = id
         if (lines != null) {
@@ -1389,9 +1442,12 @@ class AgentHub(
             t.transcript.addAll(lines)
             restorePending(t, lines)
             t.chat.hydrateFromTranscript(lines)
-            saveTranscript(t)
+            saveTranscript(t, clearSession = id == null)
+        } else if (id != null) {
+            saveSession(t, busy = false)
+        } else {
+            deleteSessionFile(t)
         }
-        saveSession(t, busy = false)
     }
 
     internal fun recordCall(tab: AgentTab, entry: VoiceSession.Entry, update: Boolean) {
@@ -1409,7 +1465,7 @@ class AgentHub(
             tab.transcript += entry
         }
         taskTrace?.mark(TraceKind.Published, ref)
-        saveTranscript(tab, notify = false, call = stamp.id)
+        saveTranscript(tab, notify = isReadyCallEntry(entry), call = stamp.id)
     }
 
     fun appendNote(
@@ -1420,7 +1476,7 @@ class AgentHub(
         flushPendingText(t)
         t.transcript += VoiceSession.Entry("note", text)
         t.chat.onNote(text)
-        saveTranscript(t)
+        saveTranscript(t, notify = false)
     }
 
     fun appendUser(
@@ -1444,7 +1500,7 @@ class AgentHub(
         val t = tab(bin) ?: return
         if (t.transcript.lastOrNull() == VoiceSession.Entry("note", text)) {
             t.transcript.removeAt(t.transcript.lastIndex)
-            saveTranscript(t)
+            saveTranscript(t, notify = false)
         }
     }
 
@@ -1468,6 +1524,7 @@ class AgentHub(
     private fun closeTab(
         t: AgentTab,
         notifyDeviceCancel: Boolean = true,
+        persist: Boolean = true,
     ) {
         endCorrections(t)
         t.chat.clearConfirmations()
@@ -1480,12 +1537,18 @@ class AgentHub(
         val h = t.handle
         val hadTurns = t.turns > 0
         t.handle = null
-        if (hadTurns) saveSession(t, busy = true)
+        if (persist && hadTurns) saveSession(t, busy = true)
         if (notifyDeviceCancel && (hadTurns || (h != null && t.bin == activeBin))) onCancelDeviceControl()
         t.approvals.clear()
         t.turns = 0
         t.resetTurnTracking()
-        flushReply(t)
+        if (persist) {
+            flushReply(t)
+        } else {
+            t.textCoalescer?.clear()
+            t.clearReply()
+            t.afterTool = false
+        }
         t.phase = VoiceSession.Phase.Off
         t.gooseState = GooseState.Off
         t.afterTool = false
@@ -1499,12 +1562,21 @@ class AgentHub(
         for (e in list) {
             when (e) {
                 is LinkEvent.Session -> {
+                    val hadMismatch = t.transcriptIntegrityMismatch
                     if (t.sessionId != null && t.sessionId != e.id) {
                         t.conversationGeneration++
                         t.resetFollowKey(e.id)
+                        t.resetTranscriptPersistence(bumpEpoch = true)
+                    } else if (hadMismatch) {
+                        t.resetFollowKey(e.id)
+                        t.resetTranscriptPersistence(bumpEpoch = true)
                     }
                     t.sessionId = e.id
-                    saveSession(t, busy = t.busy)
+                    if (hadMismatch) {
+                        saveTranscript(t, notify = false)
+                    } else {
+                        saveSession(t, busy = t.busy)
+                    }
                 }
                 LinkEvent.Ready -> {
                     if (t.phase == VoiceSession.Phase.Starting) {
@@ -1649,11 +1721,12 @@ class AgentHub(
                     val had = t.hasReplyText() || t.keptEarly || t.transcript.lastOrNull()?.who == "image"
                     val said = t.currentReplyText()
                     t.keptEarly = false
+                    val seqBeforeDone = t.transcriptSaveSeq
                     flushReply(t)
                     val chatErr = e.error?.let { VoiceSession.failure(it, said).take(200) }
                     if (e.error != null) markTurnPlanFailed(t)
                     t.chat.onDone(error = chatErr, cancelled = e.cancelled)
-                    saveSession(t, busy = t.busy)
+                    if (t.transcriptSaveSeq == seqBeforeDone) saveSession(t, busy = t.busy)
                     if (e.error != null) {
                         t.notice = VoiceSession.failure(e.error, said).take(200)
                         t.gooseState = GooseState.Failed
@@ -1682,9 +1755,10 @@ class AgentHub(
                         }
                         if (t.bin == "agy" || t.bin == "codex") refreshQuota(t.bin, force = false)
                     }
+                    val turnToken = captureSessionToken(t)
                     listener?.onHubDone(t.bin, e.error, e.cancelled, had, said, t.speakReplies)
-                    if (t.turns == 0) {
-                        onUserTurnCompleted?.invoke(t.bin)
+                    if (prompted && t.turns == 0 && isSessionCurrent(turnToken) && hasUserContext(t.transcript)) {
+                        notifyUserTurnCompleted(turnToken)
                     }
                     if (t.turns == 0) {
                         if (e.error != null && t.queue.isNotEmpty()) t.queuePaused = true
@@ -1904,9 +1978,14 @@ class AgentHub(
         val last = runCatching { JSONObject(sFile.readText()) }.getOrNull()
         val fresh = last != null && System.currentTimeMillis() - last.optLong("at") < VoiceSession.RESUME_MS
         val callsOnly = last == null && t.transcript.isEmpty()
-        val lines = if (fresh || callsOnly || restoreQueue && t.queue.isNotEmpty()) {
+        val transcriptRaw = if (fresh || callsOnly || restoreQueue && t.queue.isNotEmpty()) {
+            runCatching { File(dir, "transcript-${t.bin}.json").readText() }.getOrNull()
+        } else null
+        val pairStatus = if (last != null) verifyTranscriptPair(last, transcriptRaw) else TranscriptPairStatus.Legacy
+        val pairConsistent = pairStatus != TranscriptPairStatus.Mismatch
+        val lines = if (transcriptRaw != null && pairConsistent) {
             runCatching {
-                JSONArray(File(dir, "transcript-${t.bin}.json").readText()).objects().map(::readEntry)
+                JSONArray(transcriptRaw).objects().map(::readEntry)
             }.getOrNull().orEmpty()
         } else emptyList()
         if (callsOnly) {
@@ -1917,30 +1996,39 @@ class AgentHub(
             }
         }
         if (fresh) {
-            t.sessionId = last.optString("id").ifEmpty { null }
-            t.resetFollowKey(t.sessionId)
-            last.optString("followKey").takeIf { it.matches(Regex("[a-f0-9-]{32,36}")) }?.let { t.followKey = it }
-            t.promptHash = last.optString("promptHash").ifEmpty { null }
-            last.optString("model").takeIf { it.isNotEmpty() }?.let { t.model = it }
-            if (t.preferredEffort == null) {
-                last.optString("effort").takeIf { it.isNotEmpty() }?.let { t.effort = it }
-            }
-            last.optString("title").takeIf { it.isNotEmpty() }?.let { t.sessionTitle = it }
-            last.optString("cwd").takeIf { it.isNotEmpty() }?.let { t.activeCwd = it }
-            if (last.has("contextPercent") && !last.isNull("contextPercent")) {
-                t.contextPercent = last.optInt("contextPercent").coerceIn(0, 100)
-            }
-            if (last.has("contextUsedTokens") && !last.isNull("contextUsedTokens")) {
-                t.contextUsedTokens = last.optLong("contextUsedTokens").takeIf { it >= 0L }
-            }
-            if (last.has("contextWindowTokens") && !last.isNull("contextWindowTokens")) {
-                t.contextWindowTokens = last.optLong("contextWindowTokens").takeIf { it > 0L }
-            }
-            t.transcript.clear()
-            t.transcript.addAll(lines)
-            t.chat.hydrateFromTranscript(lines)
-            if (t.sessionTitle.isNullOrBlank()) {
-                t.sessionTitle = lines.firstOrNull { it.who == "you" && it.text.isNotBlank() }?.text?.trim()?.take(52)
+            if (!pairConsistent) {
+                t.transcriptIntegrityMismatch = true
+            } else {
+                t.transcriptIntegrityMismatch = false
+                t.sessionId = last.optString("id").ifEmpty { null }
+                t.resetFollowKey(t.sessionId)
+                last.optString("followKey").takeIf { it.matches(FOLLOW_KEY_REGEX) }?.let { t.followKey = it }
+                if (transcriptRaw != null && (pairStatus == TranscriptPairStatus.Matched || pairStatus == TranscriptPairStatus.SameSessionPending)) {
+                    val verifiedHash = dev.omalauncher.assistant.AssistantHashing.sha256Hex(transcriptRaw)
+                    t.persistedTranscriptHash.set(t.persistenceEpoch.get() to verifiedHash)
+                }
+                t.promptHash = last.optString("promptHash").ifEmpty { null }
+                last.optString("model").takeIf { it.isNotEmpty() }?.let { t.model = it }
+                if (t.preferredEffort == null) {
+                    last.optString("effort").takeIf { it.isNotEmpty() }?.let { t.effort = it }
+                }
+                last.optString("title").takeIf { it.isNotEmpty() }?.let { t.sessionTitle = it }
+                last.optString("cwd").takeIf { it.isNotEmpty() }?.let { t.activeCwd = it }
+                if (last.has("contextPercent") && !last.isNull("contextPercent")) {
+                    t.contextPercent = last.optInt("contextPercent").coerceIn(0, 100)
+                }
+                if (last.has("contextUsedTokens") && !last.isNull("contextUsedTokens")) {
+                    t.contextUsedTokens = last.optLong("contextUsedTokens").takeIf { it >= 0L }
+                }
+                if (last.has("contextWindowTokens") && !last.isNull("contextWindowTokens")) {
+                    t.contextWindowTokens = last.optLong("contextWindowTokens").takeIf { it > 0L }
+                }
+                t.transcript.clear()
+                t.transcript.addAll(lines)
+                t.chat.hydrateFromTranscript(lines)
+                if (t.sessionTitle.isNullOrBlank()) {
+                    t.sessionTitle = lines.firstOrNull { it.who == "you" && it.text.isNotBlank() }?.text?.trim()?.take(52)
+                }
             }
         }
         if (restoreQueue) restorePending(t, lines)
@@ -1953,16 +2041,291 @@ class AgentHub(
         t.queuePaused = t.queue.any { it.delivery == QueueState.Queued }
     }
 
-    private fun saveTranscript(t: AgentTab, notify: Boolean = true, call: String? = null) {
-        val dir = storageDir ?: return
-        val snapshot = t.transcript.takeLast(200)
-        val target = File(dir, "transcript-${t.bin}.json")
-        files.execute {
-            val payload = JSONArray(snapshot.map { it.persisted() }).toString()
-            val saved = writeAtomic(target, payload)
-            if (call != null) taskTrace?.mark(if (saved) TraceKind.DeckSaved else TraceKind.DeckWriteFailed, TraceRef(call = call))
+    private data class TranscriptSaveToken(
+        val tab: AgentTab,
+        val bin: String,
+        val seq: Long,
+        val persistenceEpoch: Long,
+        val conversationGeneration: Long,
+        val chatEpoch: Long,
+        val followKey: String,
+        val sessionId: String?,
+    )
+
+    private data class SessionMetaSnapshot(
+        val id: String,
+        val busy: Boolean,
+        val followKey: String,
+        val promptHash: String?,
+        val model: String?,
+        val effort: String?,
+        val title: String?,
+        val cwd: String?,
+        val contextPercent: Int?,
+        val contextUsedTokens: Long?,
+        val contextWindowTokens: Long?,
+    ) {
+        fun encode(
+            atMs: Long,
+            transcriptSha256: String?,
+            pendingTranscriptSha256: String? = null,
+        ): String =
+            json("id" to id, "at" to atMs, "busy" to busy).apply {
+                put("followKey", followKey)
+                promptHash?.let { put("promptHash", it) }
+                model?.let { put("model", it) }
+                effort?.let { put("effort", it) }
+                title?.let { put("title", it) }
+                cwd?.takeIf { it.isNotBlank() }?.let { put("cwd", it) }
+                contextPercent?.let { put("contextPercent", it) }
+                contextUsedTokens?.let { put("contextUsedTokens", it) }
+                contextWindowTokens?.let { put("contextWindowTokens", it) }
+                transcriptSha256?.let { put("transcriptSha256", it) }
+                pendingTranscriptSha256?.let { put("pendingTranscriptSha256", it) }
+            }.toString()
+    }
+
+    private fun captureSessionToken(t: AgentTab, seq: Long = t.transcriptSaveSeq): TranscriptSaveToken =
+        TranscriptSaveToken(
+            tab = t,
+            bin = t.bin,
+            seq = seq,
+            persistenceEpoch = t.persistenceEpoch.get(),
+            conversationGeneration = t.conversationGeneration,
+            chatEpoch = t.chat.epoch,
+            followKey = t.followKey,
+            sessionId = t.sessionId,
+        )
+
+    private fun captureSessionMeta(t: AgentTab, busy: Boolean = t.busy): SessionMetaSnapshot? {
+        val id = t.sessionId ?: return null
+        return SessionMetaSnapshot(
+            id = id,
+            busy = busy,
+            followKey = t.followKey,
+            promptHash = t.promptHash,
+            model = t.model,
+            effort = t.effort,
+            title = t.sessionTitle,
+            cwd = t.activeCwd,
+            contextPercent = t.contextPercent,
+            contextUsedTokens = t.contextUsedTokens,
+            contextWindowTokens = t.contextWindowTokens,
+        )
+    }
+
+    private fun isSessionCurrent(token: TranscriptSaveToken): Boolean {
+        val current = tab(token.bin) ?: return false
+        if (current !== token.tab) return false
+        if (current.persistenceEpoch.get() != token.persistenceEpoch) return false
+        if (current.conversationGeneration != token.conversationGeneration) return false
+        if (current.chat.epoch != token.chatEpoch) return false
+        if (current.followKey != token.followKey) return false
+        if (token.sessionId != null && current.sessionId != token.sessionId) return false
+        return true
+    }
+
+    private fun isReadyCallEntry(entry: VoiceSession.Entry): Boolean {
+        val stamp = entry.call ?: return false
+        if (stamp.pending) return false
+        if (stamp.tasks.isNotEmpty()) return true
+        val body = entry.text.substringAfter('\n').trim()
+        if (body.isEmpty()) return false
+        return stamp.interrupted.isBlank() || body != stamp.interrupted.trim()
+    }
+
+    private fun hasUserContext(entries: List<VoiceSession.Entry>): Boolean =
+        entries.any { entry ->
+            when (entry.who) {
+                "you", "you-image", "you-file", "agent", "image" -> entry.text.isNotBlank()
+                "note" -> isReadyCallEntry(entry)
+                else -> false
+            }
         }
-        if (notify) onTranscriptSaved?.invoke(t.bin, t.sessionId)
+
+    private fun saveTranscript(
+        t: AgentTab,
+        notify: Boolean = true,
+        call: String? = null,
+        clearSession: Boolean = false,
+        isRetry: Boolean = false,
+    ) {
+        val dir = storageDir ?: return
+        if (tab(t.bin) !== t) return
+        t.cancelTranscriptRetry?.invoke()
+        t.cancelTranscriptRetry = null
+        if (!isRetry) t.transcriptRetryAttempt = 0
+        val snapshot = t.transcript.takeLast(200)
+        val seq = ++t.transcriptSaveSeq
+        val wantNotify = notify && hasUserContext(snapshot)
+        if (wantNotify) t.pendingNotifySeqs.addLast(seq)
+        val callIds =
+            if (isRetry) {
+                t.pendingCallRetryIds.toList()
+            } else {
+                buildList {
+                    if (call != null) add(call)
+                    addAll(t.pendingCallRetryIds)
+                }.distinct()
+            }
+        val token = captureSessionToken(t, seq)
+        val sessionMeta = if (clearSession) null else captureSessionMeta(t)
+        val target = File(dir, "transcript-${t.bin}.json")
+        val sessionTarget = File(dir, "session-${t.bin}.json")
+        files.execute {
+            if (t.persistenceEpoch.get() != token.persistenceEpoch) return@execute
+            val payload = JSONArray(snapshot.map { it.persisted() }).toString()
+            val digest = dev.omalauncher.assistant.AssistantHashing.sha256Hex(payload)
+            val saved =
+                if (sessionMeta != null) {
+                    val previousHash =
+                        t.persistedTranscriptHash.get()?.takeIf { it.first == token.persistenceEpoch }?.second
+                            ?: run {
+                                val existingSession = runCatching { JSONObject(sessionTarget.readText()) }.getOrNull()
+                                if (existingSession?.optString("id") == sessionMeta.id) {
+                                    val existingRaw = runCatching { target.readText() }.getOrNull()
+                                    if (existingRaw != null && verifyTranscriptPair(existingSession, existingRaw) != TranscriptPairStatus.Mismatch) {
+                                        dev.omalauncher.assistant.AssistantHashing.sha256Hex(existingRaw)
+                                    } else {
+                                        null
+                                    }
+                                } else {
+                                    null
+                                }
+                            }
+                    val sameSessionUpdate = previousHash != null && previousHash != digest
+                    val preOk =
+                        if (sameSessionUpdate) {
+                            writeAtomic(sessionTarget, sessionMeta.encode(System.currentTimeMillis(), previousHash, pendingTranscriptSha256 = digest))
+                        } else {
+                            writeAtomic(sessionTarget, sessionMeta.encode(System.currentTimeMillis(), digest))
+                        }
+                    if (!preOk || t.persistenceEpoch.get() != token.persistenceEpoch) {
+                        false
+                    } else if (!writeAtomic(target, payload) || t.persistenceEpoch.get() != token.persistenceEpoch) {
+                        false
+                    } else if (sameSessionUpdate) {
+                        val finalOk = writeAtomic(sessionTarget, sessionMeta.encode(System.currentTimeMillis(), digest))
+                        if (finalOk) t.persistedTranscriptHash.set(token.persistenceEpoch to digest)
+                        finalOk
+                    } else {
+                        t.persistedTranscriptHash.set(token.persistenceEpoch to digest)
+                        true
+                    }
+                } else {
+                    if (clearSession || sessionTarget.isFile) {
+                        runCatching { sessionTarget.delete() }
+                    }
+                    val transcriptSaved = writeAtomic(target, payload)
+                    if (transcriptSaved && t.persistenceEpoch.get() == token.persistenceEpoch) {
+                        t.persistedTranscriptHash.set(token.persistenceEpoch to digest)
+                        true
+                    } else {
+                        false
+                    }
+                }
+            val stillValidEpoch = t.persistenceEpoch.get() == token.persistenceEpoch
+            if (callIds.isNotEmpty() && stillValidEpoch) {
+                val kind = if (saved) TraceKind.DeckSaved else TraceKind.DeckWriteFailed
+                for (callId in callIds) taskTrace?.mark(kind, TraceRef(call = callId))
+            }
+            if (!stillValidEpoch) return@execute
+            postMain {
+                onTranscriptWriteCompleted(token, saved, callIds)
+            }
+        }
+    }
+
+    private fun onTranscriptWriteCompleted(
+        token: TranscriptSaveToken,
+        saved: Boolean,
+        callIds: List<String>,
+    ) {
+        val current = token.tab
+        if (!isSessionCurrent(token)) return
+        if (!saved) {
+            current.pendingCallRetryIds.addAll(callIds)
+            if (token.seq >= current.transcriptSaveSeq) {
+                current.transcriptDirty = true
+                scheduleTranscriptRetry(token)
+            }
+            return
+        }
+        val alreadyMarked = callIds.toSet()
+        for (pendingId in current.pendingCallRetryIds) {
+            if (pendingId !in alreadyMarked) {
+                taskTrace?.mark(TraceKind.DeckSaved, TraceRef(call = pendingId))
+            }
+        }
+        current.pendingCallRetryIds.clear()
+        if (token.seq > current.lastSavedTranscriptSeq) {
+            current.lastSavedTranscriptSeq = token.seq
+        }
+        if (token.seq >= current.transcriptSaveSeq) {
+            current.transcriptDirty = false
+            current.transcriptIntegrityMismatch = false
+            current.transcriptRetryAttempt = 0
+            current.cancelTranscriptRetry?.invoke()
+            current.cancelTranscriptRetry = null
+        }
+        var satisfied = false
+        while (current.pendingNotifySeqs.isNotEmpty() && current.pendingNotifySeqs.first() <= token.seq) {
+            current.pendingNotifySeqs.removeFirst()
+            satisfied = true
+        }
+        if (satisfied && token.seq > current.lastNotifiedTranscriptSeq && hasUserContext(current.transcript)) {
+            current.lastNotifiedTranscriptSeq = token.seq
+            onTranscriptSaved?.invoke(current.bin, current.sessionId)
+        }
+        if (current.pendingTurnCompleted && !current.transcriptDirty && isSessionCurrent(token) && hasUserContext(current.transcript)) {
+            current.pendingTurnCompleted = false
+            onUserTurnCompleted?.invoke(current.bin)
+        }
+    }
+
+    private fun scheduleTranscriptRetry(token: TranscriptSaveToken) {
+        if (transcriptRetryDelayMs <= 0L) return
+        val current = token.tab
+        if (current.transcriptRetryAttempt >= MAX_TRANSCRIPT_SAVE_RETRIES) return
+        val delayMs = transcriptRetryDelayMs * (1L shl current.transcriptRetryAttempt)
+        current.transcriptRetryAttempt++
+        current.cancelTranscriptRetry?.invoke()
+        current.cancelTranscriptRetry =
+            scheduleMainDelayed(delayMs) {
+                current.cancelTranscriptRetry = null
+                if (!isSessionCurrent(token) || !current.transcriptDirty) return@scheduleMainDelayed
+                saveTranscript(current, notify = false, isRetry = true)
+            }
+    }
+
+    private fun notifyUserTurnCompleted(token: TranscriptSaveToken) {
+        val current = token.tab
+        if (storageDir == null) {
+            onUserTurnCompleted?.invoke(current.bin)
+            return
+        }
+        files.execute {
+            if (current.persistenceEpoch.get() != token.persistenceEpoch) return@execute
+            postMain {
+                if (!isSessionCurrent(token) || !hasUserContext(current.transcript)) return@postMain
+                if (current.transcriptDirty || current.lastSavedTranscriptSeq < token.seq) {
+                    current.pendingTurnCompleted = true
+                    return@postMain
+                }
+                onUserTurnCompleted?.invoke(current.bin)
+            }
+        }
+    }
+
+    internal fun retryPendingTranscriptSave(bin: String = activeBin): Boolean {
+        val t = tab(bin) ?: return false
+        if (storageDir == null || !t.transcriptDirty) return false
+        saveTranscript(t, notify = false, isRetry = true)
+        return true
+    }
+
+    internal fun awaitStorageIdle() {
+        runCatching { files.submit {}.get() }
     }
 
     private fun syncUsageTotals() {
@@ -2092,33 +2455,50 @@ class AgentHub(
         busy: Boolean,
     ) {
         val dir = storageDir ?: return
-        val id = t.sessionId ?: return
-        val obj =
-            json("id" to id, "at" to System.currentTimeMillis(), "busy" to busy).apply {
-                put("followKey", t.followKey)
-                t.promptHash?.let { put("promptHash", it) }
-                t.model?.let { put("model", it) }
-                t.effort?.let { put("effort", it) }
-                t.sessionTitle?.let { put("title", it) }
-                t.activeCwd.takeIf { it.isNotBlank() }?.let { put("cwd", it) }
-                t.contextPercent?.let { put("contextPercent", it) }
-                t.contextUsedTokens?.let { put("contextUsedTokens", it) }
-                t.contextWindowTokens?.let { put("contextWindowTokens", it) }
-            }
-        val payload = obj.toString()
+        if (tab(t.bin) !== t) return
+        val sessionMeta = captureSessionMeta(t, busy = busy) ?: return
+        val expectedEpoch = t.persistenceEpoch.get()
         val target = File(dir, "session-${t.bin}.json")
-        files.execute { writeAtomic(target, payload) }
+        files.execute {
+            if (t.persistenceEpoch.get() != expectedEpoch) return@execute
+            val pairedHash = t.persistedTranscriptHash.get()?.takeIf { it.first == expectedEpoch }?.second
+            val payload = sessionMeta.encode(System.currentTimeMillis(), pairedHash)
+            writeAtomic(target, payload)
+        }
+    }
+
+    private fun deleteSessionFile(t: AgentTab) {
+        val dir = storageDir ?: return
+        if (tab(t.bin) !== t) return
+        val expectedEpoch = t.persistenceEpoch.get()
+        val target = File(dir, "session-${t.bin}.json")
+        files.execute {
+            if (t.persistenceEpoch.get() != expectedEpoch) return@execute
+            if (target.isFile) runCatching { target.delete() }
+        }
     }
 
     private fun writeAtomic(
         file: File,
         text: String,
-    ): Boolean = runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.path + ".tmp")
-            tmp.writeText(text)
-            tmp.renameTo(file)
-        }.getOrDefault(false)
+    ): Boolean {
+        val tmp = File(file.path + ".tmp")
+        return runCatching {
+            val parent = file.parentFile
+            if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) return false
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            tmp.outputStream().use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            val renamed = tmp.renameTo(file)
+            if (!renamed) runCatching { tmp.delete() }
+            renamed
+        }.getOrElse {
+            runCatching { tmp.delete() }
+            false
+        }
+    }
 
     companion object {
         private const val TAG = "agent-hub"
@@ -2126,7 +2506,73 @@ class AgentHub(
         private const val QUOTA_RETRY_MIN_MS = 5_000L
         private const val CODEX_TAIL_BYTES = 65_536L
         internal const val STREAM_COALESCE_WINDOW_MS = 33L
+        internal const val TRANSCRIPT_RETRY_BASE_MS = 500L
+        private const val MAX_TRANSCRIPT_SAVE_RETRIES = 3
+        internal val FOLLOW_KEY_REGEX = Regex("[a-f0-9-]{32,36}")
+        internal val SHA256_REGEX = Regex("[a-fA-F0-9]{64}")
         val PREFERRED_BINS = listOf("agy", "codex", "opencode", "claude")
+
+        internal fun verifyTranscriptPair(
+            session: JSONObject?,
+            transcriptRaw: String?,
+        ): TranscriptPairStatus {
+            if (session == null || !session.has("transcriptSha256") || session.isNull("transcriptSha256")) {
+                return TranscriptPairStatus.Legacy
+            }
+            val rawSaved = session.optString("transcriptSha256").trim()
+            if (rawSaved.isEmpty()) return TranscriptPairStatus.Legacy
+            if (!rawSaved.matches(SHA256_REGEX)) return TranscriptPairStatus.Mismatch
+            if (transcriptRaw == null) return TranscriptPairStatus.Mismatch
+            val actual = dev.omalauncher.assistant.AssistantHashing.sha256Hex(transcriptRaw)
+            if (actual.equals(rawSaved, ignoreCase = true)) return TranscriptPairStatus.Matched
+            val pending = session.optString("pendingTranscriptSha256").trim()
+            if (pending.matches(SHA256_REGEX) && actual.equals(pending, ignoreCase = true)) {
+                return TranscriptPairStatus.SameSessionPending
+            }
+            if (hasMatchingNonEmptyPrefix(transcriptRaw, rawSaved)) {
+                return TranscriptPairStatus.SameSessionPending
+            }
+            return TranscriptPairStatus.Mismatch
+        }
+
+        private fun hasMatchingNonEmptyPrefix(
+            transcriptRaw: String,
+            expectedSha256: String,
+        ): Boolean {
+            val trimmed = transcriptRaw.trim()
+            if (trimmed.length < 2 || trimmed.first() != '[' || trimmed.last() != ']') return false
+            var inString = false
+            var escape = false
+            var depth = 0
+            for (i in 1 until trimmed.lastIndex) {
+                val c = trimmed[i]
+                if (inString) {
+                    if (escape) {
+                        escape = false
+                    } else if (c == '\\') {
+                        escape = true
+                    } else if (c == '"') {
+                        inString = false
+                    }
+                    continue
+                }
+                when (c) {
+                    '"' -> inString = true
+                    '{', '[' -> depth++
+                    '}', ']' -> {
+                        depth--
+                        if (depth < 0) return false
+                    }
+                    ',' -> if (depth == 0) {
+                        val prefix = trimmed.substring(0, i).trimEnd() + "]"
+                        if (dev.omalauncher.assistant.AssistantHashing.sha256Hex(prefix).equals(expectedSha256, ignoreCase = true)) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
 
         fun protoFor(bin: String): String =
             when (bin) {
@@ -2219,6 +2665,7 @@ class AgentHub(
                 deviceControlAvailable = deviceControlAvailable,
                 onCancelDeviceControl = onCancelDeviceControl,
                 onUserPromptStarted = onUserPromptStarted,
+                transcriptRetryDelayMs = TRANSCRIPT_RETRY_BASE_MS,
             )
         }
 

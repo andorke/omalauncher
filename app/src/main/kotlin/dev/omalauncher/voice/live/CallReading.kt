@@ -187,6 +187,8 @@ internal class CallReadings {
         private set
     val ready get() = active == null && pending.values.any { it.ready }
 
+    fun activeIds(): List<String> = pending.keys.toList()
+
     fun add(id: String, text: CallText, final: Boolean = true): Boolean {
         val entry = pending.getOrPut(id) { Entry(text, final) }
         entry.content = text

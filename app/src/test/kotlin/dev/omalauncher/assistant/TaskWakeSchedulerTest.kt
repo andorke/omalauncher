@@ -4,11 +4,14 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.io.path.createTempDirectory
 
 class TaskWakeSchedulerTest {
@@ -28,6 +31,8 @@ class TaskWakeSchedulerTest {
 
         val oneShotSchedules = linkedMapOf<String, Long>()
         val cancelledOneShots = ArrayList<String>()
+        val nextWakes = ArrayList<Pair<Long, String>>()
+        var cancelNextWakeCalls = 0
 
         override fun schedulePeriodic(intervalMs: Long) {
             periodicCalls++
@@ -47,6 +52,17 @@ class TaskWakeSchedulerTest {
 
         override fun cancelOneShot(taskId: String) {
             cancelledOneShots += taskId
+        }
+
+        override fun scheduleNextWakeAt(
+            triggerAtMs: Long,
+            reason: String,
+        ) {
+            nextWakes += triggerAtMs to reason
+        }
+
+        override fun cancelNextWake() {
+            cancelNextWakeCalls++
         }
 
         override fun cancelAll() {
@@ -514,5 +530,205 @@ class TaskWakeSchedulerTest {
         val reqB = WorkManagerTaskWakeBackend.alarmRequestCode(bfuBlocked.taskId)
         assertEquals(reqA, reqB)
         assertTrue(reqA >= 41_000)
+    }
+
+    @Test
+    fun computeNextWakeSelectsEarliestAcrossTasksSourcesDeferredAndQuietHours() {
+        val utc = ZoneId.of("UTC")
+        val daytime = Instant.parse("2026-12-30T12:00:00Z").toEpochMilli()
+        val task =
+            AssistantTask(
+                taskId = "t1",
+                origin = TaskLifecycleOrigin.MANUAL_CREATED,
+                basisHash = "b1",
+                sourceRefs = emptyList(),
+                title = "Track",
+                goal = "Track price",
+                criterion = CompletionCriterion(CompletionCriterionKind.USER_CONFIRMATION, "Done"),
+                nextStep = "Check",
+                status = TaskStatus.Waiting,
+                nextCheckAtMs = daytime + 20L * 60_000L,
+                deadlineAtMs = daytime + 15L * 60_000L,
+                scope = TaskScope(allowBackground = true),
+                createdAtMs = daytime - 60_000L,
+                updatedAtMs = daytime - 60_000L,
+            )
+        val checkedSource =
+            TaskSource(
+                sourceId = "file:notes.md",
+                type = TaskSourceType.FILE,
+                enabled = true,
+                revision = 1L,
+                reference = "notes.md",
+                label = "notes.md",
+                availability = TaskSourceAvailability.AVAILABLE,
+                lastCheckedAtMs = daytime - 30L * 60_000L,
+            )
+        val offState =
+            AssistantState(
+                tasks = mapOf(task.taskId to task),
+                sources = mapOf(checkedSource.sourceId to checkedSource),
+                settings = AssistantSettings(backgroundEnabled = false),
+            )
+        assertNull(TaskSchedulePolicy.computeNextWakeAtMs(offState, daytime, utc))
+
+        val deferredAt = daytime + 10L * 60_000L
+        val onState =
+            offState.copy(
+                settings = AssistantSettings(backgroundEnabled = true, quietStartHour = 22, quietEndHour = 9),
+                followThrough = FollowThrough(deferred = mapOf("k1" to deferredAt, "perm" to Long.MAX_VALUE)),
+            )
+        assertEquals(deferredAt, TaskSchedulePolicy.computeNextWakeAtMs(onState, daytime, utc))
+
+        val quietNight = Instant.parse("2026-12-30T23:30:00Z").toEpochMilli()
+        val expectedMorning = Instant.parse("2026-12-31T09:00:00Z").toEpochMilli()
+        val nightState =
+            AssistantState(
+                sources = mapOf(checkedSource.sourceId to checkedSource.copy(lastCheckedAtMs = 0L)),
+                settings = AssistantSettings(backgroundEnabled = true, quietStartHour = 22, quietEndHour = 9),
+            )
+        assertEquals(expectedMorning, TaskSchedulePolicy.computeNextWakeAtMs(nightState, quietNight, utc))
+
+        val failingSource =
+            TaskSource(
+                sourceId = "file:broken.petr.json",
+                type = TaskSourceType.FILE,
+                enabled = true,
+                revision = 1L,
+                reference = "broken.petr.json",
+                label = "broken",
+                availability = TaskSourceAvailability.UNAVAILABLE,
+                lastCheckedAtMs = daytime,
+            )
+        val healthyUnchecked =
+            TaskSource(
+                sourceId = "chat:agy",
+                type = TaskSourceType.CHAT_SESSION,
+                enabled = true,
+                revision = 1L,
+                reference = "agy",
+                label = "AGY",
+                availability = TaskSourceAvailability.AVAILABLE,
+                lastCheckedAtMs = null,
+            )
+        val fairState =
+            AssistantState(
+                sources = mapOf(failingSource.sourceId to failingSource, healthyUnchecked.sourceId to healthyUnchecked),
+                settings = AssistantSettings(backgroundEnabled = true, quietStartHour = 22, quietEndHour = 9),
+            )
+        assertEquals(daytime, TaskSchedulePolicy.computeNextWakeAtMs(fairState, daytime, utc))
+
+        val failingOnly =
+            fairState.copy(sources = mapOf(failingSource.sourceId to failingSource))
+        assertEquals(daytime + TaskSchedulePolicy.SOURCE_UNAVAILABLE_BACKOFF_MS, TaskSchedulePolicy.computeNextWakeAtMs(failingOnly, daytime, utc))
+
+        val explicitBackoff =
+            failingSource.copy(backoffUntilMs = daytime + 45L * 60_000L)
+        assertEquals(
+            daytime + 45L * 60_000L,
+            TaskSchedulePolicy.computeNextWakeAtMs(fairState.copy(sources = mapOf(explicitBackoff.sourceId to explicitBackoff)), daytime, utc),
+        )
+
+        val revokedOnly =
+            fairState.copy(sources = mapOf(failingSource.sourceId to failingSource.copy(availability = TaskSourceAvailability.REVOKED)))
+        assertNull(TaskSchedulePolicy.computeNextWakeAtMs(revokedOnly, daytime, utc))
+
+        val oldestRun = daytime - 2L * 60L * 60_000L
+        val cappedState =
+            fairState.copy(
+                backgroundRunTimestampsMs = listOf(oldestRun, daytime - 60L * 60_000L, daytime - 10L * 60_000L),
+                settings = AssistantSettings(backgroundEnabled = true, quietStartHour = 0, quietEndHour = 0),
+            )
+        assertEquals(oldestRun + TaskSchedulePolicy.ROLLING_WINDOW_MS, TaskSchedulePolicy.computeNextWakeAtMs(cappedState, daytime, utc))
+    }
+
+    @Test
+    fun timezoneChangeResyncMovesQuietHoursWakeWithoutBreakingManualOneShots() {
+        val backend = FakeWakeBackend()
+        nowMs = Instant.parse("2026-12-30T14:00:00Z").toEpochMilli()
+        val scheduler = TaskWakeScheduler(backend, clock = { nowMs })
+        val manualTrigger = nowMs + 90_000L
+        scheduler.scheduleOneShot("sched-1", manualTrigger)
+
+        val state =
+            AssistantState(
+                followThrough = FollowThrough(deferred = mapOf("k1" to nowMs + 10L * 60_000L)),
+                settings = AssistantSettings(backgroundEnabled = true, quietStartHour = 22, quietEndHour = 9),
+            )
+        val utcWake = scheduler.resync(state, linuxAvailable = true, reason = "startup", zoneId = ZoneId.of("UTC"))
+        assertEquals(nowMs + 10L * 60_000L, utcWake)
+
+        val tokyoWake = scheduler.resync(state, linuxAvailable = true, reason = "timezone_changed", zoneId = ZoneId.of("Asia/Tokyo"))
+        assertEquals(Instant.parse("2026-12-31T00:00:00Z").toEpochMilli(), tokyoWake)
+        assertEquals(2, backend.nextWakes.size)
+        assertEquals("timezone_changed", backend.nextWakes.last().second)
+
+        scheduler.resync(state.copy(settings = state.settings.copy(backgroundEnabled = false)), linuxAvailable = true, reason = "disabled")
+        assertEquals(1, backend.cancelCalls)
+        assertTrue(backend.cancelledOneShots.isEmpty())
+        assertEquals(manualTrigger, backend.oneShotSchedules["sched-1"])
+    }
+
+    @Test
+    fun earlierDeadlineMovesNextWakeForwardAndRespectsMinLeadWithoutBusySpin() {
+        val backend = FakeWakeBackend()
+        nowMs = Instant.parse("2026-12-30T12:00:00Z").toEpochMilli()
+        val utc = ZoneId.of("UTC")
+        val scheduler = TaskWakeScheduler(backend, clock = { nowMs })
+        val baseSettings = AssistantSettings(backgroundEnabled = true, quietStartHour = 0, quietEndHour = 0)
+
+        val laterState = AssistantState(followThrough = FollowThrough(deferred = mapOf("a" to nowMs + 30L * 60_000L)), settings = baseSettings)
+        assertEquals(nowMs + 30L * 60_000L, scheduler.syncNextWake(laterState, linuxAvailable = true, reason = "first", zoneId = utc))
+        assertEquals(1, backend.nextWakes.size)
+
+        val evenLater = AssistantState(followThrough = FollowThrough(deferred = mapOf("a" to nowMs + 45L * 60_000L)), settings = baseSettings)
+        assertEquals(nowMs + 30L * 60_000L, scheduler.syncNextWake(evenLater, linuxAvailable = true, reason = "later", zoneId = utc))
+        assertEquals(1, backend.nextWakes.size)
+
+        val earlier = AssistantState(followThrough = FollowThrough(deferred = mapOf("a" to nowMs + 5L * 60_000L)), settings = baseSettings)
+        assertEquals(nowMs + 5L * 60_000L, scheduler.syncNextWake(earlier, linuxAvailable = true, reason = "earlier", zoneId = utc))
+        assertEquals(2, backend.nextWakes.size)
+
+        val dueNow =
+            AssistantState(
+                sources = mapOf("chat:agy" to TaskSource("chat:agy", TaskSourceType.CHAT_SESSION, true, 1L, "agy", "AGY")),
+                settings = baseSettings,
+            )
+        assertEquals(nowMs + TaskSchedulePolicy.MIN_NEXT_WAKE_LEAD_MS, scheduler.syncNextWake(dueNow, linuxAvailable = true, reason = "due", zoneId = utc))
+        assertEquals(3, backend.nextWakes.size)
+
+        assertNull(scheduler.syncNextWake(dueNow, linuxAvailable = false, reason = "linux_off", zoneId = utc))
+        assertEquals(1, backend.cancelNextWakeCalls)
+    }
+
+    @Test
+    fun workManagerNextWakeNameStaysDistinctFromPeriodicCoalescedAndManualOneShots() {
+        assertNotEquals(WorkManagerTaskWakeBackend.NEXT_WAKE_WORK_NAME, WorkManagerTaskWakeBackend.PERIODIC_WORK_NAME)
+        assertNotEquals(WorkManagerTaskWakeBackend.NEXT_WAKE_WORK_NAME, WorkManagerTaskWakeBackend.COALESCED_WORK_NAME)
+        assertNotEquals(WorkManagerTaskWakeBackend.NEXT_WAKE_WORK_NAME, WorkManagerTaskWakeBackend.oneShotWorkName("sched-1"))
+    }
+
+    @Test
+    fun savedVoiceSessionDiscoveryAndNativeLabelFormattingStayIsolatedAndIdempotent() {
+        File(tempDir, "session-agy.json").writeText("""{"id":"s1"}""")
+        File(tempDir, "transcript-codex.json").writeText("[]")
+        File(tempDir, "previous-session-claude.json").writeText("""{"id":"s0"}""")
+        File(tempDir, "previous-transcript-opencode.json").writeText("[]")
+        File(tempDir, "usage-daily.json").writeText("{}")
+        File(tempDir, "session-bad name.json").writeText("{}")
+
+        assertEquals(setOf("agy", "codex", "claude", "opencode"), dev.omalauncher.discoverSavedVoiceBins(tempDir))
+        val sig1 = dev.omalauncher.voiceSessionSignature(tempDir)
+        assertTrue(sig1.isNotBlank())
+        File(tempDir, "transcript-codex.json").writeText("""[{"who":"you","text":"hi"}]""")
+        val sig2 = dev.omalauncher.voiceSessionSignature(tempDir)
+        assertNotEquals(sig1, sig2)
+
+        assertEquals("Calendar · Work", dev.omalauncher.formatNativeSourceLabel("calendar:android:work", "Work", "Calendar", "SMS"))
+        assertEquals("Calendar · Work", dev.omalauncher.formatNativeSourceLabel("calendar:android:work", "Calendar · Work", "Calendar", "SMS"))
+        assertEquals("Calendar", dev.omalauncher.formatNativeSourceLabel("calendar:android", "calendar", "Calendar", "SMS"))
+        assertEquals("SMS · Family", dev.omalauncher.formatNativeSourceLabel("messages:android-sms:t1", "Family", "Calendar", "SMS"))
+        assertEquals("SMS", dev.omalauncher.formatNativeSourceLabel("messages:android-sms", "sms", "Calendar", "SMS"))
+        assertEquals("AGY", dev.omalauncher.formatNativeSourceLabel("chat:agy", "AGY", "Calendar", "SMS"))
     }
 }

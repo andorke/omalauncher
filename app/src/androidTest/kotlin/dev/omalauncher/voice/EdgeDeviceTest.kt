@@ -357,6 +357,36 @@ class EdgeDeviceTest {
         }
     }
 
+    @Test fun streamingWakeCostOnIdenticalProfiles() {
+        val audio = FloatArray(24 * 512) { i -> (kotlin.math.sin(i * 0.1 + (i / 512) * 0.14) * 0.1).toFloat() }
+        val frames = audio.asList().chunked(512).map { WakeTemplates.frame(it.toFloatArray()) }
+        val samples = List(10) { WakeTemplates.template(audio) }
+        val matcher = WakeTemplateMatcher(samples)
+        fun measure(streaming: Boolean): Long {
+            val start = android.os.Debug.threadCpuTimeNanos()
+            repeat(20) {
+                matcher.clear()
+                val prefix = mutableListOf<FloatArray>()
+                var hits = 0
+                for (frame in frames) {
+                    prefix.add(frame)
+                    if (streaming) {
+                        if (matcher.push(frame) && prefix.size % 2 == 0) hits++
+                    } else if (prefix.size % 2 == 0 && samples.count { WakeTemplates.matches(it, prefix) } >= 2) hits++
+                }
+                assertEquals(5, hits)
+            }
+            return android.os.Debug.threadCpuTimeNanos() - start
+        }
+        measure(false)
+        measure(true)
+        val before = List(3) { measure(false) }.sorted()[1]
+        val after = List(3) { measure(true) }.sorted()[1]
+        InstrumentationRegistry.getInstrumentation().sendStatus(2, android.os.Bundle().apply {
+            putString("wakeCost", "baseline_ns=$before streaming_ns=$after profiles=10 frames=24 repeats=20")
+        })
+    }
+
     @Test fun trainingWithBackgroundNoiseReachesBothModels() {
         assumeTrue(EdgeNative.available && OwnerVoice.files.downloaded(context))
         val asr = load(EdgePack.Asr)
@@ -389,7 +419,9 @@ class EdgeDeviceTest {
                 val stream = word + FloatArray(pause) + command + FloatArray(32000)
                 val triggers = java.util.concurrent.atomic.AtomicInteger()
                 var peak = 0f
+                var candidate = false
                 val result = WakeListening.detect(context, asr, profile, VoiceOptions(), { true }, true,
+                    prepareCall = { candidate = true; false },
                     record = { consume ->
                         for (i in 0..stream.size - 512 step 512) {
                             if (pause > 0 && i == word.size + (pause / 512) * 512) assertEquals(1, triggers.get())
@@ -401,7 +433,7 @@ class EdgeDeviceTest {
                         peak = maxOf(peak, level)
                     },
                 ) { triggers.incrementAndGet() }
-                assertEquals(1, triggers.get())
+                assertEquals("pause=$pause matched=$candidate samples=${word.size}", 1, triggers.get())
                 if (pause > 0) assertTrue("No voice activity after wake word, peak=$peak", peak > 0.05f)
                 val text = result.first.orEmpty()
                 assertTrue("Missing command after wake word", text.contains("громк", ignoreCase = true))
@@ -409,6 +441,29 @@ class EdgeDeviceTest {
             }
             listen(24000)
             listen(0)
+            fun locked(stream: FloatArray, expected: Int, commandExpected: Boolean) {
+                val triggers = java.util.concurrent.atomic.AtomicInteger()
+                val result = WakeListening.detect(context, asr, profile, VoiceOptions(), { true }, false,
+                    record = { consume ->
+                        for (i in 0..stream.size - 512 step 512) {
+                            if (!consume(stream.copyOfRange(i, i + 512))) break
+                        }
+                    },
+                    prepareCall = { true },
+                ) { triggers.incrementAndGet() }
+                assertEquals(expected, triggers.get())
+                if (commandExpected) assertTrue(result.first.orEmpty().contains("громк", ignoreCase = true))
+                else assertNull(result.first)
+            }
+            val quiet = FloatArray(24000)
+            locked(quiet + quiet, 0, false)
+            locked(command + quiet, 0, false)
+            locked(word + quiet, 1, false)
+            locked(word + command + quiet, 1, true)
+            val steady = FloatArray(512 * 90) { k -> (kotlin.math.sin(k * 0.25) * 0.008).toFloat() }
+            locked(steady + quiet, 0, false)
+            val soft = FloatArray(word.size) { word[it] * 0.45f }
+            locked(quiet + soft + quiet, 1, false)
             val phrase = record(Profile.Speaker, "Сегодня хорошая погода")
             assertTrue(OwnerVoice.vector(context, phrase).isNotEmpty())
         }

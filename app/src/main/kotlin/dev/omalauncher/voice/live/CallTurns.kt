@@ -222,7 +222,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
             val due = openingAt ?: return false
             if (now() < due) return false
             skipGreeting()
-            if (now() - due > 500) return false
+            if (now() - due > 3_000) return false
         }
         if (now() < commitUntil || !waiting && now() < quietUntil) return false
         finishPlayback()

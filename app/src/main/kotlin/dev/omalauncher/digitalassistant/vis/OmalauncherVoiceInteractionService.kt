@@ -26,8 +26,11 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
         }
     }
 
-    internal fun showCall(token: String? = null) = runCatching {
-        showSession(Bundle().apply { putString(EXTRA_CALL, token.orEmpty()) }, 0)
+    internal fun showCall(token: String? = null, fromWake: Boolean = false) = runCatching {
+        showSession(Bundle().apply {
+            putString(EXTRA_CALL, token.orEmpty())
+            if (fromWake) putBoolean(EXTRA_WAKE_CALL, true)
+        }, 0)
         true
     }.getOrDefault(false)
 
@@ -54,6 +57,12 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
     }.getOrDefault(false)
 
     override fun onLaunchVoiceAssistFromKeyguard() {
+        if (calls.keyguardAllowed()) {
+            val intent = android.content.Intent(this, PetrKeyguardActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_CALL, activeCall?.token)
+            if (runCatching { startActivity(intent) }.isSuccess) return
+        }
         android.widget.Toast.makeText(this, dev.omalauncher.R.string.edge_unlock, android.widget.Toast.LENGTH_LONG).show()
     }
 
@@ -101,6 +110,7 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
         internal const val EXTRA_CALL_OBSERVATION = "dev.omalauncher.extra.CALL_OBSERVATION"
         internal const val EXTRA_LOCAL_DECK = "dev.omalauncher.extra.LOCAL_DECK"
         internal const val EXTRA_CALL = "dev.omalauncher.extra.PETR_CALL"
+        internal const val EXTRA_WAKE_CALL = "dev.omalauncher.extra.WAKE_CALL"
         internal const val EXTRA_RETURN = "dev.omalauncher.extra.PETR_RETURN"
         internal const val EXTRA_LAUNCHER_SCREENS = "dev.omalauncher.extra.LAUNCHER_SCREENS"
 

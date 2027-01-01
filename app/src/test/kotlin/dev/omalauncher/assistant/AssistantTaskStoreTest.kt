@@ -250,4 +250,117 @@ class AssistantTaskStoreTest {
         assertFalse(src.sourceId in blocked.scope.allowedSourceIds)
         assertEquals(TaskRunStatus.CANCELLED, state.runs.single().status)
     }
+
+    @Test
+    fun migratesV3StateToV4AndPreservesExistingRulesAndFutureReadOnly() {
+        store.stateFile.parentFile?.mkdirs()
+        val v3 =
+            JSONObject()
+                .put("v", 3)
+                .put(
+                    "data",
+                    JSONObject()
+                        .put("sources", JSONArray())
+                        .put("tasks", JSONArray())
+                        .put("runs", JSONArray())
+                        .put("presentations", JSONArray())
+                        .put("suppressedBasisHashes", JSONArray())
+                        .put("settings", JSONObject().put("backgroundEnabled", false).put("notificationsEnabled", false))
+                        .put("committedSources", JSONArray())
+                        .put("followThrough", JSONObject().put("version", 2))
+                        .put("ownerGeneration", 3L),
+                )
+        store.stateFile.writeText(v3.toString())
+
+        val migrated = AssistantTaskStore(tempDir)
+        val loaded = migrated.load()
+        assertFalse(migrated.isReadOnlyFutureVersion)
+        assertEquals(2L, loaded.followThrough.version)
+        assertEquals(3L, loaded.ownerGeneration)
+        assertNull(loaded.pendingScanBatch)
+        assertTrue(loaded.publicationQueue.isEmpty())
+        assertFalse(loaded.followThrough.allowsVoice("chat", "", 1000L, java.time.ZoneId.of("UTC")))
+
+        migrated.upsertTaskFromBasis(task(id = "after-v3"), nowMs = 2000L)
+        assertEquals(AssistantTaskStore.CURRENT_VERSION, JSONObject(store.stateFile.readText()).getInt("v"))
+    }
+
+    @Test
+    fun stageScanBatchSurvivesReloadAndRevokeSourceScrubsBatchQueueAndAttempts() {
+        val src =
+            TaskSource(
+                sourceId = "file:secret-notes.md",
+                type = TaskSourceType.FILE,
+                enabled = true,
+                revision = 1L,
+                reference = "Documents/secret-notes.md",
+                label = "secret-notes.md",
+                contentFingerprint = "fp-1",
+            )
+        val item = task(id = "t-secret", sourceId = src.sourceId, entryId = "e1").copy(
+            status = TaskStatus.Completed,
+            result = TaskResult(
+                resultRevision = 1L,
+                summary = "CONFIDENTIAL_SUMMARY_TOKEN",
+                completionEvidence = CompletionEvidence(CompletionEvidenceKind.OBSERVATION_VERIFIED, "ok", verifiedAtMs = 1000L),
+                producedAtMs = 1000L,
+            ),
+        )
+        store.updateState { s ->
+            val withData = s.copy(
+                sources = mapOf(src.sourceId to src),
+                tasks = mapOf(item.taskId to item),
+                followThrough = s.followThrough.copy(
+                    voiceReservation = VoiceReservation("k1", "chat", "agy", 0, item.taskId, 1000L, 5000L, 1L),
+                    attempts = mapOf(
+                        "k-unc" to FollowAttempt(
+                            key = "k-unc",
+                            promptId = "follow-k-unc",
+                            chat = "chat",
+                            bin = "agy",
+                            kind = "Draft",
+                            taskId = item.taskId,
+                            sourceId = src.sourceId,
+                            stage = FollowAttemptStage.Unconfirmed,
+                            ownerGeneration = 1L,
+                            startedAtMs = 1000L,
+                            updatedAtMs = 1000L,
+                            topic = "CONFIDENTIAL_TOPIC_TOKEN",
+                        ),
+                    ),
+                ),
+            )
+            withData.copy(publicationQueue = AssistantTaskStore.upsertPublicationIntent(withData, item, 1000L))
+        }
+        val expected = store.snapshot()
+        val stagedPage = StagedSourcePage(
+            source = src,
+            priorCursor = null,
+            nextCursor = SourceIndexEntry(src.sourceId, setOf("fp-1"), "fp-1", false, 1500L),
+            records = listOf(SourceRecord(src.sourceId, "e2", "file", "CONFIDENTIAL_BATCH_TEXT", 1500L, "fp-1")),
+        )
+        val batch = PendingScanBatch("batch-1", expected.ownerGeneration, expected.followThrough.version, false, 1500L, listOf(stagedPage))
+        val staged = store.stageScanBatch(expected, batch)
+        assertTrue(staged is StoreUpdateResult.Applied && staged.value)
+
+        val reloaded = AssistantTaskStore(tempDir).load()
+        assertEquals("batch-1", reloaded.pendingScanBatch?.batchId)
+        assertTrue(reloaded.committedSources.isEmpty())
+        assertEquals(1, reloaded.publicationQueue.size)
+
+        store.revokeSource(src.sourceId, nowMs = 2000L)
+        val afterRevoke = AssistantTaskStore(tempDir).load()
+        assertNull(afterRevoke.pendingScanBatch)
+        assertNull(afterRevoke.followThrough.voiceReservation)
+        assertEquals(PublicationStatus.SUPPRESSED, afterRevoke.publicationQueue.single().status)
+        assertEquals("", afterRevoke.publicationQueue.single().summary)
+        val raw = store.stateFile.readText()
+        assertFalse("CONFIDENTIAL_BATCH_TEXT" in raw)
+        assertFalse("CONFIDENTIAL_TOPIC_TOKEN" in raw)
+
+        store.deleteTask(item.taskId)
+        val afterDelete = store.stateFile.readText()
+        assertTrue(AssistantTaskStore(tempDir).load().publicationQueue.isEmpty())
+        assertFalse("CONFIDENTIAL_SUMMARY_TOKEN" in afterDelete)
+    }
 }

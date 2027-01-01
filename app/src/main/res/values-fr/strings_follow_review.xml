@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">cette demande</string>
+    <string name="follow_review_prepared_draft">Brouillon préparé</string>
+    <string name="follow_review_no_action_repeated">Je n’ai répété aucune action.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Confirmé : %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">opérationnel</string>
+    <string name="follow_review_state_resolved">résolu</string>
+    <string name="follow_review_state_sent">envoyé</string>
+    <string name="follow_review_state_cancelled">annulé</string>
+    <string name="follow_review_state_maintenance">en maintenance planifiée</string>
+    <string name="follow_review_state_completed">terminé</string>
+    <string name="follow_review_state_applied">appliqué</string>
+    <string name="follow_review_state_confirmed">confirmé</string>
+    <string name="follow_review_unconfirmed_outcome">Je n’ai pas pu confirmer le résultat pour %1$s : %2$s.</string>
+    <string name="follow_review_reason_no_result">aucun résultat vérifié n’est enregistré</string>
+    <string name="follow_review_reason_no_proof">aucune preuve vérifiable n’a été trouvée</string>
+    <string name="follow_review_reason_source_unavailable">la source est indisponible pour le moment</string>
+    <string name="follow_review_reason_incomplete_source">les données de la source sont incomplètes ou expirées</string>
+    <string name="follow_review_reason_stale_revision">je n’ai trouvé qu’une révision plus ancienne</string>
+    <string name="follow_review_reason_mismatch">l’entrée ne correspond pas au profil ou à la révision attendus</string>
+    <string name="follow_review_unconfirmed_partial">Je n’ai pas pu confirmer la fin pour %1$s ; seul un résultat partiel est enregistré : %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Je n’ai pas pu confirmer l’état actuel de %1$s : le dernier signal est périmé.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Je n’ai pas pu confirmer le rétablissement : %1$s reste dégradé.</string>
+    <string name="follow_review_unconfirmed_still_failing">Je n’ai pas pu confirmer le rétablissement : %1$s reste en échec.</string>
+    <string name="follow_review_unconfirmed_still_open">Je n’ai pas pu confirmer la fin : %1$s reste ouvert.</string>
+    <string name="follow_review_unconfirmed_not_completed">Je n’ai pas pu confirmer le succès pour %1$s : l’opération enregistrée n’a pas abouti.</string>
+    <string name="follow_review_add_sms">Ajouter une conversation SMS</string>
+    <string name="follow_review_no_sms">Aucune autre conversation SMS récente disponible</string>
+</resources>

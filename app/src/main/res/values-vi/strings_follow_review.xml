@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">yêu cầu này</string>
+    <string name="follow_review_prepared_draft">Đã chuẩn bị bản nháp</string>
+    <string name="follow_review_no_action_repeated">Tôi không lặp lại thao tác nào.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Đã xác nhận: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">ổn định</string>
+    <string name="follow_review_state_resolved">đã xử lý</string>
+    <string name="follow_review_state_sent">đã gửi</string>
+    <string name="follow_review_state_cancelled">đã hủy</string>
+    <string name="follow_review_state_maintenance">đang bảo trì định kỳ</string>
+    <string name="follow_review_state_completed">đã hoàn tất</string>
+    <string name="follow_review_state_applied">đã áp dụng</string>
+    <string name="follow_review_state_confirmed">đã xác nhận</string>
+    <string name="follow_review_unconfirmed_outcome">Tôi không thể xác nhận kết quả cho %1$s: %2$s.</string>
+    <string name="follow_review_reason_no_result">chưa có kết quả đã xác minh nào được lưu</string>
+    <string name="follow_review_reason_no_proof">không tìm thấy bằng chứng có thể xác minh</string>
+    <string name="follow_review_reason_source_unavailable">nguồn hiện không khả dụng</string>
+    <string name="follow_review_reason_incomplete_source">dữ liệu nguồn chưa đầy đủ hoặc đã hết hạn</string>
+    <string name="follow_review_reason_stale_revision">chỉ tìm thấy bản sửa đổi cũ hơn</string>
+    <string name="follow_review_reason_mismatch">bản ghi không khớp với hồ sơ hoặc bản sửa đổi dự kiến</string>
+    <string name="follow_review_unconfirmed_partial">Tôi không thể xác nhận việc hoàn tất %1$s; chỉ có kết quả một phần được lưu: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Tôi không thể xác nhận trạng thái hiện tại của %1$s: tín hiệu mới nhất đã cũ.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Tôi không thể xác nhận đã khôi phục: %1$s vẫn đang giảm hiệu năng.</string>
+    <string name="follow_review_unconfirmed_still_failing">Tôi không thể xác nhận đã khôi phục: %1$s vẫn đang lỗi.</string>
+    <string name="follow_review_unconfirmed_still_open">Tôi không thể xác nhận việc hoàn tất: %1$s vẫn đang mở.</string>
+    <string name="follow_review_unconfirmed_not_completed">Tôi không thể xác nhận thành công cho %1$s: thao tác đã ghi chưa hoàn tất.</string>
+    <string name="follow_review_add_sms">Thêm cuộc trò chuyện SMS</string>
+    <string name="follow_review_no_sms">Không còn cuộc trò chuyện SMS gần đây</string>
+</resources>

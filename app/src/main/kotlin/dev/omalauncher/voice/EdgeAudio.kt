@@ -59,11 +59,14 @@ internal class RecordingStop {
     }
 }
 
+internal class RecordingRouteChanged : IllegalStateException()
+
 internal fun recordVoice(
     context: Context,
     echo: Boolean,
     stop: RecordingStop = RecordingStop(),
     failIfSilenced: Boolean = false,
+    framesPerRead: Int = 1,
     block: (FloatArray) -> Boolean,
 ) {
     if (stop.stopped) return
@@ -84,19 +87,25 @@ internal fun recordVoice(
         var emptyBlocks = 0
         val route = mic.routedDevice?.id
         val samples = FloatArray(512)
-        do {
-            val count = mic.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
+        val buffer = if (framesPerRead == 1) samples else FloatArray(samples.size * framesPerRead)
+        capture@ while (!stop.stopped) {
+            val count = mic.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
             if (stop.stopped) break
-            check(count == samples.size && (route == null || route == mic.routedDevice?.id))
+            if (route != null && route != mic.routedDevice?.id) throw RecordingRouteChanged()
+            check(count == buffer.size)
             if (failIfSilenced) {
-                emptyBlocks = if (samples.all { it == 0f }) emptyBlocks + 1 else 0
-                if (emptyBlocks == 16) {
+                emptyBlocks = if (buffer.all { it == 0f }) emptyBlocks + framesPerRead else 0
+                if (emptyBlocks >= 16) {
                     check(mic.activeRecordingConfiguration?.isClientSilenced != true)
                     emptyBlocks = 0
                 }
             }
             if (!needsAec && speaker?.speaking == true) check(speaker.headphones)
-        } while (block(samples) && !stop.stopped)
+            for (offset in buffer.indices step samples.size) {
+                if (buffer !== samples) buffer.copyInto(samples, 0, offset, offset + samples.size)
+                if (stop.stopped || !block(samples)) break@capture
+            }
+        }
     } finally {
         stop.release(mic)
         aec?.release()

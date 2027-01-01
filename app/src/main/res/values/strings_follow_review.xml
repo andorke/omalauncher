@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">this request</string>
+    <string name="follow_review_prepared_draft">Prepared draft</string>
+    <string name="follow_review_no_action_repeated">No action was repeated.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">Confirmed: %1$s is %2$s.</string>
+    <string name="follow_review_state_healthy">healthy</string>
+    <string name="follow_review_state_resolved">resolved</string>
+    <string name="follow_review_state_sent">sent</string>
+    <string name="follow_review_state_cancelled">cancelled</string>
+    <string name="follow_review_state_maintenance">under scheduled maintenance</string>
+    <string name="follow_review_state_completed">completed</string>
+    <string name="follow_review_state_applied">applied</string>
+    <string name="follow_review_state_confirmed">confirmed</string>
+    <string name="follow_review_unconfirmed_outcome">Could not confirm the outcome for %1$s: %2$s.</string>
+    <string name="follow_review_reason_no_result">no verified result is recorded</string>
+    <string name="follow_review_reason_no_proof">no verifiable proof was found</string>
+    <string name="follow_review_reason_source_unavailable">the source is currently unavailable</string>
+    <string name="follow_review_reason_incomplete_source">the source data is incomplete or expired</string>
+    <string name="follow_review_reason_stale_revision">only an older revision was found</string>
+    <string name="follow_review_reason_mismatch">the record did not match the expected profile or revision</string>
+    <string name="follow_review_unconfirmed_partial">Could not confirm completion for %1$s; only a partial result is saved: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">Could not confirm the current status of %1$s: the latest signal is stale.</string>
+    <string name="follow_review_unconfirmed_still_degraded">Could not confirm recovery: %1$s is still reported as degraded.</string>
+    <string name="follow_review_unconfirmed_still_failing">Could not confirm recovery: %1$s is still reported as failing.</string>
+    <string name="follow_review_unconfirmed_still_open">Could not confirm completion: %1$s is still open.</string>
+    <string name="follow_review_unconfirmed_not_completed">Could not confirm success for %1$s: the recorded operation did not complete.</string>
+    <string name="follow_review_add_sms">Add an SMS conversation</string>
+    <string name="follow_review_no_sms">No other recent SMS conversations available</string>
+</resources>

@@ -55,6 +55,10 @@ internal class CallDiagnostics(private val activeId: String? = null) {
     @Synchronized
     private fun capture() = events.toList() to dropped
 
+    @androidx.annotation.VisibleForTesting
+    @Synchronized
+    internal fun eventNames() = events.map { it.event }
+
     fun finish(
         root: File, id: String, build: Int, sdk: Int,
         fingerprint: String? = instanceFingerprint ?: cachedFingerprint,
@@ -113,7 +117,7 @@ internal class CallDiagnostics(private val activeId: String? = null) {
         private val allowed = setOf(
             "mic-bluetooth", "mic-wired", "mic-usb", "mic-phone", "mic-other", "mic-silenced", "mic-restored",
             "audio-ready", "focus-paused", "focus-resumed", "focus-lost",
-            "start", "connected", "ready", "locked", "unlocked", "greeting", "vad-start", "vad-confirmed", "vad-noise", "vad-stop",
+            "start", "connected", "ready", "locked", "unlocked", "greeting", "work-ack", "vad-start", "vad-confirmed", "vad-noise", "vad-stop",
             "commit-ignored", "commit", "create", "created", "packet", "played", "cut", "drained", "flush-ms",
             "barge-in", "cancel-speech", "cancel-greeting", "cancel-route", "cancel-overflow", "done", "done-partial", "ask", "question",
             "function", "function-silent", "step", "report", "report-retry", "report-unheard", "result",
@@ -130,11 +134,14 @@ internal class CallDiagnostics(private val activeId: String? = null) {
             "queued", "started", "agent-loading", "tool-args", "tool-done", "tool-final", "tool-duplicate",
             "mute", "unmute", "route", "route-error", "end", "failure",
             "server-error", "server-busy", "auth-error", "connect-error", "transport-error", "audio-error",
-            "malformed-event", "model-error", "timeout", "socket-closed", "memory_save", "memory_read",
+            "malformed-event", "model-error", "timeout", "socket-closed", "memory_save", "memory_read", "manage_preferences", "manage_tasks",
             "phone_action", "wait_for_user", "tool-error", "tool-failed", "tool-busy", "tool-unavailable",
             "tool-denied", "tool-inactive", "tool-no_originating_agent", "tool-linux_stopped",
             "tool-linux_not_installed", "tool-unknown_task", "tool-stopped_outcome_unknown",
             "question-played", "question-timeout", "question-cut", "question-unheard", "answer-accepted", "answer-rejected",
+            "suggestion-reserved", "suggestion-ask", "suggestion-played", "suggestion-confirmed",
+            "suggestion-cut", "suggestion-unheard", "suggestion-released", "suggestion-expired",
+            "suggestion-decided", "suggestion-rejected",
             "report-pending", "report-behind-question", "report-ready", "task-at-hangup",
             "idle-timeout", "session-invalid", "speech-busy", "background-lost", "hangup", "response-failed",
         ) + CallState.entries.map { "task-" + it.wire } +

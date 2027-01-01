@@ -43,7 +43,7 @@ internal fun matchesChallenge(expected: String, heard: String): Boolean {
 
 internal class WakeTranscript(private val word: String) {
     private var transcript = EdgeTranscript(true)
-    private var confirmed = false
+    @Volatile private var confirmed = false
     @Volatile var activated = false
         private set
     @Volatile var done = false
@@ -52,6 +52,7 @@ internal class WakeTranscript(private val word: String) {
         private set
     @Volatile private var committed: String? = null
     val command get() = committed?.takeIf { it == preview }
+    val verified get() = confirmed && !done && committed.orEmpty() == preview
 
     @Synchronized
     fun continueAfterWake(): Boolean {

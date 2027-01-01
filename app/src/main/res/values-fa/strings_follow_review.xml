@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="follow_review_default_topic">این درخواست</string>
+    <string name="follow_review_prepared_draft">پیش‌نویس آماده شد</string>
+    <string name="follow_review_no_action_repeated">هیچ کاری را دوباره انجام ندادم.</string>
+    <string name="follow_review_with_no_repeat">%1$s %2$s</string>
+    <string name="follow_review_confirmed_status">تأیید کردم: %1$s — %2$s.</string>
+    <string name="follow_review_state_healthy">سالم</string>
+    <string name="follow_review_state_resolved">حل شده</string>
+    <string name="follow_review_state_sent">ارسال شده</string>
+    <string name="follow_review_state_cancelled">لغو شده</string>
+    <string name="follow_review_state_maintenance">در حال نگهداری زمان‌بندی‌شده</string>
+    <string name="follow_review_state_completed">کامل شده</string>
+    <string name="follow_review_state_applied">اعمال شده</string>
+    <string name="follow_review_state_confirmed">تأیید شده</string>
+    <string name="follow_review_unconfirmed_outcome">نتوانستم نتیجه %1$s را تأیید کنم: %2$s.</string>
+    <string name="follow_review_reason_no_result">نتیجه تأییدشده‌ای ثبت نشده است</string>
+    <string name="follow_review_reason_no_proof">مدرک قابل راستی‌آزمایی پیدا نکردم</string>
+    <string name="follow_review_reason_source_unavailable">منبع اکنون در دسترس نیست</string>
+    <string name="follow_review_reason_incomplete_source">داده منبع ناقص یا منقضی است</string>
+    <string name="follow_review_reason_stale_revision">فقط نسخه قدیمی‌تری پیدا شد</string>
+    <string name="follow_review_reason_mismatch">رکورد با پروفایل یا نسخه مورد انتظار هم‌خوانی نداشت</string>
+    <string name="follow_review_unconfirmed_partial">نتوانستم تکمیل %1$s را تأیید کنم؛ فقط یک نتیجه جزئی ذخیره شده است: %2$s.</string>
+    <string name="follow_review_unconfirmed_stale_signal">نتوانستم وضعیت فعلی %1$s را تأیید کنم: آخرین سیگنال قدیمی است.</string>
+    <string name="follow_review_unconfirmed_still_degraded">نتوانستم بازیابی را تأیید کنم: %1$s هنوز با اختلال گزارش می‌شود.</string>
+    <string name="follow_review_unconfirmed_still_failing">نتوانستم بازیابی را تأیید کنم: %1$s هنوز با خطا گزارش می‌شود.</string>
+    <string name="follow_review_unconfirmed_still_open">نتوانستم تکمیل را تأیید کنم: %1$s هنوز باز است.</string>
+    <string name="follow_review_unconfirmed_not_completed">نتوانستم موفقیت %1$s را تأیید کنم: عملیات ثبت‌شده کامل نشد.</string>
+    <string name="follow_review_add_sms">افزودن گفتگوی پیامکی</string>
+    <string name="follow_review_no_sms">گفتگوی پیامکی اخیر دیگری موجود نیست</string>
+</resources>

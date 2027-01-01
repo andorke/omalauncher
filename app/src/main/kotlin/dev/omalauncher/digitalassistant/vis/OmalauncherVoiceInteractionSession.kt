@@ -359,7 +359,7 @@ internal class OmalauncherVoiceInteractionSession(
 
     private fun staleCallRequest(args: Bundle?): Boolean {
         val token = args?.getString(OmalauncherVoiceInteractionService.EXTRA_CALL)
-        if (!token.isNullOrEmpty() && token != call?.token) return true
+        if (!token.isNullOrEmpty() && token != runtime.voiceCalls.current?.token) return true
         return args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_RETURN) == true &&
             (token.isNullOrEmpty() || args.getLong(OmalauncherVoiceInteractionService.EXTRA_RETURN) != deckReturn?.request)
     }
@@ -483,7 +483,7 @@ internal class OmalauncherVoiceInteractionSession(
     }
 
     @androidx.annotation.VisibleForTesting
-    internal fun startCall(expanded: Boolean, engine: RealtimeVoiceEngine) {
+    internal fun startCall(expanded: Boolean, engine: RealtimeVoiceEngine, agents: dev.omalauncher.voice.live.CallAgent = runtime.liveAgent) {
         returnToDeck = false
         runtime.start()
         bridge?.stopListening()
@@ -491,7 +491,7 @@ internal class OmalauncherVoiceInteractionSession(
         runtime.speaker.stop()
         screenContext.clear()
         if (runtime.agents.loaded) runtime.agentHub.syncInstalled(runtime.voice.voiceAgents)
-        runtime.voiceCalls.start(this, expanded, engine)
+        runtime.voiceCalls.start(this, expanded, engine, agents)
     }
 
     internal fun callFinished(failed: Boolean) {
@@ -579,7 +579,13 @@ internal class OmalauncherVoiceInteractionSession(
             return
         }
         clearObservation()
-        setUiEnabled(deckActivity == null)
+        runtime.voiceCalls.attach(this)
+        val unlocked = context.voiceUnlocked()
+        setUiEnabled(deckActivity == null && unlocked)
+        if (!unlocked) {
+            screenContext.clear()
+            return
+        }
         if (deckActivity != null) return
         if (call != null) {
             screenContext.clear()
@@ -622,6 +628,17 @@ internal class OmalauncherVoiceInteractionSession(
             if (!windowShown) hide()
             return
         }
+        if (!context.voiceUnlocked() && systemEntry(args) &&
+            args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_CALL_OBSERVATION) != true &&
+            args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_CALL) != true &&
+            args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_LOCAL_DECK) != true &&
+            (showFlags == 0 || showFlags and (SHOW_SOURCE_ASSIST_GESTURE or SHOW_SOURCE_PUSH_TO_TALK) != 0) &&
+            runtime.voiceCalls.keyguardAllowed()
+        ) {
+            hideForLock()
+            OmalauncherVoiceInteractionService.current()?.onLaunchVoiceAssistFromKeyguard()
+            return
+        }
         if (call != null && !context.voiceUnlocked()) return hideForLock()
         if (args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_CALL_OBSERVATION) == true) return
         if (deckActivity != null) {
@@ -629,7 +646,8 @@ internal class OmalauncherVoiceInteractionSession(
             hide()
             return
         }
-        val expanded = args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_CALL) == true
+        val fromWake = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_WAKE_CALL) == true
+        val expanded = !fromWake && args?.containsKey(OmalauncherVoiceInteractionService.EXTRA_CALL) == true
         val local = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LOCAL_DECK) == true
         if (call == null || systemEntry(args)) farewell = null
         call?.let { live ->
@@ -652,7 +670,7 @@ internal class OmalauncherVoiceInteractionSession(
                 live.surface == CallSurface.Hidden -> live.surface = CallSurface.Tide
             }
             composeHost?.requestLayout()
-            if (!expanded) invoked(live, showFlags)
+            if (!expanded && !fromWake) invoked(live, showFlags)
             return
         }
         val launcherScreens = args?.getBoolean(OmalauncherVoiceInteractionService.EXTRA_LAUNCHER_SCREENS) == true

@@ -16,6 +16,7 @@ import dev.omalauncher.system.declares
 import dev.omalauncher.system.hasPermission
 import dev.omalauncher.digitalassistant.vis.AssistantRoleHelper
 import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
+import dev.omalauncher.voice.live.CallOrigin
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -124,6 +125,12 @@ internal object WakeListening {
     private var service = java.lang.ref.WeakReference<WakeService>(null)
     private var app: App? = null
     private var microphone: RecordingStop? = null
+    private var microphoneFree: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    private var routeChanges = 0
+
+    suspend fun awaitMicrophone() {
+        microphoneFree?.let { released -> kotlinx.coroutines.withTimeout(2500) { released.await() } }
+    }
     private var recording = false
     private var failedReading: Readout? = null
     var home = false
@@ -239,6 +246,7 @@ internal object WakeListening {
 
     private fun start(application: App, owner: WakeService?) {
         app = application
+        routeChanges = 0
         service = java.lang.ref.WeakReference(owner)
         background = owner != null
         failure = 0
@@ -249,6 +257,10 @@ internal object WakeListening {
     private fun listen() {
         val context = app ?: return
         if (!running || recording || pending != null) return
+        if (context.runtime.voiceCalls.current != null) {
+            paused = true
+            return
+        }
         val options = AssistantVoice.options(context)
         if (!AssistantVoice.wakeEnabled(context) || background != (options.area != WakeArea.Home) ||
             !options.area.listens(home, context.voiceUnlocked()) || context.runtime.mainDeviceControlActive) return stop()
@@ -264,6 +276,9 @@ internal object WakeListening {
         }
         val id = ++generation
         val recorder = RecordingStop()
+        val released = kotlinx.coroutines.CompletableDeferred<Unit>()
+        microphoneFree = released
+        val listenAt = android.os.SystemClock.elapsedRealtime()
         microphone = recorder
         recording = true
         paused = false
@@ -271,6 +286,11 @@ internal object WakeListening {
         val interrupted = AtomicBoolean()
         val finishRequested = AtomicBoolean()
         var incomplete: String? = null
+        var live = false
+        var confirmed = false
+        var revision = -1L
+        var tab: CallOrigin? = null
+        var checks = 0
         fun alive() = id == generation && context.hasPermission(Manifest.permission.RECORD_AUDIO) &&
             context.voiceUnlocked() == unlocked && options.area.listens(home, unlocked) &&
             (if (interrupted.get()) !speaker.speaking else speaker.readout === reading)
@@ -278,8 +298,25 @@ internal object WakeListening {
             val result = runCatching {
                 val profile = checkNotNull(Profile.Wake.load(context))
                 detect(
-                    context, dir, profile, options, ::alive, unlocked,
-                    record = { consume -> recordVoice(context, reading != null, recorder, block = consume) },
+                    context, dir, profile, options,
+                    { id == generation && (++checks % 3 != 0 || alive()) }, unlocked,
+                    record = { consume ->
+                        try {
+                            recordVoice(context, reading != null, recorder, framesPerRead = 3, block = consume)
+                        } finally {
+                            released.complete(Unit)
+                        }
+                    },
+                    prepareCall = {
+                        live = context.runtime.liveStore.configured.value && context.runtime.voiceCalls.keyguardAllowed()
+                        if (live) {
+                            revision = context.runtime.liveStore.revision
+                            main.post {
+                                if (id == generation) tab = context.runtime.agentHub.activeTab?.let(::CallOrigin)
+                            }
+                        }
+                        live
+                    },
                     finishRequested = finishRequested::get,
                     onIncomplete = { incomplete = it },
                     progress = { level, preview ->
@@ -295,16 +332,25 @@ internal object WakeListening {
                                 interrupted.set(true)
                                 if (reading.reply) context.runtime.voice.stopReading() else speaker.stop()
                             }
-                            if (unlocked) activate(context, id, options, finishRequested) else service.get()?.notifyLocked()
+                            if (live) confirmed = true
+                            else if (unlocked) activate(context, id, options, finishRequested)
+                            else service.get()?.notifyLocked()
                         }
                     }
                 }
             }
+            released.complete(Unit)
             main.post {
                 if (id != generation) return@post
                 microphone = null
                 recording = false
-                if (result.isFailure && reading != null && !interrupted.get()) {
+                if (result.isSuccess || android.os.SystemClock.elapsedRealtime() - listenAt > 10_000) routeChanges = 0
+                if (result.exceptionOrNull() is RecordingRouteChanged && pending == null &&
+                    ++routeChanges <= 3 && context.hasPermission(Manifest.permission.RECORD_AUDIO)
+                ) {
+                    paused = true
+                    resume()
+                } else if (result.isFailure && reading != null && !interrupted.get()) {
                     failedReading = reading
                     paused = true
                     resume()
@@ -314,6 +360,14 @@ internal object WakeListening {
                 } else {
                     val (text, score) = result.getOrThrow()
                     val command = text?.takeUnless { interrupted.get() && (stopReadingOnly(it) || reading?.echoes(it) == true) }
+                    if (live && confirmed && alive() && revision == context.runtime.liveStore.revision &&
+                        options == AssistantVoice.options(context) && AssistantVoice.wakeEnabled(context) &&
+                        !context.runtime.mainDeviceControlActive && AssistantRoleHelper.isDefaultAssistant(context) &&
+                        context.runtime.agentHub.activeTab === tab?.tab && tab?.current(context.runtime.agentHub) != false &&
+                        !(interrupted.get() && text != null && command == null)
+                    ) {
+                        if (context.runtime.voiceCalls.fromWake(command, tab)) return@post
+                    }
                     pending?.takeIf { it.id == id }?.finish(command.takeIf { alive() }, score, incomplete.takeIf { alive() && !interrupted.get() })
                     resume()
                 }
@@ -350,9 +404,12 @@ internal object WakeListening {
         finishRequested: () -> Boolean = { false },
         onIncomplete: (String) -> Unit = {},
         progress: (Float, String) -> Unit = { _, _ -> },
+        prepareCall: () -> Boolean = { false },
         activate: () -> Unit,
     ): Pair<String?, Double?> {
-        val frames = mutableListOf<FloatArray>()
+        val matcher = WakeTemplateMatcher(profile.samples)
+        val noise = WakeNoiseFloor()
+        var live = false
         val pcm = mutableListOf<FloatArray>()
         var silence = 0
         var ticks = 0
@@ -363,6 +420,7 @@ internal object WakeListening {
         val audio = if (unlocked && options.checks(VoiceSource.Assistant)) FloatArray(512 * 1900) else null
         var length = 0
         var quiet = 0
+        var settled = 0
         try {
             record recordVoice@{ chunk ->
                 if (!alive()) return@recordVoice false
@@ -380,10 +438,15 @@ internal object WakeListening {
                         if (silence >= 18 || ticks >= 140) {
                             current.finish()
                             finalized = true
-                            if (!alive() || !unlocked || !result.continueAfterWake()) return@recordVoice false
+                            if (live || !alive() || !unlocked || !result.continueAfterWake()) return@recordVoice false
                             current.reset()
                             finalized = false
                         }
+                    }
+                    if (live && result.activated && !result.done) {
+                        quiet = if (noise.voiced(volume)) 0 else quiet + 1
+                        settled = if (result.verified && result.command != null) settled + 1 else 0
+                        return@recordVoice quiet < 16 && settled < 6 && ticks < 468
                     }
                     if (unlocked && result.activated && !result.done) {
                         quiet = if (volume < 0.003f) quiet + 1 else 0
@@ -397,25 +460,26 @@ internal object WakeListening {
                     if (!result.activated) return@recordVoice ticks < 320
                     return@recordVoice quiet < 1900
                 }
-                val quietChunk = chunk.energy() < 0.003f
-                silence = if (quietChunk) silence + 1 else 0
+                val voiced = noise.voiced(chunk.energy())
+                silence = if (voiced) 0 else silence + 1
                 if (silence >= 8) {
                     pcm.clear()
-                    frames.clear()
-                    return@recordVoice true
+                    matcher.clear()
+                } else if (matcher.exhausted) {
+                    val keep = minOf(6, pcm.size / 3)
+                    pcm.subList(0, pcm.size - keep).clear()
+                    matcher.clear()
+                    for (prior in pcm) matcher.push(WakeTemplates.frame(prior))
                 }
-                if (quietChunk && pcm.isEmpty()) return@recordVoice true
+                if (!voiced && pcm.isEmpty()) return@recordVoice true
                 pcm.add(chunk.copyOf())
-                frames.add(runCatching { WakeTemplates.frame(chunk) }.getOrElse { FloatArray(16) })
-                if (frames.size > 90) {
-                    frames.removeAt(0)
-                    pcm.removeAt(0)
-                }
-                if (!quietChunk && frames.size % 2 == 0 && profile.samples.count { WakeTemplates.matches(it, frames) } >= 2) {
+                val matched = matcher.push(runCatching { WakeTemplates.frame(chunk) }.getOrElse { FloatArray(16) })
+                if (matched && silence <= 2) {
+                    live = audio == null && prepareCall()
                     asrTiming("wake-matched")
                     val engine = AssistantAsr.load(context, dir, unlocked) { id, text, final ->
                         result.accept(id, text, final)
-                        if (result.activated && announced.compareAndSet(false, true)) activate()
+                        if (!live && result.activated && announced.compareAndSet(false, true)) activate()
                     }.get()
                     decoder = engine
                     pcm.forEach(engine::push)
@@ -423,8 +487,13 @@ internal object WakeListening {
                 }
                 alive()
             }
-            if (!alive()) return null to null
+            if (!alive() || live && ticks >= 468 && !result.verified) return null to null
             if (!finalized) decoder?.finish()
+            if (live) {
+                if (!alive() || !result.verified) return null to null
+                activate()
+                return result.command to null
+            }
             val command = result.command?.takeIf { unlocked }
             if (unlocked && audio == null && command == null && result.preview.isNotBlank()) onIncomplete(result.preview)
             val score = if (command != null && audio != null) {

@@ -3,6 +3,8 @@ package dev.omalauncher.assistant
 import dev.omalauncher.voice.ApprovalMode
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -143,5 +145,81 @@ class TaskRunPolicyTest {
 
         val unknownCodex = TaskRunPolicy.verifyBackend("codex", null, TaskExecutionProfile.SNAPSHOT_ONLY, sandbox, "prompt")
         assertTrue(unknownCodex is BackendCapability.Unverified)
+    }
+
+    @Test
+    fun bindToGuestSandboxReplacesHostPathInCommandAndThreadConfigWithoutLosingHostDir() {
+        val hostDir = "/data/user/0/dev.omalauncher/files/assistant/sandbox/discovery-42"
+        val claudeRaw =
+            TaskRunPolicy.verifyBackend(
+                bin = "claude",
+                detectedVersion = "1.2.0",
+                profile = TaskExecutionProfile.SNAPSHOT_ONLY,
+                sandboxDir = hostDir,
+                systemPrompt = "Static policy",
+                allowWebResearch = false,
+            ) as BackendCapability.Verified
+        val claudeBound = TaskRunPolicy.bindToGuestSandbox(claudeRaw)
+        assertNotNull(claudeBound)
+        assertEquals(hostDir, claudeBound!!.sandboxDir)
+        assertEquals(TaskRunPolicy.GUEST_SANDBOX_DIR, claudeBound.guestSandboxDir)
+        assertTrue(claudeBound.command.startsWith("cd '${TaskRunPolicy.GUEST_SANDBOX_DIR}' && "))
+        assertFalse(hostDir in claudeBound.command)
+        assertEquals("Static policy", claudeBound.systemPrompt)
+
+        val codexRaw =
+            TaskRunPolicy.verifyBackend(
+                bin = "codex",
+                detectedVersion = "0.2.0",
+                profile = TaskExecutionProfile.RESTRICTED_RESEARCH,
+                sandboxDir = hostDir,
+                systemPrompt = "Static research policy",
+                allowWebResearch = true,
+            ) as BackendCapability.Verified
+        val codexBound = TaskRunPolicy.bindToGuestSandbox(codexRaw)
+        assertNotNull(codexBound)
+        assertEquals(hostDir, codexBound!!.sandboxDir)
+        assertEquals(TaskRunPolicy.GUEST_SANDBOX_DIR, codexBound.guestSandboxDir)
+        assertEquals(TaskRunPolicy.GUEST_SANDBOX_DIR, codexBound.threadConfig["cwd"])
+        assertEquals("Static research policy", codexBound.threadConfig["developerInstructions"])
+        assertEquals(true, codexBound.threadConfig["ephemeral"])
+        assertEquals("read-only", codexBound.threadConfig["sandbox"])
+        assertEquals("untrusted", codexBound.threadConfig["approvalPolicy"])
+        assertEquals(emptyMap<String, Any>(), codexBound.threadConfig["mcpServers"])
+        assertEquals(true, codexBound.threadConfig["allowWebSearch"])
+        assertFalse(hostDir in codexBound.command)
+        assertTrue(codexBound.command.startsWith("cd '${TaskRunPolicy.GUEST_SANDBOX_DIR}' && "))
+    }
+
+    @Test
+    fun claudeResearchProfileRequiresStdioApprovalAndBlocksMissingOrPrivateWebFetchUrls() {
+        val hostDir = "/data/user/0/dev.omalauncher/files/assistant/sandbox/task-9"
+        val cap =
+            TaskRunPolicy.verifyBackend(
+                bin = "claude",
+                detectedVersion = "1.5.0",
+                profile = TaskExecutionProfile.RESTRICTED_RESEARCH,
+                sandboxDir = hostDir,
+                systemPrompt = "Research",
+                allowWebResearch = true,
+                guestSandboxDir = TaskRunPolicy.GUEST_SANDBOX_DIR,
+            ) as BackendCapability.Verified
+
+        assertFalse("--allowedTools" in cap.command)
+        assertTrue("--permission-mode default --permission-prompt-tool stdio" in cap.command)
+
+        val missingUrlFetch = ProtocolToolRequest(toolName = "WebFetch", targetUrl = null)
+        assertTrue(TaskRunPolicy.evaluateRequest(cap, missingUrlFetch, allowWebResearch = true) is PolicyVerdict.Deny)
+
+        for (unsafe in listOf("https://127.0.0.2/a", "https://[::1]/a", "https://[fe80::1]/a", "https://user:pass@example.org/a", "https://100.64.0.1/a")) {
+            val req = ProtocolToolRequest(toolName = "WebFetch", targetUrl = unsafe)
+            assertTrue("must block $unsafe", TaskRunPolicy.evaluateRequest(cap, req, allowWebResearch = true) is PolicyVerdict.Deny)
+        }
+
+        val guestRead = ProtocolToolRequest(toolName = "Read", targetPath = "${TaskRunPolicy.GUEST_SANDBOX_DIR}/notes.md")
+        assertEquals(PolicyVerdict.Allow, TaskRunPolicy.evaluateRequest(cap, guestRead, allowWebResearch = true))
+
+        val hostPathRead = ProtocolToolRequest(toolName = "Read", targetPath = "$hostDir/notes.md")
+        assertTrue(TaskRunPolicy.evaluateRequest(cap, hostPathRead, allowWebResearch = true) is PolicyVerdict.Deny)
     }
 }

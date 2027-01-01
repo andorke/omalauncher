@@ -62,6 +62,7 @@ internal class CallAudio(
     engine: RealtimeVoiceEngine,
     private val failure: () -> Unit,
     private val signal: (String) -> Unit,
+    private val mayRecord: () -> Boolean,
     private val routeLost: () -> Unit,
 ) : AutoCloseable {
     private val manager = context.getSystemService(AudioManager::class.java)
@@ -261,7 +262,7 @@ internal class CallAudio(
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
     private suspend fun prepare(): Boolean {
-        check(context.mayCall() && manager.mode != AudioManager.MODE_IN_CALL)
+        check(mayRecord() && manager.mode != AudioManager.MODE_IN_CALL)
         previousMode = manager.mode
         previousSpeaker = manager.isSpeakerphoneOn
         check(manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
@@ -294,7 +295,7 @@ internal class CallAudio(
     }
 
     private fun record(recorder: AudioRecord) {
-        check(context.mayCall())
+        check(mayRecord())
         recorder.startRecording()
         check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         captureStarted = true
@@ -316,10 +317,11 @@ internal class CallAudio(
                 val n = input.read(bytes, 0, bytes.size)
                 if (!running) break
                 capture.withLock {
-                    if (generation == captureEpoch && !muted && enabled && !interrupted && !silenced && running) {
+                    if (generation == captureEpoch && !muted && !interrupted && !silenced && running) {
                         check(n > 0)
-                        val correlated = n == bytes.size && echo.filter(bytes, headPosition(output))
-                        this.input.offer(if (n == bytes.size) bytes else bytes.copyOf(n), correlated)
+                        val pcm = if (n == bytes.size) bytes else bytes.copyOf(n)
+                        if (enabled) this.input.offer(pcm, n == bytes.size && echo.filter(bytes, headPosition(output)))
+                        else this.input.observeOpening(pcm)
                     }
                 }
             }
@@ -837,6 +839,11 @@ internal class CallInput(private val send: (ByteArray) -> Unit) {
         lead.clear()
         forgetVoice()
         tail = 0
+    }
+
+    @Synchronized
+    fun observeOpening(pcm: ByteArray) {
+        if (!muted && pcm.size % 2 == 0) measure(pcm, false)
     }
 
     @Synchronized

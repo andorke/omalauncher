@@ -18,6 +18,7 @@ val prootNdk = rootProject.file("scripts/fetch-proot.sh").readLines().first { it
 val sherpaAar = file("libs/sherpa-onnx.aar")
 val localEdge = providers.gradleProperty("localEdge").orNull == "true"
 val petrDeckOptIn = providers.gradleProperty("petrDeckOptIn").orNull == "true"
+val petrLockedVoice = providers.gradleProperty("petrLockedVoice").orNull == "true"
 val edgeDir = file("libs/edge")
 val editorLibrary = edgeDir.resolve("native/arm64-v8a/liboma_editor.so")
 val localEditor = localEdge && editorLibrary.isFile
@@ -60,6 +61,8 @@ android {
     defaultConfig {
         buildConfigField("boolean", "GIGA_EDITOR", localEditor.toString())
         buildConfigField("boolean", "PETR_DECK_OPT_IN", petrDeckOptIn.toString())
+        buildConfigField("boolean", "PETR_LOCKED_VOICE", petrLockedVoice.toString())
+        manifestPlaceholders["petrHandsFree"] = petrLockedVoice.toString()
         applicationId = "dev.omalauncher"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 29
