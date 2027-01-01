@@ -45,4 +45,6 @@
     <string name="petr_export_explain">В файле будут события и время их выполнения. Аудио, ключи и запросы не сохраняются. Для старых звонков доступна только часть данных.</string>
     <string name="petr_export_include">Добавить сохранённые реплики и действия</string>
     <string name="petr_export_missing">Пока нет данных о звонках</string>
+    <string name="petr_call_text_received">Текст получен.</string>
+    <string name="petr_call_text_missing">Не получил сам текст для чтения вслух.</string>
 </resources>

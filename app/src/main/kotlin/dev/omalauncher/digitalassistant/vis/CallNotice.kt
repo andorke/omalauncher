@@ -27,7 +27,6 @@ import dev.omalauncher.R
 import dev.omalauncher.system.declares
 import dev.omalauncher.ui.home.GooseKingFrames
 import dev.omalauncher.ui.home.GooseState
-import dev.omalauncher.voice.live.CallSurface
 import dev.omalauncher.voice.live.PetrCall
 import dev.omalauncher.voice.live.mayCall
 import dev.omalauncher.voice.voiceUnlocked
@@ -152,7 +151,7 @@ internal class CallCard(private val context: Context, token: String, started: Lo
 }
 
 internal class CallNotice(
-    private val service: OmalauncherVoiceInteractionSessionService,
+    private val service: PetrCallService,
     private val call: PetrCall,
     private val restore: () -> Unit,
 ) : BroadcastReceiver() {
@@ -186,9 +185,7 @@ internal class CallNotice(
     fun available() = foreground && runCatching { permitted() }.getOrDefault(false)
 
     private fun lostNotice() {
-        call.background = false
-        close()
-        if (call.surface == CallSurface.Hidden) call.stop()
+        service.release()
     }
 
     fun start(): Boolean {

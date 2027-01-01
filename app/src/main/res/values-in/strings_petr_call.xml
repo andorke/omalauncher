@@ -45,4 +45,6 @@
     <string name="petr_export_explain">Hanya peristiwa dan waktu. Audio, kunci, dan permintaan tidak disertakan. Data panggilan lama terbatas.</string>
     <string name="petr_export_include">Sertakan percakapan dan tindakan tersimpan</string>
     <string name="petr_export_missing">Belum ada data diagnostik panggilan</string>
+    <string name="petr_call_text_received">Teks diterima.</string>
+    <string name="petr_call_text_missing">Aku belum menerima teks untuk dibacakan.</string>
 </resources>

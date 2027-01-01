@@ -45,4 +45,6 @@
     <string name="petr_export_explain">Events and timings only. Audio, keys and requests are excluded. Only limited details are available for older calls.</string>
     <string name="petr_export_include">Include saved conversation and actions</string>
     <string name="petr_export_missing">No call diagnostics yet</string>
+    <string name="petr_call_text_received">Text received.</string>
+    <string name="petr_call_text_missing">I didn’t get the text to read aloud.</string>
 </resources>

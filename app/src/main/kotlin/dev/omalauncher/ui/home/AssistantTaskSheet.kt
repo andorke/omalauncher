@@ -150,6 +150,8 @@ fun AssistantTaskSheet(
     modifier: Modifier = Modifier,
     isQueued: (String) -> Boolean = { false },
     callActivity: (String) -> Int = { 0 },
+    syncSources: () -> Unit = {},
+    scanSources: () -> Unit = {},
 ) {
     val state = coordinator.uiState
     val scheme = MaterialTheme.colorScheme
@@ -253,6 +255,7 @@ fun AssistantTaskSheet(
                     }
                 }
                 TaskPage.Settings -> {
+                    LaunchedEffect(coordinator) { syncSources() }
                     DeckDetailBar(settings, backLabel, ::back)
                     Column(
                         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp),
@@ -276,6 +279,7 @@ fun AssistantTaskSheet(
                         if (!linuxAvailable) {
                             BasicText(stringResource(R.string.assistant_tasks_linux_unavailable), style = TaskCaption)
                         }
+                        FollowSettings(coordinator, scanSources)
                     }
                 }
                 is TaskPage.Detail -> {
@@ -543,6 +547,56 @@ private fun TaskDetails(
             },
             dismissButton = { TextButton(onClick = { delete = false }) { Text(stringResource(R.string.files_cancel)) } },
         )
+    }
+}
+
+@Composable
+private fun FollowSettings(coordinator: TaskCoordinator, scanSources: () -> Unit) {
+    val state = coordinator.uiState
+    val date = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT) }
+    var path by remember { mutableStateOf("") }
+    Text(stringResource(R.string.assistant_tasks_sources_heading), style = MaterialTheme.typography.titleMedium)
+    BasicText(stringResource(R.string.deck_follow_permission), style = TaskCaption)
+    for (source in state.sources.values.sortedBy { it.label }) {
+        val status = when {
+            !source.enabled -> R.string.assistant_tasks_source_off
+            source.availability == dev.omalauncher.assistant.TaskSourceAvailability.UNAVAILABLE -> R.string.assistant_tasks_source_unavailable
+            source.incompleteCoverage -> R.string.deck_follow_partial
+            else -> R.string.assistant_tasks_source_on
+        }
+        val checked = state.committedSources[source.sourceId]?.lastIndexedAtMs?.takeIf { it > 0 }
+        val hint = listOfNotNull(stringResource(status), checked?.let { date.format(java.util.Date(it)) }).joinToString(" · ")
+        SettingToggleRow(source.label, hint, source.enabled) { coordinator.setSourceEnabled(source.sourceId, it) }
+    }
+    androidx.compose.material3.OutlinedTextField(
+        value = path,
+        onValueChange = { path = it.take(256) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        placeholder = { Text(stringResource(R.string.assistant_tasks_add_file_hint)) },
+    )
+    TextButton(onClick = { if (coordinator.addFileSource(path) != null) path = "" }, enabled = path.isNotBlank()) {
+        Text(stringResource(R.string.assistant_tasks_action_add_file))
+    }
+    TextButton(onClick = scanSources, enabled = !coordinator.busyOperation && state.sources.values.any { it.enabled }) {
+        Text(stringResource(if (coordinator.busyOperation) R.string.assistant_tasks_scanning else R.string.assistant_tasks_action_scan))
+    }
+    val history = state.followThrough.history
+    if (history.isNotEmpty()) Text(stringResource(R.string.deck_follow_history), style = MaterialTheme.typography.titleMedium)
+    for (row in history.asReversed()) {
+        val action = when (row.action) {
+            "Later" -> R.string.assistant_tasks_action_later
+            "Done" -> R.string.assistant_tasks_action_done
+            "Dismiss" -> R.string.deck_follow_dismiss
+            "Failed" -> R.string.deck_follow_unavailable
+            else -> when (row.category) {
+                "Check" -> R.string.assistant_tasks_action_check_now
+                "Draft" -> R.string.deck_follow_prepare
+                "Result" -> R.string.assistant_tasks_action_open_result
+                else -> R.string.deck_follow_do
+            }
+        }
+        BasicText(listOf(date.format(java.util.Date(row.time)), stringResource(action)).joinToString(" · "), style = TaskCaption)
     }
 }
 

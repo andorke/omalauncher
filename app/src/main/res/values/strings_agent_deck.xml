@@ -397,4 +397,19 @@
     <string name="trace_slot">Waiting for a free slot</string>
     <string name="trace_trigger">Trigger received</string>
     <string name="trace_no_wake">The check was due, but no wake was recorded.</string>
+    <string name="deck_follow_check">Check what happened?</string>
+    <string name="deck_follow_draft">Prepare a draft?</string>
+    <string name="deck_follow_suggest">A suggestion</string>
+    <string name="deck_follow_result">Result available</string>
+    <string name="deck_follow_dismiss">Don’t remind me</string>
+    <string name="deck_follow_do">Do it</string>
+    <string name="deck_follow_prepare">Prepare draft</string>
+    <string name="deck_follow_unavailable">Couldn’t start. Try again when the agent is available.</string>
+    <string name="deck_follow_partial">Partial coverage</string>
+    <string name="deck_follow_history">Recent decisions</string>
+    <string name="deck_follow_permission">Access is limited to the selected sources. Text can be analyzed by your agent. No messages will be sent.</string>
+    <string name="deck_queue_after_model">After the model changes</string>
+    <string name="deck_queue_check_model">Check the model</string>
+    <string name="deck_queue_reply">Waiting for your reply</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

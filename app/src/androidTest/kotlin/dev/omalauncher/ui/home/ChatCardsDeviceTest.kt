@@ -49,8 +49,11 @@ import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.ui.OmalauncherExpressiveTheme
 import dev.omalauncher.voice.Act
 import dev.omalauncher.voice.AgentHub
+import dev.omalauncher.voice.AgentSessionHandle
 import dev.omalauncher.voice.AgentTabSpec
+import dev.omalauncher.voice.CorrectionResult
 import dev.omalauncher.voice.DeckAttachment
+import dev.omalauncher.voice.LinkEvent
 import dev.omalauncher.voice.PlanStep
 import dev.omalauncher.voice.PlanStepStatus
 import dev.omalauncher.voice.QueuedPrompt
@@ -159,6 +162,76 @@ class ChatCardsDeviceTest {
         }
     }
 
+    @Test fun aSuggestionWaitsForTheDraftAndSnoozesOnce() {
+        org.junit.Assume.assumeTrue(android.os.Build.MODEL.contains("sdk", true))
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val context = inst.targetContext
+        val activity = inst.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val runtime = (context.applicationContext as App).runtime
+        val coordinator = runtime.assistantTasks
+        val state = coordinator.store.snapshot()
+        val hub = AgentHub(listOf(AgentTabSpec("flight", "Flight", "test", "/root")), launcher = { _, _, _ -> null })
+        val tab = requireNotNull(hub.activeTab)
+        val controller = DeckScrollController()
+        val topic = "Review the test inbox"
+        val rule = dev.omalauncher.assistant.FollowRule(suggest = topic)
+        val automation = inst.uiAutomation
+        fun find(text: String): AccessibilityNodeInfo? {
+            fun locate(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+                if (node == null || node.text?.toString() == text || node.contentDescription?.toString() == text) return node
+                for (i in 0 until node.childCount) locate(node.getChild(i))?.let { return it }
+                return null
+            }
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            return locate(automation.rootInActiveWindow)
+        }
+        fun await(test: () -> Boolean) {
+            val end = SystemClock.uptimeMillis() + 30000L
+            while (!test()) {
+                check(SystemClock.uptimeMillis() < end) { "suggestion not ready, shown=${coordinator.uiState.followThrough.shown.size}" }
+                SystemClock.sleep(120)
+            }
+        }
+        try {
+            coordinator.store.updateState { it.copy(
+                settings = it.settings.copy(quietStartHour = 0, quietEndHour = 0),
+                followThrough = dev.omalauncher.assistant.FollowThrough(rules = mapOf("all" to rule)),
+            ) }
+            coordinator.refreshState()
+            inst.runOnMainSync {
+                hub.appendUser(tab.bin, "Previous conversation")
+                tab.draft = "Typing"
+                activity.setContent {
+                    OmalauncherExpressiveTheme {
+                        Box(Modifier.fillMaxSize()) {
+                            AgentTabFeed(tab, hub, controller, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false }, runtime = runtime)
+                        }
+                    }
+                }
+            }
+            await { find("Previous conversation") != null }
+            SystemClock.sleep(2300)
+            assertTrue(coordinator.uiState.followThrough.shown.isEmpty())
+            inst.runOnMainSync { tab.draft = "" }
+            await { find(topic) != null }
+            assertEquals(1, coordinator.uiState.followThrough.shown.size)
+            val later = activity.getString(R.string.assistant_tasks_action_later)
+            await { find(later) != null }
+            val button = generateSequence(find(later)) { it.parent }.first { it.isClickable }
+            assertTrue(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            await { coordinator.uiState.followThrough.history.isNotEmpty() && find(topic) == null }
+            assertEquals("Later", coordinator.uiState.followThrough.history.single().action)
+            assertFalse(tab.busy)
+            assertTrue(tab.queue.isEmpty())
+        } finally {
+            inst.runOnMainSync { activity.finish() }
+            coordinator.store.updateState { state }
+            coordinator.refreshState()
+        }
+    }
+
     @Test fun outgoingBubbleFollowsTheKeyboardAndKeepsItsMeasuredShape() {
         val inst = InstrumentationRegistry.getInstrumentation()
         val context = inst.targetContext
@@ -256,6 +329,19 @@ class ChatCardsDeviceTest {
             }
             waitFor("input") { motion.field?.isAttached == true }
             checkFlight(submit("Петь, ты тут? 🪿"))
+            lateinit var queued: PromptFlight
+            inst.runOnMainSync {
+                val submission = PromptSubmission(chatTab)
+                chatTab.queue += QueuedPrompt("waiting", "А потом покажи маршрут", queuedAtMs = 1L)
+                assertTrue(submission.accepted(motion))
+                queued = checkNotNull(motion.flight)
+            }
+            checkFlight(queued)
+            inst.runOnMainSync {
+                val picked = chatTab.queue.removeAt(0)
+                chat.onUserPrompt(picked.text, promptId = picked.id)
+            }
+            automation.waitForIdle(300, 3000)
             checkFlight(submit("Собери мне лук на корпоратив\nУ меня три тысячи, дресс-код диско.", keyboard = true))
             checkFlight(submit("Проверь, что в файле", file = true))
             checkFlight(submit("Сделай ещё один вариант. ".repeat(11)))
@@ -279,7 +365,9 @@ class ChatCardsDeviceTest {
             val instant = submit("Без анимации")
             waitFor("reduced motion") { motion.flight == null }
             assertEquals(0f, instant.progress.value)
-            assertEquals(9, chat.state.messages.count { it.role == dev.ai.elements.core.model.Role.USER })
+            val sent = chat.state.messages.filter { it.role == dev.ai.elements.core.model.Role.USER }
+            assertEquals(9, sent.count { it.id != "waiting" })
+            assertEquals(1, sent.count { it.id == "waiting" })
         } finally {
             inst.runOnMainSync {
                 tab.draft = original
@@ -577,6 +665,97 @@ class ChatCardsDeviceTest {
         }
     }
 
+    @Test fun queuedTasksCanSteerAndResumeInOrderInBothDeckWidths() {
+        val inst = InstrumentationRegistry.getInstrumentation()
+        val activity = inst.startActivitySync(
+            Intent(inst.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        ) as MainActivity
+        val automation = inst.uiAutomation
+        fun nodes(text: String): List<AccessibilityNodeInfo> {
+            if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            val matches = mutableListOf<AccessibilityNodeInfo>()
+            fun walk(node: AccessibilityNodeInfo?) {
+                if (node == null) return
+                if (node.text?.toString() == text) matches += node
+                for (i in 0 until node.childCount) walk(node.getChild(i))
+            }
+            walk(automation.rootInActiveWindow)
+            return matches
+        }
+        fun await(text: String, count: Int = 1) {
+            val end = SystemClock.uptimeMillis() + 7000
+            while (nodes(text).size != count && SystemClock.uptimeMillis() < end) SystemClock.sleep(80)
+            assertEquals(text, count, nodes(text).size)
+        }
+        fun tap(label: Int) {
+            val text = activity.getString(label)
+            await(text)
+            val button = generateSequence(nodes(text).single()) { it.parent }.first { it.isClickable }
+            assertTrue(text, button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            inst.waitForIdleSync()
+        }
+        try {
+            for (width in listOf(390, 280)) {
+                val sent = mutableListOf<String>()
+                val edits = mutableListOf<String>()
+                lateinit var emit: (List<LinkEvent>) -> Unit
+                val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", "/root")), launcher = { _, _, onEvents ->
+                    emit = onEvents
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) { sent += text }
+                        override fun correct(id: String, text: String): Boolean {
+                            edits += text
+                            emit(listOf(LinkEvent.CorrectionSent(id), LinkEvent.Correction(id, CorrectionResult.Accepted)))
+                            return true
+                        }
+                        override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                        override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                        override fun sendCancel() = error("Interrupted the active turn")
+                        override fun close() = Unit
+                    }
+                })
+                val tab = checkNotNull(hub.activeTab)
+                val scroll = DeckScrollController()
+                inst.runOnMainSync {
+                    hub.sendPrompt("Сравни маршруты")
+                    hub.sendPrompt("Без пересадок")
+                    activity.setContent {
+                        OmalauncherExpressiveTheme {
+                            Box(Modifier.widthIn(max = width.dp).fillMaxSize().padding(vertical = 48.dp)) {
+                                AgentTabFeed(tab, hub, scroll, {}, true, null, { null }, { _, _ -> }, {}, {}, { _, _ -> false })
+                            }
+                        }
+                    }
+                }
+                await(activity.getString(R.string.deck_then))
+                tap(R.string.deck_queue_send_now)
+                await("Без пересадок")
+                assertEquals(listOf("Без пересадок"), edits)
+                inst.runOnMainSync {
+                    hub.sendPrompt("Покажи время в пути")
+                    hub.sendPrompt("Сравни цены")
+                }
+                for (position in 1..2) await(activity.getString(R.string.deck_queue_position, position, 2))
+                inst.runOnMainSync { emit(listOf(LinkEvent.Done(error = "offline"))) }
+                await(activity.getString(R.string.assistant_tasks_status_paused), 2)
+                tap(R.string.deck_queue_resume)
+                assertEquals(listOf("Сравни маршруты", "Покажи время в пути"), sent)
+                await(activity.getString(R.string.deck_then))
+                inst.runOnMainSync { emit(listOf(LinkEvent.Done())) }
+                await("Сравни цены")
+                await(activity.getString(R.string.deck_then), 0)
+                assertEquals(listOf("Сравни маршруты", "Покажи время в пути", "Сравни цены"), sent)
+                assertTrue(tab.queue.isEmpty())
+                inst.runOnMainSync {
+                    emit(listOf(LinkEvent.Done()))
+                    hub.closeAll()
+                }
+            }
+        } finally {
+            inst.runOnMainSync { activity.finish() }
+        }
+    }
+
     @Test fun correctionStatusTracksTheSameBubbleUntilTheAgentReplies() {
         val runner = InstrumentationRegistry.getInstrumentation()
         val activity = runner.startActivitySync(
@@ -614,7 +793,10 @@ class ChatCardsDeviceTest {
                 runner.runOnMainSync { tab.queue[0] = message.copy(delivery = phase) }
                 val text = activity.getString(label)
                 val until = SystemClock.uptimeMillis() + 4000
-                while (count(automation.rootInActiveWindow, text) == 0 && SystemClock.uptimeMillis() < until) SystemClock.sleep(60)
+            while (count(automation.rootInActiveWindow, text) == 0 && SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(60)
+                if (Build.VERSION.SDK_INT >= 33) automation.clearCache()
+            }
                 val root = automation.rootInActiveWindow
                 assertEquals(phase.name, 1, count(root, text))
                 assertEquals(phase.name, 1, count(root, message.text))

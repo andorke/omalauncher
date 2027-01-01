@@ -397,4 +397,19 @@
     <string name="trace_slot">Warte auf freien Platz</string>
     <string name="trace_trigger">Signal empfangen</string>
     <string name="trace_no_wake">Prüfung fällig, aber kein Wecksignal erfasst.</string>
+    <string name="deck_follow_check">soll ich den Stand prüfen?</string>
+    <string name="deck_follow_draft">soll ich einen Entwurf vorbereiten?</string>
+    <string name="deck_follow_suggest">ein Vorschlag</string>
+    <string name="deck_follow_result">Ergebnis verfügbar</string>
+    <string name="deck_follow_dismiss">nicht mehr erinnern</string>
+    <string name="deck_follow_do">erledigen</string>
+    <string name="deck_follow_prepare">Entwurf erstellen</string>
+    <string name="deck_follow_unavailable">Start fehlgeschlagen. Versuch es erneut, wenn der Agent verfügbar ist.</string>
+    <string name="deck_follow_partial">teilweise geprüft</string>
+    <string name="deck_follow_history">letzte Entscheidungen</string>
+    <string name="deck_follow_permission">Zugriff nur auf ausgewählte Quellen. Dein Agent kann Texte analysieren. Es werden keine Nachrichten gesendet.</string>
+    <string name="deck_queue_after_model">nach dem modellwechsel</string>
+    <string name="deck_queue_check_model">modell prüfen</string>
+    <string name="deck_queue_reply">warte auf deine antwort</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

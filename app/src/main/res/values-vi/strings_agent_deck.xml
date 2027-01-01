@@ -397,4 +397,19 @@
     <string name="trace_slot">Đang chờ chỗ trống</string>
     <string name="trace_trigger">Đã nhận tín hiệu</string>
     <string name="trace_no_wake">Đã đến hạn kiểm tra nhưng chưa ghi nhận tín hiệu đánh thức.</string>
+    <string name="deck_follow_check">Kiểm tra kết quả nhé?</string>
+    <string name="deck_follow_draft">Chuẩn bị bản nháp nhé?</string>
+    <string name="deck_follow_suggest">Gợi ý</string>
+    <string name="deck_follow_result">Đã có kết quả</string>
+    <string name="deck_follow_dismiss">Không nhắc lại</string>
+    <string name="deck_follow_do">Thực hiện</string>
+    <string name="deck_follow_prepare">Soạn bản nháp</string>
+    <string name="deck_follow_unavailable">Không thể bắt đầu. Hãy thử lại khi tác nhân sẵn sàng.</string>
+    <string name="deck_follow_partial">Đã kiểm tra một phần</string>
+    <string name="deck_follow_history">Quyết định gần đây</string>
+    <string name="deck_follow_permission">Chỉ truy cập các nguồn đã chọn. Tác nhân có thể phân tích văn bản. Không gửi tin nhắn.</string>
+    <string name="deck_queue_after_model">Sau khi đổi mô hình</string>
+    <string name="deck_queue_check_model">Kiểm tra mô hình</string>
+    <string name="deck_queue_reply">Đang chờ bạn trả lời</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

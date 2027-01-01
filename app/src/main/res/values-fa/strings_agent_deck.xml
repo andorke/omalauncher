@@ -397,4 +397,19 @@
     <string name="trace_slot">در انتظار ظرفیت آزاد</string>
     <string name="trace_trigger">سیگنال دریافت شد</string>
     <string name="trace_no_wake">زمان بررسی رسیده اما سیگنال بیدارباش ثبت نشده است.</string>
+    <string name="deck_follow_check">بررسی کنم چه شد؟</string>
+    <string name="deck_follow_draft">پیش‌نویس آماده کنم؟</string>
+    <string name="deck_follow_suggest">پیشنهاد</string>
+    <string name="deck_follow_result">نتیجه آماده است</string>
+    <string name="deck_follow_dismiss">یادآوری نکن</string>
+    <string name="deck_follow_do">انجام بده</string>
+    <string name="deck_follow_prepare">آماده‌سازی پیش‌نویس</string>
+    <string name="deck_follow_unavailable">شروع نشد. وقتی دستیار در دسترس بود دوباره تلاش کن.</string>
+    <string name="deck_follow_partial">بررسی ناقص</string>
+    <string name="deck_follow_history">تصمیم‌های اخیر</string>
+    <string name="deck_follow_permission">دسترسی فقط به منابع انتخاب‌شده است. دستیار می‌تواند متن را تحلیل کند. پیامی ارسال نمی‌شود.</string>
+    <string name="deck_queue_after_model">پس از تغییر مدل</string>
+    <string name="deck_queue_check_model">مدل را بررسی کن</string>
+    <string name="deck_queue_reply">منتظر پاسخت هستم</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

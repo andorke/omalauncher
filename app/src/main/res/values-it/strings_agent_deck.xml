@@ -397,4 +397,19 @@
     <string name="trace_slot">In attesa di un posto libero</string>
     <string name="trace_trigger">Segnale ricevuto</string>
     <string name="trace_no_wake">Controllo scaduto, ma nessun risveglio registrato.</string>
+    <string name="deck_follow_check">Controllo come è andata?</string>
+    <string name="deck_follow_draft">Preparo una bozza?</string>
+    <string name="deck_follow_suggest">Un suggerimento</string>
+    <string name="deck_follow_result">Risultato disponibile</string>
+    <string name="deck_follow_dismiss">Non ricordarmelo</string>
+    <string name="deck_follow_do">Fallo</string>
+    <string name="deck_follow_prepare">Prepara bozza</string>
+    <string name="deck_follow_unavailable">Avvio non riuscito. Riprova quando l’agente sarà disponibile.</string>
+    <string name="deck_follow_partial">Copertura parziale</string>
+    <string name="deck_follow_history">Decisioni recenti</string>
+    <string name="deck_follow_permission">Accesso limitato alle fonti selezionate. Il tuo agente può analizzare i testi. Non verranno inviati messaggi.</string>
+    <string name="deck_queue_after_model">Dopo il cambio di modello</string>
+    <string name="deck_queue_check_model">Controlla il modello</string>
+    <string name="deck_queue_reply">Aspetto la tua risposta</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

@@ -8,15 +8,18 @@ internal class PlaybackOverlap(private val now: () -> Long) {
     enum class Decision { Owner, Echo, Unclear }
 
     private val pending = linkedMapOf<String, Input>()
+    private val settled = mutableSetOf<String>()
     private var candidate: String? = null
     private var duringPlayback = false
     private var lastEnd = -1L
     private var reference = ""
 
+    val hasPending get() = pending.isNotEmpty()
+
     fun listen(id: String, playing: Boolean) {
         duringPlayback = playing
         val tail = lastEnd >= 0 && now() - lastEnd < 500L
-        candidate = id.takeIf { it.isNotEmpty() && (playing || tail) }
+        candidate = id.takeIf { it.isNotEmpty() && it !in settled && it !in pending && (playing || tail) }
     }
 
     fun finished(text: String) {
@@ -36,12 +39,14 @@ internal class PlaybackOverlap(private val now: () -> Long) {
         if (spoken.isEmpty()) return false
         return pending.values.any { input ->
             val heard = words(input.transcript.orEmpty())
-            input.duringPlayback && heard.isNotEmpty() && !matchesPlayback(heard, spoken, streaming = true)
+            input.duringPlayback && heard.isNotEmpty() && !isBackchannel(heard) &&
+                !matchesPlayback(heard, spoken, streaming = true)
         }
     }
 
     fun hold(id: String) {
         candidate = null
+        if (id.isEmpty() || id in settled || id in pending) return
         pending[id] = Input(now(), duringPlayback)
     }
 
@@ -57,11 +62,13 @@ internal class PlaybackOverlap(private val now: () -> Long) {
             val heard = words(text.orEmpty())
             val decision = when {
                 heard.isEmpty() -> Decision.Unclear
+                input.duringPlayback && isBackchannel(heard) -> Decision.Unclear
                 !input.duringPlayback && ' ' !in heard && heard != reference -> Decision.Owner
                 matchesPlayback(heard, reference, streaming = false) -> Decision.Echo
                 else -> Decision.Owner
             }
             pending.remove(id)
+            settled.add(id)
             release(id, decision, text.orEmpty())
         }
         return true
@@ -71,9 +78,12 @@ internal class PlaybackOverlap(private val now: () -> Long) {
         candidate = null
         pending.keys.forEach(discard)
         pending.clear()
+        settled.clear()
         reference = ""
         lastEnd = -1
     }
+
+    private fun isBackchannel(heard: String) = heard in backchannels
 
     private fun matchesPlayback(heard: String, spoken: String, streaming: Boolean): Boolean {
         if (spoken.isEmpty()) return false
@@ -93,5 +103,9 @@ internal class PlaybackOverlap(private val now: () -> Long) {
 
     private companion object {
         val separators = Regex("""[^\p{L}\p{N}]+""")
+        val backchannels = setOf(
+            "угу", "ага", "мгм", "мм", "ммм", "гм", "хм",
+            "uh huh", "mhm", "mm", "mmm", "hmm",
+        )
     }
 }

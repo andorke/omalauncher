@@ -2,6 +2,7 @@ package dev.omalauncher.voice
 
 import dev.omalauncher.linux.ProxyReadiness
 import dev.omalauncher.ui.home.GooseState
+import dev.omalauncher.voice.live.persisted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -23,6 +24,8 @@ class AgentHubTest {
         }
 
         val prompts = mutableListOf<String>()
+        override var correctionReady = true
+        override var readyForPrompt = true
         val answers = mutableListOf<Triple<String, Boolean, Boolean>>()
         val questionAnswers = mutableListOf<Pair<String, String?>>()
         var cancelled = 0
@@ -568,6 +571,34 @@ class AgentHubTest {
         }
     }
 
+    @Test fun queuedAttachmentWithoutTextCarriesItsDeliveryIdAndMissingFilesDoNotBlockTheQueue() {
+        val sessions = mutableMapOf<String, FakeSession>()
+        val hub = queueHub(null, sessions)
+        val file = kotlin.io.path.createTempFile(suffix = ".txt").toFile()
+        try {
+            file.writeText("one")
+            val attachment = DeckAttachment.FileItem("one", file, "/one.txt", "one.txt", "text/plain", 3)
+            hub.sendPrompt("first")
+            val tab = hub.activeTab!!
+            val session = sessions.getValue("agy")
+            assertTrue(hub.sendPrompt("", attachments = listOf(attachment)))
+            val id = tab.queue.single().id
+            session.emit(listOf(LinkEvent.Done()))
+            val receipt = tab.transcript.single { it.who == "you-file" }
+            assertEquals(id, receipt.promptId)
+            assertEquals(id, receipt.persisted().getString("promptId"))
+            assertTrue(hub.sendPrompt("", attachments = listOf(attachment)))
+            hub.sendPrompt("last")
+            assertTrue(file.delete())
+            session.emit(listOf(LinkEvent.Done()))
+            assertEquals(QueueState.Refused, tab.queue.single().delivery)
+            assertEquals(3, session.prompts.size)
+            assertEquals("last", session.prompts.last())
+        } finally {
+            file.delete()
+        }
+    }
+
     @Test fun cancelKeepsQueueAndStartsNextAfterDone() {
         val dir = kotlin.io.path.createTempDirectory().toFile()
         try {
@@ -580,9 +611,11 @@ class AgentHubTest {
             val tab = hub.tab("agy")!!
             hub.cancel()
             assertEquals(1, s.cancelled)
+            hub.sendPrompt("D")
+            assertEquals(listOf("A"), s.prompts)
             s.emit(listOf(LinkEvent.Done(cancelled = true)))
             assertEquals(listOf("A", "B"), s.prompts)
-            assertEquals(listOf("C"), tab.queue.map { it.text })
+            assertEquals(listOf("C", "D"), tab.queue.map { it.text })
         } finally {
             dir.deleteRecursively()
         }
@@ -670,6 +703,32 @@ class AgentHubTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun correctionWaitsUntilTheTransportKnowsTheActiveTurn() {
+        lateinit var session: FakeSession
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("codex", "Codex", "rpc", "/root")),
+            launcher = { spec, _, listener ->
+                session = FakeSession(spec.bin).also {
+                    it.correctionReady = false
+                    it.steerAccepts = true
+                    it.emit = listener
+                }
+                session
+            },
+            postMain = { it() },
+        )
+        hub.sendPrompt("one")
+        val tab = hub.tab("codex")!!
+        hub.sendPrompt("two")
+        hub.sendQueuedNow(tab.queue.single().id)
+        assertEquals(QueueState.Waiting, tab.queue.single().delivery)
+        assertTrue(session.steered.isEmpty())
+        session.correctionReady = true
+        repeat(2) { session.emit(emptyList()) }
+        assertEquals(listOf("two"), session.steered)
+        assertEquals(0, session.cancelled)
     }
 
     @Test fun confirmedCorrectionKeepsItsMessageIdAndExplicitCancelIsNeverSent() {
@@ -868,6 +927,185 @@ class AgentHubTest {
         session.emit(listOf(LinkEvent.Done()))
         assertEquals(listOf("first", "second", "third"), session.prompts)
         assertTrue(tab.queue.isEmpty())
+    }
+
+    @Test fun lostConnectionBetweenTurnsRetainsTheHeadUntilItCanBeSubmitted() = runBlocking {
+        var online = true
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val session = FakeSession("agy")
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+            launcher = { _, _, onEvents -> session.also { it.emit = onEvents } },
+            proxyFastReady = { online },
+            awaitProxyReady = { gate.await() },
+            proxyScope = this,
+        )
+        val tab = hub.activeTab!!
+        listOf("first", "second", "third").forEach { assertTrue(hub.sendPrompt(it)) }
+        val ids = tab.queue.map { it.id }
+        online = false
+        session.emit(listOf(LinkEvent.Done()))
+        gate.complete(ProxyReadiness.Unavailable("offline"))
+        yield()
+        assertEquals(ids, tab.queue.map { it.id })
+        assertTrue(tab.queuePaused)
+        assertEquals(listOf("first"), session.prompts)
+        assertFalse(tab.transcript.any { it.text == "second" })
+        online = true
+        hub.resumeQueue()
+        hub.resumeQueue()
+        assertEquals(listOf("first", "second"), session.prompts)
+        session.emit(listOf(LinkEvent.Done()))
+        assertEquals(listOf("first", "second", "third"), session.prompts)
+        assertEquals(ids, tab.transcript.mapNotNull { it.promptId })
+        assertTrue(tab.queue.isEmpty())
+    }
+
+    @Test fun cancellationBeforeConnectionCannotStrandTheQueueOrDispatchTheCancelledPrompt() = runBlocking {
+        var online = false
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val session = FakeSession("codex")
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("codex", "Codex", "app-server", "/root")),
+            launcher = { _, _, onEvents -> session.also { it.emit = onEvents } },
+            proxyFastReady = { online },
+            awaitProxyReady = { gate.await() },
+            proxyScope = this,
+        )
+        hub.sendPrompt("first")
+        hub.sendPrompt("second")
+        yield()
+        online = true
+        hub.cancel()
+        gate.complete(ProxyReadiness.Ready)
+        yield()
+        assertEquals(listOf("second"), session.prompts)
+        assertTrue(hub.activeTab!!.queue.isEmpty())
+    }
+
+    @Test fun removingTheHeadWhileConnectingCannotSendItOrSkipTheNextMessage() = runBlocking {
+        var online = true
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val session = FakeSession("codex")
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("codex", "Codex", "rpc", "/root")),
+            launcher = { _, _, onEvents -> session.also { it.emit = onEvents } },
+            proxyFastReady = { online },
+            awaitProxyReady = { gate.await() },
+            proxyScope = this,
+        )
+        val tab = hub.activeTab!!
+        listOf("first", "second", "third").forEach { hub.sendPrompt(it) }
+        online = false
+        session.emit(listOf(LinkEvent.Done()))
+        yield()
+        assertEquals(tab.queue.first().id, tab.connectingQueued)
+        hub.removeQueued(tab.queue.first().id)
+        hub.sendPrompt("fourth")
+        gate.complete(ProxyReadiness.Ready)
+        yield()
+        assertEquals(listOf("first", "third"), session.prompts)
+        assertEquals(listOf("fourth"), tab.queue.map { it.text })
+        assertNull(tab.connectingQueued)
+        assertFalse(tab.transcript.any { it.text == "second" })
+    }
+
+    @Test fun correctionBeforeAColdStartStaysOnTheSameTurn() = runBlocking {
+        val gate = CompletableDeferred<ProxyReadiness>()
+        val session = FakeSession("agy").apply { steerAccepts = true }
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("agy", "AGY", "acp", "/root")),
+            launcher = { _, _, onEvents -> session.also { it.emit = onEvents } },
+            proxyFastReady = { false },
+            awaitProxyReady = { gate.await() },
+            proxyScope = this,
+        )
+        val tab = hub.activeTab!!
+        hub.sendPrompt("first")
+        hub.sendPrompt("details", correction = tab.target)
+        val item = tab.queue.single()
+        assertEquals(QueueState.Waiting, item.delivery)
+        gate.complete(ProxyReadiness.Ready)
+        yield()
+        assertEquals(listOf("first"), session.prompts)
+        assertEquals(listOf("details"), session.steered)
+        session.emit(listOf(LinkEvent.Correction(item.id, CorrectionResult.Accepted)))
+        assertTrue(tab.queue.isEmpty())
+    }
+
+    @Test fun failedAgentHandshakeKeepsTheQueuedPromptOutOfHistoryUntilReady() {
+        val sessions = mutableListOf<FakeSession>()
+        val hub = AgentHub(
+            initialSpecs = listOf(AgentTabSpec("codex", "Codex", "rpc", "/root")),
+            launcher = { spec, _, listener ->
+                FakeSession(spec.bin).also {
+                    it.emit = listener
+                    it.readyForPrompt = sessions.isEmpty()
+                    sessions += it
+                }
+            },
+        )
+        val tab = hub.activeTab!!
+        hub.sendPrompt("first")
+        hub.sendPrompt("second")
+        val id = tab.queue.single().id
+        hub.closeAll()
+        hub.resumeQueue()
+        val failed = sessions.last()
+        assertTrue(failed.prompts.isEmpty())
+        assertEquals(id, tab.connectingQueued)
+        failed.emit(listOf(LinkEvent.Failed("startup failed")))
+        assertTrue(tab.queuePaused)
+        assertEquals(id, tab.queue.single().id)
+        assertFalse(tab.transcript.any { it.promptId == id })
+        hub.resumeQueue()
+        val ready = sessions.last()
+        failed.emit(listOf(LinkEvent.Ready))
+        assertTrue(ready.prompts.isEmpty())
+        ready.readyForPrompt = true
+        repeat(2) { ready.emit(listOf(LinkEvent.Ready)) }
+        assertEquals(listOf("second"), ready.prompts)
+        assertEquals(1, tab.transcript.count { it.promptId == id })
+        assertTrue(tab.queue.isEmpty())
+    }
+
+    @Test fun closingAConnectionLeavesAnExplicitResumeInsteadOfAnIdleQueue() {
+        val sessions = mutableMapOf<String, FakeSession>()
+        val hub = queueHub(null, sessions)
+        hub.sendPrompt("first")
+        hub.sendPrompt("second")
+        val old = sessions.getValue("agy")
+        hub.closeAll()
+        assertTrue(hub.activeTab!!.queuePaused)
+        old.emit(listOf(LinkEvent.Done()))
+        hub.sendPrompt("third")
+        assertEquals(listOf("second", "third"), hub.activeTab!!.queue.map { it.text })
+        hub.resumeQueue()
+        val active = sessions.getValue("agy")
+        assertEquals(listOf("second"), active.prompts)
+        assertEquals("third", hub.activeTab!!.queue.single().text)
+        active.emit(listOf(LinkEvent.Done()))
+        assertEquals(listOf("second", "third"), active.prompts)
+        assertTrue(hub.activeTab!!.queue.isEmpty())
+    }
+
+    @Test fun aRestoredQueueNeverReplaysTheHeadFromThePersistedTranscript() {
+        val dir = kotlin.io.path.createTempDirectory().toFile()
+        try {
+            val saved = QueuedPrompt("stable", "stale", queuedAtMs = 1L)
+            java.io.File(dir, "queue-agy.json").writeText(encodeQueue(listOf(saved)))
+            java.io.File(dir, "session-agy.json").writeText("""{"id":"chat","at":${System.currentTimeMillis()}}""")
+            java.io.File(dir, "transcript-agy.json").writeText(
+                org.json.JSONArray().put(VoiceSession.Entry("you", "stale", promptId = saved.id).persisted()).toString(),
+            )
+            val sessions = mutableMapOf<String, FakeSession>()
+            val hub = queueHub(dir, sessions)
+            hub.resumeQueue()
+            assertTrue(hub.activeTab!!.queue.isEmpty())
+            assertTrue(sessions.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test fun cancellingWhileWaitingForProxyAbortsPendingStart() = runBlocking {

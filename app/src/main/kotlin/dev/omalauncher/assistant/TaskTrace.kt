@@ -19,7 +19,7 @@ internal enum class TraceKind {
     Generating, Packet, Playing, Drained, Interrupted, Silent, Disconnected,
     Publishing, Published, DeckSaved, DeckSkipped, DeckWriteFailed,
     Scheduled, Alarm, WorkManager, Enqueued, ScheduleFailed, Wake, Deferred, Retry, NoNetwork, NoLinux, Disabled, Limited,
-    NoDeadline, Coalesced, AlarmFailed, NotificationRequested, NotificationSkipped, PermissionDenied, ChannelBlocked, Posted, PostFailed;
+    NoDeadline, Coalesced, AlarmFailed, NotificationRequested, NotificationSkipped, PermissionDenied, ChannelBlocked, Posted, PostFailed, Offered, Resolved, SourceChecked, SourcePartial;
 
     val progress get() = this == Step || this == Returned || this == ScreenAction || this == ScreenReturned
 }

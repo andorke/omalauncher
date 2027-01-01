@@ -45,4 +45,6 @@
     <string name="petr_export_explain">فقط رویدادها و زمان‌بندی. صدا، کلیدها و درخواست‌ها ذخیره نمی‌شوند. اطلاعات تماس‌های قبلی محدود است.</string>
     <string name="petr_export_include">افزودن گفت‌وگو و اقدامات ذخیره‌شده</string>
     <string name="petr_export_missing">هنوز اطلاعات تماس موجود نیست</string>
+    <string name="petr_call_text_received">متن دریافت شد.</string>
+    <string name="petr_call_text_missing">متنی برای بلند خواندن دریافت نکردم.</string>
 </resources>

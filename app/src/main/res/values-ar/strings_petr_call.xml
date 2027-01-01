@@ -45,4 +45,6 @@
     <string name="petr_export_explain">الأحداث والتوقيت فقط. لا يشمل الصوت أو المفاتيح أو الطلبات. بيانات المكالمات القديمة محدودة.</string>
     <string name="petr_export_include">تضمين المحادثة والإجراءات المحفوظة</string>
     <string name="petr_export_missing">لا تتوفر بيانات تشخيص بعد</string>
+    <string name="petr_call_text_received">وصل النص.</string>
+    <string name="petr_call_text_missing">لم يصلني النص لأقرأه بصوت عالٍ.</string>
 </resources>

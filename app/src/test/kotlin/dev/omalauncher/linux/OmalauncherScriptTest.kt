@@ -67,14 +67,28 @@ class OmalauncherScriptTest {
         val err: String,
     )
 
-    private fun run(vararg args: String): Run {
+    private fun run(vararg args: String, input: String? = null): Run {
         val p =
             ProcessBuilder(listOf(BASH!!, script.absolutePath) + args)
                 .directory(dir)
                 .apply { environment()["OMALAUNCHER_INBOX"] = inbox.path }
                 .start()
+        if (input != null) p.outputStream.bufferedWriter().use { it.write(input) }
         assertTrue("omalauncher ${args.joinToString(" ")} hung", p.waitFor(30, TimeUnit.SECONDS))
         return Run(p.exitValue(), p.inputStream.bufferedReader().readText(), p.errorStream.bufferedReader().readText())
+    }
+
+    @Test fun callTextUsesStdinAndRejectsAnIncompleteOrBinaryPayload() {
+        val body = "Строка. 🪶\n".repeat(9000)
+        assertEquals(2, run("call-text", "job", input = "").code)
+        assertEquals(2, run("call-text", "job", input = "a\u0000b").code)
+        assertEquals(2, run("call-text", "job", input = "a".repeat(524289)).code)
+        assertEquals(null, received)
+        assertEquals(0, run("call-text", "job", input = body).code)
+        assertEquals(listOf("call-text", "job", body), received)
+        assertEquals(2, run("call-text", "job", "1", "wrong", input = "Part").code)
+        assertEquals(0, run("call-text", "job", "0", "more", input = "Part").code)
+        assertEquals(listOf("call-text", "job", "0", "more", "Part"), received)
     }
 
     @Test fun helpGoesToStdoutAndExitsZero() {
@@ -85,6 +99,16 @@ class OmalauncherScriptTest {
         }
         assertEquals(0, run("notify", "--help").code)
         assertEquals(null, received)
+    }
+
+    @Test fun standingPreferencesRequireTheConversationAndOneIntactPayload() {
+        val payload = """{"operation":"set","version":0,"suggest":"Review the inbox"}"""
+        for (args in listOf(arrayOf("thread"), arrayOf("", payload), arrayOf("thread", ""), arrayOf("thread", payload, "extra"))) {
+            assertEquals(2, run("tasks", "preferences", *args).code)
+        }
+        assertEquals(null, received)
+        assertEquals(0, run("tasks", "preferences", "thread", payload).code)
+        assertEquals(listOf("tasks", "preferences", "thread", payload), received)
     }
 
     @Test fun shellPassesFlagsWithoutDoubleDash() {

@@ -397,4 +397,19 @@
     <string name="trace_slot">Boş yer bekleniyor</string>
     <string name="trace_trigger">Sinyal alındı</string>
     <string name="trace_no_wake">Kontrol zamanı geçti ancak uyanma kaydı yok.</string>
+    <string name="deck_follow_check">Sonucu kontrol edeyim mi?</string>
+    <string name="deck_follow_draft">Taslak hazırlayayım mı?</string>
+    <string name="deck_follow_suggest">Bir öneri</string>
+    <string name="deck_follow_result">Sonuç hazır</string>
+    <string name="deck_follow_dismiss">Bir daha hatırlatma</string>
+    <string name="deck_follow_do">Yap</string>
+    <string name="deck_follow_prepare">Taslak hazırla</string>
+    <string name="deck_follow_unavailable">Başlatılamadı. Ajan hazır olduğunda tekrar dene.</string>
+    <string name="deck_follow_partial">Kısmi kapsam</string>
+    <string name="deck_follow_history">Son kararlar</string>
+    <string name="deck_follow_permission">Yalnızca seçili kaynaklara erişilir. Ajan metni inceleyebilir. Mesaj gönderilmez.</string>
+    <string name="deck_queue_after_model">Model değiştikten sonra</string>
+    <string name="deck_queue_check_model">Modeli kontrol et</string>
+    <string name="deck_queue_reply">Yanıtını bekliyorum</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

@@ -397,4 +397,19 @@
     <string name="trace_slot">空き待ち</string>
     <string name="trace_trigger">シグナルを受信しました</string>
     <string name="trace_no_wake">確認時刻を過ぎましたが、起動は記録されていません。</string>
+    <string name="deck_follow_check">結果を確認しますか？</string>
+    <string name="deck_follow_draft">下書きを作成しますか？</string>
+    <string name="deck_follow_suggest">提案</string>
+    <string name="deck_follow_result">結果が届きました</string>
+    <string name="deck_follow_dismiss">今後は通知しない</string>
+    <string name="deck_follow_do">実行</string>
+    <string name="deck_follow_prepare">下書きを作成</string>
+    <string name="deck_follow_unavailable">開始できませんでした。エージェントが利用可能になったらもう一度お試しください。</string>
+    <string name="deck_follow_partial">一部のみ確認</string>
+    <string name="deck_follow_history">最近の判断</string>
+    <string name="deck_follow_permission">選択した情報源のみを参照します。エージェントがテキストを分析する場合があります。メッセージは送信しません。</string>
+    <string name="deck_queue_after_model">モデルの変更後に送信</string>
+    <string name="deck_queue_check_model">モデルを確認</string>
+    <string name="deck_queue_reply">返答待ち</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

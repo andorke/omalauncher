@@ -45,4 +45,6 @@
     <string name="petr_export_explain">イベントと時刻のみ。音声、キー、リクエストは含みません。以前の通話は一部のデータのみ利用できます。</string>
     <string name="petr_export_include">保存済みの会話と操作を含める</string>
     <string name="petr_export_missing">通話の診断データはまだありません</string>
+    <string name="petr_call_text_received">テキストを受け取りました。</string>
+    <string name="petr_call_text_missing">読み上げるテキストを受け取れませんでした。</string>
 </resources>

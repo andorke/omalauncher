@@ -179,14 +179,14 @@ private fun CallGlyph(icon: Symbol, ink: Color, active: Boolean) {
 
 @Composable
 internal fun activeDeckCall(): PetrCall? =
-    OmalauncherVoiceInteractionService.ready.collectAsState().value?.callSession?.call?.takeUnless { it.closed }
+    OmalauncherVoiceInteractionService.ready.collectAsState().value?.activeCall?.takeUnless { it.closed }
 
 @Composable
 internal fun DeckCallButton(runtime: dev.omalauncher.Runtime, settings: (@Composable () -> Unit)? = null) {
     val service = OmalauncherVoiceInteractionService.ready.collectAsState().value
     val session = service?.callSession
-    val call = session?.call
-    if (call != null && !call.closed && runtime.deviceControl.sessionsState.collectAsState().value.assistantScreens.isNotEmpty()) {
+    val call = service?.activeCall
+    if (session != null && call != null && !call.closed && runtime.deviceControl.sessionsState.collectAsState().value.assistantScreens.isNotEmpty()) {
         CallScreens(runtime) { session.showCallScreens(call) }
     } else if (settings != null) {
         settings()

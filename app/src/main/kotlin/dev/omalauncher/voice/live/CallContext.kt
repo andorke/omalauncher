@@ -16,6 +16,9 @@ private val sensitiveLine = Regex("""(?iu)sk-[\w-]{8,}|(?:password|bearer|api[ _
 private val quoted = Regex(""""([^"\n\\]{1,140})"""")
 private val code = Regex("""(?s)```.*?(?:```|$)""")
 
+internal fun safeReading(text: String) = !sensitiveLine.containsMatchIn(text) &&
+    text.none { it == '\uFFFD' || (it.isISOControl() && it !in "\r\n\t") }
+
 private fun safeLines(text: String): String = text.lineSequence()
     .filterNot(sensitiveLine::containsMatchIn)
     .joinToString("\n").filterNot { it.isISOControl() && it != '\n' }.trim()

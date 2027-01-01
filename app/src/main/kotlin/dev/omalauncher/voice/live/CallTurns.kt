@@ -11,7 +11,11 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
     private var commitUntil = 0L
     private var quietUntil = 0L
     private var userTurn = false
+    private var turn = 0L
+    private var responseTurn = -1L
     private var response: String? = null
+    private var playingResponse: String? = null
+    private var playingGeneration = -1L
     private var requested = false
     private var waiting = false
     private var ownerWaiting = false
@@ -41,7 +45,11 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
     }
 
     val responding get() = response != null || requested
+    val awaitingCreated get() = requested && response == null
+    val responseId get() = response
     val canInterrupt get() = responding && !interrupted
+    val hasPendingInput get() = candidate != null || speaking || now() < commitUntil
+    val hasWaiting get() = waiting
 
     fun listen(id: String): Boolean {
         skipGreeting()
@@ -100,6 +108,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
     }
 
     fun ownerTurn() {
+        turn++
         userTurn = true
         ownerWaiting = true
         statusTasks.clear()
@@ -128,6 +137,7 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
 
     fun created(id: String): Boolean {
         if (!requested || id.isEmpty() || !responses.add(id)) return false
+        finishPlayback()
         response = id
         requested = false
         return true
@@ -135,23 +145,74 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
 
     fun accepts(id: String) = acceptsAudio(id, started = false)
 
+    fun acceptsTools(id: String) = accepts(id) && !announcing && responseTurn == turn
+
     fun acceptsAudio(id: String, started: Boolean) = !interrupted && response == id && (started || !silentResponse)
+
+    fun acceptsTranscript(id: String, started: Boolean, generation: Long): Boolean {
+        if (id.isEmpty()) return false
+        if (acceptsAudio(id, started)) return true
+        return started && playingResponse == id && playingGeneration == generation
+    }
+
+    fun finishPlayback() {
+        playingResponse = null
+        playingGeneration = -1L
+    }
 
     fun interruptResponse(): Boolean {
         if (!canInterrupt) return false
         interrupted = true
+        finishPlayback()
         return response != null
     }
 
     fun stopOutput(id: String): Boolean = response == id && interruptResponse()
 
-    fun done(id: String): Boolean {
+    fun rejectCreate(): Boolean {
+        if (!requested || response != null) return false
+        requested = false
+        interrupted = false
+        silentResponse = false
+        greeting = false
+        announcing = false
+        responseTurn = -1L
+        finishPlayback()
+        return true
+    }
+
+    fun done(
+        id: String,
+        waitForSilence: Boolean = true,
+        keepPlayback: Boolean = false,
+        generation: Long = -1L,
+    ): Boolean {
         if (id != response) return false
+        val wasAccepted = !interrupted && (keepPlayback || !silentResponse)
         response = null
         interrupted = false
         silentResponse = false
-        deferNotices()
+        greeting = false
+        responseTurn = -1L
+        if (keepPlayback && wasAccepted) {
+            playingResponse = id
+            playingGeneration = generation
+        } else {
+            finishPlayback()
+        }
+        if (waitForSilence) deferNotices()
         return true
+    }
+
+    fun waitReason(playing: Boolean, notice: Boolean): String? {
+        if (!waiting && !notice) return null
+        return when {
+            candidate != null || speaking || now() < commitUntil -> "wait-speech"
+            responding -> "wait-response"
+            playing -> "wait-playback"
+            !waiting && now() < quietUntil -> "wait-pause"
+            else -> null
+        }
     }
 
     fun takeResponse(playing: Boolean, notice: Boolean = false): Boolean {
@@ -164,9 +225,11 @@ internal class CallTurns(private val now: () -> Long = { System.nanoTime() / 1_0
             if (now() - due > 500) return false
         }
         if (now() < commitUntil || !waiting && now() < quietUntil) return false
+        finishPlayback()
         greeting = !waiting && !notice
         announcing = !waiting
         if (announcing) background()
+        responseTurn = turn
         requested = true
         waiting = false
         ownerWaiting = false

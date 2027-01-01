@@ -397,4 +397,19 @@
     <string name="trace_slot">En attente de place</string>
     <string name="trace_trigger">Signal reçu</string>
     <string name="trace_no_wake">Vérification prévue, mais aucun réveil enregistré.</string>
+    <string name="deck_follow_check">Vérifier où ça en est ?</string>
+    <string name="deck_follow_draft">Préparer un brouillon ?</string>
+    <string name="deck_follow_suggest">Une suggestion</string>
+    <string name="deck_follow_result">Résultat disponible</string>
+    <string name="deck_follow_dismiss">Ne plus me le rappeler</string>
+    <string name="deck_follow_do">Le faire</string>
+    <string name="deck_follow_prepare">Préparer le brouillon</string>
+    <string name="deck_follow_unavailable">Impossible de démarrer. Réessaie quand l’agent sera disponible.</string>
+    <string name="deck_follow_partial">Couverture partielle</string>
+    <string name="deck_follow_history">Décisions récentes</string>
+    <string name="deck_follow_permission">Accès limité aux sources choisies. Ton agent peut analyser le texte. Aucun message ne sera envoyé.</string>
+    <string name="deck_queue_after_model">Après le changement de modèle</string>
+    <string name="deck_queue_check_model">Vérifie le modèle</string>
+    <string name="deck_queue_reply">En attente de ta réponse</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

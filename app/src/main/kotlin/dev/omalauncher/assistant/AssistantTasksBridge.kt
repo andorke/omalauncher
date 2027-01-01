@@ -104,14 +104,22 @@ class AssistantTasksBridge(
     private val onStop: ((taskId: String) -> AssistantTask?)? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
+    private val preferences: ((String, org.json.JSONObject) -> String)? = null,
 ) {
     internal fun handle(args: List<String>): PhoneBridge.Answer {
         if (args.isEmpty()) {
             return PhoneBridge.Answer.Usage(
-                "tasks list | show <id> | watch <goal> [constraints] | schedule <goal> (--in <dur> | --at <time>) [--device] [--agent <bin>] | pause <id> | resume <id> | stop <id>",
+                "tasks list | preferences <conversation> <json> | show <id> | watch <goal> [constraints] | schedule <goal> (--in <dur> | --at <time>) [--device] [--agent <bin>] | pause <id> | resume <id> | stop <id>",
             )
         }
         return when (args[0]) {
+            "preferences" -> {
+                if (args.size != 3 || args[2].length > 2048) return PhoneBridge.Answer.Usage("tasks preferences <conversation> <json>")
+                val json = runCatching { org.json.JSONObject(args[2]) }.getOrNull()
+                    ?: return PhoneBridge.Answer.Error("invalid JSON")
+                val reply = preferences?.invoke(args[1], json) ?: return PhoneBridge.Answer.Error("unavailable")
+                PhoneBridge.Answer.Raw(reply)
+            }
             "list" -> {
                 if (args.size != 1) return PhoneBridge.Answer.Usage("tasks list")
                 listTasks()

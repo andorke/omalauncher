@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.toSize
 import dev.omalauncher.ui.LocalReduceMotion
 import dev.omalauncher.voice.AgentChatProjection
+import dev.omalauncher.voice.AgentTab
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -50,6 +51,20 @@ internal class PromptMotion {
 
     fun finish(expected: PromptFlight? = flight) {
         if (flight === expected) flight = null
+    }
+}
+
+internal class PromptSubmission(private val tab: AgentTab) {
+    private val previous = lastUserId()
+    private val pending = tab.queue.mapTo(HashSet()) { it.id }
+
+    private fun lastUserId() = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }?.id
+
+    fun accepted(motion: PromptMotion?): Boolean {
+        val queued = tab.queue.lastOrNull()?.id?.takeUnless { it in pending }
+        val id = queued ?: lastUserId()?.takeUnless { it == previous }
+        if (id != null) motion?.accepted(tab.chat, id)
+        return queued != null
     }
 }
 

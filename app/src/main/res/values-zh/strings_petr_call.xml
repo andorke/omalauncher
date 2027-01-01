@@ -45,4 +45,6 @@
     <string name="petr_export_explain">仅含事件和时间，不含音频、密钥或请求。早期通话仅有部分数据。</string>
     <string name="petr_export_include">添加已保存的对话和操作</string>
     <string name="petr_export_missing">暂无通话诊断数据</string>
+    <string name="petr_call_text_received">已收到文本。</string>
+    <string name="petr_call_text_missing">没有收到要朗读的文本。</string>
 </resources>

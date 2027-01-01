@@ -25,6 +25,7 @@ data class TaskSource(
     val contentFingerprint: String? = null,
     val lastCheckedAtMs: Long? = null,
     val unavailableReason: String? = null,
+    val events: EvidencePage? = null,
 )
 
 data class TaskSourceRef(
@@ -321,6 +322,8 @@ data class AssistantState(
     val ownerGeneration: Long = 1L,
     val backgroundRunTimestampsMs: List<Long> = emptyList(),
     val totalBackgroundAccounting: RunAccounting = RunAccounting(),
+    val committedSources: Map<String, SourceIndexEntry> = emptyMap(),
+    val followThrough: FollowThrough = FollowThrough(),
 )
 
 object AssistantHashing {

@@ -397,4 +397,19 @@
     <string name="trace_slot">Menunggu slot kosong</string>
     <string name="trace_trigger">Sinyal diterima</string>
     <string name="trace_no_wake">Pemeriksaan sudah jatuh tempo, tetapi tidak ada sinyal aktivasi yang tercatat.</string>
+    <string name="deck_follow_check">Periksa hasilnya?</string>
+    <string name="deck_follow_draft">Siapkan draf?</string>
+    <string name="deck_follow_suggest">Saran</string>
+    <string name="deck_follow_result">Hasil tersedia</string>
+    <string name="deck_follow_dismiss">Jangan ingatkan lagi</string>
+    <string name="deck_follow_do">Kerjakan</string>
+    <string name="deck_follow_prepare">Siapkan draf</string>
+    <string name="deck_follow_unavailable">Tidak dapat memulai. Coba lagi saat agen tersedia.</string>
+    <string name="deck_follow_partial">Cakupan sebagian</string>
+    <string name="deck_follow_history">Keputusan terbaru</string>
+    <string name="deck_follow_permission">Akses hanya ke sumber pilihan. Agen dapat menganalisis teks. Pesan tidak akan dikirim.</string>
+    <string name="deck_queue_after_model">Setelah model berganti</string>
+    <string name="deck_queue_check_model">Periksa model</string>
+    <string name="deck_queue_reply">Menunggu jawabanmu</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

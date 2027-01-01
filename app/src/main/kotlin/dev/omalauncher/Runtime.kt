@@ -1,5 +1,6 @@
 package dev.omalauncher
 
+import dev.omalauncher.voice.voiceUnlocked
 import dev.omalauncher.assistant.TraceKind
 import dev.omalauncher.assistant.TraceRef
 import dev.omalauncher.assistant.TaskTrace
@@ -239,6 +240,7 @@ class Runtime(
             }
         }
     val agentHub by agentHubLazy
+    internal val voiceCalls by lazy { dev.omalauncher.digitalassistant.vis.PetrCallOwner(context.applicationContext, this) }
     internal val liveAgent by lazy { dev.omalauncher.voice.live.CallAgent(context.applicationContext, this) }
     internal val liveStore by lazy { dev.omalauncher.voice.live.LiveStore(context) }
 
@@ -251,7 +253,7 @@ class Runtime(
             val reader =
                 TaskSourceReader(
                     indexStore = indexStore,
-                    chatProvider = AgentHubChatProvider({ if (agentHubLazy.isInitialized()) agentHub else null }, File(context.filesDir, "voice")),
+                    chatProvider = AgentHubChatProvider({ if (agentHubLazy.isInitialized()) agentHub else null }, File(context.filesDir, "voice"), includeSummaries = true),
                     fileProvider = PhoneFolderFileProvider({ phoneFolders }, { uri -> context.contentResolver.openInputStream(uri) }),
                 )
             val transport =
@@ -278,6 +280,11 @@ class Runtime(
                 runner = runner,
                 wakeScheduler = wake,
                 sandboxBaseDir = dir,
+                canInspectSources = { context.voiceUnlocked() && voiceCalls.current == null },
+                ownsConversation = { key ->
+                    context.voiceUnlocked() && agentHubLazy.isInitialized() &&
+                        agentHub.tabs.any { it.followKey == key && it.busy && !it.guarded }
+                },
                 onCallStopped = { id -> scope.launch(Dispatchers.Main.immediate) { liveAgent.stop(id) } },
             ).also { coordinator ->
                 coordinator.tracing = taskTrace
@@ -1350,7 +1357,7 @@ class Runtime(
     }
 
     fun scanAssistantSources() {
-        if (!linux) return
+        if (!context.voiceUnlocked() || voiceCalls.current != null) return
         scope.launch(Dispatchers.IO) {
             assistantTasks.scanPermittedSources()
         }

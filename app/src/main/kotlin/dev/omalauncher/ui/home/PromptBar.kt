@@ -293,11 +293,10 @@ internal fun PromptBar(
             }
             if (draftOwner != null && (activeTab !== draftOwner || attachStore.discarded)) return
             val stagedAttachments = if (draftOwner != null) attachStore.items.toList() else emptyList()
-            val willQueue = activeTab.modelChange != null || activeTab.busy || activeTab.approvals.isNotEmpty() || (activeTab.queue.any { item -> item.delivery == dev.omalauncher.voice.QueueState.Queued } && !activeTab.queuePaused)
             extractMascotRename(p)?.let { nextName ->
                 runtime.style.update { it.with(Style.MASCOT_NAME, nextName) }
             }
-            val previous = activeTab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }?.id
+            val submission = PromptSubmission(activeTab)
             val accepted = runtime.agentHub.sendPrompt(
                 body, speakReplies = false, bin = activeTab.bin,
                 displayText = if (widget == null) null else p,
@@ -307,14 +306,11 @@ internal fun PromptBar(
                 updatePrompt(p)
                 return
             }
-            if (!willQueue && !reduced && p.isNotBlank()) {
-                val last = activeTab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }
-                if (last != null && last.id != previous) motion?.accepted(activeTab.chat, last.id)
-            }
+            val queued = submission.accepted(motion.takeIf { !reduced && p.isNotBlank() })
             if (promptText().trim() == p.trim()) updatePrompt("")
             if (state.editWidgetName == widget?.file?.name) state.editWidgetName = null
             attachStore.clear(deleteOwned = false)
-            if (willQueue) return
+            if (queued) return
             keyboard?.hide()
             if (shouldClearPromptFocusImmediately(deckDirect, ime.getBottom(density))) {
                 focusManager.clearFocus()
@@ -898,7 +894,7 @@ internal fun PromptBar(
         val hasSend = resolvePromptCanSend(text, attachCount, listening, enter)
         val activeDeckTab = runtime.agentHub.activeTab.takeIf { deckDirect }
         val deckBusy = activeDeckTab?.let { it.busy && it.approvals.isEmpty() } == true
-        val deckQueues = activeDeckTab?.let { it.busy || it.approvals.isNotEmpty() || (it.queue.any { item -> item.delivery == dev.omalauncher.voice.QueueState.Queued } && !it.queuePaused) } == true
+        val deckQueues = activeDeckTab?.willQueue == true
         val orbMode = resolveComposerOrbMode(hasSend, listening, if (hasSend) deckQueues else deckBusy)
         val activeCall = activeDeckCall()
         val call = activeCall.takeIf { deckDirect }

@@ -247,12 +247,142 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun recreatingTheAssistantWindowDoesNotHangUpTheCall() = replayCall(assistant = true, panel = CallSurface.Tide) { call, _, sent ->
+        val service = requireNotNull(OmalauncherVoiceInteractionService.current())
+        val panel = requireNotNull(service.callSession)
+        val manager = app.getSystemService(NotificationManager::class.java)
+        withTimeout(8000) { while (panel.window?.window?.decorView?.isShown != true) delay(30) }
+        assertTrue(call.background && call.ready)
+        panel.finish()
+        withTimeout(8000) { while (service.callSession === panel) delay(30) }
+        assertFalse("Assistant teardown ended the call", call.closed)
+        assertEquals(CallSurface.Hidden, call.surface)
+        val notification = manager.activeNotifications.single { it.id == CallCard.ID }.notification
+        notification.contentIntent.send()
+        withTimeout(8000) { while (call.surface != CallSurface.Full) delay(30) }
+        assertSame(call, service.callSession?.call)
+        assertNotSame(panel, service.callSession)
+        assertEquals(1, sent.count { it.optJSONObject("session")?.has("type") == true && it.optJSONObject("session")?.has("output_modalities") == true })
+    }
+
+    @Test fun callUsesTheHeadsetMicAndReturnsFromSpeaker() {
+        val profile = InstrumentationRegistry.getArguments().getString("petrHeadset")
+        assumeTrue(Build.VERSION.SDK_INT >= 31 && profile != null)
+        val audio = app.getSystemService(AudioManager::class.java)
+        val headset = when (profile) {
+            "wired" -> android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+            "usb" -> android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+            "ble" -> android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+            "sco" -> android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            else -> error("Expected wired, usb, ble or sco")
+        }
+        val speaker = android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        assertTrue(audio.availableCommunicationDevices.any { it.type == headset })
+        replayCall(assistant = true) { call, _, sent ->
+            fun mic() = audio.activeRecordingConfigurations.firstOrNull { !it.isClientSilenced }?.audioDevice?.type
+            suspend fun awaitRoute(type: Int) {
+                val matched = withTimeoutOrNull(6000) {
+                    while (audio.communicationDevice?.type != type || call.speaker != (type == speaker) ||
+                        mic() == null || type == headset && mic() != headset) delay(50)
+                    true
+                }
+                assertTrue("requested=$type output=${audio.communicationDevice?.type} microphone=${mic()}", matched == true)
+            }
+            awaitRoute(headset)
+            assertFalse(call.audio.farField)
+            val quiet = ByteArray(960) { if (it % 2 == 0) 33 else 0 }
+            repeat(10) { call.input.offer(quiet) }
+            assertTrue(call.input.recentVoice(false))
+            assertFalse(call.input.recentVoice(true))
+            call.route()
+            awaitRoute(speaker)
+            call.route()
+            awaitRoute(headset)
+            call.mute()
+            assertTrue(call.muted)
+            call.mute()
+            awaitRoute(headset)
+            assertTrue(call.ready && !call.closed && !call.muted)
+            assertEquals(1, sent.count { it.optJSONObject("session")?.optJSONObject("audio")?.has("output") == true })
+        }
+    }
+
+    @Test fun transientAudioFocusKeepsTheCallAndMute() = replayCall(assistant = true) { call, _, _ ->
+        val manager = app.getSystemService(AudioManager::class.java)
+        val focus = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setOnAudioFocusChangeListener { }.build()
+        call.mute()
+        try {
+            assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(focus))
+            delay(450)
+            assertFalse("Temporary interruption ended the call", call.closed)
+        } finally {
+            manager.abandonAudioFocusRequest(focus)
+        }
+        delay(300)
+        assertTrue(call.muted && call.ready && !call.closed)
+        assertFalse(manager.activeRecordingConfigurations.any { !it.isClientSilenced })
+        call.mute()
+        assertTrue(!call.closed && !call.muted)
+    }
+
+    @Test fun routeFlushCannotRestartPlaybackDuringTransientFocusLoss() = replayCall { call, _, _ ->
+        val manager = app.getSystemService(AudioManager::class.java)
+        val focus = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setOnAudioFocusChangeListener { }.build()
+        val audio = call.audio
+        val packet = ByteArray(48 * 800)
+        try {
+            assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(focus))
+            withTimeout(3000) { while (!audio.interrupted) delay(40) }
+            audio.enqueueOrTrim("before", packet)
+            assertNotNull(audio.interrupt())
+            audio.enqueueOrTrim("after", packet)
+            delay(450)
+            assertEquals(0L, audio.heardMs)
+        } finally {
+            manager.abandonAudioFocusRequest(focus)
+        }
+        withTimeout(3000) { while (audio.heardMs == 0L) delay(40) }
+        assertFalse(call.closed)
+    }
+
+    @Test fun lockedWhileWaitingForRealtimeKeepsAuthorizedCapture() {
+        try {
+            replayCall(assistant = true, beforeReady = { call, acknowledge ->
+                val audio = app.getSystemService(AudioManager::class.java)
+                assertTrue("No microphone before network acknowledgement", withTimeoutOrNull(3000) {
+                    while (!call.background || audio.activeRecordingConfigurations.none { !it.isClientSilenced }) delay(40)
+                    true
+                } == true)
+                power("KEYCODE_SLEEP")
+                withTimeout(6000) { while (app.voiceUnlocked()) delay(40) }
+                delay(350)
+                acknowledge()
+            }) { call, _, sent ->
+                assertFalse(call.closed)
+                assertTrue(call.ready)
+                assertEquals(CallSurface.Hidden, call.surface)
+                val tools = sent.last { it.optJSONObject("session")?.has("tools") == true }.getJSONObject("session").getJSONArray("tools")
+                assertEquals(1, tools.length())
+                assertEquals("wait_for_user", tools.getJSONObject(0).getString("name"))
+            }
+        } finally {
+            power("KEYCODE_WAKEUP")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand("wm dismiss-keyguard")).use { it.readBytes() }
+        }
+    }
+
+    private fun power(key: String) {
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(runner.uiAutomation.executeShellCommand("input keyevent $key")).use { it.readBytes() }
+    }
+
     @Test fun lockKeepsTheSameConversationUntilNotificationHangup() = replayCall(assistant = true) { call, emit, sent ->
         val service = requireNotNull(OmalauncherVoiceInteractionService.current())
         val manager = app.getSystemService(NotificationManager::class.java)
         val audio = app.getSystemService(AudioManager::class.java)
         fun recording() = audio.activeRecordingConfigurations.any { !it.isClientSilenced }
-        fun tools() = sent.last { it.optString("type") == "session.update" }.getJSONObject("session").getJSONArray("tools")
+        fun tools() = sent.last { it.optJSONObject("session")?.has("tools") == true }.getJSONObject("session").getJSONArray("tools")
         fun notice() = manager.activeNotifications.singleOrNull { it.id == CallCard.ID }?.notification
         suspend fun until(step: String, test: () -> Boolean) {
             assertTrue(step, withTimeoutOrNull(8000) { while (!test()) delay(40); true } == true)
@@ -326,7 +456,13 @@ class PetrCallDeviceTest {
                 .actionIntent.send()
             until("hang up") { call.closed && notice() == null }
             assertNull(service.callSession)
-            assertEquals(1, sent.count { it.optString("type") == "session.update" && it.getJSONObject("session").has("audio") })
+            val audioUpdates = sent.mapNotNull { it.optJSONObject("session")?.optJSONObject("audio") }
+            assertEquals(1, audioUpdates.count { it.has("output") })
+            assertEquals(1, audioUpdates.count { it.getJSONObject("input").has("turn_detection") })
+            for (patch in audioUpdates.drop(1)) {
+                assertEquals(setOf("input"), patch.keys().asSequence().toSet())
+                assertEquals(setOf("noise_reduction"), patch.getJSONObject("input").keys().asSequence().toSet())
+            }
         } finally {
             unlock()
         }
@@ -433,6 +569,200 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun functionCallWithoutOptionalStatusRunsAndBriefDeduplicatesWithOmittedDelivery() {
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        val host = object : CallHost {
+            override val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", "/work")), launcher = { spec, _, emit ->
+                started += spec.bin
+                emit(listOf(LinkEvent.Ready))
+                object : AgentSessionHandle {
+                    override fun sendPrompt(text: String) { prompts += text }
+                    override fun sendCancel() = Unit
+                    override fun close() = Unit
+                    override fun sendQuestionAnswer(id: String, answer: String?) = fail()
+                    override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                }
+            })
+            override val loaded = true
+            override val connected = true
+            override fun sync() = Unit
+            override fun unavailable(bin: String?): String? = null
+            override suspend fun prepare(bin: String) = true
+        }
+        replayCall(host = host) { call, emit, sent ->
+            call.word(emit, "fast", true)
+            withTimeout(3000) { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+            val noDelivery = event("function_call")
+                .put("call_id", "no-status-1")
+                .put("name", "delegate_task")
+                .put("arguments", """{"operation":"create","task":"Проверь задачи"}""")
+            val briefDelivery = event("function_call")
+                .put("call_id", "no-status-2")
+                .put("name", "delegate_task")
+                .put("arguments", """{"operation":"create","task":"Проверь задачи","delivery":"brief"}""")
+            emit(event("response.created").put("response", JSONObject().put("id", "fast-r")))
+            emit(completedToolDone("fast-r", noDelivery, briefDelivery))
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+            withTimeout(4000) { while (outputs("no-status-1").isEmpty() || outputs("no-status-2").isEmpty()) delay(20) }
+            val firstTaskId = JSONObject(outputs("no-status-1").single().getString("output")).getString("task_id")
+            val secondTaskId = JSONObject(outputs("no-status-2").single().getString("output")).getString("task_id")
+            val tasks = app.runtime.assistantTasks
+            try {
+                withTimeout(4000) { while (prompts.isEmpty()) delay(20) }
+                delay(150)
+                assertEquals(firstTaskId, secondTaskId)
+                assertEquals(1, prompts.size)
+                assertEquals(1, started.size)
+            } finally {
+                tasks.deleteTask(firstTaskId, forgetSuppression = true)
+            }
+        }
+    }
+
+    @Test fun committedOverlapDefersToolUntilResolvedWithoutLosingEchoOrRunningAfterStop() {
+        val prompts = mutableListOf<String>()
+        val host = object : CallHost {
+            override val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", "/work")), launcher = { _, _, emit ->
+                emit(listOf(LinkEvent.Ready))
+                object : AgentSessionHandle {
+                    override fun sendPrompt(text: String) { prompts += text }
+                    override fun sendCancel() = Unit
+                    override fun close() = Unit
+                    override fun sendQuestionAnswer(id: String, answer: String?) = fail()
+                    override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                }
+            })
+            override val loaded = true
+            override val connected = true
+            override fun sync() = Unit
+            override fun unavailable(bin: String?): String? = null
+            override suspend fun prepare(bin: String) = true
+        }
+        replayCall(host = host) { call, emit, sent ->
+            fun creates() = sent.count { it.optString("type") == "response.create" }
+            val args = """{"operation":"create","task":"Check open items"}"""
+            call.word(emit, "first", true)
+            withTimeout(3000) { while (creates() < 1) delay(20) }
+            emit(event("response.created").put("response", JSONObject().put("id", "r-stop")))
+            emit(event("response.output_audio.delta").put("response_id", "r-stop").put("item_id", "pre-stop")
+                .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(96000) { 40 })))
+            emit(event("response.output_audio_transcript.done").put("response_id", "r-stop").put("item_id", "pre-stop")
+                .put("transcript", "Посмотрю."))
+            withTimeout(2000) { while (!call.audible) delay(20) }
+            call.word(emit, "short-stop", true)
+            emit(event("response.done").put(
+                "response",
+                JSONObject().put("id", "r-stop").put("status", "completed").put(
+                    "output",
+                    org.json.JSONArray()
+                        .put(JSONObject().put("type", "message").put("id", "pre-stop").put("phase", "commentary"))
+                        .put(functionCallItem("stop-call", "delegate_task", args)),
+                ),
+            ))
+            delay(150)
+            assertTrue(prompts.isEmpty())
+            assertFalse(call.working)
+            assertFalse(sent.spokenItems().any { it.optJSONObject("item")?.optString("call_id") == "stop-call" })
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "short-stop").put("transcript", "Стоп"))
+            withTimeout(3000) { while (creates() < 2) delay(20) }
+            delay(150)
+            assertTrue(prompts.isEmpty())
+            assertFalse(call.working)
+            assertFalse(sent.spokenItems().any { it.optJSONObject("item")?.optString("call_id") == "stop-call" })
+
+            emit(event("response.created").put("response", JSONObject().put("id", "r-echo")))
+            emit(event("response.output_audio.delta").put("response_id", "r-echo").put("item_id", "pre-echo")
+                .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(48000) { 40 })))
+            emit(event("response.output_audio_transcript.done").put("response_id", "r-echo").put("item_id", "pre-echo")
+                .put("transcript", "Посмотрю."))
+            withTimeout(2000) { while (!call.audible) delay(20) }
+            call.word(emit, "echo-word", true)
+            emit(event("response.done").put(
+                "response",
+                JSONObject().put("id", "r-echo").put("status", "completed").put(
+                    "output",
+                    org.json.JSONArray()
+                        .put(JSONObject().put("type", "message").put("id", "pre-echo").put("phase", "commentary"))
+                        .put(
+                            event("function_call")
+                                .put("call_id", "echo-call")
+                                .put("name", "delegate_task")
+                                .put("arguments", args),
+                        ),
+                ),
+            ))
+            assertTrue(prompts.isEmpty())
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "echo-word").put("transcript", "Посмотрю"))
+            fun echoOutput() = sent.spokenItems().map { it.getJSONObject("item") }.singleOrNull { it.optString("call_id") == "echo-call" }
+            withTimeout(4000) { while (echoOutput() == null || prompts.isEmpty()) delay(20) }
+            val taskId = JSONObject(requireNotNull(echoOutput()).getString("output")).getString("task_id")
+            try {
+                assertEquals(listOf("Check open items"), prompts)
+            } finally {
+                app.runtime.assistantTasks.deleteTask(taskId, forgetSuppression = true)
+            }
+        }
+    }
+
+    @Test fun confirmedBargeInDuringHoldFlushesWithoutReleasingHeldOutput() = replayCall { call, emit, _ ->
+        call.word(emit, "first", true)
+        val reply = JSONObject().put("id", "hold-barge")
+        emit(event("response.created").put("response", reply))
+        emit(event("response.output_audio.delta").put("response_id", "hold-barge").put("item_id", "voice")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
+        emit(event("response.output_audio_transcript.delta").put("response_id", "hold-barge").put("item_id", "voice")
+            .put("delta", "Длинный ответ Петра."))
+        withTimeout(2000) { while (!call.audible || call.audio.heardMs < 100) delay(20) }
+        fun traceEvents(): List<String> {
+            val events = CallDiagnostics.snapshot(app.noBackupFilesDir, call.diagnostics)
+                .getJSONArray("calls").getJSONObject(0).getJSONArray("events")
+            return List(events.length()) { events.getJSONObject(it).getString("event") }
+        }
+        call.word(emit, "barge", commit = false)
+        withTimeout(1000) { while ("output-held" !in traceEvents()) delay(10) }
+        val speech = ByteArray(960) { if (it % 2 == 0) 0 else (16 * kotlin.math.sin(it * .029)).toInt().toByte() }
+        repeat(12) { call.input.offer(speech) }
+        withTimeout(1000) { while (call.audio.playing || !call.hearing) delay(20) }
+        val events = traceEvents()
+        val heldIndex = events.indexOf("output-held")
+        val cutIndex = events.indexOf("cut")
+        assertTrue(heldIndex >= 0)
+        assertTrue(cutIndex > heldIndex)
+        assertTrue("flush-ms" in events.subList(heldIndex, events.size))
+        assertFalse("output-released" in events.subList(heldIndex, cutIndex))
+    }
+
+    @Test fun shortStopCommittedBeforeAudibleStartInterruptsHoldWithoutPlayingOldReply() = replayCall { call, emit, sent ->
+        fun traceEvents(): List<String> {
+            val events = CallDiagnostics.snapshot(app.noBackupFilesDir, call.diagnostics)
+                .getJSONArray("calls").getJSONObject(0).getJSONArray("events")
+            return List(events.length()) { events.getJSONObject(it).getString("event") }
+        }
+        call.word(emit, "first", true)
+        withTimeout(3000) { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+        val reply = JSONObject().put("id", "pre-sound")
+        emit(event("response.created").put("response", reply))
+        val delayedAudio = ByteArray(24_000) + ByteArray(96_000) { 40 }
+        emit(event("response.output_audio.delta").put("response_id", "pre-sound").put("item_id", "voice")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(delayedAudio)))
+        call.word(emit, "short-stop", commit = true)
+        emit(event("response.done").put("response", reply.put("status", "cancelled")))
+        emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "short-stop").put("transcript", "Стоп"))
+        withTimeout(3000) { while (sent.count { it.optString("type") == "response.create" } < 2) delay(20) }
+        assertFalse(call.audio.playing)
+        assertFalse(call.audio.audibleStart)
+        assertEquals(1, sent.count { it.optString("type") == "response.cancel" && it.optString("response_id") == "pre-sound" })
+        val events = traceEvents()
+        val heldIndex = events.indexOf("output-held")
+        val cutIndex = events.indexOf("cut")
+        assertTrue(heldIndex >= 0)
+        assertTrue(cutIndex > heldIndex)
+        assertTrue("flush-ms" in events.subList(heldIndex, events.size))
+        assertFalse("output-released" in events.subList(heldIndex, cutIndex))
+        assertFalse(call.closed)
+    }
+
     @Test fun audioSetupLeavesTheMainThreadFreeForMute() = replayCall(beforeReady = { call, acknowledge ->
         acknowledge()
         assertFalse("Opening audio blocked the UI", call.ready)
@@ -463,7 +793,10 @@ class PetrCallDeviceTest {
         assistant: Boolean = false,
         panel: CallSurface? = null,
         left: Boolean = false,
-        beforeReady: ((PetrCall, () -> Unit) -> Unit)? = null,
+        autoAckTruncate: Boolean = true,
+        autoAckSession: Boolean = true,
+        sendResponseHook: ((JSONObject) -> Boolean?)? = null,
+        beforeReady: (suspend (PetrCall, () -> Unit) -> Unit)? = null,
         scenario: suspend (PetrCall, (JSONObject) -> Unit, List<JSONObject>) -> Unit,
     ) = runBlocking {
         val store = app.runtime.liveStore
@@ -473,15 +806,79 @@ class PetrCallDeviceTest {
         val sent = mutableListOf<JSONObject>()
         lateinit var emit: (JSONObject) -> Unit
         val configured = CompletableDeferred<JSONObject>()
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        val sessionState = JSONObject().put("model", REALTIME_MODEL)
+        var autoAckSessionReady = beforeReady == null
+        var initialSessionAcked = false
         val transport = object : RealtimeVoiceEngine {
             override fun connect(profile: LiveProfile, home: File, event: (JSONObject) -> Unit, failure: () -> Unit) {
                 emit = event
-                for (type in listOf("session.created", "session.updated")) {
-                    val message = JSONObject().put("type", type).put("session", JSONObject().put("model", REALTIME_MODEL))
-                    if (type == "session.updated" && beforeReady != null) configured.complete(message) else event(message)
+                event(JSONObject().put("type", "session.created").put("session", JSONObject().put("model", REALTIME_MODEL)))
+            }
+            override fun send(message: JSONObject) {
+                sent.add(message)
+                if (message.optString("type") == "session.update") {
+                    val patch = message.optJSONObject("session")?.let { JSONObject(it.toString()) }
+                    if (patch != null) {
+                        val keys = patch.keys()
+                        while (keys.hasNext()) {
+                            val key = keys.next()
+                            val value = patch.get(key)
+                            if (key == "audio" && value is JSONObject && sessionState.optJSONObject("audio") != null) {
+                                val currentAudio = sessionState.getJSONObject("audio")
+                                val audioKeys = value.keys()
+                                while (audioKeys.hasNext()) {
+                                    val audioKey = audioKeys.next()
+                                    val audioVal = value.get(audioKey)
+                                    if (audioKey == "input" && audioVal is JSONObject && currentAudio.optJSONObject("input") != null) {
+                                        val currentInput = currentAudio.getJSONObject("input")
+                                        val inputKeys = audioVal.keys()
+                                        while (inputKeys.hasNext()) {
+                                            val inputKey = inputKeys.next()
+                                            currentInput.put(inputKey, audioVal.get(inputKey))
+                                        }
+                                    } else {
+                                        currentAudio.put(audioKey, audioVal)
+                                    }
+                                }
+                            } else {
+                                sessionState.put(key, value)
+                            }
+                        }
+                    }
+                    val ack = event("session.updated").put("session", JSONObject(sessionState.toString()))
+                    if (!autoAckSessionReady) {
+                        configured.complete(ack)
+                    } else if (!initialSessionAcked || autoAckSession) {
+                        initialSessionAcked = true
+                        val sendEvent = emit
+                        mainHandler.post { sendEvent(ack) }
+                    }
+                }
+                if (autoAckTruncate) {
+                    when (message.optString("type")) {
+                        "conversation.item.truncate" -> emit(event("conversation.item.truncated")
+                            .put("item_id", message.getString("item_id"))
+                            .put("content_index", message.optInt("content_index", 0))
+                            .put("audio_end_ms", message.getLong("audio_end_ms")))
+                        "conversation.item.delete" -> if (!message.optString("event_id").startsWith("discard-")) {
+                            val itemId = message.optString("item_id")
+                            if (itemId.isNotBlank()) {
+                                val sendEvent = emit
+                                mainHandler.post { sendEvent(event("conversation.item.deleted").put("item_id", itemId)) }
+                            }
+                        }
+                    }
                 }
             }
-            override fun send(message: JSONObject) { sent.add(message) }
+            override fun sendResponse(message: JSONObject): Boolean? {
+                if (sendResponseHook != null) {
+                    sent.add(message)
+                    return sendResponseHook.invoke(message)
+                }
+                send(message)
+                return null
+            }
             override fun input(bytes: ByteArray) = Unit
             override fun close() = Unit
         }
@@ -520,7 +917,11 @@ class PetrCallDeviceTest {
                     if (session == null) call.start()
                     if (beforeReady != null) {
                         val update = withTimeout(8000) { configured.await() }
-                        beforeReady(call) { emit(update) }
+                        beforeReady(call) {
+                            autoAckSessionReady = true
+                            initialSessionAcked = true
+                            emit(update)
+                        }
                     }
                     withTimeout(8000) { while (!call.ready && !call.closed) delay(50) }
                     if (beforeReady == null) assertTrue(call.ready)
@@ -565,11 +966,7 @@ class PetrCallDeviceTest {
             suspend fun lookup(id: String, query: String): String {
                 val args = JSONObject().put("scope", "owner").put("query", query)
                 call.word(emit, "input-$id", commit = true)
-                val response = JSONObject().put("id", id)
-                emit(event("response.created").put("response", response))
-                emit(event("response.function_call_arguments.done").put("response_id", id).put("call_id", id)
-                    .put("name", "memory_read").put("arguments", args.toString()))
-                emit(event("response.done").put("response", response))
+                emitCompletedToolCall(emit, id, id, "memory_read", args.toString())
                 val output = withTimeout(3000) {
                     while (sent.none { it.optJSONObject("item")?.optString("call_id") == id }) delay(20)
                     sent.single { it.optJSONObject("item")?.optString("call_id") == id }.getJSONObject("item").getString("output")
@@ -650,14 +1047,8 @@ class PetrCallDeviceTest {
         call.readScreen = { requests++; blue }
         call.word(emit, "refresh", true)
         until { sent.any { it.optString("type") == "response.create" } }
-        val response = JSONObject().put("id", "refresh")
-        emit(event("response.created").put("response", response))
         val args = JSONObject().put("task", "read the screen again").put("current_screen", true)
-        val tool = event("response.function_call_arguments.done").put("response_id", "refresh").put("call_id", "look")
-            .put("name", "delegate_task").put("arguments", args.toString())
-        emit(tool)
-        emit(tool)
-        emit(event("response.done").put("response", response))
+        emitCompletedToolCall(emit, "refresh", "look", "delegate_task", args.toString(), streamArgsCount = 2)
         until { frames().size >= 2 }
         assertEquals(1, requests)
         assertEquals(2, frames().size)
@@ -665,6 +1056,40 @@ class PetrCallDeviceTest {
         assertTrue(sent.filterNot { it in frames() }.none { "data:image/" in it.toString() })
         first.recycle()
         next.recycle()
+    }
+
+    private fun functionCallItem(callId: String, name: String, arguments: String): JSONObject =
+        event("function_call")
+            .put("call_id", callId)
+            .put("name", name)
+            .put("arguments", arguments)
+            .put("status", "completed")
+
+    private fun completedToolDone(responseId: String, vararg calls: JSONObject): JSONObject =
+        event("response.done").put(
+            "response",
+            JSONObject()
+                .put("id", responseId)
+                .put("status", "completed")
+                .put("output", org.json.JSONArray().apply { for (call in calls) put(call) }),
+        )
+
+    private fun emitCompletedToolCall(
+        emit: (JSONObject) -> Unit,
+        responseId: String,
+        callId: String,
+        name: String,
+        arguments: String,
+        streamArgsCount: Int = 1,
+    ) {
+        emit(event("response.created").put("response", JSONObject().put("id", responseId)))
+        val argsEvent = event("response.function_call_arguments.done")
+            .put("response_id", responseId)
+            .put("call_id", callId)
+            .put("name", name)
+            .put("arguments", arguments)
+        repeat(streamArgsCount) { emit(argsEvent) }
+        emit(completedToolDone(responseId, functionCallItem(callId, name, arguments)))
     }
 
     private fun PetrCall.word(emit: (JSONObject) -> Unit, id: String, commit: Boolean = false) {
@@ -700,7 +1125,24 @@ class PetrCallDeviceTest {
     @Test fun hiddenSevenStepTaskCanFinishAfterHangupWithoutReexecution() =
         startingAgent(loadedInitially = true, repair = true)
 
-    private fun startingAgent(loadedInitially: Boolean, stop: Boolean = false, repair: Boolean = false) {
+    @Test fun agentCanPublishAReadingWhileItsTaskIsStillRunning() =
+        startingAgent(loadedInitially = true, read = true)
+
+    @Test fun anOrdinaryRequestCanPublishTwoAnswersBeforeTheWorkerFinishes() =
+        startingAgent(loadedInitially = true, facts = true)
+
+    @Test fun replacingTheSourceConversationDropsQueuedContentEvenWithSharingOff() =
+        startingAgent(loadedInitially = true, replace = true)
+
+    private fun startingAgent(
+        loadedInitially: Boolean,
+        stop: Boolean = false,
+        repair: Boolean = false,
+        read: Boolean = false,
+        facts: Boolean = false,
+        replace: Boolean = false,
+    ) {
+        var config: CallAgentConfig? = null
         var requests = 0
         val prompts = mutableListOf<String>()
         val started = mutableListOf<String>()
@@ -710,6 +1152,7 @@ class PetrCallDeviceTest {
                 AgentTabSpec("agy", "AGY", "acp", "/work"), AgentTabSpec("codex", "Codex", "codex", "/other"),
             ), launcher = { spec, _, emit ->
                 started += spec.bin
+                config = spec.call
                 finish = emit
                 emit(listOf(LinkEvent.Ready))
                 object : AgentSessionHandle {
@@ -731,6 +1174,15 @@ class PetrCallDeviceTest {
             override suspend fun prepare(bin: String) = connected
         }
         replayCall(host = host) { call, emit, sent ->
+            if (replace) {
+                val tab = requireNotNull(call.originTab)
+                val text = requireNotNull(CallText.create("Не переносить в новый разговор."))
+                call.report("story", CallOutcome(CallState.Finished, content = text))
+                tab.chat.reset()
+                withTimeout(4500) { while (!call.closed) delay(30) }
+                assertFalse(sent.any { it.optJSONObject("response")?.optString("conversation") == "none" })
+                return@replayCall
+            }
             if (loadedInitially) {
                 assertEquals("agy", call.originTab?.bin)
                 host.hub.selectTab("codex")
@@ -739,21 +1191,19 @@ class PetrCallDeviceTest {
             if (repair) call.surface = CallSurface.Hidden
             call.word(emit, "early", true)
             withTimeout(4000) { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
-            val reply = JSONObject().put("id", "work")
-            emit(event("response.created").put("response", reply))
+            emit(event("response.created").put("response", JSONObject().put("id", "work")))
             val goal = "Check open items\nCount them."
-            val args = JSONObject().put("operation", "create").put("task", goal).toString()
+            val args = JSONObject().put("operation", "create").put("task", goal)
+                .apply { if (read) put("delivery", "read_aloud") }.toString()
             if (!loadedInitially) {
                 val tool = event("response.function_call_arguments.done").put("response_id", "work")
                     .put("call_id", "start").put("name", "delegate_task").put("arguments", args)
                 emit(tool)
                 emit(tool)
             }
-            val item = event("function_call").put("call_id", "start").put("name", "delegate_task")
-                .put("arguments", args).put("status", "completed")
-            reply.put("status", "completed").put("output", org.json.JSONArray().put(item))
-            emit(event("response.done").put("response", reply))
-            emit(event("response.done").put("response", reply))
+            val done = completedToolDone("work", functionCallItem("start", "delegate_task", args))
+            emit(done)
+            emit(done)
             if (!loadedInitially) {
                 delay(120)
                 if (stop) call.hangUp()
@@ -777,6 +1227,47 @@ class PetrCallDeviceTest {
                 withTimeout(4000) { while (prompts.isEmpty()) delay(20) }
                 assertEquals(listOf("agy"), started)
                 assertEquals(listOf(goal), prompts)
+                if (read || facts) {
+                    val key = requireNotNull(config?.delivery?.invoke()?.key)
+                    val dir = app.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("petr-agent-") }
+                        .map { File(it, "phone") }.single { it.isDirectory }
+                    val now = SystemClock.elapsedRealtime()
+                    val passages = if (facts) listOf("Открыты две задачи.", "Срок завтра.") else listOf("Первое предложение из новой главы.")
+                    for ((index, text) in passages.withIndex()) {
+                        val beforeCreates = sent.count { it.optString("type") == "response.create" }
+                        val args = mutableListOf("call-text", key)
+                        if (facts) args.addAll(listOf(index.toString(), if (index == 0) "more" else "end"))
+                        withContext(Dispatchers.IO) {
+                            File(dir, "early-$index.req").writeText((args + text + "").joinToString("\u0000"))
+                        }
+                        if (facts) {
+                            withTimeout(4500) { while (sent.count { it.optString("type") == "response.create" } <= beforeCreates) delay(10) }
+                            if (index == 0) println("inbox_to_request_ms=" + (SystemClock.elapsedRealtime() - now))
+                            assertTrue(tasks.uiState.runs.single { it.taskId == id }.isActive)
+                            assertTrue(sent.spokenItems().any {
+                                val body = it.optJSONObject("item")?.optJSONArray("content")?.optJSONObject(0)?.optString("text").orEmpty()
+                                text in body && "\"remaining\":true" in body
+                            })
+                            assertEquals(0, sent.count { it.optJSONObject("response")?.optString("conversation") == "none" })
+                            voiceReply(emit, "early-fact-$index", 320, text)
+                            withTimeout(4500) { while (call.audio.playing) delay(20) }
+                        } else {
+                            withTimeout(4500) { while (sent.count { it.optJSONObject("response")?.optString("conversation") == "none" } <= index) delay(10) }
+                            if (index == 0) println("inbox_to_request_ms=" + (SystemClock.elapsedRealtime() - now))
+                            assertTrue(tasks.uiState.runs.single { it.taskId == id }.isActive)
+                            assertTrue(sent.last { it.optString("type") == "response.create" }.toString().contains(text))
+                            voiceReply(emit, "early-reading-$index", 320, text)
+                        }
+                    }
+                    delay(600)
+                    if (facts) {
+                        assertEquals(0, sent.count { it.optJSONObject("response")?.optString("conversation") == "none" })
+                        assertEquals(1, sent.spokenItems().count { "Открыты две задачи." in it.toString() })
+                        assertEquals(1, sent.spokenItems().count { "Срок завтра." in it.toString() })
+                    } else {
+                        assertEquals(passages.size, sent.count { it.optJSONObject("response")?.optString("conversation") == "none" })
+                    }
+                }
                 if (repair) {
                     repeat(7) { finish(listOf(LinkEvent.Step(Act(Act.Verb.Read)))) }
                     finish(listOf(LinkEvent.Text("Output without a report"), LinkEvent.Done()))
@@ -785,10 +1276,21 @@ class PetrCallDeviceTest {
                     call.hangUp()
                     call.hangUp()
                 }
+                val createsBeforeDone = sent.count { it.optString("type") == "response.create" }
                 finish(listOf(LinkEvent.Text("""{"status":"done","summary":"Two items are open."}"""), LinkEvent.Done()))
                 withTimeout(4000) { while (tasks.uiState.runs.single { it.taskId == id }.isActive) delay(20) }
                 assertEquals("SUCCEEDED", tasks.uiState.runs.single { it.taskId == id }.status.name)
                 assertEquals(listOf(goal), prompts)
+                if (read) {
+                    delay(600)
+                    assertEquals(1, sent.count { it.optJSONObject("response")?.optString("conversation") == "none" })
+                    assertFalse(sent.spokenItems().any { "новой главы" in it.toString() })
+                }
+                if (facts) {
+                    delay(600)
+                    assertEquals(createsBeforeDone, sent.count { it.optString("type") == "response.create" })
+                    assertEquals(0, sent.count { it.optJSONObject("response")?.optString("conversation") == "none" })
+                }
                 if (repair) {
                     val receipt = requireNotNull(host.hub.tab("agy")).transcript.single { it.call != null }
                     assertEquals(CallPlayback.AfterCall, receipt.call!!.tasks.single().playback)
@@ -832,6 +1334,17 @@ class PetrCallDeviceTest {
         replayCall(host = host) { call, emit, sent ->
             suspend fun until(test: () -> Boolean) = withTimeout(12000) { while (!test()) delay(40) }
             fun replies() = sent.count { it.optString("type") == "response.create" }
+            fun liveEvents(): List<JSONObject> {
+                val calls = CallDiagnostics.snapshot(File(app.cacheDir, "live-diagnostics"), call.diagnostics)
+                    .optJSONArray("calls") ?: return emptyList()
+                for (i in 0 until calls.length()) {
+                    val entry = calls.optJSONObject(i) ?: continue
+                    if (!entry.optBoolean("active")) continue
+                    val list = entry.optJSONArray("events") ?: return emptyList()
+                    return List(list.length()) { list.getJSONObject(it) }
+                }
+                return emptyList()
+            }
             suspend fun say(id: String, input: JSONObject) {
                 val before = replies()
                 call.word(emit, id, true)
@@ -841,13 +1354,7 @@ class PetrCallDeviceTest {
                     assertFalse(call.audio.playing)
                 }
                 until { replies() > before }
-                val reply = JSONObject().put("id", id)
-                emit(event("response.created").put("response", reply))
-                val tool = event("response.function_call_arguments.done").put("response_id", id).put("call_id", id)
-                    .put("name", "delegate_task").put("arguments", input.toString())
-                emit(tool)
-                emit(tool)
-                emit(event("response.done").put("response", reply))
+                emitCompletedToolCall(emit, id, id, "delegate_task", input.toString(), streamArgsCount = 2)
             }
             suspend fun question(index: Int): SpokenQuestion {
                 until { call.pending != null && sent.lastOrNull { it.optString("type") == "response.create" }
@@ -857,8 +1364,23 @@ class PetrCallDeviceTest {
                     voiceReply(emit, "present-$index", 4200, q.question.text)
                     until { call.audible && call.audio.heardMs > 500 }
                 } else {
+                    val replyNumber = liveEvents().lastOrNull { it.optString("event") == "create" }?.optInt("reply", 0) ?: 0
+                    assertTrue(replyNumber > 0)
                     voiceReply(emit, "present-$index", 320)
-                    delay(1100)
+                    var drainedAt = -1L
+                    until {
+                        val events = liveEvents()
+                        val played = events.any { it.optString("event") == "question-played" && it.optInt("reply", 0) == replyNumber }
+                        val drained = events.lastOrNull { it.optString("event") == "drained" && it.optInt("reply", 0) == replyNumber }
+                        if (played && drained != null && !call.audio.playing && !call.turns.responding) {
+                            drainedAt = call.started + drained.getLong("ms")
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    val remaining = 520L - (SystemClock.elapsedRealtime() - drainedAt)
+                    if (remaining > 0) delay(remaining)
                 }
                 return q
             }
@@ -958,7 +1480,7 @@ class PetrCallDeviceTest {
         emit(event("response.created").put("response", reply))
         emit(event("response.output_audio.delta").put("response_id", "old").put("item_id", "tail")
             .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
-        emit(event("response.output_audio_transcript.done").put("response_id", "old")
+        emit(event("response.output_audio_transcript.done").put("response_id", "old").put("item_id", "tail")
             .put("transcript", "Начну с разбора задач."))
         emit(event("response.done").put("response", reply))
         withTimeout(2000) { while (!call.audible) delay(20) }
@@ -984,7 +1506,7 @@ class PetrCallDeviceTest {
         emit(event("response.output_audio.delta").put("response_id", "active").put("item_id", "voice")
             .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
         for (part in listOf("Он придёт ", "в среду.")) {
-            emit(event("response.output_audio_transcript.delta").put("response_id", "active").put("delta", part))
+            emit(event("response.output_audio_transcript.delta").put("response_id", "active").put("item_id", "voice").put("delta", part))
         }
         withTimeout(2000) { while (!call.audible) delay(20) }
         fun short(id: String, text: String) {
@@ -1040,9 +1562,10 @@ class PetrCallDeviceTest {
         assertEquals(0, count("response.cancel"))
         assertTrue(call.audio.playing)
         emit(delta)
-        emit(event("response.output_audio_transcript.done").put("response_id", "playing")
+        emit(event("response.output_audio_transcript.done").put("response_id", "playing").put("item_id", "speech")
             .put("transcript", "Поезд придёт в пятницу."))
-        emit(event("response.done").put("response", response))
+        emit(event("response.done").put("response", response.put("status", "completed")
+            .put("output", org.json.JSONArray().put(JSONObject().put("type", "message").put("id", "speech").put("phase", "final_answer")))))
         echo("tail")
         assertTrue(call.audio.playing)
         assertEquals(0, count("conversation.item.truncate"))
@@ -1060,7 +1583,7 @@ class PetrCallDeviceTest {
         emit(event("response.created").put("response", reply))
         emit(event("response.output_audio.delta").put("response_id", "active").put("item_id", "voice")
             .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(96000) { 40 })))
-        emit(event("response.output_audio_transcript.delta").put("response_id", "active").put("delta", "Проверяю расписание."))
+        emit(event("response.output_audio_transcript.delta").put("response_id", "active").put("item_id", "voice").put("delta", "Проверяю расписание."))
         withTimeout(2000) { while (!call.audible) delay(20) }
         val returned = ByteArray(960) { if (it % 2 == 0) 0 else (18 * kotlin.math.sin(it * .035)).toInt().toByte() }
         repeat(15) { call.input.offer(returned, correlated = true) }
@@ -1146,11 +1669,7 @@ class PetrCallDeviceTest {
         withTimeout(4500) { while (count("response.create") < 2) delay(30) }
         assertFalse(call.audio.playing)
         assertEquals(2, count("response.create"))
-        val side = JSONObject().put("id", "side")
-        emit(event("response.created").put("response", side))
-        emit(event("response.function_call_arguments.done").put("response_id", "side").put("call_id", "wait")
-            .put("name", "wait_for_user").put("arguments", "{}"))
-        emit(event("response.done").put("response", side))
+        emitCompletedToolCall(emit, "side", "wait", "wait_for_user", "{}")
         delay(820)
         assertEquals(2, count("response.create"))
         assertTrue(sent.spokenItems().any { it.optJSONObject("item")?.optString("output") == "waiting" })
@@ -1159,13 +1678,9 @@ class PetrCallDeviceTest {
 
     @Test fun statusDoesNotStartAnAutonomousConversation() = replayCall { call, emit, sent ->
         fun replies() = sent.count { it.optString("type") == "response.create" }
-        fun poll(id: String) {
-            val response = JSONObject().put("id", id)
-            emit(event("response.created").put("response", response))
-            emit(event("response.function_call_arguments.done").put("response_id", id).put("call_id", id)
-                .put("name", "delegate_task").put("arguments", """{"operation":"status","task_id":"task"}"""))
-            emit(event("response.done").put("response", response))
-        }
+        fun poll(id: String) = emitCompletedToolCall(
+            emit, id, id, "delegate_task", """{"operation":"status","task_id":"task"}""",
+        )
         call.word(emit, "turn-one", commit = true)
         poll("one")
         poll("two")
@@ -1197,15 +1712,16 @@ class PetrCallDeviceTest {
         delay(650)
         assertEquals(4, replies())
         call.word(emit, "turn-multi", commit = true)
-        val multi = JSONObject().put("id", "multi")
-        emit(event("response.created").put("response", multi))
-        for (id in listOf("chat", "facts", "chat")) {
-            val args = JSONObject().put("scope", if (id == "chat") "deck" else "facts")
+        val multiCalls = listOf("chat", "facts", "chat").map { id ->
+            id to JSONObject().put("scope", if (id == "chat") "deck" else "facts").toString()
+        }
+        emit(event("response.created").put("response", JSONObject().put("id", "multi")))
+        for ((id, args) in multiCalls) {
             emit(event("response.function_call_arguments.done").put("response_id", "multi")
-                .put("call_id", id).put("name", "memory_read").put("arguments", args.toString()))
+                .put("call_id", id).put("name", "memory_read").put("arguments", args))
         }
         assertEquals(5, replies())
-        emit(event("response.done").put("response", multi))
+        emit(completedToolDone("multi", *multiCalls.map { (id, args) -> functionCallItem(id, "memory_read", args) }.toTypedArray()))
         assertEquals(6, replies())
         assertEquals(5, sent.count { it.optJSONObject("item")?.optString("type") == "function_call_output" })
         val audible = JSONObject().put("id", "finish")
@@ -1224,6 +1740,72 @@ class PetrCallDeviceTest {
 
     private fun List<JSONObject>.spokenItems() = filter { it.optString("type") == "conversation.item.create" }
 
+    @Test fun aLongReadingDrainsOnePartAtATimeWithoutWritingItToChat() = replayCall { call, emit, sent ->
+        val body = (1..55).joinToString(" ") { "Глава $it. Летний дождь." }
+        val text = requireNotNull(CallText.create(body))
+        fun chunks() = sent.filter { it.optJSONObject("response")?.optString("conversation") == "none" }
+        val begun = SystemClock.elapsedRealtime()
+        call.report("story", CallOutcome(CallState.Finished, content = text))
+        val heard = StringBuilder()
+        var count = 0
+        while (heard.length < body.length) {
+            withTimeout(4500) { while (chunks().size <= count) delay(10) }
+            val part = chunks()[count].getJSONObject("response")
+            if (count == 0) println("result_to_request_ms=" + (SystemClock.elapsedRealtime() - begun))
+            assertEquals("none", part.getString("tool_choice"))
+            val words = part.getJSONArray("input").getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text")
+            heard.append(words)
+            voiceReply(emit, "story-" + count++, 320, words)
+            delay(100)
+            assertEquals(count, chunks().size)
+        }
+        delay(700)
+        assertEquals(body, heard.toString())
+        assertEquals(count, chunks().size)
+        assertFalse(sent.spokenItems().any { "Летний дождь" in it.toString() })
+        assertFalse(call.closed)
+    }
+
+    @Test fun aCutReadingCanBeResumedWithoutReopeningTheSource() = replayCall { call, emit, sent ->
+        val text = requireNotNull(CallText.create("Однажды на рассвете мы отправились в путь."))
+        fun requests() = sent.filter { it.optString("type") == "response.create" }
+        call.report("story", CallOutcome(CallState.Finished, content = text))
+        withTimeout(3500) { while (requests().isEmpty()) delay(20) }
+        val first = requests().first().getJSONObject("response").getJSONArray("input").toString()
+        emit(event("response.created").put("response", JSONObject().put("id", "old")))
+        emit(event("response.output_audio.delta").put("response_id", "old").put("item_id", "old-part")
+            .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
+        withTimeout(2600) { while (!call.audible) delay(20) }
+        call.word(emit, "cut", true)
+        emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "cut").put("transcript", "Погоди!"))
+        withTimeout(3000) { while (sent.none { it.optString("type") == "response.cancel" }) delay(20) }
+        assertEquals("old", sent.single { it.optString("type") == "response.cancel" }.getString("response_id"))
+        emit(event("response.done").put("response", JSONObject().put("id", "old").put("status", "cancelled")))
+        withTimeout(3000) { while (requests().size < 2) delay(20) }
+        voiceReply(emit, "paused", 150, "Хорошо.")
+        delay(950)
+        assertEquals(2, requests().size)
+        assertFalse(sent.any { it.optString("type") == "conversation.item.truncate" })
+        call.word(emit, "again", true)
+        withTimeout(3000) { while (requests().size < 3) delay(20) }
+        emitCompletedToolCall(
+            emit, "resume", "go", "delegate_task", """{"operation":"resume","task_id":"story"}""", streamArgsCount = 0,
+        )
+        withTimeout(3500) { while (requests().size < 4) delay(20) }
+        assertEquals(first, requests().last().getJSONObject("response").getJSONArray("input").toString())
+        assertFalse(call.closed)
+    }
+
+    @Test fun parallelFindingsPreserveTheTailOfTheLongerAnswerAndTheirTaskIds() = replayCall { call, _, sent ->
+        val body = "Контекст. ".repeat(440) + "Итоговое число 742."
+        call.report("second", CallOutcome(CallState.Finished, "Две встречи"))
+        call.report("first", CallOutcome(CallState.Finished, content = requireNotNull(CallText.create(body)), readAloud = false))
+        withTimeout(3500) { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+        val batch = sent.spokenItems().single { "Две встречи" in it.toString() }.toString()
+        assertTrue("Итоговое число 742" in batch && "second" in batch && "first" in batch)
+        assertEquals(1, sent.count { it.optString("type") == "response.create" })
+    }
+
     @Test fun resultWaitsForOwnerAndPlaybackAndIsNotReadBackAfterBargeIn() = replayCall { call, emit, sent ->
         fun replies() = sent.filter { it.optString("type") == "response.create" }
         val finished = CallOutcome(CallState.Finished, "Две встречи")
@@ -1234,16 +1816,18 @@ class PetrCallDeviceTest {
         assertTrue(replies().isEmpty())
         emit(event("input_audio_buffer.committed").put("item_id", "owner"))
         assertFalse(replies().single().has("response"))
-        assertFalse(sent.spokenItems().any { it.toString().contains("Две встречи") })
-        voiceReply(emit, "hello", 720)
+        assertEquals(1, sent.spokenItems().count { it.toString().contains("Две встречи") })
+        voiceReply(emit, "hello", 720, "Хорошо.")
         call.report("one", finished)
         call.report("two", CallOutcome(CallState.Submitted, "Принято"))
         delay(530)
         assertEquals(1, replies().size)
         withTimeout(3000) { while (replies().size < 2) delay(30) }
         assertEquals("none", replies().last().getJSONObject("response").getString("tool_choice"))
-        val batch = sent.spokenItems().single { it.toString().contains("Две встречи") }
-        assertTrue(batch.toString().contains("Принято"))
+        assertTrue(replies().last().getJSONObject("response").getString("instructions").contains("one"))
+        assertTrue(replies().last().getJSONObject("response").getString("instructions").contains("two"))
+        assertEquals(1, sent.spokenItems().count { it.toString().contains("Две встречи") })
+        assertEquals(1, sent.spokenItems().count { it.toString().contains("Принято") })
         voiceReply(emit, "report", 1200)
         withTimeout(1700) { while (!call.audible) delay(20) }
         emit(event("input_audio_buffer.committed").put("item_id", "owner"))
@@ -1339,18 +1923,52 @@ class PetrCallDeviceTest {
 
     @Test fun reportsStayQueuedDuringAnUnansweredQuestion() = replayCall { call, emit, sent ->
         fun count() = sent.count { it.optString("type") == "response.create" }
+        fun liveEvents(): List<JSONObject> {
+            val calls = CallDiagnostics.snapshot(File(app.cacheDir, "live-diagnostics"), call.diagnostics)
+                .optJSONArray("calls") ?: return emptyList()
+            for (i in 0 until calls.length()) {
+                val entry = calls.optJSONObject(i) ?: continue
+                if (!entry.optBoolean("active")) continue
+                val list = entry.optJSONArray("events") ?: return emptyList()
+                return List(list.length()) { list.getJSONObject(it) }
+            }
+            return emptyList()
+        }
+        suspend fun awaitDrained(replyNumber: Int, requireQuestionPlayed: Boolean, settleMs: Long) {
+            var drainedAt = -1L
+            withTimeout(5000) {
+                while (true) {
+                    val events = liveEvents()
+                    val questionOk = !requireQuestionPlayed ||
+                        events.any { it.optString("event") == "question-played" && it.optInt("reply", 0) == replyNumber }
+                    val drained = events.lastOrNull { it.optString("event") == "drained" && it.optInt("reply", 0) == replyNumber }
+                    if (questionOk && drained != null && !call.audio.playing && !call.turns.responding) {
+                        drainedAt = call.started + drained.getLong("ms")
+                        break
+                    }
+                    delay(30)
+                }
+            }
+            val remaining = settleMs - (SystemClock.elapsedRealtime() - drainedAt)
+            if (remaining > 0) delay(remaining)
+        }
         call.report("other", CallOutcome(CallState.Finished, "Четыре записи"))
         val prompt = SpokenQuestion("task", CallQuestion("wire", "Куда?", listOf("Омск", "Тула")))
         call.ask(prompt)
         withTimeout(2200) { while (count() == 0) delay(30) }
         assertTrue(sent.spokenItems().any { it.toString().contains(prompt.token) })
         assertFalse(sent.spokenItems().any { it.toString().contains("Четыре записи") })
+        val questionReply = liveEvents().lastOrNull { it.optString("event") == "create" }?.optInt("reply", 0) ?: 0
+        assertTrue(questionReply > 0)
         voiceReply(emit, "question", 350)
-        delay(1150)
+        awaitDrained(questionReply, requireQuestionPlayed = true, settleMs = 520L)
         assertEquals(1, count())
         call.word(emit, "another-topic", commit = true)
+        withTimeout(2200) { while (count() < 2) delay(30) }
+        val topicReply = liveEvents().lastOrNull { it.optString("event") == "create" }?.optInt("reply", 0) ?: 0
+        assertTrue(topicReply > questionReply)
         voiceReply(emit, "another-topic", 180)
-        delay(760)
+        awaitDrained(topicReply, requireQuestionPlayed = false, settleMs = 400L)
         assertSame(prompt, call.pending)
         assertEquals(2, count())
         assertEquals(1, sent.spokenItems().count { it.toString().contains(prompt.token) })
@@ -1358,17 +1976,336 @@ class PetrCallDeviceTest {
     }
 
     private fun voiceReply(emit: (JSONObject) -> Unit, id: String, ms: Int, transcript: String? = null) {
-        val response = JSONObject().put("id", id)
+        val itemId = "item-$id"
+        val response = JSONObject().put("id", id).put("status", "completed")
         emit(event("response.created").put("response", response))
         if (ms > 0) {
             val pcm = ByteArray(48 * ms) { if (it / 48 % 2 == 0) 38 else -38 }
-            emit(event("response.output_audio.delta").put("response_id", id).put("item_id", "item-$id")
+            emit(event("response.output_audio.delta").put("response_id", id).put("item_id", itemId)
                 .put("delta", java.util.Base64.getEncoder().encodeToString(pcm)))
+            emit(event("response.output_audio.done").put("response_id", id).put("item_id", itemId))
         }
         if (transcript != null) {
-            emit(event("response.output_audio_transcript.done").put("response_id", id).put("transcript", transcript))
+            emit(event("response.output_audio_transcript.done").put("response_id", id).put("item_id", itemId)
+                .put("transcript", transcript))
+        }
+        if (ms > 0 || transcript != null) {
+            val message = JSONObject().put("type", "message").put("id", itemId).put("phase", "final_answer")
+            response.put("output", org.json.JSONArray().put(message))
         }
         emit(event("response.done").put("response", response))
+    }
+
+    @Test fun readyFactAnswersOwnerTurnWithoutDuplicateAndReverseOrderTasksStayIndependent() = replayCall { call, emit, sent ->
+        fun replies() = sent.filter { it.optString("type") == "response.create" }
+        call.word(emit, "ask")
+        call.report("fast", CallOutcome(CallState.Finished, "Две встречи."))
+        emit(event("input_audio_buffer.speech_stopped").put("item_id", "ask"))
+        emit(event("input_audio_buffer.committed").put("item_id", "ask"))
+        withTimeout(3000) { while (replies().isEmpty()) delay(20) }
+        assertFalse(replies().single().has("response"))
+        assertEquals(1, sent.spokenItems().count {
+            val body = it.optJSONObject("item")?.optJSONArray("content")?.optJSONObject(0)?.optString("text").orEmpty()
+            "Две встречи." in body && "\"remaining\":false" in body
+        })
+        call.report("slow", CallOutcome(CallState.Finished, "Писем нет."))
+        voiceReply(emit, "owner-ans", 260, "Две встречи.")
+        withTimeout(3000) { while (call.audio.playing) delay(20) }
+        withTimeout(3000) { while (replies().size < 2) delay(20) }
+        val secondInstructions = replies().last().getJSONObject("response").getString("instructions")
+        assertTrue(secondInstructions.contains("slow"))
+        assertFalse(secondInstructions.contains("fast"))
+        voiceReply(emit, "slow-ans", 260, "Писем нет.")
+        withTimeout(3000) { while (call.audio.playing) delay(20) }
+        delay(600)
+        assertEquals(2, replies().size)
+        assertFalse(call.closed)
+    }
+
+    @Test fun protocolRejectsCreateFailedResponseAndRecoversTruncateViaDelete() {
+        var rejectNextSend = true
+        replayCall(autoAckTruncate = false, sendResponseHook = {
+            if (rejectNextSend) {
+                rejectNextSend = false
+                false
+            } else {
+                true
+            }
+        }) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            call.word(emit, "first", true)
+            withTimeout(3000) { while (creates().isEmpty()) delay(20) }
+            assertFalse(call.closed)
+
+            call.word(emit, "second", true)
+            withTimeout(3000) { while (creates().size < 2) delay(20) }
+            val rejectedId = creates().last().getString("event_id")
+            emit(event("error").put("error", JSONObject().put("event_id", rejectedId).put("code", "invalid_request")))
+            delay(150)
+            assertFalse(call.closed)
+
+            call.word(emit, "third", true)
+            withTimeout(3000) { while (creates().size < 3) delay(20) }
+            val failed = JSONObject().put("id", "fail-r").put("status", "failed").put("output", org.json.JSONArray().put(
+                event("function_call").put("call_id", "never-run").put("name", "delegate_task")
+                    .put("arguments", """{"task":"Should not start"}""").put("status", "completed"),
+            ))
+            emit(event("response.created").put("response", JSONObject().put("id", "fail-r")))
+            emit(event("response.done").put("response", failed))
+            delay(150)
+            assertFalse(call.closed)
+            assertFalse(call.working)
+            assertFalse(sent.spokenItems().any { it.optJSONObject("item")?.optString("call_id") == "never-run" })
+
+            call.word(emit, "fourth", true)
+            withTimeout(3000) { while (creates().size < 4) delay(20) }
+            val activeCreateId = creates().last().getString("event_id")
+            val activeResp = JSONObject().put("id", "active-r")
+            emit(event("response.created").put("response", activeResp))
+            emit(event("error").put("error", JSONObject().put("event_id", rejectedId).put("code", "server_error")))
+            emit(event("error").put("error", JSONObject().put("event_id", activeCreateId).put("code", "server_error")))
+            assertFalse(call.closed)
+            emit(event("response.output_audio.delta").put("response_id", "active-r").put("item_id", "cut-item")
+                .put("delta", java.util.Base64.getEncoder().encodeToString(ByteArray(192000) { 40 })))
+            withTimeout(2000) { while (!call.audible) delay(20) }
+            call.routeLost()
+            val trunc = withTimeout(2000) {
+                while (sent.none { it.optString("type") == "conversation.item.truncate" }) delay(20)
+                sent.single { it.optString("type") == "conversation.item.truncate" }
+            }
+            emit(event("response.done").put("response", activeResp.put("status", "cancelled")))
+            call.word(emit, "fifth", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "fifth").put("transcript", "Дальше"))
+            delay(250)
+            assertEquals(4, creates().size)
+            emit(event("error").put("error", JSONObject().put("event_id", trunc.getString("event_id")).put("code", "invalid_truncate")))
+            val del = withTimeout(2000) {
+                while (sent.none { it.optString("type") == "conversation.item.delete" && it.optString("item_id") == "cut-item" }) delay(20)
+                sent.single { it.optString("type") == "conversation.item.delete" && it.optString("item_id") == "cut-item" }
+            }
+            assertEquals("cut-item", del.getString("item_id"))
+            delay(200)
+            assertEquals(4, creates().size)
+            emit(event("conversation.item.deleted").put("item_id", "cut-item"))
+            withTimeout(3000) { while (creates().size < 5) delay(20) }
+            assertFalse(call.closed)
+
+            emit(event("error").put("error", JSONObject().put("code", "invalid_api_key")))
+            withTimeout(2000) { while (!call.closed) delay(20) }
+            assertTrue(call.closed)
+        }
+    }
+
+    @Test fun duplicateCreateWhileLoadingRunsOnceAndRevisionDeletesOldSnapshot() {
+        var config: CallAgentConfig? = null
+        val prompts = mutableListOf<String>()
+        val started = mutableListOf<String>()
+        lateinit var finish: (List<LinkEvent>) -> Unit
+        val host = object : CallHost {
+            override val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", "/work")), launcher = { spec, _, emit ->
+                started += spec.bin
+                config = spec.call
+                finish = emit
+                emit(listOf(LinkEvent.Ready))
+                object : AgentSessionHandle {
+                    override fun sendPrompt(text: String) { prompts += text }
+                    override fun sendCancel() = Unit
+                    override fun close() = Unit
+                    override fun sendQuestionAnswer(id: String, answer: String?) = fail()
+                    override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                }
+            })
+            private val loading = androidx.compose.runtime.mutableStateOf(false)
+            override var loaded: Boolean
+                get() = loading.value
+                set(value) { loading.value = value }
+            override var connected = false
+            override fun sync() = Unit
+            override fun unavailable(bin: String?) = if (!connected) "linux_not_installed" else null
+            override suspend fun prepare(bin: String) = connected
+        }
+        replayCall(host = host) { call, emit, sent ->
+            call.word(emit, "dup-turn", true)
+            withTimeout(3000) { while (sent.none { it.optString("type") == "response.create" }) delay(20) }
+            val args = """{"operation":"create","task":"Проверь встречу во вторник"}"""
+            emit(event("response.created").put("response", JSONObject().put("id", "r1")))
+            emit(completedToolDone("r1", functionCallItem("c1", "delegate_task", args), functionCallItem("c2", "delegate_task", args)))
+            delay(100)
+            host.connected = true
+            host.loaded = true
+            fun outputs(cid: String) = sent.spokenItems().map { it.getJSONObject("item") }.filter { it.optString("call_id") == cid }
+            withTimeout(4000) { while (outputs("c1").isEmpty() || outputs("c2").isEmpty()) delay(20) }
+            assertEquals(1, outputs("c1").size)
+            assertEquals(1, outputs("c2").size)
+            val taskId = JSONObject(outputs("c1").single().getString("output")).getString("task_id")
+            val tasks = app.runtime.assistantTasks
+            try {
+                withTimeout(4000) { while (prompts.isEmpty()) delay(20) }
+                assertEquals(1, prompts.size)
+                assertEquals(1, started.size)
+                val key = requireNotNull(config?.delivery?.invoke()?.key)
+                val dir = app.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("petr-agent-") }
+                    .map { File(it, "phone") }.single { it.isDirectory }
+                withContext(Dispatchers.IO) {
+                    File(dir, "rev0.req").writeText(listOf("call-text", key, "0", "more", "Встреча во вторник.", "").joinToString("\u0000"))
+                }
+                withTimeout(4000) { while (sent.spokenItems().none { "Встреча во вторник." in it.toString() }) delay(20) }
+                val oldItemId = sent.spokenItems().first { "Встреча во вторник." in it.toString() }.getJSONObject("item").getString("id")
+                val createsBeforeRev = sent.count { it.optString("type") == "response.create" }
+                emit(event("response.created").put("response", JSONObject().put("id", "r-fact")))
+                emit(event("response.done").put("response", JSONObject().put("id", "r-fact").put("status", "cancelled")))
+                call.word(emit, "fix-turn", true)
+                withTimeout(4000) { while (sent.count { it.optString("type") == "response.create" } <= createsBeforeRev) delay(20) }
+                val updArgs = JSONObject().put("operation", "update").put("task_id", taskId).put("task", "Проверь встречу в среду").toString()
+                emitCompletedToolCall(emit, "r2", "u1", "delegate_task", updArgs, streamArgsCount = 0)
+                withTimeout(4000) { while (sent.none { it.optString("type") == "conversation.item.delete" && it.optString("item_id") == oldItemId }) delay(20) }
+                finish(listOf(LinkEvent.Text("""{"status":"done","summary":"Встреча во вторник."}"""), LinkEvent.Done()))
+                withTimeout(4000) { while (prompts.size < 2) delay(20) }
+                assertEquals("Проверь встречу в среду", prompts[1])
+                finish(listOf(LinkEvent.Text("""{"status":"done","summary":"Встреча в среду."}"""), LinkEvent.Done()))
+                withTimeout(4000) { while (tasks.uiState.runs.single { it.taskId == taskId }.isActive) delay(20) }
+            } finally {
+                tasks.deleteTask(taskId, forgetSuppression = true)
+            }
+        }
+    }
+
+    @Test fun shortStopAfterArgumentsBeforeDoneNeverStartsTheStaleAction() {
+        val prompts = mutableListOf<String>()
+        val host = object : CallHost {
+            override val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", "/work")), launcher = { _, _, emit ->
+                emit(listOf(LinkEvent.Ready))
+                object : AgentSessionHandle {
+                    override fun sendPrompt(text: String) { prompts += text }
+                    override fun sendCancel() = Unit
+                    override fun close() = Unit
+                    override fun sendQuestionAnswer(id: String, answer: String?) = fail()
+                    override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                }
+            })
+            override val loaded = true
+            override val connected = true
+            override fun sync() = Unit
+            override fun unavailable(bin: String?): String? = null
+            override suspend fun prepare(bin: String) = true
+        }
+        replayCall(host = host) { call, emit, sent ->
+            fun creates() = sent.count { it.optString("type") == "response.create" }
+            val args = """{"operation":"create","task":"Check open items"}"""
+            call.word(emit, "first", true)
+            withTimeout(3000) { while (creates() < 1) delay(20) }
+            emit(event("response.created").put("response", JSONObject().put("id", "stale-work")))
+            emit(event("response.function_call_arguments.done").put("response_id", "stale-work")
+                .put("call_id", "stale-call").put("name", "delegate_task").put("arguments", args))
+            call.word(emit, "stop", true)
+            emit(event("conversation.item.input_audio_transcription.completed").put("item_id", "stop").put("transcript", "Стоп"))
+            assertEquals(1, sent.count { it.optString("type") == "response.cancel" && it.optString("response_id") == "stale-work" })
+            emit(completedToolDone("stale-work", functionCallItem("stale-call", "delegate_task", args)))
+            withTimeout(3000) { while (creates() < 2) delay(20) }
+            delay(150)
+            assertTrue(prompts.isEmpty())
+            assertFalse(call.working)
+            assertFalse(sent.spokenItems().any { it.optJSONObject("item")?.optString("call_id") == "stale-call" })
+
+            emit(event("response.created").put("response", JSONObject().put("id", "missing-status")))
+            emit(event("response.function_call_arguments.done").put("response_id", "missing-status")
+                .put("call_id", "unverified-call").put("name", "delegate_task").put("arguments", args))
+            emit(event("response.done").put("response", JSONObject().put("id", "missing-status")))
+            delay(150)
+            assertTrue(prompts.isEmpty())
+            assertFalse(call.working)
+            assertFalse(sent.spokenItems().any { it.optJSONObject("item")?.optString("call_id") == "unverified-call" })
+            assertFalse(call.closed)
+        }
+    }
+
+    @Test fun silentAudioNeverConfirmsPlaybackEvenWithExactTranscript() {
+        val host = object : CallHost {
+            override val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", "/work")), launcher = { _, _, _ -> error("unexpected") })
+            override val loaded = true
+            override val connected = true
+            override fun sync() = Unit
+            override fun unavailable(bin: String?): String? = null
+            override suspend fun prepare(bin: String) = true
+        }
+        replayCall(host = host) { call, emit, sent ->
+            fun creates() = sent.filter { it.optString("type") == "response.create" }
+            val zeros = java.util.Base64.getEncoder().encodeToString(ByteArray(48 * 260))
+            val audible = java.util.Base64.getEncoder().encodeToString(ByteArray(48 * 260) { if (it / 48 % 2 == 0) 38 else -38 })
+            call.report("silent-fact", CallOutcome(CallState.Finished, "Две встречи."))
+            withTimeout(3000) { while (creates().isEmpty()) delay(20) }
+
+            emit(event("response.created").put("response", JSONObject().put("id", "zero-pcm")))
+            emit(event("response.output_audio.delta").put("response_id", "zero-pcm").put("item_id", "zero-item").put("delta", zeros))
+            emit(event("response.output_audio.done").put("response_id", "zero-pcm").put("item_id", "zero-item"))
+            emit(event("response.output_audio_transcript.done").put("response_id", "zero-pcm").put("item_id", "zero-item")
+                .put("transcript", "Две встречи."))
+            emit(event("response.done").put("response", JSONObject().put("id", "zero-pcm").put("status", "completed")
+                .put("output", org.json.JSONArray().put(
+                    JSONObject().put("type", "message").put("id", "zero-item").put("status", "completed").put("phase", "final_answer"),
+                ))))
+
+            withTimeout(4000) { while (creates().size < 2) delay(20) }
+            assertTrue(creates().last().getJSONObject("response").getString("instructions").contains("silent-fact"))
+
+            emit(event("response.created").put("response", JSONObject().put("id", "audible-preamble")))
+            emit(event("response.output_audio.delta").put("response_id", "audible-preamble").put("item_id", "pre-item").put("delta", audible))
+            emit(event("response.output_audio.done").put("response_id", "audible-preamble").put("item_id", "pre-item"))
+            emit(event("response.output_audio_transcript.done").put("response_id", "audible-preamble").put("item_id", "pre-item")
+                .put("transcript", "Смотрю."))
+            emit(event("response.output_audio.delta").put("response_id", "audible-preamble").put("item_id", "silent-ans").put("delta", zeros))
+            emit(event("response.output_audio.done").put("response_id", "audible-preamble").put("item_id", "silent-ans"))
+            emit(event("response.output_audio_transcript.done").put("response_id", "audible-preamble").put("item_id", "silent-ans")
+                .put("transcript", "Две встречи."))
+            emit(event("response.done").put("response", JSONObject().put("id", "audible-preamble").put("status", "completed")
+                .put("output", org.json.JSONArray()
+                    .put(JSONObject().put("type", "message").put("id", "pre-item").put("status", "completed").put("phase", "commentary"))
+                    .put(JSONObject().put("type", "message").put("id", "silent-ans").put("status", "completed").put("phase", "final_answer")))))
+
+            withTimeout(4000) { while (call.audio.playing || call.turns.responding) delay(20) }
+            delay(500)
+            assertEquals(2, creates().size)
+            assertFalse(call.closed)
+            call.stop()
+            val receipt = requireNotNull(host.hub.activeTab?.transcript?.lastOrNull()?.call)
+            assertEquals(CallPlayback.Silent, receipt.tasks.single { it.id == "silent-fact" }.playback)
+        }
+    }
+
+    @Test fun lateFinalTranscriptDuringPlaybackAdvancesReading() = replayCall { call, emit, sent ->
+        val body = (1..18).joinToString(" ") { "Глава $it. Тёплый ветер." }
+        val text = requireNotNull(CallText.create(body))
+        fun chunks() = sent.filter { it.optJSONObject("response")?.optString("conversation") == "none" }
+        call.report("story", CallOutcome(CallState.Finished, content = text))
+        withTimeout(4000) { while (chunks().isEmpty()) delay(20) }
+        val firstWords = chunks()[0].getJSONObject("response").getJSONArray("input")
+            .getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text")
+        assertTrue(firstWords.length < body.length)
+
+        val pcm = java.util.Base64.getEncoder().encodeToString(ByteArray(48 * 1500) { if (it / 48 % 2 == 0) 38 else -38 })
+        emit(event("response.created").put("response", JSONObject().put("id", "late-0")))
+        emit(event("response.output_audio.delta").put("response_id", "late-0").put("item_id", "item-late-0").put("delta", pcm))
+        emit(event("response.output_audio.done").put("response_id", "late-0").put("item_id", "item-late-0"))
+        emit(event("response.done").put("response", JSONObject().put("id", "late-0").put("status", "completed")
+            .put("output", org.json.JSONArray().put(
+                JSONObject().put("type", "message").put("id", "item-late-0").put("status", "completed").put("phase", "final_answer"),
+            ))))
+        assertFalse(call.turns.responding)
+        assertTrue(call.audio.playing)
+        emit(event("response.output_audio_transcript.done").put("response_id", "other-response")
+            .put("item_id", "item-late-0").put("transcript", "Неподходящий текст."))
+        emit(event("response.output_audio_transcript.done").put("response_id", "late-0")
+            .put("item_id", "item-late-0").put("transcript", firstWords))
+
+        withTimeout(5000) { while (chunks().size < 2) delay(20) }
+        val secondWords = chunks()[1].getJSONObject("response").getJSONArray("input")
+            .getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text")
+        assertEquals(body, firstWords + secondWords)
+        voiceReply(emit, "late-1", 260, secondWords)
+        withTimeout(4000) { while (call.audio.playing || call.turns.responding) delay(20) }
+        delay(450)
+        assertEquals(2, chunks().size)
+        assertFalse(call.closed)
     }
 
     @Test fun pastCallsAndSkillSelectionStayBoundToTheSourceTab() {
@@ -1523,6 +2460,11 @@ class PetrCallDeviceTest {
 
     @Test fun liveConversationKeepsIdentityImplicit() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("petrSpoken") == "true")
+        val cycle = InstrumentationRegistry.getArguments().getString("petrCycle")?.toIntOrNull() ?: 0
+        if (cycle == 6 || cycle == 7) {
+            liveStreamedDelivery(cycle)
+            return
+        }
         val store = app.runtime.liveStore
         val previous = store.read()
         assumeTrue(previous.key.isEmpty() && previous.facts.isEmpty())
@@ -1538,6 +2480,9 @@ class PetrCallDeviceTest {
         val ready = CountDownLatch(1)
         val audio = java.util.concurrent.atomic.AtomicInteger()
         val status = java.util.concurrent.atomic.AtomicReference("waiting")
+        val tasks = app.runtime.assistantTasks
+        val original = tasks.store.snapshot().followThrough
+        val tools = java.util.concurrent.CopyOnWriteArrayList<String>()
         val tap = object : RealtimeVoiceEngine by engine {
             override fun connect(profile: LiveProfile, home: File, event: (JSONObject) -> Unit, failure: () -> Unit) {
                 engine.connect(profile.copy(key = secret), home, { data ->
@@ -1546,8 +2491,12 @@ class PetrCallDeviceTest {
                         "response.output_audio.delta" -> audio.incrementAndGet()
                         "input_audio_buffer.committed" -> commits.incrementAndGet()
                         "response.output_audio_transcript.done" -> responseText.append(data.getString("transcript"))
+                        "response.function_call_arguments.done" -> tools.add(data.getString("name"))
                         "response.done" -> {
-                            if (responseText.isNotBlank()) messages.offer(responseText.toString())
+                            val response = data.getJSONObject("response")
+                            val output = response.getJSONArray("output")
+                            val handoff = (0 until output.length()).any { output.getJSONObject(it).optString("type") == "function_call" }
+                            if (!handoff && response.optString("status") == "completed" && responseText.isNotBlank()) messages.offer(responseText.toString())
                             responseText.clear()
                         }
                         "error" -> status.set(data.optJSONObject("error")?.optString("code")?.take(48))
@@ -1557,24 +2506,34 @@ class PetrCallDeviceTest {
             }
             override fun input(bytes: ByteArray) = Unit
         }
-        val custom = InstrumentationRegistry.getArguments().getString("petrCustom") == "true"
+        val options = InstrumentationRegistry.getArguments()
+        val custom = options.getString("petrCustom") == "true"
+        val limit = options.getString("petrTurns")?.toIntOrNull()?.coerceIn(if (cycle == 0) 3 else 1, 20) ?: 20
         val introductions = mutableListOf<Int>()
         val technical = mutableListOf<Int>()
         val name = Regex("(?iu)гу[сш]ь?\\s+п[её]тр|меня зовут|\\bп[её]тр\\b|\\bкоржик\\b")
         val internals = Regex("(?iu)\\b(agy|codex|proot|mcp|agentdeck|linux|api|json|delegate_task|омалаунчер|агенту|харнесс)\\b")
-        store.save(previous.copy(key = "instrumentation", shareDeck = false))
+        store.save(previous.copy(key = "instrumentation", shareDeck = cycle != 0))
         val call = PetrCall(app, app.runtime, tap) {}
         try {
+            if (cycle != 0) {
+                check(android.os.Build.MODEL.contains("sdk", ignoreCase = true))
+                tasks.store.updateState { it.copy(followThrough = dev.omalauncher.assistant.FollowThrough()) }
+                tasks.refreshState()
+            }
             runner.runOnMainSync { call.start() }
             assertTrue(status.get(), ready.await(30, TimeUnit.SECONDS))
             if (custom) engine.send(liveConfiguration("", "14:20", displayName = "Коржик"))
-            for (turn in 1..20) {
+            for (turn in 1..limit) {
                 val input = File(app.cacheDir, "t$turn.pcm").readBytes()
                 val pcm = input + ByteArray(240_000)
+                val used = tools.size
                 val before = audio.get()
                 for (i in pcm.indices step 1920) {
                     if (i >= input.size && audio.get() > before) break
-                    engine.input(pcm.copyOfRange(i, minOf(i + 1920, pcm.size)))
+                    val samples = pcm.copyOfRange(i, minOf(i + 1920, pcm.size))
+                    call.input.offer(samples)
+                    engine.input(samples)
                     SystemClock.sleep(40)
                 }
                 val reply = messages.poll(18, TimeUnit.SECONDS).orEmpty()
@@ -1584,17 +2543,637 @@ class PetrCallDeviceTest {
                 if (turn == 3 && custom) assertTrue(reply.contains("Коржик", ignoreCase = true))
                 if (internals.containsMatchIn(reply)) technical.add(turn)
                 runner.sendStatus(0, android.os.Bundle().apply {
-                    putString("turn", "$turn speech=${audio.get() - before} identity=${turn in introductions} jargon=${turn in technical}")
+                    putString("turn", "$turn tools=${tools.drop(used).joinToString()} speech=${audio.get() - before} identity=${turn in introductions} jargon=${turn in technical}")
                 })
+                val saved = tasks.store.snapshot().followThrough
+                val rule = saved.rules["all"]
+                when (cycle) {
+                    1, 5 -> {
+                        assertTrue("turn=$turn preferences missing", "manage_preferences" in tools.drop(used))
+                        assertEquals((turn - 1).toLong(), saved.version)
+                        assertEquals(turn != 2, rule?.enabled ?: true)
+                    }
+                    2 -> {
+                        assertEquals(1L, saved.version)
+                        assertEquals((1..5).toSet(), rule?.days)
+                        assertEquals("09:00", rule?.start)
+                        assertEquals("11:00", rule?.end)
+                        assertFalse(rule?.suggest.isNullOrBlank())
+                    }
+                    3 -> {
+                        assertEquals(0L, saved.version)
+                        if (turn == 2) assertTrue(reply.contains("бирюз", true))
+                        assertEquals(turn == 3, store.read().facts.isEmpty())
+                    }
+                    4 -> {
+                        assertEquals(0L, saved.version)
+                        assertTrue(tools.isEmpty())
+                        assertTrue(listOf("180|сто восемьдесят", "160|сто шестьдесят", "80|восемьдесят")[turn - 1].toRegex(RegexOption.IGNORE_CASE).containsMatchIn(reply))
+                    }
+                }
                 val deadline = SystemClock.elapsedRealtime() + 14_000
                 SystemClock.sleep(350)
                 while (call.audible && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(120)
                 assertFalse(call.closed)
             }
-            assertEquals(listOf(3), introductions)
+            assertEquals(if (cycle == 0) listOf(3) else emptyList<Int>(), introductions)
             assertTrue(technical.toString(), technical.isEmpty())
         } finally {
             runner.runOnMainSync { call.stop(); activity.finish() }
+            store.save(previous)
+            if (cycle != 0) {
+                tasks.store.updateState { it.copy(followThrough = original) }
+                tasks.refreshState()
+            }
+        }
+    }
+
+    private fun liveStreamedDelivery(cycle: Int) {
+        val store = app.runtime.liveStore
+        val previous = store.read()
+        assumeTrue(previous.key.isEmpty() && previous.facts.isEmpty())
+        check(android.os.Build.MODEL.contains("sdk", ignoreCase = true))
+        val pipe = File(app.cacheDir, "petr-live-input")
+        check(OsConstants.S_ISFIFO(Os.lstat(pipe.path).st_mode))
+        val secret = pipe.bufferedReader().use { it.readLine() }
+        check(pipe.delete() && secret.startsWith("sk-"))
+        val inputFile = File(app.cacheDir, "t1.pcm")
+        check(inputFile.isFile)
+        val input = inputFile.readBytes()
+        val activity = runner.startActivitySync(app.packageManager.getLaunchIntentForPackage(app.packageName)!!)
+        val engine = OpenAiVoice()
+        val tasks = app.runtime.assistantTasks
+        val beforeTaskIds = tasks.uiState.runs.mapTo(mutableSetOf()) { it.taskId }
+        val existingAgentDirs = app.cacheDir.listFiles().orEmpty()
+            .filter { it.name.startsWith("petr-agent-") }.mapTo(mutableSetOf()) { it.name }
+        val ready = CountDownLatch(1)
+        val commits = java.util.concurrent.atomic.AtomicInteger()
+        val status = java.util.concurrent.atomic.AtomicReference("ok")
+        val argsReadyAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val toolDoneAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val promptArrivedAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val firstPartSentAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val resultCreateAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val firstResultPacketAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val firstResultAudibleAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val firstFactAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val correctAnswerAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val doneEmittedAt = java.util.concurrent.atomic.AtomicLong(0L)
+        val delegateCallCount = java.util.concurrent.atomic.AtomicInteger()
+        val resultCreates = java.util.concurrent.atomic.AtomicInteger()
+        val readingCreates = java.util.concurrent.atomic.AtomicInteger()
+        val resultCreatesAfterDone = java.util.concurrent.atomic.AtomicInteger()
+        val waitingResultCreate = java.util.concurrent.atomic.AtomicBoolean(false)
+        val resultResponseIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val finishedResultIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val completedResultIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val incompleteResultIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val audioByResponse = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+        val transcriptByItem = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentSkipListMap<Int, String>>()
+        val heardReplies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val promptArrived = CountDownLatch(1)
+        val promptCount = java.util.concurrent.atomic.AtomicInteger()
+        val started = java.util.concurrent.atomic.AtomicInteger()
+        val configRef = java.util.concurrent.atomic.AtomicReference<CallAgentConfig?>(null)
+        val workerFinish = java.util.concurrent.atomic.AtomicReference<((List<LinkEvent>) -> Unit)?>(null)
+        fun extractItemText(item: JSONObject): String {
+            val itemId = item.optString("id")
+            val byIndex = if (itemId.isNotEmpty()) transcriptByItem[itemId] else null
+            val content = item.optJSONArray("content")
+            if (content != null && content.length() > 0) {
+                val parts = mutableListOf<String>()
+                for (j in 0 until content.length()) {
+                    val part = content.optJSONObject(j) ?: continue
+                    val type = part.optString("type")
+                    if (type != "output_audio" && type != "audio") continue
+                    val fromDone = byIndex?.get(j)?.takeIf { it.isNotBlank() }
+                    val value = fromDone ?: if (part.isNull("transcript")) "" else part.optString("transcript")
+                    if (value.isNotBlank()) parts += value
+                }
+                if (parts.isNotEmpty()) return parts.joinToString(" ")
+            }
+            if (byIndex != null && byIndex.isNotEmpty()) {
+                return byIndex.values.filter { it.isNotBlank() }.joinToString(" ")
+            }
+            return ""
+        }
+        val tap = object : RealtimeVoiceEngine by engine {
+            override fun connect(profile: LiveProfile, home: File, event: (JSONObject) -> Unit, failure: () -> Unit) {
+                engine.connect(profile.copy(key = secret), home, { data ->
+                    when (data.optString("type")) {
+                        "session.updated" -> ready.countDown()
+                        "input_audio_buffer.committed" -> commits.incrementAndGet()
+                        "response.function_call_arguments.done" -> {
+                            if (data.optString("name") == "delegate_task") {
+                                delegateCallCount.incrementAndGet()
+                                argsReadyAt.compareAndSet(0L, SystemClock.elapsedRealtime())
+                            }
+                        }
+                        "response.created" -> {
+                            val id = data.optJSONObject("response")?.optString("id").orEmpty()
+                            if (id.isNotEmpty() && (waitingResultCreate.compareAndSet(true, false) || firstPartSentAt.get() > 0L)) {
+                                resultResponseIds.add(id)
+                            }
+                        }
+                        "response.output_audio.delta" -> {
+                            val rid = data.optString("response_id")
+                            if (rid.isNotEmpty()) {
+                                audioByResponse.computeIfAbsent(rid) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+                            }
+                            if (rid in resultResponseIds) {
+                                firstResultPacketAt.compareAndSet(0L, SystemClock.elapsedRealtime())
+                            }
+                        }
+                        "response.output_audio_transcript.done" -> {
+                            val itemId = data.optString("item_id")
+                            val text = data.optString("transcript")
+                            val contentIndex = data.optInt("content_index", 0)
+                            if (itemId.isNotEmpty() && text.isNotBlank()) {
+                                transcriptByItem.computeIfAbsent(itemId) { java.util.concurrent.ConcurrentSkipListMap() }[contentIndex] = text
+                            }
+                        }
+                        "response.done" -> {
+                            val response = data.optJSONObject("response")
+                            val rid = response?.optString("id").orEmpty()
+                            val output = response?.optJSONArray("output")
+                            if (rid.isNotEmpty() && rid in resultResponseIds) {
+                                finishedResultIds.add(rid)
+                                if (response?.optString("status") != "completed") incompleteResultIds.add(rid)
+                            }
+                            if (output != null) {
+                                for (i in 0 until output.length()) {
+                                    val item = output.optJSONObject(i) ?: continue
+                                    if (item.optString("type") == "function_call" && item.optString("name") == "delegate_task") {
+                                        toolDoneAt.compareAndSet(0L, SystemClock.elapsedRealtime())
+                                    }
+                                }
+                                if (rid in resultResponseIds && response.optString("status") == "completed" &&
+                                    (audioByResponse[rid]?.get() ?: 0) > 0
+                                ) {
+                                    val substantive = mutableListOf<String>()
+                                    for (i in 0 until output.length()) {
+                                        val item = output.optJSONObject(i) ?: continue
+                                        if (item.optString("type") != "message" || item.optString("phase") == "commentary") continue
+                                        val text = extractItemText(item)
+                                        if (text.isNotBlank()) substantive += text
+                                    }
+                                    if (substantive.isNotEmpty()) {
+                                        completedResultIds.add(rid)
+                                        heardReplies.add(substantive.joinToString(" "))
+                                    }
+                                }
+                            }
+                        }
+                        "error" -> status.set(data.optJSONObject("error")?.optString("code")?.take(32)?.ifBlank { "error" } ?: "error")
+                    }
+                    event(data)
+                }) { status.set("disconnected"); failure() }
+            }
+
+            override fun sendResponse(message: JSONObject): Boolean? {
+                if (message.optString("type") == "response.create" && firstPartSentAt.get() > 0L) {
+                    val now = SystemClock.elapsedRealtime()
+                    resultCreateAt.compareAndSet(0L, now)
+                    resultCreates.incrementAndGet()
+                    if (message.optJSONObject("response")?.optString("conversation") == "none") readingCreates.incrementAndGet()
+                    if (doneEmittedAt.get() > 0L) resultCreatesAfterDone.incrementAndGet()
+                    waitingResultCreate.set(true)
+                }
+                return engine.sendResponse(message)
+            }
+
+            override fun input(bytes: ByteArray) = Unit
+        }
+        val parts = if (cycle == 6) {
+            listOf(
+                "Репетиция начнётся в полдень.",
+                "Номер зала семь.",
+            )
+        } else {
+            listOf(
+                "Первый абзац заметки о поездке. Поезд отправляется 5 марта с северного вокзала. Место выбрано в переднем вагоне у окна. Дорога до горного озера занимает немного времени. Проводник заранее предупредит о нашей остановке.",
+                "Второй абзац заметки о поездке. Встреча с группой назначена в зелёной галерее рядом с каменным мостом. Ключ от комнаты хранится на стойке у дежурного. После обеда запланирована короткая прогулка по старому городскому парку.",
+                "Третий абзац заметки о поездке. Обратный автобус уходит через 25 минут от южной площади. Билет уже оплачен заранее и лежит в папке. Перед выездом нужно проверить заряд фонарика и закрыть окно в нашей комнате.",
+            )
+        }
+        val checks = if (cycle == 6) {
+            listOf(
+                Regex("""(?ius)(?:\bполдень\b|полудн|12(?:\s*[:.]\s*00|\s+час|\s+дня)|двенадцат)"""),
+                Regex("""(?ius)(?:зал\w*[\s:—–-№]*(?:номер[\s:—–-№]*)?(?:7|семь|седьм\w*)|(?:7|семь|седьм\w*)(?:-?[йм])?[\s—–-]+зал\w*)"""),
+            )
+        } else {
+            listOf(
+                Regex("""(?ius)(?:5(?:-?го)?|пят\w*)\s+март\w*.*северн\w*\s+вокзал|северн\w*\s+вокзал.*(?:5(?:-?го)?|пят\w*)\s+март"""),
+                Regex("""(?ius)зел[её]н\w*\s+галере.*каменн\w*\s+мост|каменн\w*\s+мост.*зел[её]н\w*\s+галере"""),
+                Regex("""(?ius)(?:25|двадцат\w*\s+пят\w*)\s+минут.*южн\w*\s+площад|южн\w*\s+площад.*(?:25|двадцат\w*\s+пят\w*)\s+минут"""),
+            )
+        }
+        val tailCheck = if (cycle == 7) {
+            Regex("""(?ius)закрыть[\s,.;:!?—–-]+окно[\s,.;:!?—–-]+в[\s,.;:!?—–-]+нашей[\s,.;:!?—–-]+комнате""")
+        } else null
+        store.save(previous.copy(key = "instrumentation", shareDeck = false))
+        lateinit var call: PetrCall
+        runner.runOnMainSync {
+            val host = object : CallHost {
+                override val hub = AgentHub(listOf(AgentTabSpec("agy", "AGY", "acp", "/work")), launcher = { spec, _, emit ->
+                    started.incrementAndGet()
+                    configRef.set(spec.call)
+                    workerFinish.set(emit)
+                    emit(listOf(LinkEvent.Ready))
+                    object : AgentSessionHandle {
+                        override fun sendPrompt(text: String) {
+                            promptCount.incrementAndGet()
+                            promptArrivedAt.compareAndSet(0L, SystemClock.elapsedRealtime())
+                            promptArrived.countDown()
+                        }
+                        override fun sendCancel() = Unit
+                        override fun close() = Unit
+                        override fun sendQuestionAnswer(id: String, answer: String?) = Unit
+                        override fun sendAnswer(id: String, allow: Boolean, always: Boolean, instead: String?) = false
+                    }
+                })
+                override val loaded = true
+                override val connected = true
+                override fun sync() = Unit
+                override fun unavailable(bin: String?): String? = null
+                override suspend fun prepare(bin: String) = true
+            }
+            val agents = CallAgent(app, app.runtime, host)
+            call = PetrCall(app, app.runtime, tap, agents = agents) {}
+            call.start()
+        }
+        var tailMatched = cycle == 6
+        fun pollMatches(): List<Boolean> {
+            if (firstResultAudibleAt.get() == 0L && firstResultPacketAt.get() > 0L && call.audio.audibleStart) {
+                firstResultAudibleAt.compareAndSet(0L, SystemClock.elapsedRealtime())
+            }
+            val spoken = heardReplies.joinToString(" ")
+            val matched = checks.map { it.containsMatchIn(spoken) }
+            tailMatched = tailCheck == null || tailCheck.containsMatchIn(spoken)
+            if (firstResultAudibleAt.get() > 0L) {
+                val now = SystemClock.elapsedRealtime()
+                if (matched.any { it }) firstFactAt.compareAndSet(0L, now)
+                if (matched.all { it } && tailMatched) correctAnswerAt.compareAndSet(0L, now)
+            }
+            return matched
+        }
+        class DeliveryState(
+            val taskNumber: Int,
+            val taskFinished: Boolean,
+            val readingStartedReplies: List<Int>,
+            val readingPlayedReplies: List<Int>,
+            val readingDrainedReplies: List<Int>,
+            val readingFinished: Boolean,
+            val readingPaused: Boolean,
+            val readingMismatch: Boolean,
+            val reportReplies: List<Int>,
+            val reportDrainedReplies: List<Int>,
+            val playedParts: Int,
+            val cutCount: Int,
+            val partCutCount: Int,
+            val ready: Boolean,
+        )
+        fun readDeliveryState(): DeliveryState {
+            val calls = CallDiagnostics.snapshot(app.noBackupFilesDir, call.diagnostics).optJSONArray("calls")
+            val events = mutableListOf<JSONObject>()
+            if (calls != null) {
+                for (i in 0 until calls.length()) {
+                    val entry = calls.optJSONObject(i) ?: continue
+                    if (!entry.optBoolean("active")) continue
+                    val list = entry.optJSONArray("events") ?: break
+                    for (j in 0 until list.length()) {
+                        list.optJSONObject(j)?.let(events::add)
+                    }
+                    break
+                }
+            }
+            val startEvent = if (cycle == 7) "text-ready" else "first-fact"
+            val taskNumber = events.firstOrNull {
+                it.optString("event") == startEvent && it.optInt("part", -1) == 0 && it.optInt("task", 0) > 0
+            }?.optInt("task", 0)
+                ?: events.firstOrNull {
+                    it.optString("event") in setOf("started", "queued") && it.optInt("task", 0) > 0
+                }?.optInt("task", 0)
+                ?: 0
+            val playedReplies = events.asSequence()
+                .filter { it.optString("event") == "played" }
+                .map { it.optInt("reply", 0) }.filter { it > 0 }.toSet()
+            val drainedReplies = events.asSequence()
+                .filter { it.optString("event") == "drained" }
+                .map { it.optInt("reply", 0) }.filter { it > 0 }.toSet()
+            val cutReplies = events.asSequence()
+                .filter { it.optString("event") == "cut" }
+                .map { it.optInt("reply", 0) }.filter { it > 0 }.toSet()
+            val taskFinished = taskNumber > 0 && events.any {
+                it.optString("event") == "task-finished" && it.optInt("task", 0) == taskNumber
+            }
+            val readingStartedReplies = if (taskNumber <= 0) emptyList() else events.asSequence()
+                .filter { it.optString("event") == "reading-start" && it.optInt("task", 0) == taskNumber }
+                .map { it.optInt("reply", 0) }.filter { it > 0 }.distinct().toList()
+            val readingPlayedReplies = readingStartedReplies.filter { it in playedReplies }
+            val readingDrainedReplies = readingStartedReplies.filter { it in drainedReplies && it !in cutReplies }
+            val readingFinished = taskNumber > 0 && events.any {
+                it.optString("event") == "reading-finished" && it.optInt("task", 0) == taskNumber
+            }
+            val readingPaused = taskNumber > 0 && events.any {
+                it.optString("event") == "reading-paused" && it.optInt("task", 0) == taskNumber
+            }
+            val readingMismatch = taskNumber > 0 && events.any {
+                it.optString("event") == "reading-mismatch" && it.optInt("task", 0) == taskNumber
+            }
+            val reportReplies = if (taskNumber <= 0) emptyList() else events.asSequence()
+                .filter { it.optString("event") in setOf("report", "report-retry") && it.optInt("task", 0) == taskNumber }
+                .map { it.optInt("reply", 0) }.filter { it > 0 }.distinct().toList()
+            val reportDrainedReplies = reportReplies.filter { it in drainedReplies && it !in cutReplies }
+            val partCutCount = if (taskNumber <= 0) 0 else events.count {
+                it.optString("event") == "part-cut" && it.optInt("task", 0) == taskNumber
+            }
+            val playedParts = if (taskNumber <= 0) 0 else parts.indices.count { partIdx ->
+                val partReplies = events.asSequence()
+                    .filter {
+                        it.optString("event") in setOf("report", "report-retry") &&
+                            it.optInt("task", 0) == taskNumber && it.optInt("part", -1) == partIdx
+                    }
+                    .map { it.optInt("reply", 0) }.filter { it > 0 }.toSet()
+                val settledReplies = events.asSequence()
+                    .filter {
+                        it.optString("event") in setOf("part-confirmed", "part-unconfirmed") &&
+                            it.optInt("task", 0) == taskNumber && it.optInt("part", -1) == partIdx
+                    }
+                    .map { it.optInt("reply", 0) }.filter { it > 0 }.toSet()
+                partReplies.any { it in playedReplies && it in drainedReplies && it !in cutReplies && it in settledReplies }
+            }
+            val trackedReplies = if (cycle == 7) readingStartedReplies else reportReplies
+            val cutCount = trackedReplies.count { it in cutReplies }
+            val creates = resultCreates.get()
+            val rCreates = readingCreates.get()
+            val responseIdsSnapshot = resultResponseIds.toSet()
+            val allCreatedResponsesFinished = creates > 0 &&
+                responseIdsSnapshot.size >= creates &&
+                finishedResultIds.containsAll(responseIdsSnapshot) &&
+                incompleteResultIds.isEmpty()
+            val ready = if (cycle == 7) {
+                taskNumber > 0 &&
+                    taskFinished &&
+                    readingFinished &&
+                    !readingPaused &&
+                    !readingMismatch &&
+                    cutCount == 0 &&
+                    rCreates > 0 &&
+                    creates >= rCreates &&
+                    readingStartedReplies.size == rCreates &&
+                    readingPlayedReplies.size == readingStartedReplies.size &&
+                    readingDrainedReplies.size == readingStartedReplies.size &&
+                    allCreatedResponsesFinished &&
+                    completedResultIds.size >= creates &&
+                    heardReplies.size >= creates
+            } else {
+                taskNumber > 0 &&
+                    taskFinished &&
+                    partCutCount == 0 &&
+                    cutCount == 0 &&
+                    playedParts == parts.size &&
+                    reportReplies.size >= parts.size &&
+                    reportDrainedReplies.size == reportReplies.size &&
+                    creates >= parts.size &&
+                    allCreatedResponsesFinished &&
+                    completedResultIds.size >= parts.size &&
+                    heardReplies.size >= parts.size
+            }
+            return DeliveryState(
+                taskNumber = taskNumber,
+                taskFinished = taskFinished,
+                readingStartedReplies = readingStartedReplies,
+                readingPlayedReplies = readingPlayedReplies,
+                readingDrainedReplies = readingDrainedReplies,
+                readingFinished = readingFinished,
+                readingPaused = readingPaused,
+                readingMismatch = readingMismatch,
+                reportReplies = reportReplies,
+                reportDrainedReplies = reportDrainedReplies,
+                playedParts = playedParts,
+                cutCount = cutCount,
+                partCutCount = partCutCount,
+                ready = ready,
+            )
+        }
+        fun sendCallText(dir: File, key: String, index: Int, marker: String, body: String): Boolean {
+            val reqId = "live-$cycle-$index"
+            val req = File(dir, "$reqId.req")
+            val done = File(dir, "$reqId.done")
+            done.delete()
+            req.writeText(listOf("call-text", key, index.toString(), marker, body, "").joinToString("\u0000"))
+            val deadline = SystemClock.elapsedRealtime() + 5_000L
+            while (!done.isFile && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(15)
+            if (!done.isFile) return false
+            val ok = done.readText().startsWith("ok")
+            done.delete()
+            File(dir, "$reqId.ack").delete()
+            return ok
+        }
+        fun callClosedOrBusy(): Pair<Boolean, Boolean> {
+            var isClosed = false
+            var isResponding = false
+            runner.runOnMainSync {
+                isClosed = call.closed
+                isResponding = call.turns.responding
+            }
+            return isClosed to isResponding
+        }
+        var partsOk = 0
+        var readAloud = false
+        var startedBeforeDone = false
+        var allBeforeDone = false
+        var matched = List(checks.size) { false }
+        try {
+            assertTrue("cycle=$cycle status=${status.get()}", ready.await(30, TimeUnit.SECONDS))
+            val readyDeadline = SystemClock.elapsedRealtime() + 10_000L
+            while (!call.ready && !callClosedOrBusy().first && SystemClock.elapsedRealtime() < readyDeadline) SystemClock.sleep(25)
+            assertTrue("cycle=$cycle not_ready status=${status.get()}", call.ready && !callClosedOrBusy().first)
+            val pcm = input + ByteArray(240_000)
+            for (i in pcm.indices step 1920) {
+                if (i >= input.size && commits.get() > 0) break
+                val samples = pcm.copyOfRange(i, minOf(i + 1920, pcm.size))
+                call.input.offer(samples)
+                engine.input(samples)
+                SystemClock.sleep(40)
+            }
+            assertTrue("cycle=$cycle status=${status.get()} commits=${commits.get()} delegates=${delegateCallCount.get()}",
+                promptArrived.await(25, TimeUnit.SECONDS))
+            assertTrue("cycle=$cycle missing_args", argsReadyAt.get() > 0L)
+            val transfer = requireNotNull(configRef.get()?.delivery?.invoke())
+            readAloud = transfer.readAloud
+            val key = transfer.key
+            val phoneDir = app.cacheDir.listFiles().orEmpty()
+                .filter { it.name.startsWith("petr-agent-") }
+                .let { all -> all.filter { it.name !in existingAgentDirs }.ifEmpty { all } }
+                .map { File(it, "phone") }
+                .filter { it.isDirectory }
+                .maxBy { it.lastModified() }
+            val runId = tasks.uiState.runs.firstOrNull { it.taskId !in beforeTaskIds }?.taskId
+            assertNotNull("cycle=$cycle missing_run", runId)
+            fun runActive() = tasks.uiState.runs.single { it.taskId == runId }.isActive
+
+            assertEquals("cycle=$cycle unexpected_mode", cycle == 7, readAloud)
+            firstPartSentAt.set(SystemClock.elapsedRealtime())
+            assertTrue("cycle=$cycle part0_rejected", sendCallText(phoneDir, key, 0, "more", parts[0]))
+            partsOk++
+
+            val firstDeadline = SystemClock.elapsedRealtime() + 14_000L
+            while (SystemClock.elapsedRealtime() < firstDeadline) {
+                matched = pollMatches()
+                if (firstResultAudibleAt.get() > 0L && (cycle == 6 || readingCreates.get() >= 1)) break
+                if (callClosedOrBusy().first) break
+                SystemClock.sleep(15)
+            }
+            startedBeforeDone = firstResultAudibleAt.get() > 0L && (cycle == 6 || readingCreates.get() >= 1)
+            assertTrue("cycle=$cycle run_ended_before_part1", runActive())
+
+            for (index in 1 until parts.size) {
+                val marker = if (index == parts.lastIndex) "end" else "more"
+                assertTrue("cycle=$cycle part${index}_rejected", sendCallText(phoneDir, key, index, marker, parts[index]))
+                partsOk++
+            }
+
+            if (cycle == 6) {
+                val factsDeadline = SystemClock.elapsedRealtime() + 20_000L
+                while (SystemClock.elapsedRealtime() < factsDeadline) {
+                    matched = pollMatches()
+                    if (matched.all { it } && firstResultAudibleAt.get() > 0L) break
+                    if (callClosedOrBusy().first) break
+                    SystemClock.sleep(20)
+                }
+                allBeforeDone = matched.all { it }
+                assertTrue("cycle=$cycle run_ended_before_done", runActive())
+            }
+
+            val finalSummary = if (cycle == 6) "Репетиция начнётся в полдень, номер зала семь."
+            else "Все три абзаца заметки переданы."
+            doneEmittedAt.set(SystemClock.elapsedRealtime())
+            runner.runOnMainSync {
+                workerFinish.get()?.invoke(listOf(
+                    LinkEvent.Text(JSONObject().put("status", "done").put("summary", finalSummary).toString()),
+                    LinkEvent.Done(),
+                ))
+            }
+
+            val finishDeadline = SystemClock.elapsedRealtime() + if (cycle == 6) 25_000L else 90_000L
+            var lastDiagPollAt = 0L
+            var delivery = readDeliveryState()
+            var finishedBeforeDeadline = false
+            while (SystemClock.elapsedRealtime() < finishDeadline) {
+                matched = pollMatches()
+                val (closedNow, respondingNow) = callClosedOrBusy()
+                if (closedNow) break
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastDiagPollAt >= 100L) {
+                    delivery = readDeliveryState()
+                    lastDiagPollAt = now
+                }
+                if (cycle == 7 && (delivery.readingPaused || delivery.readingMismatch)) break
+                if (!runActive() && matched.all { it } && tailMatched && !call.audio.playing && !respondingNow) {
+                    if (now != lastDiagPollAt) {
+                        delivery = readDeliveryState()
+                        lastDiagPollAt = now
+                    }
+                    if (delivery.ready) {
+                        finishedBeforeDeadline = true
+                        break
+                    }
+                }
+                SystemClock.sleep(25)
+            }
+            SystemClock.sleep(1_500L)
+            matched = pollMatches()
+            val (closedFinal, respondingFinal) = callClosedOrBusy()
+            val playingFinal = call.audio.playing
+            val deliveryFinal = readDeliveryState()
+            val finalResponseIds = resultResponseIds.toSet()
+            val runFinal = tasks.uiState.runs.single { it.taskId == runId }
+            val argsAt = argsReadyAt.get()
+            val part0At = firstPartSentAt.get()
+            fun delta(end: Long, start: Long) = if (end > 0L && start > 0L) (end - start).coerceAtLeast(0L) else -1L
+            val flags = matched.joinToString("") { if (it) "1" else "0" }
+            val summary = "cycle=$cycle commits=${commits.get()} delegates=${delegateCallCount.get()} " +
+                "started=${started.get()} prompts=${promptCount.get()} read_aloud=$readAloud parts_ok=$partsOk " +
+                "result_creates=${resultCreates.get()} reading_creates=${readingCreates.get()} " +
+                "after_done_creates=${resultCreatesAfterDone.get()} heard_replies=${heardReplies.size} " +
+                "responses_created=${finalResponseIds.size} responses_finished=${finishedResultIds.size} " +
+                "responses_completed=${completedResultIds.size} responses_incomplete=${incompleteResultIds.size} " +
+                "started_before_done=$startedBeforeDone all_before_done=$allBeforeDone " +
+                "facts_matched=${matched.count { it }}/${matched.size} fact_flags=$flags tail_matched=$tailMatched " +
+                "diag_task=${deliveryFinal.taskNumber} task_finished=${deliveryFinal.taskFinished} " +
+                "reading_started=${deliveryFinal.readingStartedReplies.size} " +
+                "reading_played=${deliveryFinal.readingPlayedReplies.size} " +
+                "reading_drained=${deliveryFinal.readingDrainedReplies.size} " +
+                "reading_finished=${deliveryFinal.readingFinished} reading_paused=${deliveryFinal.readingPaused} " +
+                "reading_mismatch=${deliveryFinal.readingMismatch} " +
+                "played_parts=${deliveryFinal.playedParts}/${parts.size} " +
+                "report_replies=${deliveryFinal.reportReplies.size} " +
+                "report_drained=${deliveryFinal.reportDrainedReplies.size} " +
+                "cut_count=${deliveryFinal.cutCount} part_cut_count=${deliveryFinal.partCutCount} " +
+                "playing_final=$playingFinal responding_final=$respondingFinal " +
+                "finished_before_deadline=$finishedBeforeDeadline delivery_ready=${deliveryFinal.ready} " +
+                "args_to_tool_done_ms=${delta(toolDoneAt.get(), argsAt)} " +
+                "args_to_prompt_ms=${delta(promptArrivedAt.get(), argsAt)} " +
+                "args_to_result_create_ms=${delta(resultCreateAt.get(), argsAt)} " +
+                "args_to_result_packet_ms=${delta(firstResultPacketAt.get(), argsAt)} " +
+                "args_to_result_audible_ms=${delta(firstResultAudibleAt.get(), argsAt)} " +
+                "part0_to_result_audible_ms=${delta(firstResultAudibleAt.get(), part0At)} " +
+                "args_to_first_fact_ms=${delta(firstFactAt.get(), argsAt)} " +
+                "args_to_correct_answer_ms=${delta(correctAnswerAt.get(), argsAt)} " +
+                "part0_to_correct_answer_ms=${delta(correctAnswerAt.get(), part0At)} " +
+                "run_status=${runFinal.status.name} closed=$closedFinal status=${status.get()}"
+            runner.sendStatus(0, android.os.Bundle().apply { putString("streamed", summary) })
+
+            assertFalse(summary, closedFinal)
+            assertEquals(summary, 1, started.get())
+            assertEquals(summary, 1, promptCount.get())
+            assertEquals(summary, parts.size, partsOk)
+            assertEquals(summary, "SUCCEEDED", runFinal.status.name)
+            assertTrue(summary, startedBeforeDone)
+            assertTrue(summary, firstResultAudibleAt.get() > 0L)
+            assertTrue(summary, heardReplies.isNotEmpty())
+            assertTrue(summary, matched.all { it })
+            if (cycle == 7) assertTrue(summary, readingCreates.get() >= 3)
+            assertTrue(summary, finishedBeforeDeadline)
+            assertFalse(summary, playingFinal)
+            assertFalse(summary, respondingFinal)
+            assertTrue(summary, deliveryFinal.taskNumber > 0)
+            assertTrue(summary, deliveryFinal.taskFinished)
+            assertEquals(summary, 0, deliveryFinal.cutCount)
+            assertEquals(summary, 0, deliveryFinal.partCutCount)
+            assertTrue(summary, resultCreates.get() > 0)
+            assertTrue(summary, finalResponseIds.size >= resultCreates.get())
+            assertTrue(summary, finishedResultIds.containsAll(finalResponseIds))
+            assertTrue(summary, incompleteResultIds.isEmpty())
+            assertTrue(summary, deliveryFinal.ready)
+            if (cycle == 7) {
+                assertTrue(summary, tailMatched)
+                assertTrue(summary, deliveryFinal.readingFinished)
+                assertFalse(summary, deliveryFinal.readingPaused)
+                assertFalse(summary, deliveryFinal.readingMismatch)
+                assertEquals(summary, readingCreates.get(), deliveryFinal.readingStartedReplies.size)
+                assertEquals(summary, deliveryFinal.readingStartedReplies.size, deliveryFinal.readingPlayedReplies.size)
+                assertEquals(summary, deliveryFinal.readingStartedReplies.size, deliveryFinal.readingDrainedReplies.size)
+                assertTrue(summary, resultCreates.get() >= readingCreates.get())
+                assertTrue(summary, completedResultIds.size >= resultCreates.get())
+                assertTrue(summary, heardReplies.size >= resultCreates.get())
+            } else {
+                assertEquals(summary, parts.size, deliveryFinal.playedParts)
+                assertTrue(summary, deliveryFinal.reportReplies.size >= parts.size)
+                assertEquals(summary, deliveryFinal.reportReplies.size, deliveryFinal.reportDrainedReplies.size)
+                assertTrue(summary, completedResultIds.size >= parts.size)
+                assertTrue(summary, heardReplies.size >= parts.size)
+            }
+        } finally {
+            runner.runOnMainSync {
+                call.stop()
+                activity.finish()
+            }
+            tasks.uiState.runs.map { it.taskId }.filter { it !in beforeTaskIds }.distinct().forEach {
+                tasks.deleteTask(it, forgetSuppression = true)
+            }
             store.save(previous)
         }
     }

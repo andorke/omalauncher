@@ -45,4 +45,6 @@
     <string name="petr_export_explain">Лише події й час. Аудіо, ключі й запити не додаються. Для старих дзвінків доступна лише частина даних.</string>
     <string name="petr_export_include">Додати збережені репліки й дії</string>
     <string name="petr_export_missing">Ще немає даних про дзвінки</string>
+    <string name="petr_call_text_received">Текст отримано.</string>
+    <string name="petr_call_text_missing">Не отримав самого тексту для читання вголос.</string>
 </resources>

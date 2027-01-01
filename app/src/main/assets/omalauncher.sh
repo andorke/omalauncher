@@ -92,6 +92,8 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
                                   a request to a device this phone follows, as
                                   JSON (omalauncher-sync --help lists them)
        omalauncher tasks list     JSON summary of active watches and tasks
+       omalauncher tasks preferences <conversation> <json>
+                                  standing rules for proactive help in the active conversation
        omalauncher tasks show <id>
                                   JSON details and last result of one watch/task
        omalauncher tasks watch <goal> [constraints]
@@ -176,6 +178,15 @@ case $1 in
   notifications) [ $# -le 3 ] || usage ;;
   sms | calls | contacts | clipboard | ui) [ $# -ge 1 ] || usage ;;
   shell) [ $# -eq 2 ] && [ -n "$2" ] || usage ;;
+  call-text)
+    if [ $# -ne 2 ]; then
+      [ $# -eq 4 ] && [[ $3 =~ ^[0-9]{1,3}$ ]] && { [ "$4" = more ] || [ "$4" = end ]; } || usage
+    fi
+    [ -n "$2" ] && [ ! -t 0 ] || usage
+    LC_ALL=C IFS= read -r -d '' -n 524289 body && usage
+    [ -n "$body" ] || usage
+    set -- "$@" "$body"
+    ;;
   proxy) [ $# -le 2 ] || usage ;;
   media) [ $# -le 2 ] || usage ;;
   volume | modes) [ $# -le 3 ] || usage ;;
@@ -216,6 +227,8 @@ case $1 in
   devices) [ $# -le 5 ] || usage ;;
   tasks)
     if [ "${2-}" = list ] && [ $# -eq 2 ]; then
+      :
+    elif [ "${2-}" = preferences ] && [ $# -eq 4 ] && [ -n "$3" ] && [ -n "$4" ]; then
       :
     elif [ "${2-}" = show ] && [ $# -eq 3 ] && [ -n "$3" ]; then
       :

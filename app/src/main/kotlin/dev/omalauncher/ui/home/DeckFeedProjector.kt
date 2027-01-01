@@ -379,7 +379,14 @@ internal class DeckFeedProjector {
         var hits = 0
         var misses = 0
 
-        val queued = pending.filterNot { prompt -> messages.any { it.id == prompt.id } }.groupBy { it.anchor }
+        val queued = if (pending.isEmpty()) emptyMap() else {
+            val positions = messages.withIndex().associate { it.value.id to it.index }
+            val lastUser = messages.indexOfLast { it.role == Role.USER }
+            pending.filterNot { it.id in positions }.groupBy { p ->
+                val anchor = positions[p.anchor] ?: messages.lastIndex
+                if (p.delivery == dev.omalauncher.voice.QueueState.Queued) maxOf(anchor, lastUser) else anchor
+            }
+        }
         fun appendPending(items: List<dev.omalauncher.voice.QueuedPrompt>) {
             for (p in items) {
                 val label = (p.displayText ?: p.text).trim().ifBlank { p.attachments.joinToString { it.displayName } }
@@ -388,7 +395,7 @@ internal class DeckFeedProjector {
             }
         }
         for (msgIndex in messages.indices) {
-            if (msgIndex > 0) queued[messages[msgIndex - 1].id]?.let(::appendPending)
+            if (msgIndex > 0) queued[msgIndex - 1]?.let(::appendPending)
             val msg = messages[msgIndex]
             liveIds += msg.id
             val topGap = msgIndex > 0
@@ -528,9 +535,7 @@ internal class DeckFeedProjector {
             }
         }
 
-        if (queued.isNotEmpty()) {
-            appendPending(pending.filter { (it.anchor !in liveIds || it.anchor == lastMessage?.id) && it.id !in liveIds })
-        }
+        queued[messages.lastIndex]?.let(::appendPending)
         if (sliceCache.size > liveIds.size) {
             val it = sliceCache.keys.iterator()
             while (it.hasNext()) {
@@ -602,7 +607,8 @@ internal class DeckFeedProjector {
                 error = err,
             )
 
-        return DeckFeedSnapshot(items = out, tailSignature = tailSig, fixed = fixed)
+        val tail = pending.fold(tailSig) { hash, entry -> 31L * hash + entry.id.hashCode() }
+        return DeckFeedSnapshot(items = out, tailSignature = tail, fixed = fixed)
     }
 
     private fun linkConsecutiveBubbles(items: MutableList<DeckFeedItem>) {

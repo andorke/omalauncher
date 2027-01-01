@@ -397,4 +397,19 @@
     <string name="trace_slot">Чекаю на вільне місце</string>
     <string name="trace_trigger">Сигнал отримано</string>
     <string name="trace_no_wake">Час перевірки минув. Підтвердження запуску немає.</string>
+    <string name="deck_follow_check">Перевірити, чим закінчилося?</string>
+    <string name="deck_follow_draft">Підготувати чернетку?</string>
+    <string name="deck_follow_suggest">Пропоную</string>
+    <string name="deck_follow_result">Є результат</string>
+    <string name="deck_follow_dismiss">Не нагадувати</string>
+    <string name="deck_follow_do">Зробити</string>
+    <string name="deck_follow_prepare">Підготувати</string>
+    <string name="deck_follow_unavailable">Не вдалося почати. Спробуй ще раз, коли агент буде доступний.</string>
+    <string name="deck_follow_partial">Перевірено частково</string>
+    <string name="deck_follow_history">Останні рішення</string>
+    <string name="deck_follow_permission">Агент зможе аналізувати текст лише з вибраних джерел. Сам нічого не надсилатиме.</string>
+    <string name="deck_queue_after_model">Після зміни моделі</string>
+    <string name="deck_queue_check_model">Перевір вибір моделі</string>
+    <string name="deck_queue_reply">Чекаю на твою відповідь</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

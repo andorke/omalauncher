@@ -397,4 +397,19 @@
     <string name="trace_slot">في انتظار مكان متاح</string>
     <string name="trace_trigger">تم استلام الإشارة</string>
     <string name="trace_no_wake">حان وقت الفحص ولم تُسجّل إشارة إيقاظ.</string>
+    <string name="deck_follow_check">أتحقق مما حدث؟</string>
+    <string name="deck_follow_draft">أجهّز مسودة؟</string>
+    <string name="deck_follow_suggest">اقتراح</string>
+    <string name="deck_follow_result">النتيجة متاحة</string>
+    <string name="deck_follow_dismiss">لا تذكّرني</string>
+    <string name="deck_follow_do">نفّذ</string>
+    <string name="deck_follow_prepare">تحضير مسودة</string>
+    <string name="deck_follow_unavailable">تعذّر البدء. حاول مجددًا عندما يتوفر المساعد.</string>
+    <string name="deck_follow_partial">تغطية جزئية</string>
+    <string name="deck_follow_history">القرارات الأخيرة</string>
+    <string name="deck_follow_permission">يقتصر الوصول على المصادر المحددة. قد يحلل مساعدك النص. لن تُرسل رسائل.</string>
+    <string name="deck_queue_after_model">بعد تغيير النموذج</string>
+    <string name="deck_queue_check_model">تحقق من النموذج</string>
+    <string name="deck_queue_reply">بانتظار ردّك</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

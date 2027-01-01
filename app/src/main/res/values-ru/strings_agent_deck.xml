@@ -397,4 +397,19 @@
     <string name="trace_slot">Жду свободного места</string>
     <string name="trace_trigger">Сигнал получен</string>
     <string name="trace_no_wake">Срок проверки прошёл. Подтверждения запуска нет.</string>
+    <string name="deck_follow_check">Проверить, чем закончилось?</string>
+    <string name="deck_follow_draft">Подготовить черновик?</string>
+    <string name="deck_follow_suggest">Предлагаю</string>
+    <string name="deck_follow_result">Есть результат</string>
+    <string name="deck_follow_dismiss">Не напоминать</string>
+    <string name="deck_follow_do">Сделать</string>
+    <string name="deck_follow_prepare">Подготовить</string>
+    <string name="deck_follow_unavailable">Не удалось начать. Попробуй ещё раз, когда агент будет доступен.</string>
+    <string name="deck_follow_partial">Проверено частично</string>
+    <string name="deck_follow_history">Последние решения</string>
+    <string name="deck_follow_permission">Агент сможет анализировать текст только из выбранных источников. Сам ничего не отправит.</string>
+    <string name="deck_queue_after_model">После смены модели</string>
+    <string name="deck_queue_check_model">Проверь выбор модели</string>
+    <string name="deck_queue_reply">Жду твоего ответа</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

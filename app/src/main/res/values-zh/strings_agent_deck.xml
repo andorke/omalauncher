@@ -397,4 +397,19 @@
     <string name="trace_slot">等待空位</string>
     <string name="trace_trigger">已收到信号</string>
     <string name="trace_no_wake">检查时间已过，未记录到唤醒信号。</string>
+    <string name="deck_follow_check">要检查结果吗？</string>
+    <string name="deck_follow_draft">要准备草稿吗？</string>
+    <string name="deck_follow_suggest">建议</string>
+    <string name="deck_follow_result">已有结果</string>
+    <string name="deck_follow_dismiss">不再提醒</string>
+    <string name="deck_follow_do">执行</string>
+    <string name="deck_follow_prepare">准备草稿</string>
+    <string name="deck_follow_unavailable">无法启动。请在智能体可用时重试。</string>
+    <string name="deck_follow_partial">部分已检查</string>
+    <string name="deck_follow_history">最近的决定</string>
+    <string name="deck_follow_permission">仅访问选中的来源。智能体可以分析文本。不会发送消息。</string>
+    <string name="deck_queue_after_model">切换模型后发送</string>
+    <string name="deck_queue_check_model">请检查模型选择</string>
+    <string name="deck_queue_reply">等待你的回复</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

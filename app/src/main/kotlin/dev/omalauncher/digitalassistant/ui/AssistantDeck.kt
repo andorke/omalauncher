@@ -366,12 +366,9 @@ private fun AssistantPromptBar(
             return
         }
         if (!current() || text != tab.assistantDraft || store.loadingCount > 0) return
-        val before = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }?.id
-        val queued = tab.busy || tab.queue.isNotEmpty() || tab.approvals.isNotEmpty()
+        val submission = dev.omalauncher.ui.home.PromptSubmission(tab)
         bridge.submitEditor(text, correction) {
-            if (!current() || queued) return@submitEditor
-            val last = tab.chat.state.messages.lastOrNull { it.role == dev.ai.elements.core.model.Role.USER }
-            if (!reduced && last != null && last.id != before && text.isNotBlank()) motion?.accepted(tab.chat, last.id)
+            if (!current() || submission.accepted(motion.takeIf { !reduced && text.isNotBlank() })) return@submitEditor
             keyboard?.hide()
             if (shouldClearPromptFocusImmediately(true, ime.getBottom(density))) focus.clearFocus()
         }

@@ -1,7 +1,9 @@
 package dev.omalauncher.voice.live
 
+import android.content.Context
 import dev.omalauncher.upgrade.Versioned
 import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -12,17 +14,25 @@ import org.json.JSONObject
 internal class CallDiagnostics(private val activeId: String? = null) {
     private val events = ArrayDeque<Point>()
     private var dropped = 0
+    @Volatile private var instanceFingerprint: String? = null
+
+    fun setFingerprint(value: String?) {
+        val valid = value?.takeIf { it.matches(safeFingerprint) }
+        if (valid != null) instanceFingerprint = valid
+    }
 
     private data class Point(
         val ms: Long, val event: String, val turn: Long, val reply: Int, val step: Int,
         val played: Long, val speaker: Boolean, val muted: Boolean, val surface: CallSurface,
-        val task: Int, val value: Long,
+        val task: Int, val value: Long, val version: Int = -1, val part: Int = -1,
     ) {
         fun encode() = JSONObject()
             .put("ms", ms).put("event", event).put("turn", turn).put("reply", reply).put("step", step)
             .put("played_ms", played).put("speaker", speaker).put("muted", muted).put("surface", surface.name)
             .apply {
                 if (task > 0) put("task", task)
+                if (version >= 0) put("version", version)
+                if (part >= 0) put("part", part)
                 if (value > 0) put("value", value)
             }
     }
@@ -31,26 +41,31 @@ internal class CallDiagnostics(private val activeId: String? = null) {
     fun record(
         ms: Long, event: String, turn: Long, reply: Int, step: Int,
         played: Long, speaker: Boolean, muted: Boolean, surface: CallSurface,
-        task: Int = 0, value: Long = 0,
+        task: Int = 0, value: Long = 0, version: Int = -1, part: Int = -1,
     ): Boolean {
         if (event !in allowed) return false
         if (events.size == LIMIT) {
             events.removeFirst()
             dropped++
         }
-        events.addLast(Point(ms, event, turn, reply, step, played, speaker, muted, surface, task, value))
+        events.addLast(Point(ms, event, turn, reply, step, played, speaker, muted, surface, task, value, version, part))
         return true
     }
 
     @Synchronized
     private fun capture() = events.toList() to dropped
 
-    fun finish(root: File, id: String, build: Int, sdk: Int): kotlinx.coroutines.Job {
+    fun finish(
+        root: File, id: String, build: Int, sdk: Int,
+        fingerprint: String? = instanceFingerprint ?: cachedFingerprint,
+    ): kotlinx.coroutines.Job {
         val (snapshot, omitted) = capture()
+        val digest = fingerprint?.takeIf { it.matches(safeFingerprint) }
         return scope.launch {
             runCatching {
                 val data = JSONObject().put("build", build).put("sdk", sdk).put("model", REALTIME_MODEL)
                     .put("dropped", omitted).put("events", JSONArray(snapshot.map { it.encode() }))
+                    .apply { if (digest != null) put("fingerprint", digest) }
                 save(root, id, data)
             }
         }
@@ -60,14 +75,60 @@ internal class CallDiagnostics(private val activeId: String? = null) {
         const val LIMIT = 384
         private const val HISTORY = 8
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        private val safeFingerprint = Regex("[0-9a-f]{8,16}")
+        @Volatile private var cachedFingerprint: String? = null
+        @Volatile private var fingerprintAttempted = false
+
+        fun computeFingerprint(file: File): String? = runCatching {
+            if (!file.isFile || !file.canRead()) return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(16_384)
+            file.inputStream().use { stream ->
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read <= 0) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+            val bytes = digest.digest()
+            buildString(12) {
+                for (i in 0 until 6) append("%02x".format(bytes[i].toInt() and 0xff))
+            }
+        }.getOrNull()
+
+        fun loadFingerprint(context: Context): String? {
+            if (fingerprintAttempted) return cachedFingerprint
+            val computed = runCatching {
+                context.applicationInfo?.sourceDir?.let(::File)?.let(::computeFingerprint)
+            }.getOrNull()
+            synchronized(this) {
+                if (!fingerprintAttempted) {
+                    cachedFingerprint = computed
+                    fingerprintAttempted = true
+                }
+                return cachedFingerprint
+            }
+        }
+
         private val allowed = setOf(
+            "mic-bluetooth", "mic-wired", "mic-usb", "mic-phone", "mic-other", "mic-silenced", "mic-restored",
+            "audio-ready", "focus-paused", "focus-resumed", "focus-lost",
             "start", "connected", "ready", "locked", "unlocked", "greeting", "vad-start", "vad-confirmed", "vad-noise", "vad-stop",
             "commit-ignored", "commit", "create", "created", "packet", "played", "cut", "drained", "flush-ms",
             "barge-in", "cancel-speech", "cancel-greeting", "cancel-route", "cancel-overflow", "done", "done-partial", "ask", "question",
             "function", "function-silent", "step", "report", "report-retry", "report-unheard", "result",
+            "text-ready", "reading-start", "reading-paused", "reading-finished", "reading-gap", "reading-mismatch",
+            "fact-ready", "first-fact", "snapshot", "task-revised",
+            "part-confirmed", "part-unconfirmed", "part-cut", "part-evicted", "part-revoked",
+            "wait-speech", "wait-playback", "wait-response", "wait-pause", "wait-question", "wait-overlap", "wait-history", "wait-locked",
+            "output-held", "output-released",
+            "send-rejected", "create-rejected", "create-timeout", "response-timeout",
+            "truncate-ok", "truncate-error", "truncate-deleted", "truncate-timeout",
+            "history-error", "history-timeout", "cancel-ignored", "aux-error", "context-error", "stale-error", "session-lost",
             "overlap-weak", "speech-sustained", "speech-distinct",
             "overlap-held", "overlap-owner", "overlap-echo", "overlap-unclear", "overlap-cleared",
-            "queued", "started", "agent-loading", "tool-final", "tool-duplicate", "mute", "unmute", "route", "route-error", "end", "failure",
+            "queued", "started", "agent-loading", "tool-args", "tool-done", "tool-final", "tool-duplicate",
+            "mute", "unmute", "route", "route-error", "end", "failure",
             "server-error", "server-busy", "auth-error", "connect-error", "transport-error", "audio-error",
             "malformed-event", "model-error", "timeout", "socket-closed", "memory_save", "memory_read",
             "phone_action", "wait_for_user", "tool-error", "tool-failed", "tool-busy", "tool-unavailable",
@@ -76,8 +137,12 @@ internal class CallDiagnostics(private val activeId: String? = null) {
             "question-played", "question-timeout", "question-cut", "question-unheard", "answer-accepted", "answer-rejected",
             "report-pending", "report-behind-question", "report-ready", "task-at-hangup",
             "idle-timeout", "session-invalid", "speech-busy", "background-lost", "hangup", "response-failed",
-        ) + CallState.entries.map { "task-" + it.wire } + taskOperations.map { "delegate-" + it }
+        ) + CallState.entries.map { "task-" + it.wire } +
+            taskOperations.map { "delegate-" + it } +
+            ReportIssue.values().map { "report-issue-" + it.code }
         private val safeId = Regex("[a-zA-Z0-9-]{1,64}")
+
+        fun isAllowed(event: String) = event in allowed
 
         private fun files(root: File) = File(root, "call-diagnostics").listFiles().orEmpty()
             .filter { it.extension == "json" && it.nameWithoutExtension.matches(safeId) }
@@ -107,9 +172,11 @@ internal class CallDiagnostics(private val activeId: String? = null) {
             var unavailable = 0
             active?.activeId?.let { id ->
                 val (points, omitted) = active.capture()
+                val digest = (active.instanceFingerprint ?: cachedFingerprint)?.takeIf { it.matches(safeFingerprint) }
                 ids.add(id)
                 calls.put(JSONObject().put("call", ids.size).put("active", true).put("model", REALTIME_MODEL)
-                    .put("dropped", omitted).put("events", JSONArray(points.map { it.encode() })))
+                    .put("dropped", omitted).put("events", JSONArray(points.map { it.encode() }))
+                    .apply { if (digest != null) put("fingerprint", digest) })
             }
             val files = synchronized(this) { files(root).filterNot { it.nameWithoutExtension in ids }.take(HISTORY) }
             for (file in files) {
@@ -137,6 +204,8 @@ internal class CallDiagnostics(private val activeId: String? = null) {
                 val rows = data.optJSONArray("events") ?: return null
                 result.put("build", data.optInt("build")).put("sdk", data.optInt("sdk"))
                     .put("dropped", data.optInt("dropped"))
+                val digest = data.optString("fingerprint")
+                if (digest.matches(safeFingerprint)) result.put("fingerprint", digest)
                 val model = data.optString("model")
                 if (matchesLiveModel(model)) result.put("model", model)
                 for (i in 0 until minOf(LIMIT, rows.length())) {
@@ -147,6 +216,7 @@ internal class CallDiagnostics(private val activeId: String? = null) {
                         row.optLong("ms"), name, row.optLong("turn"), row.optInt("reply"), row.optInt("step"),
                         row.optLong("played_ms"), row.optBoolean("speaker"), row.optBoolean("muted"), surface,
                         row.optInt("task"), row.optLong("value"),
+                        row.optInt("version", -1), row.optInt("part", -1),
                     ).encode())
                 }
             } ?: return null

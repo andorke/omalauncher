@@ -152,6 +152,8 @@ abstract class AgentLink(
 
     open fun steer(text: String): Boolean = false
 
+    internal open val correctionReady: Boolean get() = false
+    internal open val readyForPrompt: Boolean get() = true
     open fun correct(id: String, text: String): Boolean = false
 
     abstract fun prompt(text: String)
@@ -624,6 +626,7 @@ abstract class RpcLink(
     private var ready = false
     private var inFlight = false
     private val queue = ArrayDeque<String>()
+    internal override val readyForPrompt get() = ready
 
     protected abstract fun startTurn(text: String)
 
@@ -954,8 +957,11 @@ class AcpLink(
     private var stopping = false
     private var continuation: LinkEvent.Done? = null
 
+    internal override val correctionReady get() =
+        serve == "agy acp" && !fastCall && session != null && !editing && !stopping && outstanding == 1 && asked.isEmpty()
+
     override fun correct(id: String, text: String): Boolean {
-        if (serve != "agy acp" || fastCall || session == null || editing || stopping || outstanding != 1 || asked.isNotEmpty()) return false
+        if (!correctionReady) return false
         editing = true
         sendPart(text, id)
         return true
@@ -1337,8 +1343,8 @@ class CodexLink(
         val params = json("threadId" to thread, "input" to JSONArray().put(json("type" to "text", "text" to text)))
         preferredEffort?.let { params.put("effort", it) }
         if (ephemeral && fastCall) {
-            val status = json("type" to "string", "enum" to JSONArray(listOf("done", "submitted", "unconfirmed", "failed", "question")))
-            val summary = json("type" to "string", "description" to "One brief Russian sentence about the verified outcome or current stage, blocker or missing detail. No private identifiers. Up to 160 characters. Use digits for quantities and include units.")
+            val status = json("type" to "string", "enum" to JSONArray(listOf("done", "submitted", "unconfirmed", "failed", "question", "content")))
+            val summary = json("type" to "string", "description" to "For content give the complete requested material, up to 12000 characters. For other statuses give a brief Russian sentence about the verified outcome, stage, blocker or missing detail, up to 160 characters. Use digits with units. Never include secrets.")
             params.put("outputSchema", json("type" to "object", "additionalProperties" to false,
                 "properties" to json("status" to status, "summary" to summary), "required" to JSONArray(listOf("status", "summary"))))
         }
@@ -1371,6 +1377,8 @@ class CodexLink(
     }
 
     override fun steer(text: String) = sendInput(null, text)
+
+    internal override val correctionReady get() = turn != null && thread != null && !steering && awaitingInput == null
 
     override fun correct(id: String, text: String) = sendInput(id, text)
 
@@ -1681,6 +1689,7 @@ class PiLink(
     private var ready = false
     private var inFlight = false
     private val queue = ArrayDeque<String>()
+    internal override val readyForPrompt get() = ready
     private var session: String? = null
     private var pendingEffort: String? = null
     private var hadExplicitEffort = false

@@ -108,6 +108,7 @@ class AssistantTaskStore(
                     revision = existing.revision + 1L,
                     contentFingerprint = null,
                     unavailableReason = "revoked",
+                    events = null,
                     lastCheckedAtMs = nowMs,
                 )
             val affectedTaskIds = HashSet<String>()
@@ -161,6 +162,7 @@ class AssistantTaskStore(
             val nextState =
                 state.copy(
                     sources = state.sources + (sourceId to revokedSource),
+                    committedSources = state.committedSources - sourceId,
                     tasks = nextTasks,
                     runs = nextRuns,
                 )
@@ -171,41 +173,62 @@ class AssistantTaskStore(
         incoming: AssistantTask,
         nowMs: Long,
     ): StoreUpdateResult<AssistantTask?> =
-        update { state ->
-            if (incoming.basisHash in state.suppressedBasisHashes) {
-                return@update state to null
-            }
-            val existing = state.tasks.values.firstOrNull { it.basisHash == incoming.basisHash }
-            if (existing != null) {
-                if (existing.isTerminal) {
-                    return@update state to existing
-                }
-                val mergedRefs = (existing.sourceRefs + incoming.sourceRefs).distinctBy { "${it.sourceId}|${it.entryId}|${it.fingerprint}" }
-                val mergedConstraints = (existing.constraints + incoming.constraints).distinct()
-                val updated =
-                    existing.copy(
-                        sourceRefs = mergedRefs,
-                        constraints = mergedConstraints,
-                        updatedAtMs = nowMs,
-                    )
-                return@update state.copy(tasks = state.tasks + (updated.taskId to updated)) to updated
-            }
-            val nextTasks = state.tasks + (incoming.taskId to incoming)
-            val presentation =
-                state.presentations[incoming.taskId]
-                    ?: TaskPresentation(
-                        taskId = incoming.taskId,
-                        resultRevision = incoming.result?.resultRevision ?: 0L,
-                        nextStepFingerprint = AssistantHashing.stepFingerprint(incoming.nextStep, incoming.questionForUser, incoming.status),
-                        savedAtMs = nowMs,
-                    )
-            val nextState =
-                state.copy(
-                    tasks = nextTasks,
-                    presentations = state.presentations + (incoming.taskId to presentation),
-                )
-            nextState to incoming
+        update { state -> merge(state, incoming, nowMs) }
+
+    internal fun commitScan(
+        expected: AssistantState,
+        updates: Map<String, TaskSource>,
+        cursors: Map<String, SourceIndexEntry>,
+        tasks: List<AssistantTask>,
+        now: Long,
+        accounting: RunAccounting? = null,
+    ): StoreUpdateResult<Boolean> = update { state ->
+        if (state.ownerGeneration != expected.ownerGeneration || state.followThrough.version != expected.followThrough.version ||
+            accounting != null && !state.settings.backgroundEnabled ||
+            updates.keys.any { state.sources[it] != expected.sources[it] || state.committedSources[it] != expected.committedSources[it] } ||
+            tasks.any { state.tasks[it.taskId] != expected.tasks[it.taskId] || it.basisHash in state.suppressedBasisHashes }
+        ) return@update state to false
+        val next = state.copy(sources = state.sources + updates, committedSources = state.committedSources + cursors,
+            totalBackgroundAccounting = accounting?.let { state.totalBackgroundAccounting + it } ?: state.totalBackgroundAccounting,
+        )
+        tasks.fold(next) { acc, task -> merge(acc, task, now).first } to true
+    }
+
+    private fun merge(state: AssistantState, incoming: AssistantTask, nowMs: Long): Pair<AssistantState, AssistantTask?> {
+        if (incoming.basisHash in state.suppressedBasisHashes) {
+            return state to null
         }
+        val existing = state.tasks.values.firstOrNull { it.basisHash == incoming.basisHash }
+        if (existing != null) {
+            if (existing.isTerminal) {
+                return state to existing
+            }
+            val mergedRefs = (existing.sourceRefs + incoming.sourceRefs).distinctBy { "${it.sourceId}|${it.entryId}|${it.fingerprint}" }
+            val mergedConstraints = (existing.constraints + incoming.constraints).distinct()
+            val updated =
+                existing.copy(
+                    sourceRefs = mergedRefs,
+                    constraints = mergedConstraints,
+                    updatedAtMs = nowMs,
+                )
+            return state.copy(tasks = state.tasks + (updated.taskId to updated)) to updated
+        }
+        val nextTasks = state.tasks + (incoming.taskId to incoming)
+        val presentation =
+            state.presentations[incoming.taskId]
+                ?: TaskPresentation(
+                    taskId = incoming.taskId,
+                    resultRevision = incoming.result?.resultRevision ?: 0L,
+                    nextStepFingerprint = AssistantHashing.stepFingerprint(incoming.nextStep, incoming.questionForUser, incoming.status),
+                    savedAtMs = nowMs,
+                )
+        val nextState =
+            state.copy(
+                tasks = nextTasks,
+                presentations = state.presentations + (incoming.taskId to presentation),
+            )
+        return nextState to incoming
+    }
 
     private fun ensureLoaded(): AssistantState {
         cachedState?.let { return it }
@@ -244,7 +267,7 @@ class AssistantTaskStore(
     ): Any =
         when (from) {
             0 -> data as? JSONObject ?: JSONObject()
-            1 -> data
+            1, 2 -> data
             else -> error("no migration from v$from")
         }
 
@@ -261,6 +284,12 @@ class AssistantTaskStore(
             .put("presentations", JSONArray().apply { state.presentations.values.sortedBy { it.taskId }.forEach { put(encodePresentation(it)) } })
             .put("suppressedBasisHashes", JSONArray(state.suppressedBasisHashes.sorted()))
             .put("settings", encodeSettings(state.settings))
+            .put("committedSources", JSONArray().apply {
+                for (entry in state.committedSources.values) put(JSONObject().put("source", entry.sourceId)
+                    .put("seen", JSONArray(entry.seenFingerprints.toList())).put("file", entry.lastFileFingerprint)
+                    .put("partial", entry.incompleteCoverage).put("at", entry.lastIndexedAtMs))
+            })
+            .put("followThrough", state.followThrough.encode())
             .put("ownerGeneration", state.ownerGeneration)
             .put("backgroundRunTimestampsMs", JSONArray().apply { state.backgroundRunTimestampsMs.forEach { put(it) } })
             .put("totalBackgroundAccounting", encodeAccounting(state.totalBackgroundAccounting))
@@ -298,6 +327,11 @@ class AssistantTaskStore(
             presentations = presentations,
             suppressedBasisHashes = suppressed,
             settings = settings,
+            committedSources = json.optJSONArray("committedSources")?.mapObjects { obj ->
+                SourceIndexEntry(obj.getString("source"), obj.getJSONArray("seen").strings().toSet(),
+                    obj.optString("file").takeIf { it.isNotEmpty() }, obj.optBoolean("partial"), obj.optLong("at"))
+            }.orEmpty().associateBy { it.sourceId },
+            followThrough = FollowThrough.decode(json.optJSONObject("followThrough")),
             ownerGeneration = ownerGeneration,
             backgroundRunTimestampsMs = timestamps,
             totalBackgroundAccounting = accounting,
@@ -317,6 +351,7 @@ class AssistantTaskStore(
             .put("contentFingerprint", source.contentFingerprint)
             .put("lastCheckedAtMs", source.lastCheckedAtMs)
             .put("unavailableReason", source.unavailableReason)
+            .put("events", source.events?.encode())
 
     private fun parseSource(o: JSONObject): TaskSource? {
         val id = o.optString("sourceId").takeIf { it.isNotBlank() } ?: return null
@@ -334,6 +369,7 @@ class AssistantTaskStore(
             contentFingerprint = o.optNullableString("contentFingerprint"),
             lastCheckedAtMs = o.optNullableLong("lastCheckedAtMs"),
             unavailableReason = o.optNullableString("unavailableReason"),
+            events = o.optJSONObject("events")?.let(EvidencePage::restore),
         )
     }
 
@@ -683,7 +719,7 @@ class AssistantTaskStore(
         if (!has(key) || isNull(key)) null else runCatching { getDouble(key) }.getOrNull()
 
     companion object {
-        const val CURRENT_VERSION = 2
+        const val CURRENT_VERSION = 3
         const val STATE_FILE_NAME = "state.json"
     }
 }

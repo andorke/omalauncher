@@ -397,4 +397,19 @@
     <string name="trace_slot">Aguardando vaga</string>
     <string name="trace_trigger">Sinal recebido</string>
     <string name="trace_no_wake">A verificação já deveria ter começado, mas não houve registro de ativação.</string>
+    <string name="deck_follow_check">Verificar o que aconteceu?</string>
+    <string name="deck_follow_draft">Preparar um rascunho?</string>
+    <string name="deck_follow_suggest">Sugestão</string>
+    <string name="deck_follow_result">Resultado disponível</string>
+    <string name="deck_follow_dismiss">Não me lembrar</string>
+    <string name="deck_follow_do">Fazer</string>
+    <string name="deck_follow_prepare">Preparar rascunho</string>
+    <string name="deck_follow_unavailable">Não foi possível iniciar. Tente de novo quando o agente estiver disponível.</string>
+    <string name="deck_follow_partial">Cobertura parcial</string>
+    <string name="deck_follow_history">Decisões recentes</string>
+    <string name="deck_follow_permission">Acesso limitado às fontes escolhidas. O agente pode analisar o texto. Nenhuma mensagem será enviada.</string>
+    <string name="deck_queue_after_model">Após trocar de modelo</string>
+    <string name="deck_queue_check_model">Confira o modelo</string>
+    <string name="deck_queue_reply">Aguardando sua resposta</string>
+    <string name="deck_queue_position">%1$d/%2$d</string>
 </resources>

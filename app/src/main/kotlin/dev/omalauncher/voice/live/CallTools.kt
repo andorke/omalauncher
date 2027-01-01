@@ -37,6 +37,34 @@ internal class CallTools(
 
     suspend fun handle(args: List<String>): PhoneBridge.Answer = gate.withLock {
         val server = args.firstOrNull()
+        if (server == "call-text") {
+            if (stopped || args.size !in setOf(3, 5)) {
+                return@withLock PhoneBridge.Answer.Denied("inactive delivery")
+            }
+            val key = args[1]
+            val snapshot = work.deliverySnapshot(key)
+                ?: return@withLock PhoneBridge.Answer.Denied("inactive delivery")
+            val (version, readAloud) = snapshot
+            val index = if (args.size == 3) 0 else args[2].toIntOrNull()?.takeIf { it >= 0 }
+                ?: return@withLock PhoneBridge.Answer.Denied("invalid part")
+            if (args.size == 5 && args[3] !in setOf("more", "end")) {
+                return@withLock PhoneBridge.Answer.Denied("invalid marker")
+            }
+            val last = args.size == 3 || args[3] == "end"
+            val body = args.last()
+            val text = if (body.length <= 360) CallText.create(body)
+                else withContext(Dispatchers.Default) { CallText.create(body) }
+            if (stopped) return@withLock PhoneBridge.Answer.Denied("inactive delivery")
+            if (text == null) {
+                work.rejectInvalidText(key, index, version, readAloud)
+                return@withLock PhoneBridge.Answer.Denied("missing, unsafe, oversized or stale text")
+            }
+            return@withLock when (val result = work.submitText(key, text, index, last, raw = body, expectedVersion = version, expectedReadAloud = readAloud)) {
+                CallTextResult.Accepted, CallTextResult.Duplicate -> PhoneBridge.Answer.Ok(null)
+                is CallTextResult.OutOfOrder -> PhoneBridge.Answer.Denied("expected index ${result.expected}")
+                is CallTextResult.Rejected -> PhoneBridge.Answer.Denied(result.reason)
+            }
+        }
         if (server == "device-mcp-close") return@withLock PhoneBridge.Answer.Ok(null)
         if (!stopped && work.available() && server in PhoneBridge.COMMANDS && command != null) {
             if (server in setOf("ui", "launch", "url", "pick", "share", "devices")) {

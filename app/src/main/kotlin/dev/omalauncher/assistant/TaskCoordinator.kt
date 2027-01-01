@@ -109,10 +109,14 @@ class TaskCoordinator(
     private val sandboxBaseDir: File,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
+    private val canInspectSources: () -> Boolean = { true },
+    private val ownsConversation: (String) -> Boolean = { false },
     private val onCallStopped: (String) -> Unit = {},
 ) {
     internal var tracing: TaskTrace? = null
     private val runMutex = Mutex()
+    private val scanMutex = Mutex()
+    private val suggestions = ConcurrentHashMap<String, Pair<FollowContext, FollowUp>>()
     private val cancelledRuns = ConcurrentHashMap<String, String>()
 
     var uiState by mutableStateOf(store.load())
@@ -152,7 +156,76 @@ class TaskCoordinator(
             onStop = { id -> cancelTask(id) },
             clock = clock,
             zoneIdProvider = zoneIdProvider,
+            preferences = { key, args -> preferences(args, key) { ownsConversation(key) } },
         )
+
+    internal fun suggestion(context: FollowContext, allowed: () -> Boolean): FollowUp? {
+        val result = store.update { current ->
+            if (!allowed()) current to null else current.offer(context, clock(), zoneIdProvider())
+        }
+        syncUiState(result)
+        val item = (result as? StoreUpdateResult.Applied)?.value ?: return null
+        if (suggestions.size >= 24) suggestions.keys.firstOrNull()?.let { suggestions.remove(it) }
+        suggestions[context.chat] = context to item
+        tracing?.mark(TraceKind.Offered, TraceRef(task = item.task, attempt = item.key, source = TraceSource.Deck))
+        return item
+    }
+
+    internal fun choose(context: FollowContext, item: FollowUp, choice: FollowChoice, allowed: () -> Boolean): Boolean {
+        val result = store.update { current ->
+            if (!allowed() || suggestions[context.chat]?.second != item) current to false
+            else current.resolve(context, item, choice, clock(), zoneIdProvider())
+        }
+        syncUiState(result)
+        if (result !is StoreUpdateResult.Applied || !result.value) return false
+        suggestions[context.chat]?.takeIf { it.second == item }?.let { suggestions.remove(context.chat, it) }
+        tracing?.mark(TraceKind.Resolved, TraceRef(task = item.task, attempt = item.key, source = TraceSource.Deck))
+        return true
+    }
+
+    internal fun declined(context: FollowContext, item: FollowUp) {
+        val result = store.updateState { state ->
+            val current = state.followThrough
+            if (current.deferred[item.key] != Long.MAX_VALUE || current.version != item.version ||
+                current.shown[item.key] == null) return@updateState state
+            val history = (current.history + FollowDecision(clock(), item.kind.name, "Failed")).takeLast(20)
+            state.copy(followThrough = current.copy(deferred = current.deferred - item.key, history = history))
+        }
+        syncUiState(result)
+        suggestions[context.chat] = context to item
+        tracing?.mark(TraceKind.Declined, TraceRef(task = item.task, attempt = item.key, source = TraceSource.Deck))
+    }
+
+    internal fun preferences(args: org.json.JSONObject, chat: String?, allowed: () -> Boolean): String {
+        if (!allowed()) return """{"status":"denied"}"""
+        return runCatching {
+            val pending = chat?.let { suggestions[it] }
+            if (args.optString("operation") == "decide") {
+                val choice = when (args.optString("choice")) {
+                    "later" -> FollowChoice.Later
+                    "dismiss" -> FollowChoice.Dismiss
+                    "done" -> FollowChoice.Done
+                    else -> return """{"status":"invalid"}"""
+                }
+                if (pending == null || args.length() != 3 || pending.second.key != args.optString("id") ||
+                    !choose(pending.first, pending.second, choice, allowed)
+                ) return """{"status":"stale"}"""
+                return """{"status":"applied"}"""
+            }
+            val result = store.update { current ->
+                if (!allowed()) return@update current to """{"status":"denied"}"""
+                val (next, answer) = current.followThrough.command(args, chat, clock(), zoneIdProvider())
+                if (pending != null && answer.optString("status") == "ok" &&
+                    pending.second == current.nextFollowUp(pending.first, clock(), zoneIdProvider(), pending.second.key)
+                ) answer.put("pending", pending.second.preview())
+                current.copy(followThrough = next) to answer.toString()
+            }
+            if (result is StoreUpdateResult.Applied) {
+                uiState = store.snapshot()
+                result.value
+            } else """{"status":"unavailable"}"""
+        }.getOrElse { """{"status":"unknown"}""" }
+    }
 
     fun refreshState(): AssistantState {
         val current = store.snapshot()
@@ -266,6 +339,8 @@ class TaskCoordinator(
         val res =
             store.update { state ->
                 val existing = state.sources[sourceId]
+                if (existing != null && existing.label == label && existing.reference == reference &&
+                    (!enabled || existing.enabled)) return@update state to existing
                 val next =
                     if (existing != null) {
                         existing.copy(
@@ -478,9 +553,12 @@ class TaskCoordinator(
         )
     }
 
-    suspend fun scanPermittedSources(sourceIds: Set<String>? = null): DiscoveryOutcome {
+    suspend fun scanPermittedSources(
+        sourceIds: Set<String>? = null,
+        background: Boolean = false,
+    ): DiscoveryOutcome = scanMutex.withLock {
         busyOperation = true
-        return try {
+        try {
             val now = clock()
             val state = store.snapshot()
             val targets =
@@ -489,34 +567,68 @@ class TaskCoordinator(
                         src.availability != TaskSourceAvailability.REVOKED &&
                         (sourceIds == null || src.sourceId in sourceIds)
                 }
-            val allNewRecords = ArrayList<SourceRecord>()
-            val sourceUpdates = HashMap<String, TaskSource>()
-            for (src in targets) {
-                when (val read = sourceReader.read(src, now)) {
+            val updates = mutableMapOf<String, TaskSource>()
+            val pages = mutableListOf<SourceReadOutcome.Available>()
+            for (src in targets.sortedBy { it.lastCheckedAtMs ?: 0L }) {
+                when (val read = sourceReader.read(src, now, commit = false, cursor = state.committedSources[src.sourceId])) {
                     is SourceReadOutcome.Available -> {
-                        sourceUpdates[src.sourceId] = read.source
-                        allNewRecords += read.newRecords
+                        updates[src.sourceId] = read.source
+                        pages += read
                     }
-                    is SourceReadOutcome.Unavailable -> {
-                        sourceUpdates[src.sourceId] = read.source
-                    }
+                    is SourceReadOutcome.Unavailable -> updates[src.sourceId] = read.source
                     is SourceReadOutcome.NotPermitted -> Unit
                 }
             }
-            if (sourceUpdates.isNotEmpty()) {
-                val res = store.updateState { s -> s.copy(sources = s.sources + sourceUpdates) }
-                syncUiState(res)
+            val records = pages.flatMap { it.newRecords }.sortedBy { row ->
+                state.committedSources[row.sourceId]?.lastIndexedAtMs ?: 0L
             }
-            if (allNewRecords.isEmpty()) {
-                return DiscoveryOutcome(emptyList(), emptyList(), RunAccounting())
+            val permitted = records.filter { row ->
+                val chat = row.entryId.substringBefore('/', "")
+                state.followThrough.allows(chat, row.text, now, zoneIdProvider()) &&
+                    dev.omalauncher.voice.live.safeData(row.text, row.text.length) == row.text.trim()
             }
-            val freshState = store.snapshot()
-            val discoveryOutcome = discovery.discover(freshState, allNewRecords, now)
-            for (discovered in discoveryOutcome.acceptedOrUpdatedTasks) {
-                val res = store.upsertTaskFromBasis(discovered, now)
-                syncUiState(res)
+            val excluded = records.toSet() - permitted.toSet()
+            if (permitted.isNotEmpty()) {
+                val checked = store.update { current ->
+                    val timestamps = TaskSchedulePolicy.pruneRollingTimestamps(current.backgroundRunTimestampsMs, now)
+                    val valid = canInspectSources() && state.ownerGeneration == current.ownerGeneration &&
+                        updates.keys.all { state.sources[it] == current.sources[it] } &&
+                        current.followThrough.version == state.followThrough.version &&
+                        (!background || current.settings.backgroundEnabled && timestamps.size < TaskSchedulePolicy.MAX_BACKGROUND_RUNS_PER_24H)
+                    if (!valid || !background) current to valid
+                    else current.copy(backgroundRunTimestampsMs = timestamps + now) to true
+                }
+                if (checked !is StoreUpdateResult.Applied || !checked.value) {
+                    return@withLock DiscoveryOutcome(emptyList(), listOf("stale_scan"), RunAccounting())
+                }
             }
-            discoveryOutcome
+            val outcome = discovery.discover(state.copy(sources = state.sources + updates), permitted, now)
+            val cursors = mutableMapOf<String, SourceIndexEntry>()
+            for (page in pages) {
+                val id = page.source.sourceId
+                val remaining = page.newRecords.filterNot { it in excluded || "$id|${it.fingerprint}" in outcome.processed }
+                val partial = remaining.isNotEmpty()
+                val consumed = page.newRecords.size - remaining.size
+                if (partial) updates[id] = page.source.copy(incompleteCoverage = true)
+                cursors[id] = page.cursor.copy(
+                    seenFingerprints = (page.cursor.seenFingerprints - remaining.map { it.fingerprint }.toSet()).toList().takeLast(2048).toSet(),
+                    lastIndexedAtMs = if (partial && consumed == 0) state.committedSources[id]?.lastIndexedAtMs ?: 0L else now,
+                    lastFileFingerprint = if (partial) state.committedSources[id]?.lastFileFingerprint else page.cursor.lastFileFingerprint,
+                    incompleteCoverage = partial || page.cursor.incompleteCoverage,
+                )
+            }
+            val batch = outcome.acceptedOrUpdatedTasks.filter { t -> t.sourceRefs.all { "${it.sourceId}|${it.fingerprint}" in outcome.processed } }
+            if (!canInspectSources()) return@withLock DiscoveryOutcome(emptyList(), listOf("stale_scan"), outcome.accounting)
+            val saved = store.commitScan(state, updates, cursors, batch, now, if (background) outcome.accounting else null)
+            syncUiState(saved)
+            val committed = saved is StoreUpdateResult.Applied && saved.value
+            tracing?.mark(when {
+                !committed -> TraceKind.Stale
+                updates.values.any { it.availability != TaskSourceAvailability.AVAILABLE || it.incompleteCoverage } -> TraceKind.SourcePartial
+                else -> TraceKind.SourceChecked
+            }, TraceRef(source = TraceSource.Background), outcome.processed.size.toLong())
+            if (committed) outcome.copy(acceptedOrUpdatedTasks = batch)
+            else DiscoveryOutcome(emptyList(), listOf("stale_scan"), outcome.accounting)
         } finally {
             busyOperation = false
         }
@@ -1167,6 +1279,11 @@ class TaskCoordinator(
                     ) {
                         recordEnvironmentBlockForDueTasks(selection.blockReason, selection.reason, now)
                     }
+                    if (retry == null && state.sources.values.any { it.enabled } && env.networkAvailable && canInspectSources() &&
+                        TaskSchedulePolicy.evaluateGlobalGate(state, env, now) == null &&
+                        !TaskDelivery.isQuietHours(now, zoneIdProvider(), state.settings) &&
+                        state.followThrough.allows("", "", now, zoneIdProvider())
+                    ) scanPermittedSources(background = true)
                     BackgroundTickOutcome.Deferred(selection.reason, selection.blockReason)
                 }
 
@@ -1664,8 +1781,7 @@ class TaskCoordinator(
             }
         }
         when (result) {
-            is StoreUpdateResult.Applied -> uiState = result.state
-            is StoreUpdateResult.ReadOnlyFutureVersion -> uiState = result.state
+            is StoreUpdateResult.Applied, is StoreUpdateResult.ReadOnlyFutureVersion -> uiState = store.snapshot()
         }
     }
 }

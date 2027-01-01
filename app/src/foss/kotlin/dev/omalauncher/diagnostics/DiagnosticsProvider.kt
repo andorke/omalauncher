@@ -8,7 +8,7 @@ import android.os.Binder
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import androidx.core.net.toUri
-import dev.omalauncher.digitalassistant.vis.OmalauncherVoiceInteractionService
+import dev.omalauncher.App
 import dev.omalauncher.voice.live.CallDiagnostics
 import dev.omalauncher.voice.voiceUnlocked
 import java.io.FileNotFoundException
@@ -26,7 +26,7 @@ class DiagnosticsProvider : ContentProvider() {
         return openPipeHelper(uri, "application/json", null, Unit) { pipe, _, _, _, _ ->
             try {
                 ParcelFileDescriptor.AutoCloseOutputStream(pipe).use { output ->
-                    val active = OmalauncherVoiceInteractionService.current()?.callSession?.callDiagnostics
+                    val active = (app.applicationContext as App).runtime.voiceCalls.current?.diagnostics
                     val data = CallDiagnostics.snapshot(app.noBackupFilesDir, active).toString().toByteArray()
                     if (app.voiceUnlocked()) output.write(data)
                 }

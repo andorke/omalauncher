@@ -45,4 +45,6 @@
     <string name="petr_export_explain">Yalnızca olaylar ve süreler. Ses, anahtarlar ve istekler dahil edilmez. Eski aramalar için bilgiler sınırlıdır.</string>
     <string name="petr_export_include">Kayıtlı konuşmayı ve işlemleri ekle</string>
     <string name="petr_export_missing">Henüz arama verisi yok</string>
+    <string name="petr_call_text_received">Metin alındı.</string>
+    <string name="petr_call_text_missing">Sesli okuyacağım metni alamadım.</string>
 </resources>

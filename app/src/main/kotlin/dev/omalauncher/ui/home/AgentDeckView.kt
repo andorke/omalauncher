@@ -1519,6 +1519,8 @@ internal fun AgentDeckView(
                         onDismiss = { tasksSheetOpen = false },
                         isQueued = runtime.liveAgent::queued,
                         callActivity = runtime.liveAgent::activity,
+                        syncSources = runtime::syncAssistantSources,
+                        scanSources = runtime::scanAssistantSources,
                     )
                 }
             }
@@ -3527,6 +3529,7 @@ internal fun AgentTabFeed(
         } else {
             CleanConversation(
                 queue = QueueActions(tab, hub, runtime, windowActions),
+                suggestion = deckSuggestion(runtime?.takeIf { windowActions == null }, hub, tab, scrollController),
                 openCall = onOpenCall,
                 windowActions = windowActions,
                 tabBin = tab.bin,
@@ -3640,6 +3643,7 @@ private fun Modifier.revealStep(reveal: HistoryReveal): Modifier =
 @Composable
 private fun CleanConversation(
     queue: QueueActions,
+    suggestion: DeckSuggestion?,
     openCall: (String) -> Unit,
     windowActions: DeckWindowActions?,
     tabBin: String,
@@ -3688,9 +3692,10 @@ private fun CleanConversation(
     }
 
     val hasIme by remember(imeOverlapPx) { derivedStateOf { imeOverlapPx() > 0 } }
+    val pending = queue.tab.queue.toList()
     val feedSnapshot =
         projector.project(
-            pending = queue.tab.queue.toList(),
+            pending = pending,
             state = state,
             tabBusy = tabBusy,
             hasPendingApprovalOrInput = hasPendingApprovalOrInput,
@@ -3711,13 +3716,18 @@ private fun CleanConversation(
     }
     val lastUserMsgId = state.messages.lastOrNull { it.role == Role.USER }?.id
     val motion = LocalPromptMotion.current
+    val arrivalId = pending.lastOrNull { motion?.flight?.matches(chatProjection, it.id) == true }?.id ?: lastUserMsgId
+    val previouslyQueued = remember(tabBin) { mutableSetOf<String>() }
     var seenUserMsgId by remember(tabBin) { mutableStateOf(lastUserMsgId) }
-    LaunchedEffect(lastUserMsgId) {
+    LaunchedEffect(lastUserMsgId, pending) {
+        val promoted = lastUserMsgId in previouslyQueued
+        previouslyQueued.clear()
+        pending.mapTo(previouslyQueued) { it.id }
         if (lastUserMsgId == null) {
             seenUserMsgId = null
         } else if (lastUserMsgId != seenUserMsgId) {
             seenUserMsgId = lastUserMsgId
-            if (!scrollController.isFollowing && motion?.flight?.matches(chatProjection, lastUserMsgId) == true) return@LaunchedEffect
+            if (!scrollController.isFollowing && (promoted || motion?.flight?.matches(chatProjection, lastUserMsgId) == true)) return@LaunchedEffect
             scrollController.onUserSubmittedPrompt()
             scrollController.pinToBottomIfFollowing()
         }
@@ -3890,7 +3900,7 @@ private fun CleanConversation(
                         scrollController.mode
                         val overlap = imeOverlapPx().coerceAtLeast(0).toFloat()
                         val arrival = motion?.flight?.takeIf {
-                            !reduced && scrollController.isFollowing && it.matches(chatProjection, lastUserMsgId)
+                        !reduced && scrollController.isFollowing && it.matches(chatProjection, arrivalId)
                         }
                         val push = arrival?.feedOffset(ChatStyle.gap.toPx(), contentPadding.calculateTopPadding().toPx()) ?: 0f
                         translationY = push - scrollController.computeImeShiftForDraw(overlap)
@@ -3902,6 +3912,9 @@ private fun CleanConversation(
             if (reverseLayout) {
                 item(key = FEED_BOTTOM_ANCHOR_KEY, contentType = "anchor") {
                     Spacer(Modifier.height(0.dp))
+                }
+                if (suggestion != null) item(key = "follow-${suggestion.item.key}", contentType = "follow") {
+                    DeckFollowCard(suggestion, if (reduced) Modifier else Modifier.animateItem())
                 }
             }
             items(
@@ -3918,6 +3931,11 @@ private fun CleanConversation(
                 val history = item as? DeckFeedItem.HistoryRow
                 val reveal = history?.let { reveals[it.messageId] }
                 val movement = when {
+                    !reduced && item is DeckFeedItem.UserTurn -> Modifier.animateItem(
+                        fadeInSpec = null,
+                        placementSpec = tween(235, easing = FastOutSlowInEasing),
+                        fadeOutSpec = tween(130),
+                    )
                     reduced || history == null -> Modifier
                     reveal != null -> Modifier.revealStep(reveal)
                     showAllToolGroups[history.messageId] != true -> Modifier
@@ -3927,7 +3945,7 @@ private fun CleanConversation(
                         fadeOutSpec = tween(155),
                     )
                 }
-                val arrival = if (!reduced && item is DeckFeedItem.UserTurn && item.message.id == lastUserMsgId &&
+                val arrival = if (!reduced && item is DeckFeedItem.UserTurn && item.message.id == arrivalId &&
                     scrollController.isFollowing && item.trimmedText.isNotEmpty()
                 ) motion?.flight?.takeIf { it.matches(chatProjection, item.message.id) } else null
                 val resize = if (item is DeckFeedItem.WorkflowPlan) scrollController.planResizeModifier(item.key) else Modifier
@@ -4112,6 +4130,9 @@ private fun CleanConversation(
                         }
                     }
                 }
+            }
+            if (!reverseLayout && suggestion != null) item(key = "follow-${suggestion.item.key}", contentType = "follow") {
+                DeckFollowCard(suggestion, if (reduced) Modifier else Modifier.animateItem())
             }
         }
         }

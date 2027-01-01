@@ -224,6 +224,31 @@ class DeckFeedStabilityTest {
         assertEquals("seed more", proj.state.messages.last().text)
     }
 
+    @Test fun queuedBubblesMoveIntoHistoryOnceAndKeepFifoOrderAcrossTurns() {
+        val chat = AgentChatProjection()
+        val projector = DeckFeedProjector()
+        val pending = mutableListOf<dev.omalauncher.voice.QueuedPrompt>()
+        fun feed() = projector.project(
+            chat.state, true, false, "/root", { null }, { null }, { null }, { false },
+            emptyMap(), emptyMap(), emptyMap(), emptyMap(), pending = pending,
+        )
+        fun ids() = feed().items.filterIsInstance<DeckFeedItem.UserTurn>().map { it.key }
+        chat.onUserPrompt("first", promptId = "a")
+        val original = feed().tailSignature
+        pending += dev.omalauncher.voice.QueuedPrompt("b", "second", queuedAtMs = 1L, anchor = "a")
+        pending += dev.omalauncher.voice.QueuedPrompt("c", "third", queuedAtMs = 2L, anchor = "a")
+        assertTrue(original != feed().tailSignature)
+        val all = listOf("u-a", "u-b", "u-c")
+        assertEquals(all, ids())
+        chat.onText("first answer")
+        chat.onDone(error = null, cancelled = false)
+        chat.onUserPrompt("second", promptId = "b")
+        assertEquals(all, ids())
+        pending.removeAt(0)
+        assertEquals(all, ids())
+        assertEquals(listOf("c"), feed().items.filterIsInstance<DeckFeedItem.UserTurn>().mapNotNull { it.pending?.id })
+    }
+
     @Test fun feedProjectorCachesHistoricalSlicesByIdentityDuringStreaming() {
         val proj = AgentChatProjection(clock = { 1_000L })
         repeat(19) { turn ->

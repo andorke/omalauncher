@@ -45,4 +45,6 @@
     <string name="petr_export_explain">Chỉ gồm sự kiện và thời gian. Không có âm thanh, khóa hay yêu cầu. Dữ liệu cuộc gọi cũ có giới hạn.</string>
     <string name="petr_export_include">Thêm hội thoại và thao tác đã lưu</string>
     <string name="petr_export_missing">Chưa có dữ liệu chẩn đoán cuộc gọi</string>
+    <string name="petr_call_text_received">Đã nhận văn bản.</string>
+    <string name="petr_call_text_missing">Mình chưa nhận được văn bản để đọc thành tiếng.</string>
 </resources>

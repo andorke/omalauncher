@@ -88,11 +88,12 @@ class AgentConnectionFactory(
                         started.inputStream.bufferedReader().forEachLine { line ->
                             val handleLine = {
                                 if (!closed.get() && processRef.get() === started) {
+                                    val couldCorrect = link.correctionReady
                                     val evs =
                                         runCatching { link.read(line) }
                                             .onFailure { if (call == null) Log.w(TAG, "read failed for $bin", it) }
                                             .getOrDefault(emptyList())
-                                    if (evs.isNotEmpty()) onEvents(evs)
+                                    if (evs.isNotEmpty() || (call == null && !couldCorrect && link.correctionReady)) onEvents(evs)
                                 }
                             }
                             if (dispatchOnMain) main.post(handleLine) else handleLine()
@@ -148,7 +149,39 @@ class AgentConnectionFactory(
         effort?.let { runCatching { link.setEffort(it) } }
         deliver(opening)
 
-        return object : AgentSessionHandle {
+        return sessionHandle(
+            bin = bin,
+            call = call,
+            link = link,
+            closed = closed,
+            sharedFacts = sharedFacts,
+            onFailure = { reason -> connectionFailed(processRef.get(), reason) },
+            onClose = {
+                val p = processRef.getAndSet(null)
+                (link as? RpcLink)?.stopPendingRequests()
+                if (p != null) killer.execute {
+                    try {
+                        killTree(p)
+                    } finally {
+                        call?.clear()
+                    }
+                } else if (call != null) writer.execute { call.clear() }
+            },
+        )
+    }
+
+    internal companion object {
+        private const val TAG = "agent-conn"
+
+        internal fun sessionHandle(
+            bin: String,
+            call: CallAgentConfig?,
+            link: AgentLink,
+            closed: AtomicBoolean = AtomicBoolean(false),
+            sharedFacts: () -> String = { "" },
+            onFailure: (String) -> Unit = {},
+            onClose: () -> Unit = {},
+        ): AgentSessionHandle = object : AgentSessionHandle {
             override fun guardVoiceTurn(on: Boolean) {
                 link.guarded = on || call != null
             }
@@ -161,11 +194,7 @@ class AgentConnectionFactory(
 
             override fun sendCallStep(step: String) = send(step, reply = true, sequence = true)
 
-            override fun requestCallReport(): Boolean {
-                if (closed.get() || call == null) return false
-                return runCatching { link.prompt(call.reportRequest()) }
-                    .onFailure { connectionFailed(processRef.get(), "agent report failed") }.isSuccess
-            }
+            override fun requestCallReport(): Boolean = false
 
             private fun send(text: String, reply: Boolean, sequence: Boolean = false) {
                 val facts = if (bin == "agy" || bin == "codex") sharedFacts() else ""
@@ -174,7 +203,7 @@ class AgentConnectionFactory(
                         org.json.JSONObject.quote(facts) + "\n\n"
                 previousFacts = facts
                 runCatching { link.prompt(prefix + (call?.request(text, reply, sequence) ?: text)) }.onFailure {
-                    connectionFailed(processRef.get(), it.message ?: "agent input failed")
+                    onFailure(it.message ?: "agent input failed")
                 }
             }
 
@@ -202,6 +231,8 @@ class AgentConnectionFactory(
             override fun sendEffort(effort: String?): Boolean =
                 runCatching { link.setEffort(effort) }.getOrDefault(false)
 
+            override val correctionReady get() = link.correctionReady
+            override val readyForPrompt get() = link.readyForPrompt
             override fun correct(id: String, text: String) = link.correct(id, text)
 
             override fun sendSteer(text: String): Boolean =
@@ -209,20 +240,8 @@ class AgentConnectionFactory(
 
             override fun close() {
                 if (!closed.compareAndSet(false, true)) return
-                val p = processRef.getAndSet(null)
-                (link as? RpcLink)?.stopPendingRequests()
-                if (p != null) killer.execute {
-                    try {
-                        killTree(p)
-                    } finally {
-                        call?.clear()
-                    }
-                } else if (call != null) writer.execute { call.clear() }
+                onClose()
             }
         }
-    }
-
-    private companion object {
-        const val TAG = "agent-conn"
     }
 }

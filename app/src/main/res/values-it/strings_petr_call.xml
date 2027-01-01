@@ -45,4 +45,6 @@
     <string name="petr_export_explain">Solo eventi e tempi. Audio, chiavi e richieste sono esclusi. I dati delle chiamate precedenti sono limitati.</string>
     <string name="petr_export_include">Includi conversazione e azioni salvate</string>
     <string name="petr_export_missing">Nessun dato diagnostico disponibile</string>
+    <string name="petr_call_text_received">Testo ricevuto.</string>
+    <string name="petr_call_text_missing">Non ho ricevuto il testo da leggere ad alta voce.</string>
 </resources>

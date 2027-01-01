@@ -14,6 +14,37 @@ import org.junit.rules.TemporaryFolder
 class PetrCallTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun phaseAndItemOrderAreIndependentOfTranscriptArrival() {
+        val reply = SpokenReply()
+        fun part(id: String, value: String) = JSONObject().put("item_id", id).put("transcript", value)
+        fun message(id: String, phase: String) = JSONObject().put("type", "message").put("id", id).put("phase", phase)
+        reply.accept(part("b", "Found."), true)
+        reply.accept(part("a", "Looking."), true)
+        reply.accept(part("a", "Duplicate."), true)
+        reply.finish(JSONObject().put("output", org.json.JSONArray().put(message("a", "commentary")).put(message("b", "final_answer"))))
+        assertEquals("Looking. Found.", reply.text)
+        assertFalse(reply.onlyPreamble)
+        reply.clear()
+        reply.accept(part("a", "Looking."), true)
+        assertFalse(reply.onlyPreamble)
+        reply.finish(JSONObject().put("output", org.json.JSONArray().put(message("a", "commentary"))))
+        assertTrue(reply.onlyPreamble)
+        val items = linkedMapOf("a" to 0L, "b" to 24000L)
+        assertEquals(listOf("a" to 500L, "b" to 0L), unplayedAudio(items, 12000L, 72000L))
+        assertEquals(listOf("b" to 250L), unplayedAudio(items, 30000L, 72000L))
+        assertTrue(unplayedAudio(items, 72000L, 72000L).isEmpty())
+    }
+
+    @Test fun onlyUnlockedLiveToolsIncludeStandingPreferences() {
+        fun session(enabled: Boolean) = liveConfiguration("", "now", preferences = enabled).getJSONObject("session")
+        assertTrue(session(true).getJSONArray("tools").toString().contains("manage_preferences"))
+        assertFalse(session(false).getJSONArray("tools").toString().contains("manage_preferences"))
+        assertFalse(lockedCallConfiguration(true).getJSONObject("session").getJSONArray("tools").toString().contains("manage_preferences"))
+        assertEquals("low", session(true).getJSONObject("reasoning").getString("effort"))
+        assertNull(parseCallAction("a", "manage_preferences", JSONObject("""{"operation":"read","task":"send"}""")))
+        assertNull(parseCallAction("a", "manage_preferences", JSONObject("""{"operation":"decide","choice":"later"}""")))
+    }
+
     @Test fun aMutedMicDoesNotConcealWhatPetrIsDoing() {
         fun face(work: Boolean = false, approval: Boolean = false, reply: Boolean = false, result: GooseEmotion? = null) =
             callEmotion(ready = true, muted = true, working = work, pending = approval, audible = reply,
@@ -191,6 +222,7 @@ class PetrCallTest {
         assertTrue(config.contains("first person"))
         assertTrue(config.contains("Never announce a handoff"))
         assertTrue(config.contains("never proves an external order was cancelled"))
+        assertTrue(config.contains("no spoken preamble"))
         assertFalse(config.contains("not shared"))
     }
 
@@ -228,6 +260,63 @@ class PetrCallTest {
         val summary = CallSummary()
         summary.topic("Private phrase that belongs only to the call")
         assertTrue(summary.text().isEmpty())
+    }
+
+    @Test fun aCloseMicrophoneUsesNearFieldProcessingAndTheLoudspeakerUsesFarField() {
+        val audio = liveConfiguration("", "").getJSONObject("session").getJSONObject("audio")
+        assertEquals("near_field", audio.getJSONObject("input").getJSONObject("noise_reduction").getString("type"))
+        val patch = inputProcessing(true).getJSONObject("session")
+        assertFalse(patch.has("tools") || patch.has("instructions"))
+        val input = patch.getJSONObject("audio").getJSONObject("input")
+        assertEquals("far_field", input.getJSONObject("noise_reduction").getString("type"))
+        assertFalse(input.has("turn_detection"))
+        val locked = lockedCallConfiguration(true).getJSONObject("session")
+        assertEquals("wait_for_user", locked.getJSONArray("tools").getJSONObject(0).getString("name"))
+        assertEquals(1, locked.getJSONArray("tools").length())
+        assertEquals(24000, locked.getJSONObject("audio").getJSONObject("input").getJSONObject("format").getInt("rate"))
+    }
+
+    @Test fun automaticRoutingPreservesManualChoicesAndAvoidsAmbiguousHeadsets() {
+        val sco = android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+        val le = android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
+        val cable = android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+        val usb = android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+        val speaker = android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        val phone = android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+        val music = android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+        for (type in listOf(sco, le, cable, usb)) {
+            assertEquals(2, headsetIndex(phone, listOf(speaker, music, type), false))
+            assertNull(headsetIndex(speaker, listOf(type), true))
+            assertNull(headsetIndex(type, listOf(sco, le, usb), false))
+        }
+        assertNull(headsetIndex(phone, listOf(music, speaker), false))
+        assertNull(headsetIndex(phone, listOf(sco, le), false))
+        assertNull(headsetIndex(phone, listOf(cable, cable), false))
+    }
+
+    @Test fun quietSpeechOnAHeadsetDoesNotLowerTheInterruptionThreshold() {
+        var sent = 0
+        val gate = CallInput { sent++ }
+        val low = ByteArray(960).also { pcm ->
+            for (i in 0 until 480) {
+                val value = if (i % 120 < 60) 36 else -36
+                pcm[i * 2] = value.toByte()
+                pcm[i * 2 + 1] = (value shr 8).toByte()
+            }
+        }
+        repeat(12) { gate.offer(low) }
+        assertFalse(gate.recentVoice(false))
+        gate.headset(true)
+        repeat(12) { gate.offer(low) }
+        assertEquals(12, sent)
+        assertTrue(gate.recentVoice(false))
+        assertFalse(gate.recentVoice(true))
+        assertFalse(gate.sustainedSpeech())
+        gate.headset(false)
+        assertFalse(gate.recentVoice(false))
+        gate.headset(true)
+        repeat(16) { gate.offer(ByteArray(960)) }
+        assertFalse(gate.recentVoice(false))
     }
 
     @Test fun aShortClickOrStaleAudioCannotCutPlayback() {
@@ -305,5 +394,523 @@ class PetrCallTest {
         assertNull(liveProxy(home))
         config.writeText("{")
         assertTrue(runCatching { liveProxy(home) }.isFailure)
+    }
+
+    @Test fun protocolIsolatesCreateAndTruncateErrorsFromNewResponses() {
+        var clock = 100L
+        val protocol = CallProtocol({ clock }, createTimeoutMs = 1000L, truncateTimeoutMs = 500L, deleteTimeoutMs = 500L, responseTimeoutMs = 2000L)
+        val create1 = event("response.create")
+        val id1 = protocol.beginCreate(create1, serial = 1)
+        assertTrue(protocol.awaitingCreate)
+        assertEquals(ProtocolErrorAction.CreateRejected(1), protocol.classifyError(JSONObject().put("event_id", id1).put("code", "invalid_request")))
+        assertFalse(protocol.awaitingCreate)
+        val create2 = event("response.create")
+        val id2 = protocol.beginCreate(create2, serial = 2)
+        protocol.onResponseCreated("resp-2")
+        assertFalse(protocol.awaitingCreate)
+        assertEquals(ProtocolErrorAction.StaleIgnored, protocol.classifyError(JSONObject().put("event_id", id1).put("code", "server_error")))
+        assertEquals(ProtocolErrorAction.StaleIgnored, protocol.classifyError(JSONObject().put("event_id", id2).put("code", "server_error")))
+        assertEquals(ProtocolErrorAction.Fatal, protocol.classifyError(JSONObject().put("event_id", "unknown-evt").put("code", "server_error")))
+        assertEquals(ProtocolErrorAction.Fatal, protocol.classifyError(JSONObject().put("code", "server_error")))
+        val cancel = event("response.cancel")
+        val cancelId = protocol.track(cancel, OutgoingKind.Cancel, responseId = "resp-2", prefix = "cancel")
+        assertEquals(ProtocolErrorAction.CancelIgnored, protocol.classifyError(JSONObject().put("event_id", cancelId).put("code", "response_cancel_not_active")))
+        val del = event("conversation.item.delete")
+        val delId = protocol.track(del, OutgoingKind.Delete, itemId = "noise", prefix = "discard")
+        assertEquals(ProtocolErrorAction.AuxIgnored, protocol.classifyError(JSONObject().put("event_id", delId).put("code", "item_not_found")))
+        assertEquals(ProtocolErrorAction.AuthFatal, protocol.classifyError(JSONObject().put("code", "invalid_api_key")))
+        assertEquals(ProtocolErrorAction.SessionFatal, protocol.classifyError(JSONObject().put("code", "session_expired")))
+        protocol.onResponseDone("resp-2")
+
+        val trunc1 = event("conversation.item.truncate")
+        val trunc1Id = protocol.beginTruncate(trunc1, "item-a")
+        val trunc2 = event("conversation.item.truncate")
+        protocol.beginTruncate(trunc2, "item-b")
+        assertTrue(protocol.historyBlocked)
+        assertTrue(protocol.onTruncated("item-b"))
+        assertTrue(protocol.historyBlocked)
+        assertEquals(ProtocolErrorAction.TruncateRejected("item-a"), protocol.classifyError(JSONObject().put("event_id", trunc1Id).put("code", "invalid_truncate")))
+        val tdel = event("conversation.item.delete")
+        val tdelId = protocol.beginTruncateDelete(tdel, "item-a")
+        assertTrue(protocol.historyBlocked)
+        assertTrue(protocol.onDeleted("item-a"))
+        assertFalse(protocol.historyBlocked)
+        assertEquals(ProtocolErrorAction.StaleIgnored, protocol.classifyError(JSONObject().put("event_id", tdelId).put("code", "item_not_found")))
+
+        val truncFail = event("conversation.item.truncate")
+        val tfId = protocol.beginTruncate(truncFail, "item-c")
+        assertEquals(ProtocolErrorAction.TruncateRejected("item-c"), protocol.classifyError(JSONObject().put("event_id", tfId).put("code", "invalid_truncate")))
+        val tdelFail = event("conversation.item.delete")
+        val tdfId = protocol.beginTruncateDelete(tdelFail, "item-c")
+        assertEquals(ProtocolErrorAction.HistoryFatal("history-error"), protocol.classifyError(JSONObject().put("event_id", tdfId).put("code", "server_error")))
+        assertFalse(protocol.historyBlocked)
+    }
+
+    @Test fun protocolTimeoutsUseMonotonicClockAndDoNotReuseUnknownCreate() {
+        var clock = 1000L
+        val protocol = CallProtocol({ clock }, createTimeoutMs = 1000L, truncateTimeoutMs = 500L, deleteTimeoutMs = 500L, responseTimeoutMs = 2000L)
+        protocol.beginCreate(event("response.create"), serial = 1)
+        clock = 1999L
+        assertNull(protocol.checkTimeout())
+        clock = 2000L
+        assertEquals("create-timeout", protocol.checkTimeout())
+        assertTrue(protocol.awaitingCreate)
+        protocol.clear()
+
+        protocol.beginTruncate(event("conversation.item.truncate"), "item-x")
+        clock = 2500L
+        assertEquals("truncate-timeout", protocol.checkTimeout())
+        protocol.clear()
+
+        protocol.beginTruncateDelete(event("conversation.item.delete"), "item-y")
+        clock = 3000L
+        assertEquals("history-timeout", protocol.checkTimeout())
+        protocol.clear()
+
+        protocol.beginCreate(event("response.create"), serial = 2)
+        protocol.onResponseCreated("r2")
+        clock = 4500L
+        protocol.touchResponse("r2")
+        clock = 6499L
+        assertNull(protocol.checkTimeout())
+        clock = 6500L
+        assertEquals("response-timeout", protocol.checkTimeout())
+    }
+
+    @Test fun turnsRejectCreateReleasesOnlyPendingSlotAndReportsWaitReasons() {
+        var clock = 0L
+        val turns = CallTurns { clock }
+        turns.ownerTurn()
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.awaitingCreated)
+        assertEquals("wait-response", turns.waitReason(false, notice = true))
+        assertTrue(turns.rejectCreate())
+        assertFalse(turns.responding)
+        assertFalse(turns.rejectCreate())
+        assertFalse(turns.takeResponse(false))
+        assertTrue(turns.takeResponse(false, notice = true))
+        assertTrue(turns.created("r1"))
+        assertFalse(turns.rejectCreate())
+        assertTrue(turns.done("r1"))
+        assertEquals("wait-pause", turns.waitReason(false, notice = true))
+        clock += 320L
+        assertEquals("wait-playback", turns.waitReason(true, notice = true))
+        assertNull(turns.waitReason(false, notice = true))
+        turns.listen("u1")
+        assertEquals("wait-speech", turns.waitReason(false, notice = true))
+    }
+
+    @Test fun toolsRequireCurrentTurnAndExplicitCompletedOutputWithoutBreakingChat() {
+        var clock = 0L
+        val turns = CallTurns { clock }
+        turns.ownerTurn()
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("r1"))
+        assertTrue(turns.acceptsTools("r1"))
+
+        assertTrue(turns.listen("stop"))
+        assertTrue(turns.probe(true))
+        assertTrue(turns.speech(false, "stop"))
+        assertTrue(turns.committed("stop"))
+        assertFalse(turns.acceptsTools("r1"))
+        assertTrue(turns.interruptResponse())
+        assertFalse(turns.accepts("r1"))
+        assertTrue(turns.done("r1"))
+
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("r2"))
+        assertTrue(turns.acceptsTools("r2"))
+        assertTrue(turns.done("r2"))
+        clock += 320L
+        assertTrue(turns.takeResponse(false, notice = true))
+        assertTrue(turns.created("r3"))
+        assertFalse(turns.acceptsTools("r3"))
+
+        val fnCompleted = event("function_call")
+            .put("call_id", "c1").put("name", "delegate_task")
+            .put("arguments", """{"task":"Check"}""").put("status", "completed")
+        val fnNoStatus = event("function_call")
+            .put("call_id", "c2").put("name", "delegate_task")
+            .put("arguments", """{"task":"Check"}""")
+        val fnInProgress = event("function_call")
+            .put("call_id", "c3").put("name", "delegate_task")
+            .put("arguments", """{"task":"Check"}""").put("status", "in_progress")
+        val fnIncomplete = event("function_call")
+            .put("call_id", "c4").put("name", "delegate_task")
+            .put("arguments", """{"task":"Check"}""").put("status", "incomplete")
+        val fnEmptyStatus = event("function_call")
+            .put("call_id", "c5").put("name", "delegate_task")
+            .put("arguments", """{"task":"Check"}""").put("status", "")
+        val fnNullStatus = event("function_call")
+            .put("call_id", "c6").put("name", "delegate_task")
+            .put("arguments", """{"task":"Check"}""").put("status", JSONObject.NULL)
+        val fnBadArgsNoStatus = event("function_call")
+            .put("call_id", "c7").put("name", "delegate_task")
+            .put("arguments", """{"task":""")
+        val fnBlankNameNoStatus = event("function_call")
+            .put("call_id", "c8").put("name", "")
+            .put("arguments", """{"task":"Check"}""")
+
+        val noStatusNoOutput = JSONObject().put("id", "r1")
+        assertFalse(shouldRunTools(true, false, false, 1L, 1L, noStatusNoOutput))
+        assertTrue(completedToolCalls(noStatusNoOutput).isEmpty())
+
+        val completedNoOutput = JSONObject().put("id", "r1").put("status", "completed")
+        assertFalse(shouldRunTools(true, false, false, 1L, 1L, completedNoOutput))
+        assertTrue(completedToolCalls(completedNoOutput).isEmpty())
+
+        val cancelledWithOutput = JSONObject().put("id", "r1").put("status", "cancelled")
+            .put("output", org.json.JSONArray().put(fnCompleted).put(fnNoStatus))
+        assertFalse(shouldRunTools(true, false, false, 1L, 1L, cancelledWithOutput))
+        assertTrue(completedToolCalls(cancelledWithOutput).isEmpty())
+
+        val missingResponseStatusWithOutput = JSONObject().put("id", "r1")
+            .put("output", org.json.JSONArray().put(fnNoStatus))
+        assertFalse(shouldRunTools(true, false, false, 1L, 1L, missingResponseStatusWithOutput))
+        assertTrue(completedToolCalls(missingResponseStatusWithOutput).isEmpty())
+
+        val validResponse = JSONObject().put("id", "r2").put("status", "completed")
+            .put(
+                "output",
+                org.json.JSONArray()
+                    .put(fnNoStatus)
+                    .put(fnInProgress)
+                    .put(fnIncomplete)
+                    .put(fnEmptyStatus)
+                    .put(fnCompleted)
+                    .put(fnNullStatus)
+                    .put(fnBadArgsNoStatus)
+                    .put(fnBlankNameNoStatus),
+            )
+        assertFalse(shouldRunTools(true, false, false, 1L, 2L, validResponse))
+        assertFalse(shouldRunTools(false, false, false, 2L, 2L, validResponse))
+        assertFalse(shouldRunTools(true, true, false, 2L, 2L, validResponse))
+        assertFalse(shouldRunTools(true, false, true, 2L, 2L, validResponse))
+        assertTrue(shouldRunTools(true, false, false, 2L, 2L, validResponse))
+        assertEquals(listOf("c2", "c1", "c6"), completedToolCalls(validResponse).map { it.getString("call_id") })
+    }
+
+    @Test fun createWithoutDeliveryAndBriefShareOneTurnOperationKey() {
+        val omitted = requireNotNull(parseCallAction("c1", "delegate_task", JSONObject("""{"operation":"create","task":"Проверь почту"}""")))
+        val implicit = requireNotNull(parseCallAction("c2", "delegate_task", JSONObject("""{"task":"Проверь почту"}""")))
+        val brief = requireNotNull(parseCallAction("c3", "delegate_task", JSONObject("""{"operation":"create","task":"Проверь почту","delivery":"brief"}""")))
+        val readAloud = requireNotNull(parseCallAction("c4", "delegate_task", JSONObject("""{"operation":"create","task":"Проверь почту","delivery":"read_aloud"}""")))
+        val screen = requireNotNull(parseCallAction("c5", "delegate_task", JSONObject("""{"operation":"create","task":"Проверь почту","current_screen":true}""")))
+        val rawNull = CallAction("raw", "delegate_task", "Проверь почту", operation = "create", readAloud = null)
+
+        assertEquals(false, omitted.readAloud)
+        assertEquals(false, implicit.readAloud)
+        assertEquals(false, brief.readAloud)
+        assertEquals(true, readAloud.readAloud)
+
+        val keyOmitted = requireNotNull(turnOperationKey(omitted, "agy", 1L))
+        assertEquals(keyOmitted, turnOperationKey(implicit, "agy", 1L))
+        assertEquals(keyOmitted, turnOperationKey(brief, "agy", 1L))
+        assertEquals(keyOmitted, turnOperationKey(rawNull, "agy", 1L))
+        assertNotEquals(keyOmitted, turnOperationKey(readAloud, "agy", 1L))
+        assertNotEquals(keyOmitted, turnOperationKey(screen, "agy", 1L))
+        assertNotEquals(keyOmitted, turnOperationKey(brief, "codex", 1L))
+        assertNotEquals(keyOmitted, turnOperationKey(brief, "agy", 2L))
+
+        val updKeep = requireNotNull(parseCallAction("u1", "delegate_task", JSONObject("""{"operation":"update","task_id":"t1","task":"Уточни"}""")))
+        val updBrief = requireNotNull(parseCallAction("u2", "delegate_task", JSONObject("""{"operation":"update","task_id":"t1","task":"Уточни","delivery":"brief"}""")))
+        val updRead = requireNotNull(parseCallAction("u3", "delegate_task", JSONObject("""{"operation":"update","task_id":"t1","task":"Уточни","delivery":"read_aloud"}""")))
+        assertNull(updKeep.readAloud)
+        assertEquals(false, updBrief.readAloud)
+        assertEquals(true, updRead.readAloud)
+        assertNotEquals(turnOperationKey(updKeep, "agy", 1L), turnOperationKey(updBrief, "agy", 1L))
+        assertNotEquals(turnOperationKey(updBrief, "agy", 1L), turnOperationKey(updRead, "agy", 1L))
+    }
+
+    @Test fun toolExecutionDefersDuringPendingOverlapAndResolvesSafelyForStopAndEcho() {
+        var clock = 100L
+        val turns = CallTurns { clock }
+        val overlap = PlaybackOverlap { clock }
+        val toolDone = JSONObject().put("id", "r1").put("status", "completed").put(
+            "output",
+            org.json.JSONArray().put(
+                event("function_call").put("call_id", "c1").put("name", "delegate_task")
+                    .put("arguments", """{"task":"Проверь задачи"}"""),
+            ),
+        )
+
+        turns.ownerTurn()
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("r1"))
+        assertTrue(turns.listen("u-stop"))
+        overlap.listen("u-stop", playing = true)
+        assertTrue(turns.probe(true))
+        assertTrue(turns.hasPendingInput)
+        assertEquals(
+            ToolExecutionGate.Defer,
+            toolExecutionGate(turns.acceptsTools("r1"), turns.announcing, false, 1L, 1L, toolDone, overlap.hasPending, turns.hasPendingInput),
+        )
+        assertTrue(turns.speech(false, "u-stop"))
+        assertTrue(turns.committed("u-stop", defer = true))
+        overlap.hold("u-stop")
+        assertFalse(turns.hasPendingInput)
+        assertTrue(overlap.hasPending)
+        assertEquals(
+            ToolExecutionGate.Defer,
+            toolExecutionGate(turns.acceptsTools("r1"), turns.announcing, false, 1L, 1L, toolDone, overlap.hasPending, turns.hasPendingInput),
+        )
+        overlap.transcribed("u-stop", "Стоп")
+        assertTrue(overlap.distinctFrom("Посмотрю."))
+        overlap.finished("Посмотрю.")
+        val decisions = mutableListOf<PlaybackOverlap.Decision>()
+        assertTrue(overlap.drain { _, decision, _ -> decisions += decision })
+        assertEquals(listOf(PlaybackOverlap.Decision.Owner), decisions)
+        turns.ownerTurn()
+        assertEquals(
+            ToolExecutionGate.Reject,
+            toolExecutionGate(turns.acceptsTools("r1"), turns.announcing, false, 1L, 2L, toolDone, overlap.hasPending, turns.hasPendingInput),
+        )
+        assertTrue(turns.done("r1"))
+
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("r2"))
+        assertTrue(turns.listen("u-echo"))
+        overlap.listen("u-echo", playing = true)
+        assertTrue(turns.probe(true))
+        assertTrue(turns.speech(false, "u-echo"))
+        assertTrue(turns.committed("u-echo", defer = true))
+        overlap.hold("u-echo")
+        assertEquals(
+            ToolExecutionGate.Defer,
+            toolExecutionGate(turns.acceptsTools("r2"), turns.announcing, false, 2L, 2L, toolDone, overlap.hasPending, turns.hasPendingInput),
+        )
+        overlap.finished("Посмотрю.")
+        overlap.transcribed("u-echo", "Посмотрю")
+        decisions.clear()
+        assertTrue(overlap.drain { _, decision, _ -> decisions += decision })
+        assertEquals(listOf(PlaybackOverlap.Decision.Echo), decisions)
+        assertFalse(overlap.hasPending)
+        assertFalse(turns.hasPendingInput)
+        assertEquals(
+            ToolExecutionGate.Execute,
+            toolExecutionGate(turns.acceptsTools("r2"), turns.announcing, false, 2L, 2L, toolDone, overlap.hasPending, turns.hasPendingInput),
+        )
+
+        assertTrue(turns.listen("noise"))
+        assertTrue(turns.hasPendingInput)
+        assertEquals(
+            ToolExecutionGate.Defer,
+            toolExecutionGate(turns.acceptsTools("r2"), turns.announcing, false, 2L, 2L, toolDone, overlap.hasPending, turns.hasPendingInput),
+        )
+        turns.dismissCandidate()
+        assertFalse(turns.hasPendingInput)
+        assertEquals(
+            ToolExecutionGate.Execute,
+            toolExecutionGate(turns.acceptsTools("r2"), turns.announcing, false, 2L, 2L, toolDone, overlap.hasPending, turns.hasPendingInput),
+        )
+    }
+
+    @Test fun committedNonOverlapWithActiveHoldOrBufferedPacketInterruptsBeforeRelease() {
+        assertEquals(
+            CommitPlaybackAction.HoldOverlap,
+            commitPlaybackAction(defer = true, holdActive = true, hasFirstPacket = true),
+        )
+        assertEquals(
+            CommitPlaybackAction.HoldOverlap,
+            commitPlaybackAction(defer = true, holdActive = false, hasFirstPacket = false),
+        )
+        assertEquals(
+            CommitPlaybackAction.InterruptOutput,
+            commitPlaybackAction(defer = false, holdActive = true, hasFirstPacket = true),
+        )
+        assertEquals(
+            CommitPlaybackAction.InterruptOutput,
+            commitPlaybackAction(defer = false, holdActive = false, hasFirstPacket = true),
+        )
+        assertEquals(
+            CommitPlaybackAction.InterruptOutput,
+            commitPlaybackAction(defer = false, holdActive = true, hasFirstPacket = false),
+        )
+        assertEquals(
+            CommitPlaybackAction.Continue,
+            commitPlaybackAction(defer = false, holdActive = false, hasFirstPacket = false),
+        )
+    }
+
+    @Test fun protocolMatchesSessionUpdatesInOrderAndContentAndBlocksUntilLockedConfirmed() {
+        var clock = 100L
+        val protocol = CallProtocol({ clock }, sessionTimeoutMs = 1000L)
+        val unlockedSession = liveConfiguration("secret fact", "now").getJSONObject("session")
+        val farFieldUnlocked = JSONObject(unlockedSession.toString()).apply {
+            getJSONObject("audio").getJSONObject("input").put("noise_reduction", event("far_field"))
+        }
+        val lockConfig = lockedCallConfiguration(false)
+        val lockedSession = JSONObject(lockConfig.getJSONObject("session").toString()).put("model", REALTIME_MODEL)
+        val lockedToolsUnlockedInstructions = JSONObject(lockedSession.toString())
+            .put("instructions", unlockedSession.getString("instructions"))
+        val unlockedToolsLockedInstructions = JSONObject(lockedSession.toString())
+            .put("tools", unlockedSession.getJSONArray("tools"))
+
+        val nrId = protocol.beginSessionUpdate(inputProcessing(true), OutgoingKind.SessionOptional, locked = false, prefix = "nr")
+        assertFalse(protocol.sessionBlocked)
+        val lockId = protocol.beginSessionUpdate(lockConfig, OutgoingKind.SessionCritical, locked = true, prefix = "sess")
+        assertTrue(protocol.sessionBlocked)
+
+        assertFalse(protocol.onSessionUpdated(unlockedSession))
+        assertTrue(protocol.sessionBlocked)
+        assertTrue(protocol.onSessionUpdated(farFieldUnlocked))
+        assertTrue(protocol.sessionBlocked)
+        assertFalse(protocol.onSessionUpdated(JSONObject().put("model", REALTIME_MODEL)))
+        assertFalse(protocol.onSessionUpdated(farFieldUnlocked))
+        assertFalse(protocol.onSessionUpdated(lockedToolsUnlockedInstructions))
+        assertFalse(protocol.onSessionUpdated(unlockedToolsLockedInstructions))
+        assertTrue(protocol.sessionBlocked)
+        assertEquals(ProtocolErrorAction.StaleIgnored, protocol.classifyError(JSONObject().put("event_id", nrId).put("code", "invalid_request")))
+        assertEquals(ProtocolErrorAction.Fatal, protocol.classifyError(JSONObject().put("event_id", lockId).put("code", "invalid_request")))
+        assertFalse(protocol.sessionBlocked)
+
+        val nrId2 = protocol.beginSessionUpdate(inputProcessing(true), OutgoingKind.SessionOptional, locked = false, prefix = "nr")
+        val lockId2 = protocol.beginSessionUpdate(lockedCallConfiguration(false), OutgoingKind.SessionCritical, locked = true, prefix = "sess")
+        assertTrue(protocol.sessionBlocked)
+        assertTrue(protocol.onSessionUpdated(farFieldUnlocked))
+        assertTrue(protocol.sessionBlocked)
+        assertTrue(protocol.onSessionUpdated(lockedSession))
+        assertFalse(protocol.sessionBlocked)
+        assertEquals(ProtocolErrorAction.StaleIgnored, protocol.classifyError(JSONObject().put("event_id", nrId2).put("code", "server_error")))
+        assertEquals(ProtocolErrorAction.StaleIgnored, protocol.classifyError(JSONObject().put("event_id", lockId2).put("code", "server_error")))
+
+        val nrErrId = protocol.beginSessionUpdate(inputProcessing(true), OutgoingKind.SessionOptional, locked = false, prefix = "nr")
+        protocol.beginSessionUpdate(lockedCallConfiguration(false), OutgoingKind.SessionCritical, locked = true, prefix = "sess")
+        assertEquals(ProtocolErrorAction.AuxIgnored, protocol.classifyError(JSONObject().put("event_id", nrErrId).put("code", "invalid_request")))
+        assertTrue(protocol.sessionBlocked)
+        assertTrue(protocol.onSessionUpdated(lockedSession))
+        assertFalse(protocol.sessionBlocked)
+
+        protocol.beginSessionUpdate(lockedCallConfiguration(false), OutgoingKind.SessionCritical, locked = true, prefix = "sess")
+        assertTrue(protocol.sessionBlocked)
+        clock = 1099L
+        assertNull(protocol.checkTimeout())
+        clock = 1100L
+        assertEquals("session-lost", protocol.checkTimeout())
+    }
+
+    @Test fun protocolBlocksGenerationDuringPrivateRevokeAndFailsClosedOnDeleteErrorOrTimeout() {
+        var clock = 100L
+        val protocol = CallProtocol({ clock }, deleteTimeoutMs = 500L)
+
+        val noiseDel = event("conversation.item.delete").put("item_id", "noise")
+        val noiseId = protocol.track(noiseDel, OutgoingKind.Delete, itemId = "noise", prefix = "discard")
+        assertFalse(protocol.historyBlocked)
+        assertEquals(ProtocolErrorAction.AuxIgnored, protocol.classifyError(JSONObject().put("event_id", noiseId).put("code", "item_not_found")))
+
+        val scr = event("conversation.item.create")
+        val scrId = protocol.track(scr, OutgoingKind.Screen, itemId = "scr-1", prefix = "screen")
+        assertEquals(ProtocolErrorAction.ContextFailed("scr-1"), protocol.classifyError(JSONObject().put("event_id", scrId).put("code", "invalid_request")))
+
+        val delFn = event("conversation.item.delete").put("item_id", "fn-1")
+        val delFnId = protocol.beginRevokeDelete(delFn, "fn-1")
+        val delSnap = event("conversation.item.delete").put("item_id", "res-1")
+        protocol.beginRevokeDelete(delSnap, "res-1")
+        assertTrue(protocol.historyBlocked)
+        assertTrue(protocol.isDeleting("fn-1"))
+        assertEquals(OutgoingKind.RevokeDelete, protocol.onDeletedKind("fn-1"))
+        assertTrue(protocol.historyBlocked)
+        assertEquals(OutgoingKind.RevokeDelete, protocol.onDeletedKind("res-1"))
+        assertFalse(protocol.historyBlocked)
+        assertEquals(ProtocolErrorAction.StaleIgnored, protocol.classifyError(JSONObject().put("event_id", delFnId).put("code", "item_not_found")))
+
+        val failDel = event("conversation.item.delete").put("item_id", "res-2")
+        val failDelId = protocol.beginRevokeDelete(failDel, "res-2")
+        assertTrue(protocol.historyBlocked)
+        assertEquals(
+            ProtocolErrorAction.HistoryFatal("history-error"),
+            protocol.classifyError(JSONObject().put("event_id", failDelId).put("code", "server_error")),
+        )
+        assertFalse(protocol.historyBlocked)
+
+        protocol.beginRevokeDelete(event("conversation.item.delete").put("item_id", "fn-2"), "fn-2")
+        clock = 599L
+        assertNull(protocol.checkTimeout())
+        clock = 600L
+        assertEquals("history-timeout", protocol.checkTimeout())
+    }
+
+    @Test fun audibleSignalPerItemIsRequiredForConfirmationReadingAndQuestions() {
+        val reply = SpokenReply()
+        reply.accept(JSONObject().put("item_id", "preamble").put("transcript", "Секунду."), done = true)
+        reply.accept(JSONObject().put("item_id", "fact").put("transcript", "Две встречи."), done = true)
+        reply.finish(
+            JSONObject().put("status", "completed").put(
+                "output",
+                org.json.JSONArray()
+                    .put(JSONObject().put("type", "message").put("id", "preamble").put("phase", "commentary"))
+                    .put(JSONObject().put("type", "message").put("id", "fact").put("phase", "final_answer")),
+            ),
+        )
+
+        val zeroOnly = listOf(PlayedItem("fact", 0L, 24_000L, 24_000L, audible = false))
+        assertTrue(audibleCompletedItems(false, false, false, emptySet(), zeroOnly, reply::finalText).isEmpty())
+        assertTrue(audibleCompletedItems(true, false, false, emptySet(), zeroOnly, reply::finalText).isEmpty())
+        assertFalse(isReadingComplete(true, false, zeroOnly, listOf("fact" to "Две встречи.")))
+        assertFalse(isQuestionAudible(true, zeroOnly, emptySet()))
+
+        val audiblePreambleZeroFact = listOf(
+            PlayedItem("preamble", 0L, 12_000L, 12_000L, audible = true),
+            PlayedItem("fact", 12_000L, 36_000L, 36_000L, audible = false),
+        )
+        assertTrue(audibleCompletedItems(true, false, false, emptySet(), audiblePreambleZeroFact, reply::finalText).isEmpty())
+        assertFalse(isReadingComplete(true, false, audiblePreambleZeroFact, listOf("fact" to "Две встречи.")))
+        assertFalse(isQuestionAudible(true, audiblePreambleZeroFact, setOf("preamble")))
+
+        val audibleBoth = listOf(
+            PlayedItem("preamble", 0L, 12_000L, 12_000L, audible = true),
+            PlayedItem("fact", 12_000L, 36_000L, 36_000L, audible = true),
+        )
+        val completed = audibleCompletedItems(true, false, false, emptySet(), audibleBoth, reply::finalText)
+        assertEquals(listOf("fact" to "Две встречи."), completed)
+        assertTrue(isReadingComplete(true, false, audibleBoth, completed))
+        assertTrue(isQuestionAudible(true, audibleBoth, setOf("preamble")))
+
+        val partialQuestion = listOf(
+            PlayedItem("preamble", 0L, 12_000L, 12_000L, audible = true),
+            PlayedItem("fact", 12_000L, 36_000L, 18_000L, audible = true),
+        )
+        assertTrue(isQuestionAudible(true, partialQuestion, setOf("preamble")))
+        assertFalse(isReadingComplete(true, false, partialQuestion, completed))
+
+        val cutBeforeQuestion = listOf(
+            PlayedItem("preamble", 0L, 12_000L, 12_000L, audible = true),
+            PlayedItem("fact", 12_000L, 36_000L, 12_000L, audible = false),
+        )
+        assertFalse(isQuestionAudible(true, cutBeforeQuestion, setOf("preamble")))
+    }
+
+    @Test fun lateTranscriptAfterDoneIsAcceptedUntilPlaybackFinishesOrGenerationChanges() {
+        val turns = CallTurns()
+        val reply = SpokenReply()
+        turns.ownerTurn()
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("r1"))
+        reply.finish(
+            JSONObject().put("status", "completed").put(
+                "output",
+                org.json.JSONArray().put(
+                    JSONObject().put("type", "message").put("id", "p1").put("phase", "final_answer"),
+                ),
+            ),
+        )
+        assertTrue(turns.done("r1", waitForSilence = false, keepPlayback = true, generation = 3L))
+        assertFalse(turns.acceptsAudio("r1", started = true))
+        assertTrue(turns.acceptsTranscript("r1", started = true, generation = 3L))
+        assertFalse(turns.acceptsTranscript("other", started = true, generation = 3L))
+        assertFalse(turns.acceptsTranscript("r1", started = true, generation = 4L))
+        assertFalse(turns.acceptsTranscript("r1", started = false, generation = 3L))
+
+        reply.accept(JSONObject().put("item_id", "p1").put("transcript", "Поздний абзац."), done = true)
+        assertEquals("Поздний абзац.", reply.finalText("p1"))
+
+        turns.finishPlayback()
+        assertFalse(turns.acceptsTranscript("r1", started = true, generation = 3L))
+
+        turns.ownerTurn()
+        assertTrue(turns.takeResponse(false))
+        assertTrue(turns.created("r2"))
+        assertTrue(turns.done("r2", waitForSilence = false, keepPlayback = false, generation = 4L))
+        assertFalse(turns.acceptsTranscript("r2", started = true, generation = 4L))
     }
 }

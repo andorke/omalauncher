@@ -1,9 +1,7 @@
 package dev.omalauncher.digitalassistant.vis
 
 import android.os.Bundle
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import dev.omalauncher.App
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import dev.omalauncher.voice.AssistantAsr
@@ -11,16 +9,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 class OmalauncherVoiceInteractionService : VoiceInteractionService() {
-    internal var callSession by mutableStateOf<OmalauncherVoiceInteractionSession?>(null)
+    private val calls get() = (application as App).runtime.voiceCalls
+    internal val callSession get() = calls.panel
+    internal val activeCall get() = calls.current
 
     internal fun stopCall() {
-        callSession?.endCall()
+        activeCall?.stop()
     }
 
     internal fun openLocalDeck() {
         val active = callSession
         if (active != null) active.endCall(openDeck = true)
-        else runCatching { showSession(Bundle().apply { putBoolean(EXTRA_LOCAL_DECK, true) }, 0) }
+        else {
+            stopCall()
+            runCatching { showSession(Bundle().apply { putBoolean(EXTRA_LOCAL_DECK, true) }, 0) }
+        }
     }
 
     internal fun showCall(token: String? = null) = runCatching {
@@ -106,6 +109,6 @@ class OmalauncherVoiceInteractionService : VoiceInteractionService() {
 
         fun current(): OmalauncherVoiceInteractionService? = readyState.value
 
-        internal fun inCall() = current()?.callSession?.call != null
+        internal fun inCall() = current()?.activeCall != null
     }
 }

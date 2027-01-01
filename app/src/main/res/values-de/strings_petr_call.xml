@@ -45,4 +45,6 @@
     <string name="petr_export_explain">nur ereignisse und zeiten. audio, schlüssel und anfragen bleiben außen vor. für ältere anrufe sind nur wenige daten verfügbar.</string>
     <string name="petr_export_include">gespeicherte beiträge und aktionen hinzufügen</string>
     <string name="petr_export_missing">noch keine anrufdiagnose verfügbar</string>
+    <string name="petr_call_text_received">Text erhalten.</string>
+    <string name="petr_call_text_missing">Ich habe den Text zum Vorlesen nicht bekommen.</string>
 </resources>

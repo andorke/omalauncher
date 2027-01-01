@@ -105,6 +105,7 @@ internal class CallAgent(
             question: (CallQuestion) -> Unit,
             complete: (CallOutcome) -> Unit,
             id: String,
+            readAloud: Boolean = false,
         ): CallWork? {
             if (stopped || full || id in active || !valid()) return null
             val budget = RunBudget(maxDurationMs = 30 * 60_000L, maxOperations = CallSequence.MAX_OPERATIONS)
@@ -113,6 +114,7 @@ internal class CallAgent(
             fun accepted() = valid() && (!connected || host.connected) &&
                 coordinator.uiState.runs.any { it == claimed && it.isActive }
             val work = CallWork(id = id, task = task, valid = ::accepted, question = question, complete = complete)
+            work.prepareDelivery(readAloud)
             work.progress = { kind ->
                 runtime.taskTrace.mark(kind, TraceRef(task = id, run = claimed.runId, version = claimed.taskRevision, owner = claimed.ownerGeneration))
             }
@@ -135,19 +137,19 @@ internal class CallAgent(
                 val (state, result) = when (report.state) {
                     CallState.Cancelled -> TaskStatus.Cancelled to TaskRunStatus.CANCELLED
                     CallState.Finished -> TaskStatus.Completed to
-                        if (report.finding == null) TaskRunStatus.PARTIAL else TaskRunStatus.SUCCEEDED
+                        if (report.finding == null && report.content == null) TaskRunStatus.PARTIAL else TaskRunStatus.SUCCEEDED
                     CallState.Submitted -> TaskStatus.Completed to TaskRunStatus.PARTIAL
                     CallState.Partial -> TaskStatus.Blocked to TaskRunStatus.PARTIAL
                     CallState.Unconfirmed -> TaskStatus.Blocked to TaskRunStatus.INTERRUPTED
                     CallState.Failed -> TaskStatus.Blocked to TaskRunStatus.FAILED
                 }
                 val text = when (result) {
-                    TaskRunStatus.SUCCEEDED -> report.finding
+                    TaskRunStatus.SUCCEEDED -> report.receipt(context)
                     TaskRunStatus.PARTIAL -> report.receipt(context)
                     else -> null
                 }
                 val blocker = if (state == TaskStatus.Blocked && text == null) report.receipt(context) else null
-                if (report.state == CallState.Finished && report.finding.isNullOrBlank())
+                if (report.state == CallState.Finished && report.finding.isNullOrBlank() && report.content == null)
                     work.progress?.invoke(TraceKind.Empty)
                 else if (text != null) work.progress?.invoke(TraceKind.Returned)
                 runCatching { coordinator.updateCallTask(run, work.goal, state, work.operations, text, result, blocker) }
@@ -262,6 +264,15 @@ internal class CallAgent(
                 return CallTools(work, runtime.deviceControl, runtime.phoneBridge::callPhone, runtime.phoneBridge::executeCommand, lookup)
             }
 
+            private fun references(goal: String): Pair<String, String> {
+                val home = runtime.proot.home
+                val selected = runCatching { CallAgentConfig.selectedSkill(home, bin, goal) }.getOrDefault("")
+                val catalog = if (!shareDeck) "" else runCatching {
+                    CallAgentConfig.skillPage(home, bin, null, 0)
+                }.getOrDefault("")
+                return selected to catalog
+            }
+
             suspend fun run(
                 work: CallWork,
                 accepted: () -> Boolean,
@@ -275,22 +286,22 @@ internal class CallAgent(
                         if (work.ended || !accepted()) return@withLock
                         val tools = tools(work)
                         try {
-                            val link = acquire(work, accepted) ?: return@withLock work.cancel("agent_unavailable")
+                            val initial = work.version
+                            val goal = work.goal
+                            val (prepared, loaded) = coroutineScope {
+                                val loading = async(Dispatchers.IO) { references(goal) }
+                                acquire(work, accepted) to loading.await()
+                            }
+                            val link = prepared ?: return@withLock work.cancel("agent_unavailable")
                             onConnected()
                             work.progress?.invoke(TraceKind.Ready)
-                            if (work.ended || !accepted()) return@withLock
+                            if (work.ended || !accepted() || link.closed) return@withLock
                             val params = requireNotNull(config)
                             do {
-                                val goal = work.goal
+                                val current = work.goal
                                 val version = work.version
-                                val (skill, catalog) = withContext(Dispatchers.IO) {
-                                    val home = runtime.proot.home
-                                    val selected = runCatching { CallAgentConfig.selectedSkill(home, bin, goal) }.getOrDefault("")
-                                    val names = if (!shareDeck) "" else runCatching {
-                                        CallAgentConfig.skillPage(home, bin, null, 0)
-                                    }.getOrDefault("")
-                                    selected to names
-                                }
+                                val (skill, catalog) = if (version == initial) loaded
+                                    else withContext(Dispatchers.IO) { references(current) }
                                 if (work.ended || !accepted() || link.closed) return@withLock
                                 params.skill = skill
                                 params.catalog = catalog
@@ -309,6 +320,7 @@ internal class CallAgent(
                             }
                             params.deck = if (shareDeck) callTaskContext(origin.tab, history(origin.tab).page(limit = 3).getJSONArray("tasks")) else ""
                             inbox = CallInbox(tools, runtime.phoneBridge::callPhone, runtime.deviceControl, shareDeck)
+                            params.delivery = { work.transfer }
                             work.onPause = tools::pause
                             link.assign(work)
                             var state = TaskStatus.Waiting
@@ -324,11 +336,11 @@ internal class CallAgent(
                                     if (!update(next)) return@withLock
                                     state = next
                                 }
-                                delay(200)
+                                work.awaitChange()
                             }
                         } finally {
                             inbox = idle
-                            config?.apply { clearScreen(); skill = ""; catalog = ""; deck = "" }
+                            config?.apply { clearScreen(); skill = ""; catalog = ""; deck = ""; delivery = null }
                             if (!work.ended) channel?.close()
                             withContext(NonCancellable) { runCatching { tools.close() } }
                         }

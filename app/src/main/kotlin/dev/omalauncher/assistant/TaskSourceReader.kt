@@ -6,6 +6,8 @@ import dev.omalauncher.upgrade.mapObjects
 import dev.omalauncher.upgrade.strings
 import dev.omalauncher.voice.AgentHub
 import dev.omalauncher.voice.VoiceSession
+import dev.omalauncher.voice.live.CallStamp
+import dev.omalauncher.voice.live.readEntry
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -34,6 +36,7 @@ sealed class SourceReadOutcome {
         val newRecords: List<SourceRecord>,
         val incompleteCoverage: Boolean,
         val contentFingerprint: String,
+        val cursor: SourceIndexEntry,
     ) : SourceReadOutcome()
 
     data class Unavailable(
@@ -145,6 +148,7 @@ class SourceIndexStore(
 }
 
 fun interface ChatTranscriptProvider {
+    fun conversation(reference: String): String? = null
     fun readEntries(reference: String): List<VoiceSession.Entry>?
 }
 
@@ -155,25 +159,47 @@ fun interface SelectedFileProvider {
 class AgentHubChatProvider(
     private val hubProvider: () -> AgentHub?,
     private val voiceStorageDir: File?,
+    private val includeSummaries: Boolean = false,
 ) : ChatTranscriptProvider {
+    override fun conversation(reference: String): String? {
+        val bin = reference.substringBefore(':')
+        if (!bin.matches(Regex("[a-zA-Z0-9._-]{1,80}"))) return null
+        val tab = hubProvider()?.tabs?.firstOrNull { it.bin == bin }
+        if (tab != null && (tab.sessionId != null || tab.transcript.isNotEmpty())) return tab.followKey
+        val dir = voiceStorageDir ?: return null
+        val session = runCatching { JSONObject(File(dir, "session-$bin.json").readText()) }.getOrNull() ?: return null
+        return session.optString("followKey").takeIf { it.isNotBlank() }
+            ?: session.optString("id").takeIf { it.isNotEmpty() }?.let { AssistantHashing.sha256Hex("$bin|$it").take(32) }
+    }
+
     override fun readEntries(reference: String): List<VoiceSession.Entry>? {
-        val bin = reference.substringBefore(':').trim()
-        if (bin.isEmpty()) return null
-        val hub = hubProvider()
-        val liveTab = hub?.tabs?.firstOrNull { it.bin == bin }
-        if (liveTab != null && liveTab.transcript.isNotEmpty()) {
-            return liveTab.transcript.filter { it.call == null }
+        val bin = reference.substringBefore(':')
+        if (!bin.matches(Regex("[a-zA-Z0-9._-]{1,80}"))) return null
+        val selected = reference.substringAfter(':', "")
+        val tab = hubProvider()?.tabs?.firstOrNull { it.bin == bin }
+        if (tab != null && (tab.sessionId != null || tab.transcript.isNotEmpty())) {
+            if (selected.isNotEmpty() && selected != tab.sessionId && selected != tab.followKey) return null
+            return tab.transcript.toList().mapNotNull { it.summaryOnly() }
         }
-        val file = voiceStorageDir?.let { File(it, "transcript-$bin.json") } ?: return liveTab?.transcript?.toList()
-        if (!file.isFile) return liveTab?.transcript?.toList()
+        val dir = voiceStorageDir ?: return null
+        if (selected.isNotEmpty() && selected != conversation(reference)) {
+            val session = runCatching { JSONObject(File(dir, "session-$bin.json").readText()) }.getOrNull()
+            if (selected != session?.optString("id")) return null
+        }
         return runCatching {
-            val arr = JSONArray(file.readText())
+            val arr = JSONArray(File(dir, "transcript-$bin.json").readText())
             (0 until arr.length()).mapNotNull { i ->
-                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-                if (obj.has("call")) return@mapNotNull null
-                VoiceSession.Entry(obj.optString("who"), obj.optString("text"))
+                val row = arr.optJSONObject(i) ?: return@mapNotNull null
+                if (row.has("call") && CallStamp.decode(row.optString("call"))?.pending != false) return@mapNotNull null
+                readEntry(row).summaryOnly()
             }
         }.getOrNull()
+    }
+
+    private fun VoiceSession.Entry.summaryOnly(): VoiceSession.Entry? {
+        val stamp = call ?: return this
+        if (!includeSummaries || stamp.pending || stamp.interrupted == text.substringAfter('\n')) return null
+        return copy(call = stamp.copy(journal = emptyList()))
     }
 }
 
@@ -198,7 +224,8 @@ class PhoneFolderFileProvider(
                     if (read <= 0) break
                     total += read
                 }
-                String(buffer, 0, total.coerceAtMost(maxBytes), Charsets.UTF_8)
+                require(total <= maxBytes) { "file_too_large" }
+                String(buffer, 0, total, Charsets.UTF_8)
             }
         }
 }
@@ -212,21 +239,28 @@ class TaskSourceReader(
         source: TaskSource,
         nowMs: Long,
         maxBytes: Int = RunBudget.DEFAULT_MAX_CONTEXT_BYTES,
+        commit: Boolean = true,
+        cursor: SourceIndexEntry? = null,
     ): SourceReadOutcome {
         if (!source.enabled || source.availability == TaskSourceAvailability.REVOKED) {
             return SourceReadOutcome.NotPermitted(source.sourceId)
         }
-        return when (source.type) {
-            TaskSourceType.CHAT_SESSION -> readChatSource(source, nowMs)
-            TaskSourceType.FILE -> readFileSource(source, nowMs, maxBytes)
+        val previous = cursor ?: indexStore.get(source.sourceId)
+        val result = when (source.type) {
+            TaskSourceType.CHAT_SESSION -> readChatSource(source, nowMs, previous)
+            TaskSourceType.FILE -> readFileSource(source, nowMs, maxBytes, previous)
         }
+        if (commit && result is SourceReadOutcome.Available) indexStore.record(result.cursor)
+        return result
     }
 
     private fun readChatSource(
         source: TaskSource,
         nowMs: Long,
+        existingIndex: SourceIndexEntry?,
     ): SourceReadOutcome {
-        val entries = chatProvider.readEntries(source.reference)
+        val conversation = chatProvider.conversation(source.reference)
+        val entries = chatProvider.readEntries(source.reference)?.takeIf { chatProvider.conversation(source.reference) == conversation }
             ?: return SourceReadOutcome.Unavailable(
                 source =
                     source.copy(
@@ -237,16 +271,19 @@ class TaskSourceReader(
                 reason = "chat_transcript_unavailable",
             )
         val incompleteCoverage = entries.size >= LEGACY_TRANSCRIPT_CAP
-        val existingIndex = indexStore.get(source.sourceId)
         val seen = existingIndex?.seenFingerprints.orEmpty()
         val occurrenceCounts = HashMap<String, Int>()
         val allFingerprints = LinkedHashSet<String>(seen)
         val newRecords = ArrayList<SourceRecord>()
-        entries.forEachIndexed { idx, entry ->
-            val who = entry.who.trim()
-            val text = entry.text.trim()
-            if (text.isEmpty() || (who != "you" && who != "agent")) return@forEachIndexed
-            val baseKey = "$who|$text"
+        entries.forEachIndexed { _, entry ->
+            val call = entry.call
+            if (call?.pending == true) return@forEachIndexed
+            val who = if (call != null) "call_summary" else entry.who.trim()
+            val text = if (call != null) entry.text.substringAfter('\n').trim() else entry.text.trim()
+            if (text.isEmpty() || (call == null && who != "you" && who != "agent")) return@forEachIndexed
+            val stable = call?.id ?: entry.promptId
+            val prefix = conversation?.let { "$it|" }.orEmpty() + stable?.let { "$it|" }.orEmpty()
+            val baseKey = "$prefix$who|$text"
             val occ = (occurrenceCounts[baseKey] ?: 0) + 1
             occurrenceCounts[baseKey] = occ
             val fp = AssistantHashing.sha256Hex("${source.sourceId}|$baseKey|$occ").take(24)
@@ -254,7 +291,7 @@ class TaskSourceReader(
                 newRecords +=
                     SourceRecord(
                         sourceId = source.sourceId,
-                        entryId = "entry-$fp",
+                        entryId = (conversation?.let { "$it/" } ?: "") + (call?.let { "call-${it.id}" } ?: "entry-$fp"),
                         role = who,
                         text = text,
                         observedAtMs = nowMs,
@@ -264,19 +301,17 @@ class TaskSourceReader(
             allFingerprints += fp
         }
         val combinedFp = AssistantHashing.sha256Hex(allFingerprints.sorted().joinToString("|")).take(24)
-        indexStore.record(
-            SourceIndexEntry(
+        val next = SourceIndexEntry(
                 sourceId = source.sourceId,
                 seenFingerprints = allFingerprints,
                 lastFileFingerprint = combinedFp,
-                incompleteCoverage = incompleteCoverage || (existingIndex?.incompleteCoverage == true),
+                incompleteCoverage = incompleteCoverage,
                 lastIndexedAtMs = nowMs,
-            ),
-        )
+            )
         val updatedSource =
             source.copy(
                 availability = TaskSourceAvailability.AVAILABLE,
-                incompleteCoverage = incompleteCoverage || source.incompleteCoverage,
+                incompleteCoverage = incompleteCoverage,
                 contentFingerprint = combinedFp,
                 lastCheckedAtMs = nowMs,
                 unavailableReason = null,
@@ -286,6 +321,7 @@ class TaskSourceReader(
             newRecords = newRecords,
             incompleteCoverage = updatedSource.incompleteCoverage,
             contentFingerprint = combinedFp,
+            cursor = next,
         )
     }
 
@@ -293,6 +329,7 @@ class TaskSourceReader(
         source: TaskSource,
         nowMs: Long,
         maxBytes: Int,
+        existing: SourceIndexEntry?,
     ): SourceReadOutcome {
         val readResult = fileProvider.readFile(source.reference, maxBytes)
         val text =
@@ -308,10 +345,15 @@ class TaskSourceReader(
                     reason = reason,
                 )
             }
+        val feed = source.reference.endsWith(".petr.json", ignoreCase = true)
+        val page = if (feed) runCatching { EvidencePage.read(text, source.events, nowMs) }.getOrNull()
+            ?: return SourceReadOutcome.Unavailable(
+                source.copy(availability = TaskSourceAvailability.UNAVAILABLE, unavailableReason = "invalid_feed", lastCheckedAtMs = nowMs),
+                "invalid_feed",
+            ) else null
         val fp = AssistantHashing.sha256Hex(text).take(24)
-        val existing = indexStore.get(source.sourceId)
         val newRecords =
-            if (existing?.lastFileFingerprint == fp) {
+            if (feed || existing?.lastFileFingerprint == fp) {
                 emptyList()
             } else {
                 listOf(
@@ -325,27 +367,28 @@ class TaskSourceReader(
                     ),
                 )
             }
-        indexStore.record(
-            SourceIndexEntry(
+        val next = SourceIndexEntry(
                 sourceId = source.sourceId,
                 seenFingerprints = (existing?.seenFingerprints.orEmpty()) + fp,
                 lastFileFingerprint = fp,
-                incompleteCoverage = false,
+                incompleteCoverage = page?.partial == true,
                 lastIndexedAtMs = nowMs,
-            ),
-        )
+            )
         val updatedSource =
             source.copy(
                 availability = TaskSourceAvailability.AVAILABLE,
                 contentFingerprint = fp,
+                events = page,
+                incompleteCoverage = next.incompleteCoverage,
                 lastCheckedAtMs = nowMs,
                 unavailableReason = null,
             )
         return SourceReadOutcome.Available(
             source = updatedSource,
             newRecords = newRecords,
-            incompleteCoverage = false,
+            incompleteCoverage = next.incompleteCoverage,
             contentFingerprint = fp,
+            cursor = next,
         )
     }
 
