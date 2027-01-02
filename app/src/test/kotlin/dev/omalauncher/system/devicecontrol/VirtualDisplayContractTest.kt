@@ -1,6 +1,7 @@
 package dev.omalauncher.system.devicecontrol
 
 import dev.omalauncher.linux.PhoneBridge
+import dev.omalauncher.system.devicecontrol.virtualscreen.DisplaySpec
 import dev.omalauncher.system.devicecontrol.virtualscreen.FramePumpEngine
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayCapture
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayController
@@ -10,6 +11,7 @@ import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualDisplayPowerOps
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFlags
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenFramePump
 import dev.omalauncher.system.devicecontrol.virtualscreen.VirtualScreenUserService
+import dev.omalauncher.system.devicecontrol.virtualscreen.virtualDisplaySpec
 import dev.omalauncher.widgets.lang.Num
 import dev.omalauncher.widgets.lang.Obj
 import dev.omalauncher.widgets.lang.Str
@@ -33,6 +35,23 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class VirtualDisplayContractTest {
+    @Test
+    fun virtualDisplaysRenderAtObservationSizeAndPreserveLayout() {
+        assertEquals(DisplaySpec(720, 1280, 320), virtualDisplaySpec(720, 1280, 320))
+        for ((width, height, dpi) in listOf(
+            Triple(1080, 2410, 420), Triple(2280, 1080, 440), Triple(2560, 1600, 320),
+            Triple(1080, 1080, 300), Triple(2160, 3840, 560),
+        )) {
+            val spec = virtualDisplaySpec(width, height, dpi)
+            assertTrue(spec.width in 1 until width && spec.height in 1 until height)
+            assertEquals(1f, ScreenScale.factor(spec.width, spec.height), 0f)
+            assertEquals(width * 160f / dpi, spec.width * 160f / spec.densityDpi, 1f)
+            assertEquals(height * 160f / dpi, spec.height * 160f / spec.densityDpi, 1f)
+            assertEquals(spec, virtualDisplaySpec(spec.width, spec.height, spec.densityDpi))
+            assertEquals(DisplaySpec(spec.height, spec.width, spec.densityDpi), virtualDisplaySpec(height, width, dpi))
+        }
+    }
+
     @Test
     fun displayFlagsMatchAndroid15SafeSet() {
         for (api in listOf(28, 32, 34, 35, 37)) {
@@ -294,6 +313,7 @@ class VirtualDisplayContractTest {
         assertEquals(10_000L, VirtualDisplayController.BIND_TIMEOUT_MS)
         assertEquals(60L, VirtualScreenFramePump.ACTIVE_POLL_MS)
         assertEquals(250L, VirtualScreenFramePump.IDLE_POLL_MS)
+        assertEquals(30f, VirtualScreenUserService.REQUESTED_REFRESH_HZ, 0f)
         assertEquals(90L, VirtualScreenUserService.HOLD_MS)
         assertEquals(5, VirtualScreenUserService.SETTLE_MOVES)
         assertEquals(28L, VirtualScreenUserService.SETTLE_STEP_MS)

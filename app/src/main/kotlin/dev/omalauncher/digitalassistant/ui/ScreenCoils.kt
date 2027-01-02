@@ -5,10 +5,6 @@ import dev.omalauncher.ui.LocalNothingSurfaceColors
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -192,21 +188,23 @@ private class CoilDots(private val unit: Float, surface: Color, ink: Color) {
     }
 }
 
-@Composable
-private fun coilClock(enabled: Boolean) = if (enabled) {
-    rememberInfiniteTransition(label = "screenClock").animateFloat(
-        0f, 4f * PI.toFloat(), infiniteRepeatable(tween(12566, easing = LinearEasing)), label = "coilTime",
-    )
-} else null
+private fun screenPulse(progress: Float): Float =
+    if (progress >= 1f) 0f else sin(PI.toFloat() * progress)
 
 @Composable
 internal fun ScreenCounter(count: Int, waiting: Boolean, animated: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
-    val clock = coilClock(animated)
+    val liftProgress = remember { Animatable(1f) }
+    LaunchedEffect(count, waiting, animated) {
+        if (animated) {
+            liftProgress.snapTo(0f)
+            liftProgress.animateTo(1f, tween(440))
+        } else liftProgress.snapTo(1f)
+    }
     val tint = if (waiting) scheme.tertiary else scheme.primary
     Box(Modifier.size(30.dp), contentAlignment = Alignment.BottomStart) {
         Box(Modifier.align(Alignment.TopEnd).graphicsLayer {
-            val lift = clock?.let { sin(it.value * 2f) } ?: 0f
+            val lift = screenPulse(liftProgress.value)
             rotationZ = -4f - lift * 4f
             translationY = -2.dp.toPx() * lift
         }.padding(top = 2.dp).size(23.dp, 19.dp).border(2.dp, tint, RoundedCornerShape(6.dp)))
@@ -265,7 +263,6 @@ internal fun ScreenCoils(
     val scheme = MaterialTheme.colorScheme
     val colors = LocalNothingSurfaceColors.current
     val scroll = rememberLazyListState()
-    val clock = coilClock(!reduced && screens.any { !it.isPaused })
     val density = LocalDensity.current.density
     val dots = remember(density, scheme) { CoilDots(density, scheme.surface, scheme.onSurface) }
     val ids = screens.map { it.sessionId }
@@ -293,7 +290,7 @@ internal fun ScreenCoils(
                 if (!appeared.add(id) || reduced) appear.snapTo(1f)
                 else appear.animateTo(1f, tween(360, index * 22, FastOutSlowInEasing))
             }
-            LaunchedEffect(screen.step, screen.isPaused, screen.needsResponse, chosen == id, reduced) {
+            LaunchedEffect(screen.step, screen.currentPackage, screen.isPaused, screen.needsResponse, chosen == id, reduced) {
                 if (!reduced && !screen.isPaused) {
                     light.snapTo(0f)
                     light.animateTo(1f, tween(490))
@@ -309,28 +306,22 @@ internal fun ScreenCoils(
             val icon = if (screen.mode == DisplayMode.Main) null else rememberScreenIcon(screen.currentPackage)
             val accent = if (screen.needsResponse) scheme.tertiary else icon?.color ?: colors.signal
             val paused = screen.isPaused
-            val phase = if (reduced || paused) null else clock
             val emphasis = androidx.compose.animation.core.animateFloatAsState(
                 if (held || active) 1.08f else 1f, tween(if (reduced) 0 else 175), label = "coilScale",
             )
-            val helix = remember(dots, sign, index, phase, paused, active, accent, colors, scheme) {
+            val helix = remember(dots, sign, index, paused, active, accent, colors, scheme) {
                 Modifier.drawWithCache {
                     val u = size.height / CoilLayout.pitch
                     val glow = Brush.radialGradient(listOf(accent.copy(.25f), Color.Transparent), center = Offset(size.width * .5f, size.height * .5f), radius = 36f * u)
                     val orbit = Stroke(1.9f * u, cap = StrokeCap.Round)
                     val tint = accent.toArgb()
                     onDrawWithContent {
-                        val t = phase?.value ?: 0f
-                        val shift = if (phase == null) 0f else sin(t * 2.5f - .92f * index)
-                        val wave = if (phase == null) 0f else sin(t * 3f - .91f * index)
+                        val progress = light.value
+                        val wave = screenPulse(progress)
                         val open = appear.value
                         val bounce = sin(PI.toFloat() * open)
-                        val width = sign * (.20f + .8f * open + .038f * shift + .16f * bounce)
-                        val glint = when {
-                            light.value < 1f -> 1f - light.value
-                            phase != null -> (sin(t * 2f + index) + 1f) * .5f
-                            else -> -1f
-                        }
+                        val width = sign * (.20f + .8f * open + .038f * wave + .16f * bounce)
+                        val glint = if (progress < 1f) 1f - progress else -1f
                         val canvas = drawContext.canvas.nativeCanvas
                         canvas.save()
                         canvas.translate(center.x, 0f)
@@ -343,7 +334,7 @@ internal fun ScreenCoils(
                             drawCircle(colors.deckFill, r * 1.07f)
                             drawCircle(if (active) colors.signal else if (paused) scheme.onSurfaceVariant else scheme.outline, r)
                             if (!paused) {
-                                drawArc(accent, t * 85.94f - index * 62f, if (active) 126f else 60f, false,
+                                drawArc(accent, progress * 360f - index * 62f, if (active) 126f else 60f, false,
                                     topLeft = center - Offset(r, r), size = Size(2f * r, 2f * r), style = orbit)
                             }
                         }
@@ -389,7 +380,7 @@ internal fun ScreenCoils(
                     Modifier.size(39.dp).graphicsLayer {
                         val open = appear.value
                         val bounce = sin(PI.toFloat() * open)
-                        val wave = if (phase != null) sin(phase.value * 3f - .91f * index) else 0f
+                        val wave = screenPulse(light.value)
                         val zoom = open * (1f + .033f * wave + .12f * bounce) * emphasis.value
                         scaleX = zoom
                         scaleY = zoom

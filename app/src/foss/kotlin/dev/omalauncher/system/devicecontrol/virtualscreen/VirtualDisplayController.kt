@@ -16,6 +16,7 @@ import dev.omalauncher.system.ShizukuHost
 import dev.omalauncher.system.ShizukuState
 import dev.omalauncher.system.devicecontrol.IVirtualScreenService
 import dev.omalauncher.system.devicecontrol.MAX_VIRTUAL_SESSIONS
+import dev.omalauncher.system.devicecontrol.ScreenScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +31,13 @@ data class DisplaySpec(
     val width: Int,
     val height: Int,
     val densityDpi: Int,
-    val refreshRate: Float,
 )
+
+internal fun virtualDisplaySpec(width: Int, height: Int, densityDpi: Int): DisplaySpec {
+    val density = (densityDpi * ScreenScale.factor(width, height)).toInt().coerceAtLeast(1)
+    fun pixels(size: Int) = (size.toLong() * density / densityDpi).toInt().coerceAtLeast(1)
+    return DisplaySpec(pixels(width), pixels(height), density)
+}
 
 private data class VirtualDisplaySlot(
     val displayId: Int,
@@ -471,16 +477,12 @@ class VirtualDisplayController(
         val dm = context.getSystemService(DisplayManager::class.java)
         val d0 = dm?.getDisplay(Display.DEFAULT_DISPLAY)
         val mode = d0?.mode
-        val refresh =
-            d0?.refreshRate?.takeIf { it > 0f }
-                ?: mode?.refreshRate?.takeIf { it > 0f }
-                ?: DEFAULT_REFRESH_HZ
         val displayCtx = d0?.let { runCatching { context.createDisplayContext(it) }.getOrNull() }
         val metrics = displayCtx?.resources?.displayMetrics ?: context.resources.displayMetrics
         val width = mode?.physicalWidth?.takeIf { it > 0 } ?: metrics.widthPixels.takeIf { it > 0 } ?: FALLBACK_WIDTH
         val height = mode?.physicalHeight?.takeIf { it > 0 } ?: metrics.heightPixels.takeIf { it > 0 } ?: FALLBACK_HEIGHT
         val density = metrics.densityDpi.takeIf { it > 0 } ?: FALLBACK_DPI
-        return DisplaySpec(width, height, density, refresh)
+        return virtualDisplaySpec(width, height, density)
     }
 
     companion object {
@@ -489,7 +491,6 @@ class VirtualDisplayController(
         private const val PROCESS_SUFFIX = "vscreen"
         private const val SERVICE_TAG = "omalauncher-vscreen"
         private const val MAX_IMAGES = 2
-        private const val DEFAULT_REFRESH_HZ = 60f
         private const val FALLBACK_WIDTH = 1080
         private const val FALLBACK_HEIGHT = 2400
         private const val FALLBACK_DPI = 420

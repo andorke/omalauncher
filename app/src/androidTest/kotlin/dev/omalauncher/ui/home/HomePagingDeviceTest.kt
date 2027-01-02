@@ -23,18 +23,70 @@ import dev.omalauncher.theme.Style
 import dev.omalauncher.ui.Appearance
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.ui.OmalauncherExpressiveTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomePagingDeviceTest {
-    @Test fun widgetAndDockFollowSwipesInBothDirections() {
+    @Test fun pagerStaysInteractiveWithThreeVirtualDisplays() {
+        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("virtualDisplays") == "true")
+        val activity = startHome()
+        val runtime = (activity.applicationContext as App).runtime
+        val host = runtime.deviceControl
+        check(!host.sessionsState.value.hasActiveSession)
+        val client = "paging-test"
+        fun call(name: String, args: JSONObject): JSONObject {
+            val request = JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "tools/call")
+                .put("params", JSONObject().put("name", name).put("arguments", args))
+            val response = runBlocking { host.handleMcp(client, request.toString(), false) }
+            val result = JSONObject(checkNotNull(response)).getJSONObject("result")
+            val content = result.getJSONArray("content")
+            val payload = content.getJSONObject(content.length() - 1).getString("text")
+            check(!result.optBoolean("isError")) { payload.take(180) }
+            return JSONObject(payload)
+        }
+        try {
+            val apps = listOf("com.android.settings", "com.google.android.deskclock", "com.google.android.documentsui")
+            val sessions = apps.map { app ->
+                val session = call("device_start", JSONObject().put("goal", app).put("mode", "virtual"))
+                call("device_open", JSONObject().put("app", app).put("session_id", session.getString("session_id"))
+                    .put("fallback_reason", "no_native_tool"))
+                session
+            }
+            runBlocking { withTimeout(10_000) { runtime.digitalAssistant.windowDrawn.first { it } } }
+            assertEquals(3, sessions.map { it.getInt("display_id") }.distinct().size)
+            checkPaging(activity)
+            for (session in sessions) {
+                val id = session.getString("session_id")
+                val observed = call("device_observe", JSONObject().put("session_id", id))
+                assertEquals(id, observed.getString("session_id"))
+                assertEquals(1.0, observed.getDouble("scale"), 0.0)
+                for (key in listOf("width", "height")) {
+                    assertEquals(session.getJSONObject("screen_size").getInt(key), observed.getJSONObject("screen_size").getInt(key))
+                }
+            }
+        } finally {
+            runBlocking { host.handleMcpClose(client) }
+        }
+    }
+
+    @Test fun widgetAndDockFollowSwipesInBothDirections() = checkPaging(startHome())
+
+    private fun startHome(): MainActivity {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val activity = instrumentation.startActivitySync(
+        return instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         ) as MainActivity
-        val runtime = (context.applicationContext as App).runtime
+    }
+
+    private fun checkPaging(activity: MainActivity) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val runtime = (activity.applicationContext as App).runtime
         val savedStyle = LauncherStyle.style
         lateinit var pager: PagerState
         val clicks = mutableListOf<Int>()

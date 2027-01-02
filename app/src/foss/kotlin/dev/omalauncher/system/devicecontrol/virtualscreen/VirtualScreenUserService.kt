@@ -128,10 +128,6 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         }
         return synchronized(lifecycleLock) {
             val dm = buildDisplayManager(shellContext) ?: return@synchronized Display.INVALID_DISPLAY
-            val d0Refresh =
-                runCatching {
-                    dm.getDisplay(Display.DEFAULT_DISPLAY)?.refreshRate?.takeIf { it > 0f }
-                }.getOrNull() ?: DEFAULT_REFRESH_HZ
             val flags = VirtualScreenFlags.forSdk(Build.VERSION.SDK_INT)
             val name = "$DISPLAY_NAME-${displaySeq.incrementAndGet()}"
             val created =
@@ -141,7 +137,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
                             VirtualDisplayConfig.Builder(name, width, height, densityDpi)
                                 .setFlags(flags)
                                 .setSurface(surface)
-                                .setRequestedRefreshRate(d0Refresh)
+                                .setRequestedRefreshRate(REQUESTED_REFRESH_HZ)
                                 .build()
                         dm.createVirtualDisplay(config)
                     } else {
@@ -667,7 +663,7 @@ class VirtualScreenUserService : IVirtualScreenService.Stub {
         private const val DISPLAY_IME_POLICY_HIDE = 2
         private const val ACTIVITY_TASK_SERVICE = "activity_task"
         private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
-        private const val DEFAULT_REFRESH_HZ = 60f
+        internal const val REQUESTED_REFRESH_HZ = 30f
         private const val CLIPBOARD_LABEL = "omalauncher"
         private const val TAG = "VirtualScreenSvc"
     }
