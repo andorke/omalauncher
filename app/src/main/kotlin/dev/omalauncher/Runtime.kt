@@ -95,12 +95,17 @@ import dev.omalauncher.assistant.TaskCoordinator
 import dev.omalauncher.assistant.TaskDiscovery
 import dev.omalauncher.assistant.TaskExecutionProfile
 import dev.omalauncher.assistant.TaskRun
+import dev.omalauncher.assistant.TaskBlockReason
+import dev.omalauncher.assistant.TaskStatus
+import dev.omalauncher.assistant.TaskRunStatus
+import dev.omalauncher.voice.ScheduledTurn
 import dev.omalauncher.assistant.TaskSelection
 import dev.omalauncher.assistant.TaskRunner
 import dev.omalauncher.assistant.TaskSource
 import dev.omalauncher.assistant.TaskSourceCatalog
 import dev.omalauncher.assistant.TaskSourceReader
 import dev.omalauncher.assistant.TaskSourceType
+import dev.omalauncher.assistant.TaskSourceAvailability
 import dev.omalauncher.assistant.TaskWakeScheduler
 import dev.omalauncher.assistant.WorkManagerTaskWakeBackend
 import dev.omalauncher.assistant.resolveAssistantBackend
@@ -299,6 +304,35 @@ class Runtime(
                         agentHub.tabs.any { it.followKey == key && it.busy && !it.guarded }
                 },
                 onCallStopped = { id -> scope.launch(Dispatchers.Main.immediate) { liveAgent.stop(id) } },
+                contextChats = { state ->
+                    val connected = state.sources.values.filter { it.type == TaskSourceType.CHAT_SESSION }
+                    val live = if (agentHubLazy.isInitialized()) agentHub.tabs.toList() else emptyList()
+                    val chats = live.mapNotNull { tab ->
+                        if (tab.guarded || connected.any { it.targetChat == tab.followKey && it.availability == TaskSourceAvailability.REVOKED }) {
+                            return@mapNotNull null
+                        }
+                        tab.bin to dev.omalauncher.assistant.ChatConversationSnapshot(
+                            tab.followKey, tab.transcript.toList(), tab.sessionId, activeTurn = tab.busy,
+                        )
+                    }
+                    val known = live.mapTo(hashSetOf()) { it.followKey }
+                    val saved = connected.filter { it.enabled && it.availability == TaskSourceAvailability.AVAILABLE &&
+                        it.targetChat != null && it.targetChat !in known && !it.isAmbiguousLegacyChat }
+                    chats + saved.groupBy { it.reference.substringBefore(':') }.flatMap { (bin, sources) ->
+                        val allowed = sources.mapTo(hashSetOf()) { it.targetChat }
+                        assistantChatProvider.readConversations("$bin:*").orEmpty()
+                            .filter { it.conversationId in allowed }
+                            .distinctBy { it.conversationId }
+                            .map { bin to it }
+                    }
+                },
+                onScheduledStopped = { id ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (agentHubLazy.isInitialized()) {
+                            agentHub.tabs.firstOrNull { it.scheduledTurn?.id == id }?.let { agentHub.cancel(it.bin) }
+                        }
+                    }
+                },
             ).also { coordinator ->
                 coordinator.tracing = taskTrace
                 coordinator.recoverAfterCrash()
@@ -1337,38 +1371,49 @@ class Runtime(
     }
 
     private fun dispatchScheduledTaskToAgent(task: AssistantTask) {
-        if (linuxRunning) {
-            dispatchScheduledTaskToAgentNow(task)
-            return
-        }
-        if (!linuxStopped && bootstrap.rootfsReady) {
-            start()
-            scope.launch(Dispatchers.Main.immediate) {
-                if (awaitLinuxReady()) {
-                    dispatchScheduledTaskToAgentNow(task)
+        val claim = assistantTasks.scheduledClaim(task) ?: return
+        scope.launch(Dispatchers.Main.immediate) {
+            suspend fun defer(reason: TaskBlockReason) = withContext(Dispatchers.IO) {
+                assistantTasks.dispatchNotSent(claim, reason)
+            }
+            if (!linuxRunning) {
+                if (linuxStopped || !bootstrap.rootfsReady) return@launch defer(TaskBlockReason.LINUX_UNAVAILABLE)
+                start()
+                if (!awaitLinuxReady()) return@launch defer(TaskBlockReason.LINUX_UNAVAILABLE)
+            }
+            val installed = agents.installed.map { it.bin }
+            val bin = task.targetAgentBin ?: agentHub.activeBin.takeIf { it in installed } ?: installed.firstOrNull()
+            val tab = bin?.takeIf { it in installed }?.let(agentHub::tab)
+            if (tab == null || tab.willQueue || tab.queuePaused || tab.turns != 0) {
+                return@launch defer(TaskBlockReason.EXECUTOR_UNAVAILABLE)
+            }
+            val chat = tab.followKey
+            val run = withContext(Dispatchers.IO) { assistantTasks.prepareDispatch(claim, tab.bin) } ?: return@launch
+            val current = { assistantTasks.scheduledCurrent(run) }
+            val turn = ScheduledTurn(run.runId, task.goal, current) { report ->
+                scope.launch(Dispatchers.IO) {
+                    when {
+                        report.failure != null -> assistantTasks.dispatchNotSent(run, report.failure)
+                        report.cancelled -> assistantTasks.updateCallTask(run, task.goal, TaskStatus.Cancelled, report.operations)
+                        report.summary == null -> assistantTasks.updateCallTask(run, task.goal, TaskStatus.Blocked, report.operations)
+                        else -> assistantTasks.updateCallTask(run, task.goal, TaskStatus.Completed, report.operations,
+                            report.summary, if (report.basis == null) TaskRunStatus.PARTIAL else TaskRunStatus.SUCCEEDED, basis = report.basis)
+                    }
                 }
             }
-        }
-    }
-
-    private fun dispatchScheduledTaskToAgentNow(task: AssistantTask) {
-        val installed = agents.installed.map { it.bin }
-        val targetBin =
-            task.targetAgentBin?.takeIf { it in installed }
-                ?: agentHub.activeBin.takeIf { it.isNotBlank() && (installed.isEmpty() || it in installed) }
-                ?: installed.firstOrNull()
-                ?: return
-        val prompt =
-            if (task.requiresDevice) {
-                "Scheduled task triggered now. Prefer native MCP servers (mail, messaging, omalauncher-phone) and direct CLI first; if no native tool covers this task or it fails, execute on the virtual screen via android-operator (with fallback_reason): ${task.goal}"
-            } else {
-                "Scheduled task triggered now: ${task.goal}"
+            val prompt = buildString {
+                appendLine("Scheduled task triggered now.")
+                if (task.requiresDevice) appendLine("Prefer native MCP servers and CLI. Use android-operator on a virtual screen only as fallback.")
+                appendLine(ScheduledTurn.CONTRACT)
+                append(task.goal)
             }
-        agentHub.sendPrompt(
-            text = prompt,
-            bin = targetBin,
-            displayText = task.goal,
-        )
+            val sent = agentHub.sendPrompt(
+                text = prompt, bin = tab.bin, displayText = task.goal, promptId = run.runId,
+                admission = { current() && agentHub.tab(tab.bin) === tab && tab.followKey == chat },
+                scheduled = turn,
+            )
+            if (!sent) turn.end(notSent = TaskBlockReason.EXECUTOR_UNAVAILABLE)
+        }
     }
 
     private fun registerUnlockReceiver() {
@@ -1399,7 +1444,7 @@ class Runtime(
                     if (!hasAssistantState()) return@registerNotExported
                     scope.launch(Dispatchers.IO) {
                         val coordinator = assistantTasks
-                        coordinator.resyncScheduledWakes()
+                        coordinator.resyncScheduledWakes(force = true)
                         assistantWakeScheduler.resync(coordinator.store.snapshot(), linux, "timezone_changed")
                     }
                 }

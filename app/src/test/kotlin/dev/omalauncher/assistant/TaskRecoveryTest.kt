@@ -85,6 +85,60 @@ class TaskRecoveryTest {
             stopped.decisions.map { it.stage })
     }
 
+    @Test fun sharedContextResolvesReferencesWithoutAnActionOrASecondCopyOfTheResult() {
+        val coordinator = newCoordinator(onTransport = { error("reference lookup cannot dispatch") })
+        val run = coordinator.beginCallTask("order", "Проверить куртку", "agy", RunBudget())!!
+        val stamp = CallStamp("previous", false, "", listOf(CallTaskRef("order", "submitted")),
+            journal = listOf(dev.omalauncher.voice.live.CallLine("owner", "Вместо дома заберу в Сосновке")))
+        val messages = ChatConversationSnapshot("thread", listOf(
+            VoiceSession.Entry("you", "Куртка синяя размера M"),
+            VoiceSession.Entry("agent", "Артикул JC-09"),
+            VoiceSession.Entry("note", "Звонок\\nКуртка ещё на складе", call = stamp),
+            VoiceSession.Entry("you", "password=hunter2"),
+        ))
+        val bridge = AssistantTasksBridge({ coordinator.uiState }, contextChats = { listOf("agy" to messages) })
+        fun find(query: String): String = bridge.handle(listOf("context", "0", query)).text
+        assertTrue(find("куртк").contains("running"))
+        coordinator.updateCallTask(run, "Проверить куртку", TaskStatus.Completed, 1, "Отгружена вчера.", basis = TaskBasis.ToolResult)
+        coordinator.createManualTask("Куртка", "Куртка в ремонт")
+        val spoken = find("Сосновк")
+        assertTrue("Сосновке" in spoken && "order" in spoken && "previous" in spoken && "Отгружена" in spoken)
+        val past = find("куртк")
+        assertTrue(past.contains("JC-09"))
+        assertTrue(past.contains("previous"))
+        assertTrue(past.contains("Куртка в ремонт"))
+        assertEquals(1, Regex("Отгружена").findAll(past).count())
+        assertFalse(find("hunter2").contains("hunter2"))
+        assertEquals(1, coordinator.uiState.runs.size)
+        val state = coordinator.uiState
+        val foreign = AssistantTasksBridge({ state.copy(ownerGeneration = state.ownerGeneration + 1) },
+            contextChats = { listOf("agy" to messages) })
+        val hidden = foreign.handle(listOf("context")).text
+        assertFalse("Отгружена" in hidden || "на складе" in hidden)
+        assertFalse("Сосновке" in foreign.handle(listOf("context", "0", "Сосновк")).text)
+        val many = messages.copy(entries = (1..9).map { VoiceSession.Entry("you", "Тема $it") })
+        val paged = AssistantTasksBridge({ state }, contextChats = { listOf("agy" to many) })
+        val first = paged.contextPage("Тема", 0)
+        val next = paged.contextPage("Тема", 1)
+        assertTrue("Тема 9" in first && "Тема 1" !in first && "\"older\":true" in first)
+        assertTrue("Тема 1" in next && "Тема 9" !in next && "\"older\":false" in next)
+        var calls = 0
+        val switched = AssistantTasksBridge({ state.copy(ownerGeneration = (++calls).toLong()) },
+            contextChats = { listOf("agy" to messages) })
+        assertEquals("""{"status":"unavailable"}""", switched.contextPage("куртк", 0))
+        assertTrue(bridge.handle(listOf("context", Int.MAX_VALUE.toString())).text.contains("empty"))
+    }
+
+    @Test fun reportCannotManufactureItsOwnEvidence() {
+        val coordinator = newCoordinator()
+        val run = coordinator.beginCallTask("receipt", "проверь доставку", "agy", RunBudget())!!
+        val attempt = coordinator.updateCallTask(run, "проверь доставку", TaskStatus.Completed, 1,
+            "Проверка началась, сведений об итоге пока нет.")!!
+        assertFalse(attempt.verificationPassed)
+        assertFalse(coordinator.uiState.tasks.getValue("receipt").isTerminal)
+        assertTrue(coordinator.uiState.publicationQueue.isEmpty())
+    }
+
     @Test fun ownerCanReadLiveAndCompletedVoiceTasksAfterRestart() {
         val coordinator = newCoordinator()
         val run = coordinator.beginCallTask("check", "Статус заявки", "agy", RunBudget())!!
@@ -93,7 +147,7 @@ class TaskRecoveryTest {
         ).getJSONArray("tasks")
         assertEquals(1, listed(coordinator.uiState).length())
         val observation = "Заявка на согласовании у охраны."
-        val end = coordinator.updateCallTask(run, "Статус заявки", TaskStatus.Completed, 1, observation)!!
+        val end = coordinator.updateCallTask(run, "Статус заявки", TaskStatus.Completed, 1, observation, basis = TaskBasis.ToolResult)!!
         assertTrue(end.verificationPassed)
         val restored = newCoordinator()
         val state = restored.uiState
@@ -121,6 +175,7 @@ class TaskRecoveryTest {
         assertEquals("running", history().status("old")!!.getString("status"))
         coordinator.updateCallTask(run, "Сверить заявку", TaskStatus.Completed, 1, "Жду подтверждения.", TaskRunStatus.PARTIAL)
         val state = newCoordinator().uiState
+        assertFalse(state.tasks.getValue("old").isTerminal)
         val restored = CallHistory(state, tab) { null }
         val record = restored.page("заяв").getJSONArray("tasks").getJSONObject(0)
         assertEquals("submitted", record.getString("status"))
@@ -136,7 +191,7 @@ class TaskRecoveryTest {
         val run = coordinator.beginCallTask("c", "read", "agy", RunBudget())!!
         val question = coordinator.updateCallTask(run, "read", TaskStatus.NeedsInput, 1)!!
         assertTrue(question.isActive)
-        val done = coordinator.updateCallTask(question, "read", TaskStatus.Completed, 2, "Заряд 83%.")!!
+        val done = coordinator.updateCallTask(question, "read", TaskStatus.Completed, 2, "Заряд 83%.", basis = TaskBasis.ToolResult)!!
         assertEquals(TaskRunStatus.SUCCEEDED, done.status)
         val task = coordinator.uiState.tasks.getValue("c")
         assertEquals(TaskStatus.Completed, task.status)

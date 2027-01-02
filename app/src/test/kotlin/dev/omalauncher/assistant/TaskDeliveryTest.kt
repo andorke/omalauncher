@@ -77,6 +77,9 @@ class TaskDeliveryTest {
         assertFalse(TaskDelivery.isQuietHours(tokyoMorning, tokyo, enabled))
         val deliverTokyo = TaskDelivery.evaluateNotification(task, null, enabled, systemNotificationsAllowed = true, nowMs = tokyoMorning, zoneId = tokyo)
         assertTrue(deliverTokyo is NotificationDecision.Deliver)
+        val unverified = task.copy(status = TaskStatus.Blocked, result = requireNotNull(task.result).copy(partial = true))
+        val partial = TaskDelivery.evaluateNotification(unverified, null, enabled, true, tokyoMorning, tokyo)
+        assertTrue(partial is NotificationDecision.Suppress)
 
         val alreadyNotified = TaskPresentation(taskId = task.taskId, resultRevision = 1L, notifiedResultRevision = 1L, notifiedAtMs = tokyoMorning, savedAtMs = 1000L)
         val dup = TaskDelivery.evaluateNotification(task, alreadyNotified, enabled, systemNotificationsAllowed = true, nowMs = dayMs, zoneId = utc)

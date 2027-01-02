@@ -105,6 +105,7 @@ class AssistantTasksBridge(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
     private val preferences: ((String, org.json.JSONObject) -> String)? = null,
+    private val contextChats: (AssistantState) -> List<Pair<String, ChatConversationSnapshot>> = { emptyList() },
 ) {
     internal fun handle(args: List<String>): PhoneBridge.Answer {
         if (args.isEmpty()) {
@@ -119,6 +120,13 @@ class AssistantTasksBridge(
                     ?: return PhoneBridge.Answer.Error("invalid JSON")
                 val reply = preferences?.invoke(args[1], json) ?: return PhoneBridge.Answer.Error("unavailable")
                 PhoneBridge.Answer.Raw(reply)
+            }
+            "context" -> {
+                val page = args.getOrNull(1)?.toIntOrNull() ?: if (args.size == 1) 0 else -1
+                val query = args.getOrNull(2)?.trim()
+                if (page < 0 || args.size > 3 || (query != null && query.length !in 1..100))
+                    return PhoneBridge.Answer.Usage("tasks context [page [query]]")
+                PhoneBridge.Answer.Raw(contextPage(query, page))
             }
             "list" -> {
                 if (args.size != 1) return PhoneBridge.Answer.Usage("tasks list")
@@ -291,13 +299,22 @@ class AssistantTasksBridge(
         return PhoneBridge.Answer.Ok(payload)
     }
 
+    internal fun contextPage(query: String?, page: Int): String {
+        val initial = stateProvider()
+        val chats = contextChats(initial)
+        val state = stateProvider()
+        if (initial.ownerGeneration != state.ownerGeneration || initial.sources != state.sources) {
+            return """{"status":"unavailable"}"""
+        }
+        return state.searchContext(chats, query, page)
+    }
+
     private fun listTasks(): PhoneBridge.Answer {
         val state = stateProvider()
-        val enabledSources = state.sources.values.filter { it.enabled && it.availability != TaskSourceAvailability.REVOKED }.map { it.sourceId }.toSet()
-        val calls = state.runs.filter { it.isCallTask }.associateBy { it.taskId }
+        val latest = state.runs.associateBy { it.taskId }
         val visible =
             state.tasks.values
-                .filter { state.isVisibleWithinConnectedSources(it, enabledSources, calls[it.taskId]) }
+                .filter { state.isVisibleWithinConnectedSources(it, latest[it.taskId]) }
                 .sortedWith(compareBy<AssistantTask>({ it.isTerminal }, { it.status == TaskStatus.Candidate }, { -it.updatedAtMs }))
         val items =
             visible.map { task ->
@@ -335,13 +352,11 @@ class AssistantTasksBridge(
     private fun showTask(taskId: String): PhoneBridge.Answer {
         val state = stateProvider()
         val task = state.tasks[taskId] ?: return PhoneBridge.Answer.Error("task not found: $taskId")
-        val enabledSources = state.sources.values.filter { it.enabled && it.availability != TaskSourceAvailability.REVOKED }.map { it.sourceId }.toSet()
-        val call = state.runs.lastOrNull { it.taskId == taskId && it.isCallTask }
-        if (!state.isVisibleWithinConnectedSources(task, enabledSources, call)) {
+        if (!state.isVisibleWithinConnectedSources(task, state.runs.lastOrNull { it.taskId == taskId })) {
             return PhoneBridge.Answer.Denied("task source is not connected")
         }
         val refs =
-            task.sourceRefs.filter { it.sourceId in enabledSources }.map { ref ->
+            task.sourceRefs.map { ref ->
                 Obj(
                     linkedMapOf(
                         "sourceId" to Str(ref.sourceId),
@@ -373,7 +388,7 @@ class AssistantTasksBridge(
                         "summary" to Str(r.summary),
                         "partial" to Bool(r.partial),
                         "missingCriteria" to Lst(r.missingCriteria.map(::Str)),
-                        "verified" to Bool(r.completionEvidence != null),
+                        "verified" to Bool(task.hasVerifiedResult),
                         "artifacts" to Lst(arts),
                     ),
                 )
@@ -406,15 +421,11 @@ class AssistantTasksBridge(
 
     private fun AssistantState.isVisibleWithinConnectedSources(
         task: AssistantTask,
-        enabledSources: Set<String>,
-        call: TaskRun?,
+        latest: TaskRun?,
     ): Boolean {
-        if (call != null) {
-            if (call.ownerGeneration != ownerGeneration) return false
-            if (task.origin == TaskLifecycleOrigin.EXPLICIT_REQUEST && task.sourceRefs.isEmpty() && task.scope.allowedSourceIds.isEmpty()) return true
-        }
-        if (task.origin == TaskLifecycleOrigin.MANUAL_CREATED && task.sourceRefs.isEmpty()) return true
-        if (task.sourceRefs.isEmpty() && task.scope.allowedSourceIds.isEmpty()) return task.status == TaskStatus.Blocked
-        return task.sourceRefs.any { it.sourceId in enabledSources } || task.scope.allowedSourceIds.any { it in enabledSources }
+        if (selectTask(task.taskId, latest) == null) return false
+        if (task.sourceRefs.isNotEmpty() || task.scope.allowedSourceIds.isNotEmpty()) return true
+        return task.origin == TaskLifecycleOrigin.MANUAL_CREATED || task.status == TaskStatus.Blocked ||
+            (latest?.isCallTask == true && task.origin == TaskLifecycleOrigin.EXPLICIT_REQUEST)
     }
 }

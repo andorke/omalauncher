@@ -85,6 +85,7 @@ import dev.omalauncher.assistant.TaskDelivery
 import dev.omalauncher.assistant.TaskSource
 import dev.omalauncher.assistant.TaskSourceAvailability
 import dev.omalauncher.assistant.TaskSourceType
+import dev.omalauncher.assistant.TaskBlockReason
 import dev.omalauncher.assistant.TaskStatus
 import dev.omalauncher.system.declares
 import dev.omalauncher.system.hasPermission
@@ -333,6 +334,19 @@ private val TaskCaption: TextStyle
 internal val AssistantTask.deckTitle: String
     get() = if (title.isBlank() || goal.startsWith(title)) goal.ifBlank { title } else title
 
+@Composable
+private fun AssistantTask.waitingReason(): String? {
+    if (status != TaskStatus.Blocked && status != TaskStatus.Waiting) return null
+    blockDetail?.takeIf { it.isNotBlank() }?.let { return it }
+    return when (blockReason) {
+        TaskBlockReason.NETWORK_UNAVAILABLE -> stringResource(R.string.trace_network)
+        TaskBlockReason.LINUX_UNAVAILABLE -> stringResource(R.string.home_widget_linux_stopped)
+        TaskBlockReason.EXECUTOR_UNAVAILABLE -> stringResource(R.string.deck_follow_unavailable)
+        TaskBlockReason.EXECUTOR_UNVERIFIED -> if (result == null) stringResource(R.string.petr_call_unknown) else null
+        else -> null
+    }
+}
+
 internal fun AssistantTask.deckPreview(statusText: String, activity: String?, schedule: String?): String =
     when (status) {
         TaskStatus.NeedsInput -> questionForUser
@@ -375,7 +389,7 @@ private fun TaskRow(
     val scheme = MaterialTheme.colorScheme
     val label = stringResource(task.statusLabel(working))
     val activity = if (step != 0 && step != R.string.petr_status_progress) stringResource(step) else null
-    val preview = if (working) activity ?: label else task.deckPreview(label, activity, scheduleLabel(task))
+    val preview = if (working) activity ?: label else task.waitingReason() ?: task.deckPreview(label, activity, scheduleLabel(task))
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).heightIn(min = 73.dp)
             .padding(start = 15.dp, end = 8.dp),
@@ -469,9 +483,7 @@ private fun TaskDetails(
         if (step != 0 && step != R.string.petr_status_progress) BasicText(stringResource(step), style = TaskCaption)
         scheduleLabel(task)?.let { BasicText(it, style = TaskCaption) }
         if (task.status == TaskStatus.NeedsInput) task.questionForUser?.let { BasicText(it, style = ChatStyle.body) }
-        if (task.status == TaskStatus.Blocked) {
-            task.blockDetail?.takeIf { it.isNotBlank() }?.let { BasicText(it, style = TaskCaption) }
-        }
+        task.waitingReason()?.let { BasicText(it, style = TaskCaption) }
         notice?.let { BasicText(stringResource(it), style = TaskCaption.copy(color = scheme.error)) }
         val owner = coordinator.uiState.ownerGeneration
         key(id, owner, task.revision) {
@@ -942,7 +954,7 @@ internal fun AssistantTask.statusLabel(working: Boolean): Int =
         TaskStatus.Ready -> R.string.assistant_tasks_status_ready
         TaskStatus.Waiting -> R.string.assistant_tasks_status_waiting
         TaskStatus.NeedsInput -> R.string.assistant_tasks_status_needs_input
-        TaskStatus.Blocked -> R.string.assistant_tasks_status_blocked
+        TaskStatus.Blocked -> if (result?.partial == true) R.string.petr_call_partial else R.string.assistant_tasks_status_blocked
         TaskStatus.Paused -> R.string.assistant_tasks_status_paused
         TaskStatus.Completed -> if (result?.partial == true) R.string.petr_call_partial else R.string.assistant_tasks_status_completed
         TaskStatus.Cancelled -> R.string.assistant_tasks_status_cancelled

@@ -316,13 +316,28 @@ the bridges stay up, and whatever needs Linux opens its settings.
 ## Assistant tasks and restricted agent runs
 
 Durable assistant tasks live outside the chat transcript and outside `files/arch`
-in `files/assistant/state.json` (`Versioned` v5), with legacy source read indexes in
+in `files/assistant/state.json` (`Versioned` v6), with legacy source read indexes in
 `files/assistant/source-index.json` (`Versioned` v1) and host-written text
-artifacts (`md`, `txt`, `json`, max 256 KiB per file) under
+artifacts (`md`, `txt`, `json`, 256 KiB by default, up to 512 KiB for call results) under
 `files/assistant/results/<taskId>/<runId>/`. `Runtime` owns the single
 `TaskCoordinator` instance; UI (`AgentDeckView`, `AssistantTaskSheet`), the
 read-only `omalauncher tasks list/show` bridge, and WorkManager's
 `AssistantWakeWorker` all serialize mutations through that single coordinator.
+
+По сроку и по команде «Сейчас» координатор атомарно сохраняет запуск
+`CLAIMED`. До передачи во вкладку он привязывает исполнителя и фиксирует
+`RUNNING`. После сбоя повторять автоматически можно только заведомо
+неотправленное поручение. Если действие могло состояться, нужен результат
+или сверка. Незакрытый вопрос, незавершённое чтение и частичный результат
+остаются открытыми. В v6 неоднозначные старые итоги доступны для сверки
+без повторной отправки.
+
+Когда для ответа нужна деталь с неизвестным источником, `memory_read` с
+`scope=context` и `omalauncher tasks context` используют один поиск
+по доступным чатам, карточкам звонков и состоянию дел. Поиск по фрагменту
+учитывает сохранённые реплики. Связи задают идентификаторы поручения,
+попытки и звонка. Это чтение по запросу без фонового копирования истории.
+Результат из прошлого не заменяет свежую проверку.
 
 Голосовой инструмент `manage_tasks` читает те же дела через `CallTaskDirectory`.
 Выбор действует в пределах одного звонка. Он привязан к владельцу, ревизии,

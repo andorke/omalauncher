@@ -60,6 +60,10 @@ internal class CallAgent(
     private val slots = CallSlots()
     val full get() = active.size >= 10
 
+    suspend fun lookupContext(request: CallAction): String = withContext(Dispatchers.IO) {
+        runtime.assistantTasks.tasksBridge.contextPage(request.query, request.page)
+    }
+
     fun history(tab: dev.omalauncher.voice.AgentTab) = CallHistory(runtime.assistantTasks.uiState, tab, active::get)
 
     fun read(
@@ -152,7 +156,7 @@ internal class CallAgent(
                     CallState.Cancelled -> TaskStatus.Cancelled to TaskRunStatus.CANCELLED
                     CallState.Finished -> TaskStatus.Completed to
                         if (report.finding == null && report.content == null) TaskRunStatus.PARTIAL else TaskRunStatus.SUCCEEDED
-                    CallState.Submitted -> TaskStatus.Completed to TaskRunStatus.PARTIAL
+                    CallState.Submitted -> TaskStatus.Blocked to TaskRunStatus.PARTIAL
                     CallState.Partial -> TaskStatus.Blocked to TaskRunStatus.PARTIAL
                     CallState.Unconfirmed -> TaskStatus.Blocked to TaskRunStatus.INTERRUPTED
                     CallState.Failed -> TaskStatus.Blocked to TaskRunStatus.FAILED
@@ -166,7 +170,9 @@ internal class CallAgent(
                 if (report.state == CallState.Finished && report.finding.isNullOrBlank() && report.content == null)
                     work.progress?.invoke(TraceKind.Empty)
                 else if (text != null) work.progress?.invoke(TraceKind.Returned)
-                runCatching { coordinator.updateCallTask(run, work.goal, state, work.operations, text, result, blocker) }
+                runCatching { coordinator.updateCallTask(run, work.goal, state, work.operations, text, result, blocker,
+                    basis = work.completionBasis(report), material = report.content?.material
+                        ?: work.returnedText?.material?.takeIf { report.state == CallState.Partial && report.reason == "missing_text" }) }
                     .onFailure { work.progress?.invoke(TraceKind.WriteFailed) }.getOrNull() != null
             }
             val job = scope.launch {
@@ -270,6 +276,9 @@ internal class CallAgent(
                                 .getOrDefault(unavailable)
                         }
                         if (work.available()) page else unavailable
+                    } else if (request.value == "context") {
+                        val page = lookupContext(request)
+                        if (work.available()) page else unavailable
                     } else if (request.value == "owner") {
                         val rules = lookupOwner(runtime.proot.home, shareDeck, request)
                         if (work.available()) rules else unavailable
@@ -331,6 +340,7 @@ internal class CallAgent(
                                     if (work.version != revision || work.observe !== observe || !context.voiceUnlocked() ||
                                         !runtime.digitalAssistant.state.value.prefs.attachScreenContext
                                     ) params.clearScreen()
+                                    else if (observation?.jpeg != null || !observation?.text.isNullOrBlank()) work.receivedScreen(revision)
                                 }
                                 work.observe = null
                             }

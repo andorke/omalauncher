@@ -81,7 +81,7 @@ private const val LIVE_ROWS = 48
 private const val LIVE_TEXT_BUDGET = 18_000
 private val blockedField = Regex("(?i)password|input|action|submit|command|https?://|runphone")
 
-private fun visibleText(raw: String): String = safeLines(code.replace(stripOpenUiBlocks(raw), ""))
+internal fun visibleText(raw: String): String = safeLines(code.replace(stripOpenUiBlocks(raw), ""))
 
 private fun JSONObject.addText(text: String, offset: Int, limit: Int) {
     if (offset >= text.length) return

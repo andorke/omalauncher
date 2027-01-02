@@ -82,9 +82,8 @@ object TaskDelivery {
         if (task.status == TaskStatus.Blocked && task.blockReason == TaskBlockReason.SOURCE_REVOKED) {
             return NotificationDecision.Suppress("source_revoked")
         }
-        val hasVerifiedOrArtifact = task.result != null && (task.result.completionEvidence != null || task.result.artifacts.isNotEmpty())
         val needsDecision = task.status == TaskStatus.NeedsInput
-        if (!hasVerifiedOrArtifact && !needsDecision) {
+        if (!task.hasVerifiedResult && !needsDecision) {
             return NotificationDecision.Suppress("no_significant_update")
         }
         val currentRevision = task.result?.resultRevision ?: task.revision

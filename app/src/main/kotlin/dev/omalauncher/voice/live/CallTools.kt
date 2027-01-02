@@ -97,6 +97,7 @@ internal class CallTools(
         }
         val params = data.optJSONObject("params")
         val tool = params?.optString("name").orEmpty()
+        val version = work.version
         if (work.verificationOnly && data.optString("method") == "tools/call" &&
             tool != CallInbox.READ_DECK && tool !in PhoneMcpHandler.READ_ONLY_TOOLS
         ) return@withLock reject("verification_only")
@@ -126,17 +127,30 @@ internal class CallTools(
                     parseCallAction("chat", "memory_read", input.put("scope", "owner"))?.copy(value = "skills")
                 } else parseCallAction("chat", "memory_read", input)
                 if (deck == null || query == null || query.value == "facts" || !data.has("id")) return@withLock reject("denied")
-                val item = event("text").put("text", deck.invoke(query))
+                val value = deck.invoke(query)
+                val response = runCatching { JSONObject(value) }.getOrNull()
+                work.toolResult(version, response != null && !response.has("error") &&
+                    response.optString("status") !in setOf("denied", "unavailable", "failed", "error"), value)
+                val item = event("text").put("text", value)
                 val result = JSONObject().put("content", org.json.JSONArray().put(item))
                 return@withLock PhoneBridge.Answer.Raw(JSONObject().put("jsonrpc", "2.0")
                     .put("id", data.get("id")).put("result", result).toString())
             }
             val request = listOf(client, if (work.verificationOnly) "1" else "0", data.toString())
-            if (!display) return@withLock withContext(Dispatchers.IO) { phone(request) }
+            if (!display) {
+                val reply = withContext(Dispatchers.IO) { phone(request) }
+                if (data.optString("method") == "tools/call") {
+                    val result = callDeviceResult(data.opt("id"), reply.text)
+                    work.toolResult(version, result != null && result.optString("status") !in setOf("error", "failed", "denied"), result?.toString())
+                }
+                return@withLock reply
+            }
             val reply = withContext(Dispatchers.IO) { PhoneBridge.handleDeviceMcp(device, request) }
             if (data.optString("method") == "tools/call") {
                 val result = callDeviceResult(data.opt("id"), reply.text)
-                if (result == null || result.optString("status") in setOf("error", "failed", "denied")) {
+                val success = result != null && result.optString("status") !in setOf("error", "failed", "denied")
+                if (tool != "device_start" && tool != "device_finish") work.toolResult(version, success, result?.toString())
+                if (result == null || !success) {
                     work.progress?.invoke(TraceKind.ScreenFailed)
                 } else if (tool == "device_start") {
                     screen = (result.opt("session_id") as? String)?.takeIf { it.isNotBlank() }

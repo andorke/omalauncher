@@ -91,6 +91,7 @@ usage: omalauncher location       {lat, lon, accuracy (metres), time}, approxima
        omalauncher-sync call <request>...
                                   a request to a device this phone follows, as
                                   JSON (omalauncher-sync --help lists them)
+       omalauncher tasks context [page [query]]  Related chat, call and task context, read only
        omalauncher tasks list     JSON summary of active watches and tasks
        omalauncher tasks preferences <conversation> <json>
                                   standing rules for proactive help in the active conversation
@@ -226,7 +227,9 @@ case $1 in
     ;;
   devices) [ $# -le 5 ] || usage ;;
   tasks)
-    if [ "${2-}" = list ] && [ $# -eq 2 ]; then
+    if [ "${2-}" = context ] && [ $# -le 4 ]; then
+      :
+    elif [ "${2-}" = list ] && [ $# -eq 2 ]; then
       :
     elif [ "${2-}" = preferences ] && [ $# -eq 4 ] && [ -n "$3" ] && [ -n "$4" ]; then
       :

@@ -1259,6 +1259,7 @@ class PetrCallDeviceTest {
                 emit(tool)
                 emit(tool)
             }
+            val initialCreates = sent.count { it.optString("type") == "response.create" }
             val done = completedToolDone("work", functionCallItem("start", "delegate_task", args))
             emit(done)
             emit(done)
@@ -1285,6 +1286,10 @@ class PetrCallDeviceTest {
                 withTimeout(4000) { while (prompts.isEmpty()) delay(20) }
                 assertEquals(listOf("agy"), started)
                 assertEquals(listOf(goal), prompts)
+                if (!read && !facts && !repair) {
+                    finish(listOf(LinkEvent.Step(Act(Act.Verb.Read), callId = "items"),
+                        LinkEvent.StepUpdate(callId = "items", output = "Two items are open.", done = true)))
+                }
                 if (read || facts) {
                     val key = requireNotNull(config?.delivery?.invoke()?.key)
                     val dir = app.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("petr-agent-") }
@@ -1292,14 +1297,19 @@ class PetrCallDeviceTest {
                     val now = SystemClock.elapsedRealtime()
                     val passages = if (facts) listOf("Открыты две задачи.", "Срок завтра.") else listOf("Первое предложение из новой главы.")
                     for ((index, text) in passages.withIndex()) {
-                        val beforeCreates = sent.count { it.optString("type") == "response.create" }
+                        val beforeCreates = if (index == 0) initialCreates else sent.count { it.optString("type") == "response.create" }
                         val args = mutableListOf("call-text", key)
                         if (facts) args.addAll(listOf(index.toString(), if (index == 0) "more" else "end"))
                         withContext(Dispatchers.IO) {
                             File(dir, "early-$index.req").writeText((args + text + "").joinToString("\u0000"))
                         }
                         if (facts) {
-                            withTimeout(4500) { while (sent.count { it.optString("type") == "response.create" } <= beforeCreates) delay(10) }
+                            fun requests() = sent.filter { it.optString("type") == "response.create" }
+                            withTimeout(4500) { while (requests().size <= beforeCreates) delay(10) }
+                            if (requests()[beforeCreates].toString().contains("acknowledgment")) {
+                                voiceReply(emit, "start-$index", 180, "Проверяю.")
+                                withTimeout(4500) { while (requests().size <= beforeCreates + 1) delay(10) }
+                            }
                             if (index == 0) println("inbox_to_request_ms=" + (SystemClock.elapsedRealtime() - now))
                             assertTrue(tasks.uiState.runs.single { it.taskId == id }.isActive)
                             assertTrue(sent.spokenItems().any {
@@ -1327,7 +1337,10 @@ class PetrCallDeviceTest {
                     }
                 }
                 if (repair) {
-                    repeat(7) { finish(listOf(LinkEvent.Step(Act(Act.Verb.Read)))) }
+                    repeat(7) { index ->
+                        finish(listOf(LinkEvent.Step(Act(Act.Verb.Read), callId = "part-$index"),
+                            LinkEvent.StepUpdate(callId = "part-$index", done = true, output = "Two items are open.")))
+                    }
                     finish(listOf(LinkEvent.Text("Output without a report"), LinkEvent.Done()))
                     assertEquals(1, requests)
                     assertTrue(tasks.uiState.runs.single { it.taskId == id }.isActive)
@@ -3341,6 +3354,38 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun scheduledOutcomeAppearsOnceInContextAndLateStopDoesNotReopenIt() = withCleanProactiveState {
+        val tasks = app.runtime.assistantTasks
+        val goal = "Проверить пункт выдачи"
+        val task = tasks.scheduleTask(goal, System.currentTimeMillis() + 3_600_000L, false, "agy")!!
+        try {
+            val dispatch = tasks.claimScheduledTaskNow(task.taskId)!!
+            val claim = tasks.scheduledClaim(dispatch)!!
+            org.junit.Assert.assertNull(tasks.claimScheduledTaskNow(task.taskId))
+            val run = tasks.prepareDispatch(claim, "agy")!!
+            val results = mutableListOf<ScheduledReport>()
+            val turn = ScheduledTurn(run.runId, goal, { tasks.scheduledCurrent(run) }, results::add)
+            turn.event(LinkEvent.Step(Act(Act.Verb.Read), callId = "read"))
+            turn.event(LinkEvent.StepUpdate(callId = "read", done = true, output = "open until 18:00"))
+            turn.event(LinkEvent.Text("""{"status":"done","quote":"18:00","summary":"Пункт открыт до 18:00."}"""))
+            turn.end(LinkEvent.Done())
+            turn.end(cancelled = true)
+            val report = results.single()
+            org.junit.Assert.assertNotNull(report.basis)
+            val saved = tasks.updateCallTask(run, goal, TaskStatus.Completed, report.operations, report.summary, basis = report.basis)!!
+            assertTrue(saved.verificationPassed)
+            org.junit.Assert.assertNull(tasks.updateCallTask(run, goal, TaskStatus.Cancelled, 0))
+            val context = JSONObject(tasks.tasksBridge.contextPage("пункт", 0))
+            val items = context.getJSONArray("items")
+            assertEquals(1, items.length())
+            assertEquals("verified", items.getJSONObject(0).getString("status"))
+            assertTrue(items.getJSONObject(0).getString("finding").contains("18:00"))
+            assertEquals(1, tasks.uiState.runs.count { it.taskId == task.taskId })
+        } finally {
+            tasks.deleteTask(task.taskId, forgetSuppression = true)
+        }
+    }
+
     private fun withCleanProactiveState(block: () -> Unit) {
         val tasks = app.runtime.assistantTasks
         val original = tasks.store.snapshot()
@@ -4278,6 +4323,9 @@ class PetrCallDeviceTest {
 
             awaitCallStage(call, "event 4133") { while (creates().size < createsBeforeSteps + 2) delay(20) }
             harness.emitForPrompt(idx1, listOf(
+                LinkEvent.StepUpdate(callId = "s-19", output = "22:00", done = true),
+                LinkEvent.PlanUpdate(listOf(PlanStep("1", "Проверил два филиала", PlanStepStatus.Completed),
+                    PlanStep("2", "Проверил расписание третьего", PlanStepStatus.Completed))),
                 LinkEvent.Text("""{"status":"done","summary":"Все три филиала работают до десяти."}""", newItem = true),
                 LinkEvent.Done(),
             ))
@@ -4310,6 +4358,17 @@ class PetrCallDeviceTest {
         }
     }
 
+    @Test fun deniedNotificationCannotStartHiddenMicrophoneService() {
+        assumeTrue(CallLockPolicy.installed.personal)
+        assumeTrue(!app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+        runner.runOnMainSync {
+            val calls = app.runtime.voiceCalls
+            assertFalse(calls.keyguardAllowed())
+            calls.start(null, false, OpenAiVoice())
+            assertNull(calls.current)
+        }
+    }
+
     @Test fun lockedAgentReturnsOneResultAndContinuesSecondAcceptedJobAfterHangup() {
         assumeTrue(CallLockPolicy.installed.personal)
         withCleanProactiveState {
@@ -4334,6 +4393,8 @@ class PetrCallDeviceTest {
                 val gym = harness.prompts.indexOfFirst { "расписание" in it }
                 assertTrue(gym >= 0)
                 harness.emitForPrompt(gym, listOf(
+                    LinkEvent.Step(Act(Act.Verb.Read), callId = "gym"),
+                    LinkEvent.StepUpdate(callId = "gym", output = "closing at 21:00", done = true),
                     LinkEvent.Text("""{"status":"done","summary":"Зал работает до девяти вечера."}"""),
                     LinkEvent.Done(),
                 ))
@@ -4352,6 +4413,8 @@ class PetrCallDeviceTest {
                 val receipt = { tab.transcript.single { it.call != null } }
                 assertTrue(requireNotNull(receipt().call).pending)
                 harness.emitForPrompt(1 - gym, listOf(
+                    LinkEvent.Step(Act(Act.Verb.Read), callId = "weather"),
+                    LinkEvent.StepUpdate(callId = "weather", output = "snow", done = true),
                     LinkEvent.Text("""{"status":"done","summary":"Завтра ожидается снег."}"""),
                     LinkEvent.Done(),
                 ))
@@ -4547,6 +4610,8 @@ class PetrCallDeviceTest {
             assertTrue(requireNotNull(tab.transcript.single { it.call != null }.call).pending)
 
             harness.emitForPrompt(0, listOf(
+                LinkEvent.Step(Act(Act.Verb.Read), callId = "hours"),
+                LinkEvent.StepUpdate(callId = "hours", output = "09:00-20:00", done = true),
                 LinkEvent.Text("""{"status":"done","summary":"Завтра открыто с девяти до восьми."}"""),
                 LinkEvent.Done(),
             ))

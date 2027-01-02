@@ -20,12 +20,28 @@ data class RunOutcomeCandidate(
 )
 
 object CompletionVerifier {
+    internal fun verifyDelivery(
+        task: AssistantTask,
+        basis: TaskBasis?,
+        finding: String,
+        nowMs: Long,
+    ): CompletionEvidence? {
+        if (basis == null || finding.isBlank() || finding.trim() == task.goal.trim()) return null
+        if (task.criterion.kind != CompletionCriterionKind.OBSERVED_FINDING ||
+            task.criterion.requiredKeywords.isNotEmpty()
+        ) return null
+        return CompletionEvidence(CompletionEvidenceKind.OBSERVATION_VERIFIED, basis.name, verifiedAtMs = nowMs)
+    }
+
     fun verify(
         task: AssistantTask,
         candidate: RunOutcomeCandidate,
         nowMs: Long,
         readArtifactText: (TaskArtifactRef) -> String? = { null },
     ): CompletionCheckResult {
+        if (!candidate.questionForUser.isNullOrBlank()) {
+            return CompletionCheckResult(verified = false, missingCriteria = listOf("answer_required"))
+        }
         val criterion = task.criterion
         return when (criterion.kind) {
             CompletionCriterionKind.USER_CONFIRMATION -> {
@@ -76,7 +92,7 @@ object CompletionVerifier {
                         missingCriteria = (missingKeywords + candidate.missingDetails).distinct(),
                     )
                 }
-                if (candidate.partial || candidate.noProgress) {
+                if (candidate.partial || candidate.noProgress || candidate.missingDetails.isNotEmpty()) {
                     return CompletionCheckResult(
                         verified = false,
                         missingCriteria = (listOf("result_marked_incomplete") + candidate.missingDetails).distinct(),
@@ -95,20 +111,13 @@ object CompletionVerifier {
             }
 
             CompletionCriterionKind.OBSERVED_FINDING -> {
-                val corpus =
-                    buildString {
-                        append(candidate.summary)
-                        if (candidate.observedFacts.isNotEmpty()) {
-                            append('\n')
-                            append(candidate.observedFacts.joinToString("\n"))
-                        }
-                    }.trim()
+                val corpus = candidate.observedFacts.joinToString("\n")
                 if (candidate.partial || candidate.noProgress || candidate.missingDetails.isNotEmpty()) {
                     val missing =
                         (candidate.missingDetails.ifEmpty { listOf("criterion_not_satisfied") }).distinct()
                     return CompletionCheckResult(verified = false, missingCriteria = missing)
                 }
-                if (corpus.isBlank() || candidate.observedFacts.isEmpty()) {
+                if (!candidate.claimedComplete || candidate.summary.isBlank() || candidate.observedFacts.none { it.isNotBlank() }) {
                     return CompletionCheckResult(
                         verified = false,
                         missingCriteria = listOf("missing_observed_evidence"),

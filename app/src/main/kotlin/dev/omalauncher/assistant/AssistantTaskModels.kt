@@ -183,7 +183,7 @@ data class AssistantTask(
         get() = scheduledAtMs != null && dispatchToAgent
 
     val hasVerifiedResult: Boolean
-        get() = result != null && (result.completionEvidence != null || result.artifacts.isNotEmpty())
+        get() = result != null && !result.partial && (result.completionEvidence != null || result.artifacts.any { !it.isPartial })
 }
 
 enum class RunOrigin {
@@ -191,6 +191,8 @@ enum class RunOrigin {
     DISCOVERY,
     BACKGROUND_FOLLOW_THROUGH,
 }
+
+internal enum class TaskBasis { ToolResult, DeliveredText, ConfirmedAction }
 
 enum class TaskRunStatus {
     CLAIMED,
@@ -297,6 +299,7 @@ data class TaskRun(
     val finishedAtMs: Long? = null,
     val decisions: List<TaskDecision> = emptyList(),
 ) {
+    val isScheduledRun: Boolean get() = runId.startsWith("scheduled-")
     val isCallTask: Boolean get() = runId == "voice-$taskId"
     val isActive: Boolean
         get() = status == TaskRunStatus.CLAIMED || status == TaskRunStatus.RUNNING

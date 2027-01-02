@@ -172,7 +172,9 @@ private suspend fun TaskCoordinator.reviewDraft(
 
     if (outcome !is TaskRunExecutionOutcome.Finished ||
         outcome.runStatus == TaskRunStatus.FAILED ||
-        outcome.runStatus == TaskRunStatus.NO_PROGRESS
+        outcome.runStatus == TaskRunStatus.NO_PROGRESS ||
+        !outcome.candidate.questionForUser.isNullOrBlank() || outcome.candidate.missingDetails.isNotEmpty() ||
+        outcome.candidate.partial || !outcome.candidate.claimedComplete
     ) {
         withContext(NonCancellable) {
             if (prepared.createdNewTask) {
@@ -196,12 +198,11 @@ private suspend fun TaskCoordinator.reviewDraft(
         return null
     }
 
-    val rawDraft =
-        extractDraftText(
-            task = updatedTask,
-            candidate = outcome.candidate,
-            artifactReader = artifactStore::readArtifactText,
-        )
+    val evidence = updatedTask.result?.completionEvidence
+    val draft = outcome.candidate.artifacts.firstOrNull {
+        !it.isPartial && it.artifactId == evidence?.artifactId
+    }
+    val rawDraft = draft?.let(artifactStore::readArtifactText).orEmpty()
     val cleanDraft = sanitizeReviewOutput(rawDraft, context, item, prepared.taskId, promptId)
     if (cleanDraft.isEmpty()) {
         withContext(NonCancellable) {
@@ -222,9 +223,8 @@ private suspend fun TaskCoordinator.reviewDraft(
                 item = item,
                 promptId = promptId,
                 taskId = prepared.taskId,
-                createdNewTask = prepared.createdNewTask,
                 initialOwnerGeneration = initialOwnerGeneration,
-                outcome = outcome,
+                artifactId = requireNotNull(draft).artifactId,
                 cleanDraft = cleanDraft,
             )
         }
@@ -766,12 +766,14 @@ private fun TaskCoordinator.prepareDraftTask(
                             nextStep = nextStep,
                         ).copy(
                             constraints = mergedConstraints,
+                            criterion = existing.criterion.copy(kind = CompletionCriterionKind.ARTIFACT_FILE),
                             targetChat = targetChat,
                             targetAgentBin = targetBin,
                         )
                     } else {
                         existing.copy(
                             constraints = mergedConstraints,
+                            criterion = existing.criterion.copy(kind = CompletionCriterionKind.ARTIFACT_FILE),
                             nextStep = nextStep,
                             targetChat = targetChat,
                             targetAgentBin = targetBin,
@@ -818,12 +820,14 @@ private fun TaskCoordinator.prepareDraftTask(
                             nextStep = nextStep,
                         ).copy(
                             constraints = mergedConstraints,
+                            criterion = existing.criterion.copy(kind = CompletionCriterionKind.ARTIFACT_FILE),
                             targetChat = existing.targetChat ?: context.chat,
                             targetAgentBin = existing.targetAgentBin ?: context.bin,
                         )
                     } else if (existing.status == TaskStatus.Ready) {
                         existing.copy(
                             constraints = mergedConstraints,
+                            criterion = existing.criterion.copy(kind = CompletionCriterionKind.ARTIFACT_FILE),
                             nextStep = nextStep,
                             targetChat = existing.targetChat ?: context.chat,
                             targetAgentBin = existing.targetAgentBin ?: context.bin,
@@ -872,7 +876,7 @@ private fun TaskCoordinator.prepareDraftTask(
                     constraints = listOf(DRAFT_ONLY_CONSTRAINT, UNTRUSTED_DATA_CONSTRAINT),
                     criterion =
                         CompletionCriterion(
-                            kind = CompletionCriterionKind.OBSERVED_FINDING,
+                            kind = CompletionCriterionKind.ARTIFACT_FILE,
                             description = "Prepared draft text for user review",
                         ),
                     nextStep = "Prepare a concise draft based strictly on the quoted data. Do not send anything.",
@@ -904,46 +908,11 @@ private fun TaskCoordinator.finalizeDraftOutcome(
     item: FollowUp,
     promptId: String,
     taskId: String,
-    createdNewTask: Boolean,
     initialOwnerGeneration: Long,
-    outcome: TaskRunExecutionOutcome.Finished,
+    artifactId: String,
     cleanDraft: String,
 ): Boolean {
     val finishedAt = clock()
-    val snapshot = store.snapshot()
-    val latestRunId =
-        snapshot.runs.lastOrNull { it.taskId == taskId }?.runId
-            ?: "review-${item.key.take(8)}"
-    val currentTask = snapshot.tasks[taskId] ?: return false
-    val shouldAttachDraftArtifact =
-        createdNewTask &&
-            currentTask.scope.allowDraftCreation &&
-            outcome.candidate.claimedComplete &&
-            !outcome.candidate.partial &&
-            !outcome.candidate.noProgress &&
-            outcome.limitReason == null &&
-            outcome.candidate.artifacts.none { !it.isPartial } &&
-            currentTask.result?.completionEvidence == null
-    val createdArtifact =
-        if (shouldAttachDraftArtifact) {
-            when (
-                val written =
-                    artifactStore.writeArtifact(
-                        taskId = taskId,
-                        runId = latestRunId,
-                        proposedName = "draft.md",
-                        kind = ArtifactKind.MARKDOWN,
-                        content = cleanDraft,
-                        nowMs = finishedAt,
-                    )
-            ) {
-                is ArtifactWriteResult.Written -> written.ref
-                is ArtifactWriteResult.Rejected -> null
-            }
-        } else {
-            null
-        }
-
     var savedResultRev = 0L
     val result =
         store.update { state ->
@@ -964,57 +933,13 @@ private fun TaskCoordinator.finalizeDraftOutcome(
                 return@update state to false
             }
 
-            var updatedTask = task
-            val existingResult = task.result
-            val nonPartialArtifacts =
-                (existingResult?.artifacts.orEmpty() + listOfNotNull(createdArtifact))
-                    .distinctBy { it.artifactId }
-            val verifiedArtifact = nonPartialArtifacts.firstOrNull { !it.isPartial }
-            val canVerifyNewDraft =
-                createdNewTask &&
-                    outcome.candidate.claimedComplete &&
-                    !outcome.candidate.partial &&
-                    !outcome.candidate.noProgress &&
-                    outcome.limitReason == null &&
-                    existingResult?.completionEvidence == null &&
-                    verifiedArtifact != null
-            if (canVerifyNewDraft && verifiedArtifact != null) {
-                val nextRev = (existingResult?.resultRevision ?: 0L) + 1L
-                val verifiedResult =
-                    TaskResult(
-                        resultRevision = nextRev,
-                        summary = cleanDraft.take(600),
-                        artifacts = nonPartialArtifacts,
-                        completionEvidence =
-                            CompletionEvidence(
-                                kind = CompletionEvidenceKind.ARTIFACT_VERIFIED,
-                                summary = reviewString(R.string.follow_review_prepared_draft, "Prepared draft"),
-                                artifactId = verifiedArtifact.artifactId,
-                                verifiedAtMs = finishedAt,
-                            ),
-                        missingCriteria = emptyList(),
-                        producedAtMs = finishedAt,
-                        partial = false,
-                    )
-                updatedTask =
-                    task.copy(
-                        status = TaskStatus.Completed,
-                        blockReason = TaskBlockReason.NONE,
-                        blockDetail = null,
-                        questionForUser = null,
-                        nextCheckAtMs = null,
-                        result = verifiedResult,
-                        revision = task.revision + 1L,
-                        updatedAtMs = finishedAt,
-                    )
-            } else if (existingResult != null && existingResult.summary.isBlank()) {
-                updatedTask =
-                    task.copy(
-                        result = existingResult.copy(summary = cleanDraft.take(600)),
-                        updatedAtMs = finishedAt,
-                    )
+            val existingResult = task.result ?: return@update state to false
+            if (!task.hasVerifiedResult || existingResult.completionEvidence?.artifactId != artifactId) {
+                return@update state to false
             }
-
+            val updatedTask = if (existingResult.summary.isBlank()) {
+                task.copy(result = existingResult.copy(summary = cleanDraft.take(600)), updatedAtMs = finishedAt)
+            } else task
             savedResultRev = updatedTask.result?.resultRevision ?: 0L
             val nextPresentations = updateReviewPresentation(state.presentations, updatedTask, finishedAt)
             val stateWithTask =
@@ -1022,19 +947,13 @@ private fun TaskCoordinator.finalizeDraftOutcome(
                     tasks = state.tasks + (updatedTask.taskId to updatedTask),
                     presentations = nextPresentations,
                 )
-            val nextPublications =
-                if (updatedTask.hasVerifiedResult && updatedTask.result?.partial != true) {
-                    AssistantTaskStore.upsertPublicationIntent(stateWithTask, updatedTask, finishedAt)
-                } else {
-                    state.publicationQueue
-                }
-            val verified = updatedTask.hasVerifiedResult && updatedTask.result?.partial != true
+            val nextPublications = AssistantTaskStore.upsertPublicationIntent(stateWithTask, updatedTask, finishedAt)
             val settledAttempt =
                 attempt.copy(
                     taskId = updatedTask.taskId,
                     reviewedRevision = updatedTask.result?.resultRevision ?: 0L,
-                    stage = if (verified) FollowAttemptStage.Confirmed else FollowAttemptStage.Dispatched,
-                    evidence = if (verified) "draft_prepared" else "draft_partial",
+                    stage = FollowAttemptStage.Confirmed,
+                    evidence = "draft_prepared",
                     updatedAtMs = finishedAt,
                 )
             val nextHistory =
@@ -1438,26 +1357,6 @@ private fun TaskCoordinator.verifiedTaskSummary(
             result.summary
         }
     return sanitizeReviewOutput(rawText, context, item, task.taskId, promptId).takeIf { it.isNotEmpty() }
-}
-
-private fun extractDraftText(
-    task: AssistantTask,
-    candidate: RunOutcomeCandidate,
-    artifactReader: (TaskArtifactRef) -> String?,
-): String {
-    val runArtifactText =
-        candidate.artifacts.firstNotNullOfOrNull { ref ->
-            artifactReader(ref)?.takeIf { it.isNotBlank() }
-        }
-    if (!runArtifactText.isNullOrBlank()) return runArtifactText
-    if (candidate.summary.isNotBlank()) return candidate.summary
-    if (candidate.observedFacts.isNotEmpty()) return candidate.observedFacts.joinToString("\n")
-    val savedArtifactText =
-        task.result?.artifacts.orEmpty().firstNotNullOfOrNull { ref ->
-            artifactReader(ref)?.takeIf { it.isNotBlank() }
-        }
-    if (!savedArtifactText.isNullOrBlank()) return savedArtifactText
-    return task.result?.summary.orEmpty()
 }
 
 private fun isEligibleReviewAttempt(

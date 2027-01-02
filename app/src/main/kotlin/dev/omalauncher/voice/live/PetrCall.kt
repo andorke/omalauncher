@@ -121,12 +121,12 @@ internal fun parseCallAction(id: String, tool: String, args: JSONObject): CallAc
         }
         "memory_read" -> {
             if (!only("scope", "page", "message_id", "offset", "query")) return null
-            val scope = if (args.has("scope")) text("scope", 5) ?: return null else "deck"
+            val scope = if (args.has("scope")) text("scope", 7) ?: return null else "deck"
             val page = if (args.has("page")) args.opt("page") as? Int ?: return null else 0
             val idInChat = if (args.has("message_id")) text("message_id", 160) ?: return null else null
             val offset = if (args.has("offset")) args.opt("offset") as? Int ?: return null else 0
             val query = if (args.has("query")) text("query", 100) ?: return null else null
-            if (scope !in setOf("facts", "deck", "calls", "owner", "tasks") || page < 0 || offset < 0 ||
+            if (scope !in setOf("facts", "deck", "calls", "owner", "tasks", "context") || page < 0 || offset < 0 ||
                 scope == "facts" && (page > 0 || idInChat != null || query != null) ||
                 idInChat != null && (page > 0 || scope != "deck" || query != null) ||
                 idInChat == null && args.has("offset")) return null
@@ -1474,6 +1474,15 @@ internal class PetrCall(
             request == null || !toolsAllowed || !canUseTools() -> result(id, "denied")
             request.tool == "manage_preferences" -> {
                 handlePreferencesTool(id, request)
+            }
+            request.tool == "memory_read" && request.value == "context" -> {
+                val turn = inputTurns
+                scope.launch {
+                    val allowed = { profile.shareDeck && canUseTools() && origin?.current(hub) == true }
+                    val value = if (allowed()) agents.lookupContext(request) else null
+                    result(id, value?.takeIf { allowed() } ?: """{"status":"unavailable"}""",
+                        turn == inputTurns && !turns.speaking, privateData = true)
+                }
             }
             request.tool == "memory_read" && request.value == "owner" -> {
                 val turn = inputTurns

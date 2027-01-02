@@ -1,6 +1,8 @@
 package dev.omalauncher.voice.live
 
 import dev.omalauncher.assistant.TraceKind
+import dev.omalauncher.assistant.TaskBasis
+import dev.omalauncher.voice.TurnEvidence
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +89,22 @@ internal class CallWork(
     var operations = 0
         private set
     private var screenStep: CallOutcome? = null
+    private val evidence = TurnEvidence()
+    private var screenObservation: Int? = null
+
+    fun receivedScreen(version: Int) { screenObservation = version }
+
+    fun toolResult(version: Int, succeeded: Boolean, output: String?) {
+        if (version == revision && acceptsProgress && inOperation) evidence.observe(succeeded, output)
+    }
+
+    fun completionBasis(report: CallOutcome): TaskBasis? {
+        if (report.state != CallState.Finished || pending != null || stepBlocked || inOperation || retrying) return null
+        if (report.content == null && report.finding.isNullOrBlank()) return null
+        if (sequence?.incomplete == true) return null
+        if (sequence?.hasDecisions == true) return TaskBasis.ConfirmedAction
+        return evidence.basis(text = report.content != null)
+    }
     private var observedStepCount = 0
     private var currentActionKind: String? = null
     private var currentStepCallId: String? = null
@@ -235,6 +253,7 @@ internal class CallWork(
     }
 
     private fun resetProgress() {
+        evidence.reset()
         obsoleteStepCallIds.addAll(seenStepCallIds)
         seenStepCallIds.clear()
         observedStepCount = 0
@@ -421,6 +440,7 @@ internal class CallWork(
         dispatchedScreenStep = null
         priorOutput = ""
         resetProgress()
+        if (screenObservation == revision) evidence.observe(true, null, image = true)
         step = "running"
         output.clear()
         val input = when (attempt?.verify) {
@@ -477,6 +497,7 @@ internal class CallWork(
                 progress?.invoke(TraceKind.ReportRejected)
                 return cancel("report_rejected")
             }
+            if (acceptsProgress) evidence.event(event)
             when (event) {
                 is LinkEvent.Step -> {
                     if (sent && event.act.verb !in readOnlyVerbs) dispatchedHadAction = true
@@ -615,6 +636,11 @@ internal class CallWork(
                                 ask(CallQuestion(UUID.randomUUID().toString(), answer.text))
                                 continue
                             }
+                            val material = answer?.content
+                            val prefix = returnedText?.material
+                            if (material != null && prefix != null && material.material.startsWith("$prefix ")) {
+                                return finish(CallOutcome(CallState.Finished, content = material, readAloud = readAloud))
+                            }
                             if (answer?.status == "failed") return finish(CallOutcome(CallState.Failed, answer.text))
                             if (answer?.status == "unconfirmed") {
                                 progress?.invoke(TraceKind.AgentUnconfirmed)
@@ -728,10 +754,11 @@ internal class CallWork(
         if (batch?.writing == true) {
             val result = (parseReport(raw, task) as? ReportParse.Valid)?.report
             val stage = when {
-                result?.status == "done" && result.text != null -> DecisionStage.Verified
+                result?.status == "done" && result.text != null && (onDecisions == null || evidence.basis() != null) -> DecisionStage.Verified
                 result?.status == "failed" -> DecisionStage.Failed
                 else -> DecisionStage.Unconfirmed
             }
+            evidence.reset()
             if (!batch.settle(stage, result?.text?.takeUnless { result.status == "question" })) {
                 finish(reason = "decision_not_saved")
             } else advance(batch)
@@ -870,7 +897,7 @@ internal class CallWork(
         onRevision = null
         val partialFacts = if (
             result == null && !cancelled && valid() &&
-            reason !in setOf("missing_text", "delivery_conflict", "stale_revision") &&
+            reason !in setOf("delivery_conflict", "stale_revision") &&
             transfer?.readAloud == false && acceptedParts.isNotEmpty() && !transferConflict
         ) {
             returnedText?.fullText(id)?.takeIf(String::isNotBlank)?.let {
@@ -882,6 +909,11 @@ internal class CallWork(
             cancelled -> CallOutcome(CallState.Cancelled)
             !valid() -> CallOutcome(CallState.Unconfirmed)
             else -> result ?: screenStep?.takeUnless { reading } ?: partialFacts ?: CallOutcome(CallState.Unconfirmed, reason = reason)
+        }
+        if (onFinish != null && outcome.state == CallState.Finished && completionBasis(outcome) == null) {
+            outcome = if (outcome.content != null || hasPartialProgress) {
+                CallOutcome(CallState.Partial, outcome.detail, reason = "unverified", content = outcome.content, readAloud = false)
+            } else CallOutcome(CallState.Unconfirmed, reason = "unverified")
         }
         if (onFinish?.invoke(outcome) == false && !cancelled) outcome = CallOutcome(CallState.Unconfirmed)
         onFinish = null

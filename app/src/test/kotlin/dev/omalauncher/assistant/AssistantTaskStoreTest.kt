@@ -30,6 +30,29 @@ class AssistantTaskStoreTest {
         tempDir.deleteRecursively()
     }
 
+    @Test fun v5DispatchAndPartialStayAvailableForReviewWithoutReplaying() {
+        val old = task().copy(status = TaskStatus.Completed, dispatchToAgent = true, scheduledAtMs = 100L,
+            result = TaskResult(1, task().goal, producedAtMs = 101L))
+        val partial = task("part").copy(status = TaskStatus.Completed,
+            result = TaskResult(1, "submitted", producedAtMs = 102L, partial = true))
+        val owner = AssistantTaskLifecycle.markCompletedByUser(task("owner"), 103L)
+        val stopped = task("cancelled", status = TaskStatus.Cancelled)
+        store.updateState { it.copy(tasks = listOf(old, partial, owner, stopped).associateBy { t -> t.taskId }) }
+        store.stateFile.writeText(JSONObject(store.stateFile.readText()).put("v", 5).toString())
+        val loaded = AssistantTaskStore(tempDir).snapshot()
+        for (t in listOf(old, partial)) {
+            val review = loaded.tasks.getValue(t.taskId)
+            assertFalse(review.isTerminal)
+            assertFalse(review.isScheduledDispatch)
+            assertFalse(review.scope.allowBackground)
+            assertFalse(review.hasVerifiedResult)
+        }
+        assertNull(loaded.tasks.getValue(old.taskId).result)
+        assertEquals("submitted", loaded.tasks.getValue("part").result?.summary)
+        assertEquals(owner, loaded.tasks["owner"])
+        assertEquals(stopped, loaded.tasks["cancelled"])
+    }
+
     private fun task(
         id: String = "t1",
         sourceId: String = "file:notes.md",

@@ -1847,6 +1847,35 @@ class PetrCallLifecycleTest {
             JSONObject().put("key", "n$it").put("question", "Option $it, keep it?")
         })).toString()
 
+    @Test fun contextSearchIsReadOnlyAndAcceptsOnlySearchAndPaging() {
+        val args = JSONObject().put("scope", "context").put("query", "наш заказ")
+        assertEquals("context", parseCallAction("q", "memory_read", args)?.value)
+        assertNull(parseCallAction("q", "memory_read", args.put("operation", "retry")))
+        args.remove("operation")
+        assertNull(parseCallAction("q", "memory_read", args.put("message_id", "order")))
+    }
+
+    @Test fun callResultNeedsACompletedObservationOrTheActualRequestedText() {
+        fun run(events: List<LinkEvent>, status: String = "done"): CallOutcome {
+            val work = CallWork(task = "проверь заявку", valid = { true }, question = {}, complete = {})
+            work.isolatedTools = true
+            work.onFinish = { true }
+            work.attach(Fake())
+            work.receive(listOf(LinkEvent.Ready) + events)
+            work.response(JSONObject().put("status", status).put("summary", "Заявка на проверке у охраны.").toString())
+            return work.outcome
+        }
+        val begin = LinkEvent.Step(Act(Act.Verb.Read), callId = "1")
+        val end = LinkEvent.StepUpdate("1", done = true, output = "На проверке")
+        val failed = end.copy(output = null, error = "denied")
+        assertEquals(CallState.Unconfirmed, run(emptyList()).state)
+        assertEquals(CallState.Finished, run(emptyList(), "content").state)
+        assertFalse(run(listOf(begin, failed)).state == CallState.Finished)
+        assertFalse(run(listOf(begin, end.copy(callId = "other"))).state == CallState.Finished)
+        assertEquals(CallState.Finished, run(listOf(begin, failed, begin.copy(callId = "2"), end.copy(callId = "2"))).state)
+        assertEquals(CallState.Submitted, run(listOf(begin, end), "submitted").state)
+    }
+
     private fun CallWork.response(value: String) =
         receive(listOf(LinkEvent.Text(value), LinkEvent.Done()))
 
@@ -2197,7 +2226,8 @@ class PetrCallLifecycleTest {
         val unclosedIssues = mutableListOf<ReportIssue>()
         factJob.onReportIssue = { unclosedIssues += it }
         factJob.reportText("done", "Итог по всем пунктам найден.")
-        assertEquals(CallState.Unconfirmed, factJob.outcome.state)
+        assertEquals(CallState.Partial, factJob.outcome.state)
+        assertEquals(len360, factJob.outcome.detail)
         assertEquals("missing_text", factJob.outcome.reason)
         assertEquals(listOf(ReportIssue.MissingMaterial), unclosedIssues)
 

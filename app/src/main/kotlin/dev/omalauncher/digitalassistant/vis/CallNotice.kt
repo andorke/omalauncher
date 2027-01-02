@@ -156,6 +156,16 @@ internal class CallCard(private val context: Context, token: String, started: Lo
     }
 }
 
+internal fun Context.canShowCallNotice(allowNewChannel: Boolean = true): Boolean = runCatching {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+    ) return false
+    val notifications = getSystemService(NotificationManager::class.java)
+    if (!notifications.areNotificationsEnabled()) return false
+    val channel = notifications.getNotificationChannel(CallCard.CHANNEL) ?: return allowNewChannel
+    channel.importance > NotificationManager.IMPORTANCE_NONE
+}.getOrDefault(false)
+
 internal class CallNotice(
     private val service: PetrCallService,
     private val call: PetrCall,
@@ -187,12 +197,7 @@ internal class CallNotice(
         return if (!call.muted && call.ready && call.status != 0) state.copy(text = call.status) else state
     }
 
-    private fun permitted() = (Build.VERSION.SDK_INT < 33 ||
-        service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) &&
-        manager.areNotificationsEnabled() &&
-        (manager.getNotificationChannel(CallCard.CHANNEL)?.importance ?: 0) > NotificationManager.IMPORTANCE_NONE
-
-    fun available() = foreground && runCatching { permitted() }.getOrDefault(false)
+    fun available() = foreground && service.canShowCallNotice(allowNewChannel = false)
 
     private fun lostNotice() {
         service.release()
@@ -202,7 +207,7 @@ internal class CallNotice(
         if (!service.declares(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE)) return false
         return runCatching {
             manager.createNotificationChannel(card.channel())
-            if (!permitted()) return false
+            if (!service.canShowCallNotice(allowNewChannel = false)) return false
             ContextCompat.registerReceiver(service, this, IntentFilter(card.action), ContextCompat.RECEIVER_NOT_EXPORTED)
             registered = true
             var shown = state()

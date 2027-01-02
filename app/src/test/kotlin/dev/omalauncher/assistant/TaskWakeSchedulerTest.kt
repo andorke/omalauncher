@@ -29,6 +29,7 @@ class TaskWakeSchedulerTest {
             retries.add(retry)
         }
 
+        var oneShotRequests = 0
         val oneShotSchedules = linkedMapOf<String, Long>()
         val cancelledOneShots = ArrayList<String>()
         val nextWakes = ArrayList<Pair<Long, String>>()
@@ -43,10 +44,14 @@ class TaskWakeSchedulerTest {
             coalescedReasons += reason
         }
 
+        var healthy = true
+        override fun oneShotHealthy(taskId: String) = healthy
+
         override fun scheduleOneShotAt(
             taskId: String,
             triggerAtMs: Long,
         ) {
+            oneShotRequests++
             oneShotSchedules[taskId] = triggerAtMs
         }
 
@@ -120,6 +125,92 @@ class TaskWakeSchedulerTest {
             sandboxBaseDir = tempDir,
             clock = { nowMs },
         ).also { it.setBackgroundEnabled(true) }
+    }
+
+    @Test fun onlyASureRefusalRetriesAndOnlyTheAdmittedTurnCanResolve() {
+        val backend = FakeWakeBackend()
+        val coordinator = backgroundCoordinator(backend) { _, _, _, _ -> error("no executor") }
+        val goal = "check status"
+        val task = coordinator.scheduleTask(goal, nowMs + 5000, false, "agy")!!
+        val claimed = coordinator.scheduledClaim(coordinator.claimScheduledTaskNow(task.taskId)!!)!!
+        assertNull(coordinator.prepareDispatch(claimed, "codex"))
+        coordinator.dispatchNotSent(claimed, TaskBlockReason.NETWORK_UNAVAILABLE)
+        val deferred = coordinator.uiState.tasks.getValue(task.taskId)
+        assertFalse(deferred.isTerminal)
+        assertEquals(TaskBlockReason.NETWORK_UNAVAILABLE, deferred.blockReason)
+        assertEquals(deferred.scheduledAtMs, backend.oneShotSchedules[task.taskId])
+        assertNull(coordinator.prepareDispatch(claimed, "agy"))
+        nowMs = deferred.scheduledAtMs!!
+        val next = (coordinator.claimDueScheduledTasks(false).single() as ScheduledDispatchAction.DispatchNow).task
+        val run = coordinator.prepareDispatch(coordinator.scheduledClaim(next)!!, "agy")!!
+        assertFalse(coordinator.scheduledCurrent(claimed))
+        assertTrue(coordinator.scheduledCurrent(run))
+        val answer = "Заявка на согласовании у охраны."
+        val finished = coordinator.updateCallTask(run, goal, TaskStatus.Completed, 1, answer, basis = TaskBasis.ToolResult)!!
+        assertTrue(finished.verificationPassed)
+        assertEquals(answer, coordinator.uiState.tasks.getValue(task.taskId).result?.summary)
+        assertNull(coordinator.updateCallTask(run, goal, TaskStatus.Completed, 1, answer, basis = TaskBasis.ToolResult))
+        assertTrue(coordinator.claimDueScheduledTasks(false).isEmpty())
+    }
+
+    @Test fun recoveryDefersOnlyUnsentAndIgnoresLateRepliesAfterCrashOrStop() {
+        val backend = FakeWakeBackend()
+        fun coordinator() = backgroundCoordinator(backend) { _, _, _, _ -> error("no executor") }
+        val first = coordinator()
+        fun claim(label: String): TaskRun {
+            val task = first.scheduleTask(label, nowMs + 5000, false)!!
+            return first.scheduledClaim(first.claimScheduledTaskNow(task.taskId)!!)!!
+        }
+        val before = claim("before")
+        val after = first.prepareDispatch(claim("after"), "agy")!!
+        val cancelled = first.prepareDispatch(claim("cancel"), "agy")!!
+        first.cancelTask(cancelled.taskId)
+        assertNull(first.updateCallTask(cancelled, "cancel", TaskStatus.Completed, 1, "late", basis = TaskBasis.ToolResult))
+        val restored = coordinator()
+        restored.recoverAfterCrash()
+        val tasks = restored.uiState.tasks
+        assertTrue(tasks.getValue(before.taskId).isScheduledDispatch)
+        assertFalse(tasks.getValue(after.taskId).isScheduledDispatch)
+        assertEquals(TaskBlockReason.EXECUTOR_UNVERIFIED, tasks.getValue(after.taskId).blockReason)
+        assertEquals(TaskStatus.Cancelled, tasks.getValue(cancelled.taskId).status)
+        assertNull(restored.updateCallTask(after, "after", TaskStatus.Completed, 1, "late", basis = TaskBasis.ToolResult))
+        nowMs += 600_000
+        val due = restored.claimDueScheduledTasks(false).single() as ScheduledDispatchAction.DispatchNow
+        assertEquals(before.taskId, due.task.taskId)
+    }
+
+    @Test fun scheduledDispatchClaimsWorkBeforePublishingAnything() {
+        val backend = FakeWakeBackend()
+        val coordinator = backgroundCoordinator(backend) { _, _, _, _ -> error("no executor") }
+        val timer = coordinator.scheduleTask("check status", nowMs + 5000, false)!!
+        val manual = coordinator.scheduleTask("prepare summary", nowMs + 60000, false)!!
+        assertNull(coordinator.claimRun(manual.taskId, RunOrigin.USER_MANUAL, "agy"))
+        nowMs += 6000
+        val due = (coordinator.claimDueScheduledTasks(false).single() as ScheduledDispatchAction.DispatchNow).task
+        val immediate = coordinator.claimScheduledTaskNow(manual.taskId)!!
+        assertEquals(timer.taskId, due.taskId)
+        for (task in listOf(due, immediate)) {
+            assertFalse(task.isTerminal)
+            assertNull(task.result)
+            assertEquals(1, coordinator.uiState.runs.count { it.taskId == task.taskId && it.isActive })
+            assertNull(coordinator.claimScheduledTaskNow(task.taskId))
+        }
+        assertTrue(coordinator.claimDueScheduledTasks(false).isEmpty())
+    }
+
+    @Test fun foregroundSyncDoesNotReinstallTheSameWake() {
+        val backend = FakeWakeBackend()
+        val coordinator = backgroundCoordinator(backend) { _, _, _, _ -> error("no executor") }
+        coordinator.scheduleTask("later", nowMs + 50000, false)!!
+        repeat(5) { coordinator.resyncScheduledWakes() }
+        assertEquals(1, backend.oneShotRequests)
+        backend.healthy = false
+        coordinator.resyncScheduledWakes()
+        backend.healthy = true
+        coordinator.resyncScheduledWakes()
+        assertEquals(2, backend.oneShotRequests)
+        coordinator.resyncScheduledWakes(force = true)
+        assertEquals(3, backend.oneShotRequests)
     }
 
     private val ready = EnvironmentAvailability(true, true, false, "claude", "1.2.0")

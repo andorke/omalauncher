@@ -23,6 +23,7 @@ internal class CallTransfer(val readAloud: Boolean) {
 }
 
 internal class CallText private constructor(private val value: String, private val bytes: Int) {
+    val material get() = value
     val size get() = value.length
 
     fun isBriefFinding(goal: String) = size <= PART && CallSummary.safeSentence(value, listOf(goal), agentResult = true) != null

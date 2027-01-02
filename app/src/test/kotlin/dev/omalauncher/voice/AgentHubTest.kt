@@ -415,6 +415,56 @@ class AgentHubTest {
         }
     }
 
+    @Test fun scheduledReplyIsBoundToOneTurnAndDoesNotStealTheQueuedChat() {
+        val sessions = linkedMapOf<String, FakeSession>()
+        val hub = queueHub(null, sessions)
+        val reports = mutableListOf<ScheduledReport>()
+        val turn = ScheduledTurn("scheduled-1", "check", { true }, reports::add)
+        assertTrue(hub.sendPrompt("check", promptId = turn.id, scheduled = turn))
+        val session = sessions.getValue("agy")
+        assertFalse(hub.sendPrompt("check again", scheduled = turn))
+        assertTrue(hub.sendPrompt("ordinary"))
+        assertEquals(listOf("check"), session.prompts)
+        session.emit(listOf(
+            LinkEvent.Step(Act(Act.Verb.Read), callId = "read"),
+            LinkEvent.StepUpdate(callId = "read", done = true, output = "hours 09:00-20:00"),
+            LinkEvent.Text("""{"status":"done","quote":"09:00-20:00","summary":"Открыто до 20:00."}"""),
+            LinkEvent.Done(),
+        ))
+        assertEquals("Открыто до 20:00.", reports.single().summary)
+        assertEquals(dev.omalauncher.assistant.TaskBasis.ToolResult, reports.single().basis)
+        assertEquals(listOf("check", "ordinary"), session.prompts)
+        session.emit(listOf(LinkEvent.Text("other"), LinkEvent.Done()))
+        assertEquals(1, reports.size)
+        val entries = hub.activeTab!!.transcript.map { it.text }
+        assertTrue(entries.contains("other"))
+        assertTrue(entries.contains("Открыто до 20:00."))
+        assertFalse(entries.any { "quote" in it })
+    }
+
+    @Test fun aClaimWithoutAnObservationOrWithAnIncompletePlanCannotResolve() {
+        fun attempt(events: List<LinkEvent>, current: Boolean = true): List<ScheduledReport> {
+            val reports = mutableListOf<ScheduledReport>()
+            val turn = ScheduledTurn("scheduled-1", "check", { current }, reports::add)
+            events.forEach(turn::event)
+            turn.event(LinkEvent.Text("""{"status":"done","quote":"ready","summary":"Проверил."}"""))
+            turn.end(LinkEvent.Done())
+            turn.end(LinkEvent.Done())
+            return reports
+        }
+        val start = LinkEvent.Step(Act(Act.Verb.Read), callId = "a")
+        val ok = LinkEvent.StepUpdate(callId = "a", output = "ready", done = true)
+        val failed = LinkEvent.StepUpdate(callId = "a", error = "blocked", done = true)
+        assertNull(attempt(emptyList()).single().basis)
+        assertNull(attempt(listOf(ok)).single().basis)
+        assertNull(attempt(listOf(start, ok.copy(output = "unrelated"))).single().basis)
+        assertNull(attempt(listOf(start, failed)).single().basis)
+        val plan = LinkEvent.PlanUpdate(listOf(PlanStep("second", "check", PlanStepStatus.Pending)))
+        assertNull(attempt(listOf(start, ok, plan)).single().basis)
+        assertTrue(attempt(listOf(start, ok), false).isEmpty())
+        assertNotNull(attempt(listOf(start, failed, start.copy(callId = "b"), ok.copy(callId = "b"))).single().basis)
+    }
+
     private fun queueHub(
         dir: java.io.File?,
         sessions: MutableMap<String, FakeSession>,

@@ -589,8 +589,38 @@ class AssistantTaskStore(
             1, 2 -> data
             3 -> migrateV3ToV4(data as? JSONObject ?: JSONObject())
             4 -> data
+            5 -> migrateV5ToV6(data as? JSONObject ?: JSONObject())
             else -> error("no migration from v$from")
         }
+
+    private fun migrateV5ToV6(data: JSONObject): JSONObject {
+        val tasks = data.optJSONArray("tasks") ?: return data
+        val review = mutableSetOf<String>()
+        for (i in 0 until tasks.length()) {
+            val task = tasks.optJSONObject(i) ?: continue
+            if (task.optString("status") != TaskStatus.Completed.name) continue
+            val result = task.optJSONObject("result") ?: continue
+            if (result.optJSONObject("completionEvidence") != null) continue
+            val echo = task.optBoolean("dispatchToAgent") && result.optString("summary") == task.optString("goal") &&
+                (result.optJSONArray("artifacts")?.length() ?: 0) == 0
+            if (!echo && !result.optBoolean("partial")) continue
+            review += task.getString("taskId")
+            task.put("status", TaskStatus.Blocked.name)
+                .put("blockReason", TaskBlockReason.EXECUTOR_UNVERIFIED.name)
+                .put("dispatchToAgent", false).put("waitingForUnlock", false)
+            task.optJSONObject("scope")?.put("allowBackground", false)
+            task.remove("nextCheckAtMs")
+            task.remove("scheduledAtMs")
+            if (echo) task.remove("result")
+        }
+        for (key in listOf("publicationQueue", "presentations")) {
+            val records = data.optJSONArray(key) ?: continue
+            for (i in records.length() - 1 downTo 0) {
+                if (records.optJSONObject(i)?.optString("taskId") in review) records.remove(i)
+            }
+        }
+        return data
+    }
 
     private fun migrateV3ToV4(data: JSONObject): JSONObject {
         val ambiguousIds = HashSet<String>()
@@ -1244,7 +1274,7 @@ class AssistantTaskStore(
         if (!has(key) || isNull(key)) null else runCatching { getDouble(key) }.getOrNull()
 
     companion object {
-        const val CURRENT_VERSION = 5
+        const val CURRENT_VERSION = 6
         const val STATE_FILE_NAME = "state.json"
         const val LEGACY_AMBIGUOUS_CHAT_REASON = "legacy_chat_scope_ambiguous"
         private const val MAX_PUBLICATION_QUEUE = 256

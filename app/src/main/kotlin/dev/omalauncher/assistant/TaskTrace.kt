@@ -55,6 +55,12 @@ internal enum class TraceReason {
     RecoveredBatch,
     DryRun,
     ConfirmationRequired,
+    ToolResult,
+    DeliveredText,
+    ConfirmedAction,
+    VerifiedArtifact,
+    VerifiedObservation,
+    MissingMaterial,
 }
 
 internal enum class TraceSource { Voice, Deck, Background, Task }

@@ -111,6 +111,11 @@ class WorkManagerTaskWakeBackend(
         }.onFailure { trace.mark(TraceKind.AlarmFailed, ref) }
     }
 
+    override fun oneShotHealthy(taskId: String) = runCatching {
+        PendingIntent.getBroadcast(context, alarmRequestCode(taskId), alarmIntent(context, taskId),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE) != null
+    }.getOrDefault(false)
+
     override fun cancelOneShot(taskId: String) {
         WorkManager.getInstance(context).cancelUniqueWork(oneShotWorkName(taskId))
         runCatching {
@@ -176,18 +181,19 @@ class WorkManagerTaskWakeBackend(
 
         internal const val KEY_WAKE_ID = "task_wake_id"
 
+        private fun alarmIntent(context: Context, taskId: String) =
+            Intent(context, ScheduledAlarmReceiver::class.java).apply {
+                action = ACTION_SCHEDULED_ALARM
+                data = Uri.parse("omalauncher://scheduled-alarm/$taskId")
+                putExtra(KEY_TASK_ID, taskId)
+            }
+
         internal fun alarmPendingIntent(
             context: Context,
             taskId: String,
             wakeId: String? = null,
         ): PendingIntent {
-            val intent =
-                Intent(context, ScheduledAlarmReceiver::class.java).apply {
-                    action = ACTION_SCHEDULED_ALARM
-                    data = Uri.parse("omalauncher://scheduled-alarm/$taskId")
-                    putExtra(KEY_TASK_ID, taskId)
-                    putExtra(KEY_WAKE_ID, wakeId)
-                }
+            val intent = alarmIntent(context, taskId).putExtra(KEY_WAKE_ID, wakeId)
             return PendingIntent.getBroadcast(
                 context,
                 alarmRequestCode(taskId),

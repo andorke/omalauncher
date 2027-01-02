@@ -218,7 +218,7 @@ class FollowReviewTest {
                     transport = { _, prompt, _, _ ->
                         runs++
                         seenPrompt = prompt
-                        TaskTransportResult("""{"summary":"Tuesday afternoon works for me.","claimedComplete":true}""")
+                        TaskTransportResult("""{"summary":"Draft ready","claimedComplete":true,"artifacts":[{"name":"reply.md","kind":"MARKDOWN","content":"Tuesday afternoon works for me."}]}""")
                     },
                 )
             coordinator.addFileSource("mail.petr.json", targetChat = "chat-mail", targetAgentBin = "codex")!!
@@ -288,6 +288,32 @@ class FollowReviewTest {
         }
 
     @Test
+    fun draftReceiptWithoutActualTextDoesNotCompleteTheTask() = runBlocking {
+        val coordinator = makeCoordinator(transport = { _, _, _, _ ->
+            TaskTransportResult("""{"summary":"Draft ready","observedFacts":["Draft ready"],"claimedComplete":true}""")
+        })
+        val task = candidateDraftTask()
+        val src = TaskSource(
+            sourceId = "file:notes.md", type = TaskSourceType.FILE, enabled = true, revision = 1L,
+            reference = "notes.md", label = "notes.md", availability = TaskSourceAvailability.AVAILABLE,
+            contentFingerprint = notesFingerprint, targetChat = task.targetChat, targetAgentBin = "agy",
+        )
+        coordinator.store.updateState { AssistantState(sources = mapOf(src.sourceId to src), tasks = mapOf(task.taskId to task)) }
+        val ctx = FollowContext("agy:sess-1001", "agy", emptyList(), false)
+        val offer = requireNotNull(coordinator.suggestion(ctx) { true })
+        var attempted = false
+        coordinator.actOnSuggestion(ctx, offer, FollowChoice.Open, { true }) { _, promptId ->
+            attempted = true
+            assertEquals(null, coordinator.reviewFollowUp(ctx, offer, promptId, envReady()) { true })
+            false
+        }
+        assertTrue(attempted)
+        val saved = coordinator.store.snapshot()
+        assertFalse(saved.tasks.getValue(task.taskId).hasVerifiedResult)
+        assertFalse(saved.publicationQueue.any { it.taskId == task.taskId })
+    }
+
+    @Test
     fun draftRequiresInFlightReservationAndVerifiedEnvironmentAndAllowsRetryAfterPreSendRefusal() =
         runBlocking {
             var runs = 0
@@ -295,7 +321,7 @@ class FollowReviewTest {
                 makeCoordinator(
                     transport = { _, _, _, _ ->
                         runs++
-                        TaskTransportResult("""{"summary":"Ready draft","claimedComplete":true,"observedFacts":["Ready draft"]}""")
+                        TaskTransportResult("""{"summary":"Ready draft","claimedComplete":true,"artifacts":[{"name":"wifi.md","kind":"MARKDOWN","content":"Mom, open the Wi-Fi settings."}]}""")
                     },
                 )
             val src =
@@ -361,7 +387,7 @@ class FollowReviewTest {
                 },
             )
             assertEquals(1, runs)
-            assertEquals("Ready draft", finalText)
+            assertEquals("Mom, open the Wi-Fi settings.", finalText)
         }
 
     @Test
@@ -374,7 +400,7 @@ class FollowReviewTest {
                     transport = { _, _, _, _ ->
                         runs++
                         uiStillOpen = false
-                        TaskTransportResult("""{"summary":"Prepared after UI exit","claimedComplete":true,"observedFacts":["Prepared after UI exit"]}""")
+                        TaskTransportResult("""{"summary":"Prepared after UI exit","claimedComplete":true,"artifacts":[{"name":"wifi.md","kind":"MARKDOWN","content":"Mom, reconnect to HomeWiFi."}]}""")
                     },
                 )
             val src =
@@ -400,7 +426,7 @@ class FollowReviewTest {
             val accepted =
                 coordinator.actOnSuggestion(ctx, offer, FollowChoice.Open, { true }) { _, promptId ->
                     val text = coordinator.reviewFollowUp(ctx, offer, promptId, envReady()) { uiStillOpen }
-                    assertEquals("Prepared after UI exit", text)
+                    assertEquals("Mom, reconnect to HomeWiFi.", text)
                     false
                 }
             assertTrue(accepted)
@@ -428,7 +454,7 @@ class FollowReviewTest {
             assertEquals(FollowAttemptStage.Dispatched, coordinator.store.snapshot().followThrough.attempts[voiceOffer.key]?.stage)
 
             val voiceText = coordinator.reviewFollowUp(voiceCtx, voiceOffer, deferredPromptId, envReady()) { true }
-            assertEquals("Prepared after UI exit", voiceText)
+            assertEquals("Mom, reconnect to HomeWiFi.", voiceText)
             assertEquals(2, runs)
             assertNull(coordinator.reviewFollowUp(voiceCtx, voiceOffer, deferredPromptId, envReady()) { true })
             assertEquals(2, runs)

@@ -52,7 +52,7 @@ internal class PetrCallOwner(private val context: Context, private val runtime: 
             expanded -> CallSurface.Full
             else -> CallSurface.Tide
         }
-        if (context.declares(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE) &&
+        if (context.declares(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE) && context.canShowCallNotice() &&
             (context.voiceUnlocked() || CallLockPolicy.installed.personal)
         ) {
             val request = Intent(context, PetrCallService::class.java).setAction(call.token)
@@ -86,7 +86,7 @@ internal class PetrCallOwner(private val context: Context, private val runtime: 
 
     fun keyguardAllowed() = CallLockPolicy.installed.personal &&
         context.getSystemService(android.os.UserManager::class.java).isUserUnlocked &&
-        context.declares(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE) && context.callAudioAllowed() &&
+        context.declares(Manifest.permission.FOREGROUND_SERVICE_MICROPHONE) && context.canShowCallNotice() && context.callAudioAllowed() &&
         runtime.digitalAssistant.state.value.prefs.voiceCall && !dev.omalauncher.voice.Speech.busy()
 
     @MainThread

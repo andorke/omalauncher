@@ -305,6 +305,8 @@ interface TaskWakeBackend {
         triggerAtMs: Long,
     ) {}
 
+    fun oneShotHealthy(taskId: String): Boolean = true
+
     fun cancelOneShot(taskId: String) {}
 
     fun scheduleNextWakeAt(
@@ -323,6 +325,7 @@ class TaskWakeScheduler(
     private val minCoalesceGapMs: Long = 5_000L,
 ) {
     private val lock = Any()
+    private val scheduledOneShots = mutableMapOf<String, Long>()
     private var periodicScheduled = false
     private var lastCoalescedRequestAtMs: Long? = null
     private var scheduledNextWakeAtMs: Long? = null
@@ -424,17 +427,23 @@ class TaskWakeScheduler(
     fun scheduleOneShot(
         taskId: String,
         triggerAtMs: Long,
+        force: Boolean = false,
     ) = synchronized(lock) {
-        backend.scheduleOneShotAt(taskId, triggerAtMs)
+        if (force || scheduledOneShots[taskId] != triggerAtMs || !backend.oneShotHealthy(taskId)) {
+            backend.scheduleOneShotAt(taskId, triggerAtMs)
+            scheduledOneShots[taskId] = triggerAtMs
+        }
     }
 
     fun cancelOneShot(taskId: String) =
         synchronized(lock) {
+            scheduledOneShots.remove(taskId)
             backend.cancelOneShot(taskId)
         }
 
     fun cancelAll() =
         synchronized(lock) {
+            scheduledOneShots.clear()
             backend.cancelAll()
             periodicScheduled = false
             lastCoalescedRequestAtMs = null

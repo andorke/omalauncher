@@ -314,16 +314,31 @@ class TaskRunnerTest {
             assertTrue(secretContext in capturedPrompt)
         }
 
+    @Test fun unsupportedFactsDoNotCloseAWatch() = runBlocking {
+        val coordinator = makeCoordinator { _, _, _, _ ->
+            TaskTransportResult("""{"summary":"Booked","claimedComplete":true,"observedFacts":["Booked"]}""")
+        }
+        val task = coordinator.createManualTask("Status", "Check booking",
+            criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, "status"))!!
+        coordinator.continueTaskManually(task.taskId, "claude", "1.2.0")
+        val saved = coordinator.uiState.tasks.getValue(task.taskId)
+        assertFalse(saved.isTerminal)
+        assertFalse(saved.hasVerifiedResult)
+        assertTrue("unverified_observation" in saved.result!!.missingCriteria)
+    }
+
     @Test
     fun crashedTransportLaunchReturnsFailedAndUnblocksSubsequentRuns() =
         runBlocking {
             var attempt = 0
             val coordinator =
-                makeCoordinator { _, _, _, _ ->
+                makeCoordinator { _, _, _, cb ->
                     attempt++
                     if (attempt == 1) {
                         throw IllegalStateException("process launch crashed")
                     }
+                    cb.observation(dev.omalauncher.voice.LinkEvent.Step(dev.omalauncher.voice.Act(dev.omalauncher.voice.Act.Verb.Read), callId = "file"))
+                    cb.observation(dev.omalauncher.voice.LinkEvent.StepUpdate(callId = "file", output = "Recovered", done = true))
                     TaskTransportResult("""{"summary":"Recovered","claimedComplete":true,"observedFacts":["Recovered"]}""")
                 }
             val task =

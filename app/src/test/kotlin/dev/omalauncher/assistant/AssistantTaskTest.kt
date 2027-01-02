@@ -195,6 +195,13 @@ class AssistantTaskTest {
                 summary = "Found direct flight for 280 EUR",
                 observedFacts = listOf("direct flight 280 EUR on May 10"),
             )
+        assertFalse(CompletionVerifier.verify(task, matched.copy(observedFacts = listOf("fare 280")), 3400L).verified)
+        val pending = matched.copy(claimedComplete = false, questionForUser = "Which airport?",
+            observedFacts = listOf("direct lookup unavailable, only 1-stop for 280 EUR"))
+        val waiting = AssistantTaskLifecycle.applyRunOutcome(task, run, 1L, pending, nowMs = 3500L)!!
+        assertEquals(TaskStatus.NeedsInput, waiting.first.status)
+        assertEquals(pending.questionForUser, waiting.first.questionForUser)
+        assertFalse(waiting.second.verified)
         val second = AssistantTaskLifecycle.applyRunOutcome(task, run, 1L, matched, nowMs = 4000L)!!
         assertTrue(second.second.verified)
         assertEquals(TaskStatus.Completed, second.first.status)

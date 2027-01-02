@@ -1,5 +1,6 @@
 package dev.omalauncher.voice
 
+import dev.omalauncher.assistant.TaskBlockReason
 import dev.omalauncher.assistant.TraceKind
 import dev.omalauncher.assistant.TraceRef
 import dev.omalauncher.assistant.TraceSource
@@ -443,6 +444,7 @@ class AgentTab(
     internal var guarded: Boolean = false
     internal var replyVoice: Engines? = null
     internal var admission: (() -> Boolean)? = null
+    internal var scheduledTurn: ScheduledTurn? = null
     internal var speakReplies: Boolean = false
     internal var afterTool: Boolean = false
     internal var keptEarly: Boolean = false
@@ -493,6 +495,8 @@ class AgentTab(
     }
 
     internal fun resetTurnTracking() {
+        scheduledTurn?.end()
+        scheduledTurn = null
         turnHasDeviceControlStep = false
         turnHasNonDeviceControlStep = false
         turnHasAnyStep = false
@@ -771,6 +775,7 @@ class AgentHub(
         guarded: Boolean = false,
         promptId: String? = null,
         correction: QueueTarget? = null,
+        scheduled: ScheduledTurn? = null,
     ): Boolean {
         val requestId = promptId ?: "q${java.util.UUID.randomUUID()}"
         val where = TraceRef(source = TraceSource.Deck, attempt = requestId)
@@ -790,6 +795,7 @@ class AgentHub(
         if (effectivePrompt.isEmpty() || !canLaunch() || (guarded && !voiceGuardSupported(bin))) return denied()
         if (!fromQueue) {
             val existing = tab(bin)
+            if (scheduled != null && (existing == null || existing.willQueue || existing.queuePaused || existing.turns != 0)) return denied()
             if (existing != null && existing.willQueue) {
                 existing.queue +=
                     QueuedPrompt(
@@ -816,6 +822,7 @@ class AgentHub(
             val t = tab(bin) ?: return denied()
             if (t.handle == null) loadPersistedIfEmpty(t)
             recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission, promptId)
+            t.scheduledTurn = scheduled
             t.phase = VoiceSession.Phase.Starting
             t.gooseState = GooseState.Starting
             connect(t, where) { ready -> finishProxyWait(t, effectivePrompt, ready, where) }
@@ -824,6 +831,7 @@ class AgentHub(
         val t = startAgent(bin) ?: return denied()
         val h = t.handle ?: return denied()
         recordOutgoingPrompt(t, text, speakReplies, displayText, extraEntries, attachments, guarded, replyVoice, admission, promptId)
+        t.scheduledTurn = scheduled
         t.phase = VoiceSession.Phase.Thinking
         t.gooseState = GooseState.Thinking
         h.guardVoiceTurn(t.guarded)
@@ -926,7 +934,7 @@ class AgentHub(
         }
         if (readiness is ProxyReadiness.Unavailable) {
             taskTrace?.mark(TraceKind.NoNetwork, ref)
-            failProxyWait(t, readiness.reason)
+            failProxyWait(t, readiness.reason, TaskBlockReason.NETWORK_UNAVAILABLE)
             return
         }
         val started = startAgent(t.bin)
@@ -947,7 +955,10 @@ class AgentHub(
     private fun failProxyWait(
         t: AgentTab,
         reason: String,
+        blocked: TaskBlockReason = TaskBlockReason.EXECUTOR_UNAVAILABLE,
     ) {
+        t.scheduledTurn?.end(notSent = blocked)
+        t.scheduledTurn = null
         endCorrections(t)
         if (t.queue.isNotEmpty()) t.queuePaused = true
         t.turns = 0
@@ -1302,6 +1313,8 @@ class AgentHub(
         for (a in t.approvals.toList()) {
             if (a.choices != null) answerQuestion(a.id, null, bin = t.bin) else approve(a.id, allow = false, bin = t.bin)
         }
+        t.scheduledTurn?.end(cancelled = true)
+        t.scheduledTurn = null
         if (t.turns > 0 && !connecting) t.handle?.sendCancel()
         t.turns = 0
         t.resetTurnTracking()
@@ -1560,6 +1573,15 @@ class AgentHub(
         list: List<LinkEvent>,
     ) {
         for (e in list) {
+            val scheduled = t.scheduledTurn
+            if (scheduled != null) {
+                scheduled.event(e)
+                if (e is LinkEvent.Text) continue
+                if (e is LinkEvent.Done) {
+                    t.scheduledTurn = null
+                    scheduled.end(e)?.let { appendReply(t, it) }
+                }
+            }
             when (e) {
                 is LinkEvent.Session -> {
                     val hadMismatch = t.transcriptIntegrityMismatch
@@ -1588,17 +1610,7 @@ class AgentHub(
                     t.gooseState = GooseState.Retrying
                 }
                 is LinkEvent.Telemetry -> applyTelemetry(t, e)
-                is LinkEvent.Text -> {
-                    val d = e.text
-                    t.afterTool = false
-                    t.replyBuf.append(d)
-                    coalescerFor(t).append(d)
-                    if (t.phase != VoiceSession.Phase.Approval) {
-                        t.phase = VoiceSession.Phase.Working
-                        t.gooseState = GooseState.Text
-                    }
-                    listener?.onHubText(t.bin, d, t.speakReplies)
-                }
+                is LinkEvent.Text -> appendReply(t, e.text)
                 LinkEvent.Thinking -> {
                     flushPendingText(t)
                     t.chat.onThinking()
@@ -1794,6 +1806,17 @@ class AgentHub(
             t.connectingQueued = null
             drainNext(t)
         } else dispatchCorrection(t)
+    }
+
+    private fun appendReply(t: AgentTab, text: String) {
+        t.afterTool = false
+        t.replyBuf.append(text)
+        coalescerFor(t).append(text)
+        if (t.phase != VoiceSession.Phase.Approval) {
+            t.phase = VoiceSession.Phase.Working
+            t.gooseState = GooseState.Text
+        }
+        listener?.onHubText(t.bin, text, t.speakReplies)
     }
 
     private fun markRetrying(tab: AgentTab) {

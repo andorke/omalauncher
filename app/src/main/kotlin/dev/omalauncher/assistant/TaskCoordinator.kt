@@ -120,6 +120,8 @@ class TaskCoordinator(
     private val canInspectSources: () -> Boolean = { true },
     private val ownsConversation: (String) -> Boolean = { false },
     private val onCallStopped: (String) -> Unit = {},
+    private val onScheduledStopped: (String) -> Unit = {},
+    contextChats: (AssistantState) -> List<Pair<String, ChatConversationSnapshot>> = { emptyList() },
     private val voiceReservationTtlMs: Long = VOICE_RESERVATION_TTL_MS,
 ) {
     internal var tracing: TaskTrace? = null
@@ -138,6 +140,7 @@ class TaskCoordinator(
     val tasksBridge: AssistantTasksBridge =
         AssistantTasksBridge(
             stateProvider = { store.snapshot() },
+            contextChats = contextChats,
             artifactReader = { ref -> artifactStore.readArtifactText(ref) },
             onWatch = { goal, constraints ->
                 createManualTask(
@@ -1199,7 +1202,15 @@ class TaskCoordinator(
                             run
                         } else {
                             val task = tasks[run.taskId]
-                            if (run.isCallTask && task != null && !task.isTerminal) {
+                            if (run.isScheduledRun && task != null && task.accepts(run, state.ownerGeneration)) {
+                                val restored = if (run.status == TaskRunStatus.CLAIMED) {
+                                    task.deferDispatch(TaskBlockReason.EXECUTOR_UNAVAILABLE, now)
+                                } else {
+                                    task.copy(status = TaskStatus.Blocked, blockReason = TaskBlockReason.EXECUTOR_UNVERIFIED, updatedAtMs = now)
+                                }
+                                tasks = tasks + (task.taskId to restored)
+                            }
+                            if (run.isCallTask && task != null && !task.isTerminal && task.status != TaskStatus.Paused) {
                                 tasks = tasks + (task.taskId to task.copy(status = TaskStatus.Blocked,
                                     blockReason = TaskBlockReason.EXECUTOR_UNVERIFIED, updatedAtMs = now))
                             }
@@ -1475,12 +1486,16 @@ class TaskCoordinator(
         outcome: TaskRunStatus? = null,
         blocker: String? = null,
         decisions: List<TaskDecision>? = null,
+        basis: TaskBasis? = null,
+        material: String? = null,
     ): TaskRun? {
         val now = clock()
         val result = store.update { state ->
             val task = state.tasks[claimed.taskId] ?: return@update state to null
             val run = state.runs.find { it.runId == claimed.runId && it.isActive } ?: return@update state to null
-            if (!run.isCallTask || task.isTerminal || task.revision != claimed.taskRevision || run != claimed ||
+            if ((!run.isCallTask && !run.isScheduledRun) || task.isTerminal || (run.isScheduledRun && task.status == TaskStatus.Paused) ||
+                task.revision != claimed.taskRevision || task.conditionRevision != run.conditionRevision || run != claimed ||
+                (run.isScheduledRun && (run.status != TaskRunStatus.RUNNING || goal != task.goal)) ||
                 state.ownerGeneration != claimed.ownerGeneration || task.permissionRevision != claimed.permissionRevision
             ) return@update state to null
             if (decisions != null) {
@@ -1489,40 +1504,51 @@ class TaskCoordinator(
                 val recorded = run.copy(decisions = decisions)
                 return@update state.copy(runs = state.runs.map { if (it.runId == run.runId) recorded else it }) to recorded
             }
-            val runStatus = when (status) {
+            val reported = when (status) {
                 TaskStatus.Completed -> outcome ?: TaskRunStatus.SUCCEEDED
                 TaskStatus.Blocked -> outcome ?: TaskRunStatus.INTERRUPTED
                 TaskStatus.Cancelled -> TaskRunStatus.CANCELLED
                 else -> TaskRunStatus.RUNNING
             }
-            if (outcome != null && outcome != runStatus) return@update state to null
-            if (status == TaskStatus.Blocked && runStatus !in setOf(TaskRunStatus.PARTIAL, TaskRunStatus.INTERRUPTED, TaskRunStatus.FAILED)) return@update state to null
-            if (status == TaskStatus.Completed && runStatus !in setOf(TaskRunStatus.SUCCEEDED, TaskRunStatus.PARTIAL)) return@update state to null
-            val hasResult = runStatus == TaskRunStatus.SUCCEEDED || runStatus == TaskRunStatus.PARTIAL
+            if (outcome != null && outcome != reported) return@update state to null
+            if (status == TaskStatus.Blocked && reported !in setOf(TaskRunStatus.PARTIAL, TaskRunStatus.INTERRUPTED, TaskRunStatus.FAILED)) return@update state to null
+            if (status == TaskStatus.Completed && reported !in setOf(TaskRunStatus.SUCCEEDED, TaskRunStatus.PARTIAL)) return@update state to null
+            val hasResult = reported == TaskRunStatus.SUCCEEDED || reported == TaskRunStatus.PARTIAL
             if (if (hasResult) finding.isNullOrBlank() else finding != null) return@update state to null
             if (blocker != null && status != TaskStatus.Blocked) return@update state to null
-            val evidence = if (runStatus == TaskRunStatus.SUCCEEDED) {
-                val observation = finding ?: return@update state to null
-                val candidate = RunOutcomeCandidate(true, observation, observedFacts = listOf(observation))
-                CompletionVerifier.verify(task, candidate, now).evidence ?: return@update state to null
-            } else null
             val changed = goal != task.goal
+            if (hasResult && changed) return@update state to null
+            if (material != null && !hasResult) return@update state to null
+            val artifact = material?.let {
+                val write = artifactStore.writeArtifact(task.taskId, run.runId, "result.txt", ArtifactKind.TEXT, it, now,
+                    maxBytes = 512 * 1024, isPartial = reported == TaskRunStatus.PARTIAL)
+                (write as? ArtifactWriteResult.Written)?.ref
+            }
+            val evidence = if (reported == TaskRunStatus.SUCCEEDED && (material == null || artifact != null)) {
+                CompletionVerifier.verifyDelivery(task, basis, finding.orEmpty(), now)
+            } else null
+            val runStatus = if (reported == TaskRunStatus.SUCCEEDED && evidence == null) TaskRunStatus.PARTIAL else reported
+            val finalStatus = if (runStatus == TaskRunStatus.PARTIAL) TaskStatus.Blocked else status
             val done = status == TaskStatus.Blocked || status == TaskStatus.Cancelled || finding != null
             val updated = task.copy(
-                title = goal.take(64), goal = goal, nextStep = finding ?: goal, status = status, updatedAtMs = now,
+                title = goal.take(64), goal = goal, nextStep = goal, status = finalStatus, updatedAtMs = now,
                 revision = task.revision + 1, conditionRevision = task.conditionRevision + if (changed) 1 else 0,
                 criterion = task.criterion.copy(description = goal),
-                blockReason = if (status == TaskStatus.Blocked) TaskBlockReason.EXECUTOR_UNVERIFIED else TaskBlockReason.NONE,
+                blockReason = if (finalStatus == TaskStatus.Blocked) TaskBlockReason.EXECUTOR_UNVERIFIED else TaskBlockReason.NONE,
                 blockDetail = blocker,
                 result = finding?.let {
-                    TaskResult(1L, it, completionEvidence = evidence, producedAtMs = now, partial = runStatus == TaskRunStatus.PARTIAL)
+                    TaskResult(1L, material?.take(640)?.dropLastWhile(Char::isHighSurrogate) ?: it,
+                        artifacts = listOfNotNull(artifact), completionEvidence = evidence,
+                        producedAtMs = now, partial = runStatus == TaskRunStatus.PARTIAL)
                 },
             )
             val updatedRun = run.copy(
                 taskRevision = updated.revision, conditionRevision = updated.conditionRevision,
                 accounting = RunAccounting((now - run.startedAtMs).coerceAtLeast(0L), operations),
                 status = runStatus,
+                artifactIds = listOfNotNull(artifact?.artifactId),
                 verificationPassed = evidence != null,
+                verificationDetail = evidence?.summary,
                 decisions = when {
                     done -> run.decisions.interrupted(status == TaskStatus.Cancelled)
                     else -> run.decisions
@@ -2543,16 +2569,30 @@ class TaskCoordinator(
         }
     }
 
-    fun resyncScheduledWakes() {
+    fun resyncScheduledWakes(force: Boolean = false) {
         val now = clock()
         store.snapshot().tasks.values
             .filter { !it.isTerminal && it.status != TaskStatus.Paused && it.isScheduledDispatch }
             .forEach { task ->
                 val triggerAt = task.scheduledAtMs ?: return@forEach
                 if (triggerAt > now && !task.waitingForUnlock) {
-                    wakeScheduler?.scheduleOneShot(task.taskId, triggerAt)
+                    wakeScheduler?.scheduleOneShot(task.taskId, triggerAt, force)
                 }
             }
+    }
+
+    private fun AssistantTask.claimScheduled(now: Long, owner: Long): Pair<AssistantTask, TaskRun> {
+        val task = copy(
+            status = TaskStatus.Waiting, revision = revision + 1, updatedAtMs = now,
+            waitingForUnlock = false, nextCheckAtMs = null, scheduledAtMs = null,
+            criterion = CompletionCriterion(CompletionCriterionKind.OBSERVED_FINDING, goal),
+            scope = scope.copy(allowBackground = false), dispatchToAgent = false,
+            blockReason = TaskBlockReason.NONE, blockDetail = null,
+        )
+        return task to TaskRun(
+            "scheduled-${UUID.randomUUID()}", taskId, RunOrigin.USER_MANUAL, task.revision, conditionRevision,
+            permissionRevision, owner, targetAgentBin, TaskRunStatus.CLAIMED, startedAtMs = now,
+        )
     }
 
     fun claimDueScheduledTasks(
@@ -2565,6 +2605,7 @@ class TaskCoordinator(
             store.update { state ->
                 val actions = ArrayList<ScheduledDispatchAction>()
                 var updatedTasks = state.tasks
+                val runs = state.runs.toMutableList()
                 val candidates =
                     state.tasks.values
                         .filter { task ->
@@ -2576,6 +2617,7 @@ class TaskCoordinator(
                         }
                         .sortedBy { it.scheduledAtMs ?: Long.MAX_VALUE }
                 for (task in candidates) {
+                    if (runs.any { it.taskId == task.taskId && it.isActive }) continue
                     if (task.requiresDevice && isDeviceLocked && !canRunDeviceWhileLocked) {
                         if (!task.waitingForUnlock) {
                             val waiting =
@@ -2590,26 +2632,13 @@ class TaskCoordinator(
                             actions += ScheduledDispatchAction.NotifyWaitingUnlock(task)
                         }
                     } else {
-                        val dispatched =
-                            task.copy(
-                                status = TaskStatus.Completed,
-                                waitingForUnlock = false,
-                                nextCheckAtMs = null,
-                                revision = task.revision + 1L,
-                                updatedAtMs = now,
-                                result =
-                                    TaskResult(
-                                        resultRevision = (task.result?.resultRevision ?: 0L) + 1L,
-                                        summary = task.goal,
-                                        producedAtMs = now,
-                                        partial = false,
-                                    ),
-                            )
+                        val (dispatched, run) = task.claimScheduled(now, state.ownerGeneration)
+                        runs += run
                         updatedTasks = updatedTasks + (task.taskId to dispatched)
                         actions += ScheduledDispatchAction.DispatchNow(dispatched)
                     }
                 }
-                state.copy(tasks = updatedTasks) to actions
+                state.copy(tasks = updatedTasks, runs = runs) to actions
             }
         syncUiState(res)
         val actions = (res as? StoreUpdateResult.Applied)?.value.orEmpty()
@@ -2621,28 +2650,72 @@ class TaskCoordinator(
         return actions
     }
 
+    private fun AssistantTask.accepts(run: TaskRun, owner: Long) =
+        run.taskId == taskId && run.isActive && run.ownerGeneration == owner && !isTerminal && status != TaskStatus.Paused &&
+            revision == run.taskRevision && conditionRevision == run.conditionRevision && permissionRevision == run.permissionRevision
+
+    private fun AssistantTask.deferDispatch(reason: TaskBlockReason, now: Long): AssistantTask {
+        val retryAt = if (transientErrorCount < 3 && reason != TaskBlockReason.PERMISSION_DENIED)
+            now + 60_000L * (1L shl transientErrorCount.coerceAtLeast(0)) else null
+        return copy(
+            status = if (retryAt != null) TaskStatus.Waiting else TaskStatus.Blocked,
+            scheduledAtMs = retryAt, nextCheckAtMs = retryAt, dispatchToAgent = retryAt != null,
+            blockReason = reason, transientErrorCount = transientErrorCount + 1, updatedAtMs = now, revision = revision + 1,
+        )
+    }
+
+    internal fun scheduledClaim(task: AssistantTask): TaskRun? {
+        val state = uiState
+        return state.runs.singleOrNull { it.isScheduledRun && it.status == TaskRunStatus.CLAIMED && task.accepts(it, state.ownerGeneration) }
+    }
+
+    internal fun scheduledCurrent(run: TaskRun): Boolean {
+        val state = uiState
+        return state.tasks[run.taskId]?.accepts(run, state.ownerGeneration) == true && run in state.runs
+    }
+
+    internal fun prepareDispatch(claim: TaskRun, bin: String): TaskRun? {
+        val result = store.update { state ->
+            val task = state.tasks[claim.taskId] ?: return@update state to null
+            if (!claim.isScheduledRun || claim.status != TaskRunStatus.CLAIMED || claim !in state.runs ||
+                !task.accepts(claim, state.ownerGeneration) || bin.isBlank() ||
+                (task.targetAgentBin != null && task.targetAgentBin != bin)
+            ) return@update state to null
+            val running = claim.copy(agentBin = bin, status = TaskRunStatus.RUNNING)
+            state.copy(
+                tasks = state.tasks + (task.taskId to task.copy(targetAgentBin = bin)),
+                runs = state.runs.map { if (it == claim) running else it },
+            ) to running
+        }
+        syncUiState(result)
+        return (result as? StoreUpdateResult.Applied)?.value
+    }
+
+    internal fun dispatchNotSent(run: TaskRun, reason: TaskBlockReason) {
+        val now = clock()
+        val result = store.update { state ->
+            val task = state.tasks[run.taskId] ?: return@update state to null
+            if (!run.isScheduledRun || run !in state.runs || !task.accepts(run, state.ownerGeneration)) return@update state to null
+            val deferred = task.deferDispatch(reason, now)
+            val ended = run.copy(status = TaskRunStatus.FAILED, finishedAtMs = now, verificationDetail = reason.name)
+            state.copy(
+                tasks = state.tasks + (task.taskId to deferred),
+                runs = state.runs.map { if (it == run) ended else it },
+            ) to deferred
+        }
+        syncUiState(result)
+        (result as? StoreUpdateResult.Applied)?.value?.scheduledAtMs?.let { wakeScheduler?.scheduleOneShot(run.taskId, it) }
+    }
+
     fun claimScheduledTaskNow(taskId: String): AssistantTask? {
         val now = clock()
         val res =
             store.update { state ->
                 val task = state.tasks[taskId] ?: return@update state to null
                 if (task.isTerminal || !task.isScheduledDispatch) return@update state to null
-                val dispatched =
-                    task.copy(
-                        status = TaskStatus.Completed,
-                        waitingForUnlock = false,
-                        nextCheckAtMs = null,
-                        revision = task.revision + 1L,
-                        updatedAtMs = now,
-                        result =
-                            TaskResult(
-                                resultRevision = (task.result?.resultRevision ?: 0L) + 1L,
-                                summary = task.goal,
-                                producedAtMs = now,
-                                partial = false,
-                            ),
-                    )
-                state.copy(tasks = state.tasks + (taskId to dispatched)) to dispatched
+                if (task.status == TaskStatus.Paused || state.runs.any { it.taskId == taskId && it.isActive }) return@update state to null
+                val (dispatched, run) = task.claimScheduled(now, state.ownerGeneration)
+                state.copy(tasks = state.tasks + (taskId to dispatched), runs = state.runs + run) to dispatched
             }
         syncUiState(res)
         val claimed = (res as? StoreUpdateResult.Applied)?.value
@@ -2921,6 +2994,7 @@ class TaskCoordinator(
                 val task = state.tasks[taskId] ?: return@update state to null
                 if (expected != null && (expected.id != taskId || !expected.current(state))) return@update state to null
                 if (expectedRevision != null && task.revision != expectedRevision) return@update state to null
+                if (task.isScheduledDispatch) return@update state to null
                 if (task.isTerminal || task.status == TaskStatus.Paused || task.blockReason == TaskBlockReason.SOURCE_REVOKED) return@update state to null
                 if (state.runs.any { it.taskId == taskId && it.isActive }) return@update state to null
                 var timestamps = TaskSchedulePolicy.pruneRollingTimestamps(state.backgroundRunTimestampsMs, now)
@@ -3004,7 +3078,16 @@ class TaskCoordinator(
             }
             when (selection) {
                 is BackgroundEligibility.Deferred -> {
-                    tracing?.mark(selection.traceKind(state.settings.backgroundEnabled), attempt)
+                    val reason = when (selection.reason) {
+                    "user_agent_busy" -> TraceReason.UserBusy
+                    "task_already_running", "active_background_limit" -> TraceReason.InFlight
+                    "rolling_24h_budget_exhausted" -> TraceReason.BudgetExhausted
+                    "background_disabled" -> TraceReason.BackgroundDisabled
+                    "network_unavailable" -> TraceReason.Offline
+                    "linux_unavailable" -> TraceReason.LinuxUnavailable
+                    else -> null
+                }
+                tracing?.mark(selection.traceKind(state.settings.backgroundEnabled), attempt, reason = reason)
                     if (retry != null) {
                         val due = state.tasks[retry.taskId]?.nextCheckAtMs
                         if (due == null || due <= now) tracing?.mark(TraceKind.NoDeadline, attempt)
@@ -3338,7 +3421,11 @@ class TaskCoordinator(
                             state.runs.map { r ->
                                 if (r.runId == claimed.runId) {
                                     r.copy(
-                                        status = if (check.verified) TaskRunStatus.SUCCEEDED else outcome.runStatus,
+                                        status = when {
+                                            check.verified -> TaskRunStatus.SUCCEEDED
+                                            outcome.runStatus == TaskRunStatus.SUCCEEDED -> TaskRunStatus.PARTIAL
+                                            else -> outcome.runStatus
+                                        },
                                         accounting = outcome.accounting,
                                         verificationPassed = check.verified,
                                         verificationDetail = if (check.verified) check.evidence?.summary else check.missingCriteria.joinToString(","),
@@ -3499,9 +3586,18 @@ class TaskCoordinator(
             is TaskRunExecutionOutcome.Blocked -> outcome.accounting
         }
 
-    private fun TaskRun.ref() = TraceRef(task = taskId, run = runId, version = taskRevision, owner = ownerGeneration)
+    private fun TaskRun.ref() = TraceRef(task = taskId, run = runId, version = taskRevision, owner = ownerGeneration,
+        attempt = runId.takeIf { isScheduledRun })
 
     private fun syncUiState(result: StoreUpdateResult<*>) {
+        if (result is StoreUpdateResult.Applied && result.state.runs !== uiState.runs) {
+            for (run in uiState.runs) {
+                if (run.isScheduledRun && run.isActive && result.state.runs.none { it.runId == run.runId && it.isActive }) {
+                    cancelledRuns.remove(run.runId)
+                    onScheduledStopped(run.runId)
+                }
+            }
+        }
         if (result is StoreUpdateResult.Applied && executing.isNotEmpty()) {
             for ((id, job) in executing) {
                 if (cancelledRuns.containsKey(id) && result.state.runs.none { it.runId == id && it.isActive }) job.cancel()
@@ -3518,6 +3614,9 @@ class TaskCoordinator(
                     val task = next.tasks[run.taskId]
                     val ref = run.ref().copy(result = task?.result?.resultRevision ?: 0L)
                     if (previous == null) trace.mark(TraceKind.Registered, ref)
+                    if (run.isScheduledRun && previous?.status == TaskRunStatus.CLAIMED && run.status == TaskRunStatus.RUNNING) {
+                        trace.mark(TraceKind.Preparing, ref.copy(attempt = run.runId))
+                    }
                     if (run.isActive) {
                         if (task?.status == TaskStatus.NeedsInput) trace.mark(TraceKind.WaitingOwner, ref)
                         if (previous != null && previous.taskRevision != run.taskRevision) trace.mark(TraceKind.Correction, ref)
@@ -3534,7 +3633,20 @@ class TaskCoordinator(
                             else -> TraceKind.Unconfirmed
                         }
                     }
-                    trace.mark(kind, ref)
+                    val reason = when {
+                        run.verificationPassed && (run.isScheduledRun || run.isCallTask) -> when (run.verificationDetail) {
+                            TaskBasis.ToolResult.name -> TraceReason.ToolResult
+                            TaskBasis.DeliveredText.name -> TraceReason.DeliveredText
+                            TaskBasis.ConfirmedAction.name -> TraceReason.ConfirmedAction
+                            else -> null
+                        }
+                        run.verificationPassed && task?.result?.completionEvidence?.kind == CompletionEvidenceKind.ARTIFACT_VERIFIED ->
+                            TraceReason.VerifiedArtifact
+                        run.verificationPassed -> TraceReason.VerifiedObservation
+                        run.status == TaskRunStatus.PARTIAL -> TraceReason.MissingMaterial
+                        else -> null
+                    }
+                    trace.mark(kind, ref, reason = reason)
                     if (task?.result != null && task.result != uiState.tasks[run.taskId]?.result) trace.mark(TraceKind.Saved, ref)
                 }
                 trace.maintain(next.runs.filter { it.isActive }.mapTo(mutableSetOf()) { it.taskId })

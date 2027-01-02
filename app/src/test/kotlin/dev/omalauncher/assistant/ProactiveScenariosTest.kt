@@ -1,6 +1,8 @@
 package dev.omalauncher.assistant
 
 import dev.omalauncher.voice.VoiceSession
+import dev.omalauncher.voice.LinkEvent
+import dev.omalauncher.voice.Act
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,6 +18,11 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 
 class ProactiveScenariosTest {
+    private fun TaskExecutionCallbacks.readSource(value: String) {
+        observation(LinkEvent.Step(Act(Act.Verb.Read), callId = "read"))
+        observation(LinkEvent.StepUpdate(callId = "read", done = true, output = value))
+    }
+
     private lateinit var tempDir: File
     private var nowMs: Long = 10_000_000L
 
@@ -49,6 +56,7 @@ class ProactiveScenariosTest {
                         if (attempt == 1) {
                             TaskTransportResult("""{"summary":"Only 1-stop flights available today","claimedComplete":false,"noProgress":true}""")
                         } else {
+                            cb.readSource("direct flight 280 EUR May 10")
                             TaskTransportResult("""{"summary":"Direct flight found for 280 EUR on May 10","claimedComplete":true,"observedFacts":["direct flight 280 EUR May 10"]}""")
                         }
                     },
@@ -195,12 +203,13 @@ class ProactiveScenariosTest {
             val runner =
                 TaskRunner(
                     artifactStore = artifacts,
-                    transport = { _, prompt, _, _ ->
+                    transport = { _, prompt, _, cb ->
                         calls++
                         if (calls == 1) {
                             TaskTransportResult("""{"summary":"Battery compared; camera still pending","claimedComplete":false,"partial":true,"missingDetails":["camera_scores"]}""")
                         } else {
                             assertTrue("previous partial result must be carried over", "Battery compared" in prompt)
+                            cb.readSource("Pixel camera score 95, Galaxy battery 14h")
                             TaskTransportResult("""{"summary":"Pixel wins camera, Galaxy wins battery","claimedComplete":true,"observedFacts":["Pixel camera score 95","Galaxy battery 14h"]}""")
                         }
                     },
@@ -446,7 +455,8 @@ class ProactiveScenariosTest {
             val discovery = TaskDiscovery { DiscoveryModelResponse("""{"proposals":[]}""") }
             val runner = TaskRunner(
                 artifactStore = artifacts,
-                transport = { _, _, _, _ ->
+                transport = { _, _, _, cb ->
+                    cb.readSource("verified")
                     TaskTransportResult("""{"summary":"Final verified summary","claimedComplete":true,"observedFacts":["verified"]}""")
                 },
                 clock = { nowMs },
